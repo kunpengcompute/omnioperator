@@ -109,7 +109,7 @@ HashAggregationWithExprOperatorFactory::HashAggregationWithExprOperatorFactory(
     this->hashAggOperatorFactory =
         new HashAggregationOperatorFactory(groupByCol, *groupByTypes, aggColIdx, aggInputDataTypes, aggOutputTypes,
         aggFuncTypes, maskColumns, inputRaws, outputPartial, hasAggFilters, operatorConfig, step,
-        mixedInputExpected, mixedOutputEnabled, aggUdafNames);
+        mixedInputExpected, mixedOutputEnabled, queryConfig, aggUdafNames);
     this->hashAggOperatorFactory->SetNormalizedKeyEnabledForFactory(
         queryConfig.HashAggNormalizedKeyEnabled());
     this->hashAggOperatorFactory->SetSveHashAggEnabledForFactory(queryConfig.SveHashAggEnabled());

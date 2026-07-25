@@ -112,6 +112,7 @@ HashBuilderWithExprOperatorFactory::HashBuilderWithExprOperatorFactory(JoinType 
           enableInt32KeyRewrite, queryConfig.SveJoinEnabled(), queryConfig.TaperEnabled())
 {
     this->queryConfig_ = queryConfig;
+    operatorFactory->SetQueryConfig(queryConfig);
 }
 
 HashBuilderWithExprOperatorFactory::~HashBuilderWithExprOperatorFactory()
