@@ -9,7 +9,9 @@
 #ifdef OMNI_SVEHT32_JOIN_KEY_REWRITE
 #include "operator/join/join_key_rewrite_utils.h"
 #endif
+#include "dynamic_filter_generation.h"
 #include "operator/util/operator_util.h"
+#include "util/debug.h"
 #include "vector/vector_helper.h"
 
 namespace omniruntime {
@@ -51,6 +53,16 @@ HashBuilderWithExprOperatorFactory *HashBuilderWithExprOperatorFactory::CreateHa
                           : new OverflowConfig(OVERFLOW_CONFIG_EXCEPTION);
     auto hashBuilderWithExprOperatorFactory = new HashBuilderWithExprOperatorFactory(
         joinType, buildSide, *buildTypes, buildKeys, 1, overflowConfig, queryConfig, enableInt32KeyRewrite);
+    if (auto *inner = hashBuilderWithExprOperatorFactory->GetHashBuilderOperatorFactory()) {
+        // Operators are not built yet. Only SHJ is knowable here; planner overwrites with
+        // the identity walk once the probe pipeline exists.
+        const auto skip = GetDynamicFilterGenerationSkipReason(*planNode);
+        const bool enable = queryConfig.dynamicFilterPushdownEnabled() && skip == DynamicFilterGenerationSkip::kNone;
+        inner->SetDynamicFilterPushdownEnabled(enable);
+        if (queryConfig.dynamicFilterPushdownEnabled() && skip != DynamicFilterGenerationSkip::kNone) {
+            LogDebug("DFP: skip generation, reason=%s", DynamicFilterGenerationSkipName(skip));
+        }
+    }
 
     delete overflowConfig;
     overflowConfig = nullptr;
@@ -112,6 +124,9 @@ HashBuilderWithExprOperatorFactory::HashBuilderWithExprOperatorFactory(JoinType 
           enableInt32KeyRewrite, queryConfig.SveJoinEnabled(), queryConfig.TaperEnabled())
 {
     this->queryConfig_ = queryConfig;
+    if (this->operatorFactory != nullptr) {
+        this->operatorFactory->SetDynamicFilterPushdownEnabled(queryConfig.dynamicFilterPushdownEnabled());
+    }
 }
 
 HashBuilderWithExprOperatorFactory::~HashBuilderWithExprOperatorFactory()

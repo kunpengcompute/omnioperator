@@ -50,6 +50,21 @@ HiveColumnHandle::ColumnType HiveColumnHandle::columnTypeFromName(
     return nameColumnTypes.at(name);
 }
 
+bool HiveTableHandle::ParseFilterWhileDecode(const std::string& enhancementJson)
+{
+    // Mirrors ReaderOptions::ParseEnhanceJson, but must tolerate handles built without a valid
+    // enhancementJson (tests, non-ORC formats), so parse without throwing and default to false.
+    const auto parsed = nlohmann::json::parse(enhancementJson, nullptr, false);
+    if (parsed.is_discarded() || !parsed.is_object()) {
+        return false;
+    }
+    const auto it = parsed.find("filterWhileDecode");
+    if (it == parsed.end() || !it->is_boolean()) {
+        return false;
+    }
+    return it->get<bool>();
+}
+
 HiveTableHandle::HiveTableHandle(
     std::string connectorId,
     const std::string& tableName,
@@ -62,6 +77,7 @@ HiveTableHandle::HiveTableHandle(
       filterPushdownEnabled_(filterPushdownEnabled),
       dataColumns_(dataColumns),
       tableParameters_(tableParameters),
-     enhancementJson_{enhancementJson}{}
+      enhancementJson_{enhancementJson},
+      filterWhileDecode_(ParseFilterWhileDecode(enhancementJson_)) {}
 
 } // namespace omniruntime::connector::hive

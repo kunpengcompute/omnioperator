@@ -104,6 +104,7 @@ SortOperator::SortOperator(const DataTypes &dataTypes, std::vector<int32_t> &out
         this->radixSortSizeThreshold = operatorConfig.GetAdaptivityThreshold();
         canRadixSort = this->CanUseRadixSort();
     }
+    FillOutputColIdentity(outputCols);
 }
 
 SortOperator::~SortOperator() = default;

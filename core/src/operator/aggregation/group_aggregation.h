@@ -66,6 +66,12 @@ public:
                 aggFiltersCount++;
             }
         }
+        identityProjections_.reserve(groupByCols.size());
+        for (uint32_t i = 0; i < groupByCols.size(); ++i) {
+            if (groupByCols[i].idx >= 0) {
+                identityProjections_.emplace_back(static_cast<uint32_t>(groupByCols[i].idx), i);
+            }
+        }
     }
 
     ~HashAggregationOperator() override = default;

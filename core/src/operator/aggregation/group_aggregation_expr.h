@@ -45,13 +45,15 @@ private:
     std::vector<SimpleFilter *> aggSimpleFilters;
     HashAggregationOperatorFactory *hashAggOperatorFactory;
     AggregationNode::Step step;
+    std::vector<IdentityProjection> groupingIdentity_;
 };
 
 class HashAggregationWithExprOperator : public Operator {
 public:
     HashAggregationWithExprOperator(const DataTypes &originSourceTypes, const type::DataTypes &sourceTypes,
         std::vector<std::unique_ptr<Projection>> &projections, std::vector<SimpleFilter *> &aggSimpleFilters,
-        HashAggregationOperator *hashAggOperator, config::QueryConfig queryConfig = config::QueryConfig());
+        HashAggregationOperator *hashAggOperator, config::QueryConfig queryConfig = config::QueryConfig(),
+        std::vector<IdentityProjection> groupingIdentity = {});
 
     ~HashAggregationWithExprOperator() override;
 

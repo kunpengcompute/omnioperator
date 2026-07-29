@@ -92,6 +92,7 @@ SortWithExprOperator::SortWithExprOperator(const type::DataTypes &sourceTypes,
 {
     SetOperatorName(metricsNameSort);
     executionContext->SetConfig(queryConfig);
+    CopyIdentityFrom(sortOperator);
 }
 
 SortWithExprOperator::~SortWithExprOperator()

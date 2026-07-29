@@ -14,6 +14,8 @@
 #include "type/string_ref.h"
 #include "hash_builder.h"
 #include "lookup_join.h"
+#include "util/debug.h"
+#include "reader/common/Filter.h"
 
 
 static constexpr int8_t BUFFER_SIZE = 8;
@@ -246,6 +248,7 @@ LookupJoinOperator::LookupJoinOperator(const type::DataTypes &probeTypes, std::v
             this->buildFilterTypeIds[i] = buildTypeIds[this->buildFilterCols[i] - originalProbeColsCount];
         }
     }
+    InitIdentityProjections({});
 }
 
 LookupJoinOperator::LookupJoinOperator(const type::DataTypes &probeTypes, std::vector<int32_t> &probeOutputCols,
@@ -258,6 +261,7 @@ LookupJoinOperator::LookupJoinOperator(const type::DataTypes &probeTypes, std::v
 	this->outputBuilder = std::make_unique<LookupJoinOutputBuilder>(probeOutputCols, probeOutputTypes.GetIds(),
 																	buildOutputCols, buildOutputTypes,
 																    outputRowSize, outputList);
+    InitIdentityProjections(outputList);
 }
 
 LookupJoinOperator::~LookupJoinOperator()
@@ -272,6 +276,51 @@ LookupJoinOperator::~LookupJoinOperator()
     delete[] buildFilterTypeIds;
 }
 
+void LookupJoinOperator::InitIdentityProjections(const std::vector<int32_t> &outputList)
+{
+    identityProjections_.clear();
+    const auto joinType = std::visit([&](auto &&arg) { return arg.GetJoinType(); }, *hashTables);
+    const auto buildSide = std::visit([&](auto &&arg) { return arg.GetBuildSide(); }, *hashTables);
+    // A probe column is only a pass-through while unmatched build rows are never emitted with
+    // null-extended probe columns; same predicate as the RowRefListWithFlags choice in
+    // HashBuilderOperatorFactory. Probe rows dropped by an upstream filter would have been
+    // discarded by the join that generated the filter, so LEFT / ANTI / EXISTENCE are fine.
+    if (joinType == OMNI_JOIN_TYPE_FULL || (joinType == OMNI_JOIN_TYPE_LEFT && buildSide == OMNI_BUILD_LEFT) ||
+        (joinType == OMNI_JOIN_TYPE_RIGHT && buildSide == OMNI_BUILD_RIGHT)) {
+        return;
+    }
+    const auto probeN = probeOutputCols.size();
+    const auto buildN = buildOutputCols.size();
+    const bool buildLeft = (buildSide == BuildSide::OMNI_BUILD_LEFT);
+
+    auto prePermutePos = [&](size_t probeIdx) -> int32_t {
+        return buildLeft ? static_cast<int32_t>(buildN + probeIdx) : static_cast<int32_t>(probeIdx);
+    };
+
+    if (outputList.empty()) {
+        for (size_t i = 0; i < probeN; ++i) {
+            identityProjections_.emplace_back(static_cast<uint32_t>(probeOutputCols[i]),
+                static_cast<uint32_t>(prePermutePos(i)));
+        }
+        return;
+    }
+    for (size_t out = 0; out < outputList.size(); ++out) {
+        const int src = outputList[out];
+        size_t probeIdx = probeN;
+        if (buildLeft) {
+            if (src >= static_cast<int32_t>(buildN)) {
+                probeIdx = static_cast<size_t>(src) - buildN;
+            }
+        } else if (src >= 0 && static_cast<size_t>(src) < probeN) {
+            probeIdx = static_cast<size_t>(src);
+        }
+        if (probeIdx < probeN) {
+            identityProjections_.emplace_back(static_cast<uint32_t>(probeOutputCols[probeIdx]),
+                static_cast<uint32_t>(out));
+        }
+    }
+}
+
 BlockingReason LookupJoinOperator::IsBlocked(ContinueFuture* future)
 {
     OmniStatus tableStatus = std::visit([&](auto&& arg) { return arg.GetStatus(); }, *hashTables);
@@ -279,6 +328,46 @@ BlockingReason LookupJoinOperator::IsBlocked(ContinueFuture* future)
         return BlockingReason::kWaitForJoinBuild;
     }
     return BlockingReason::kNotBlocked;
+}
+
+bool LookupJoinOperator::hasPendingDynamicFilters() const
+{
+    if (dynamicFiltersPushed_ || hashTables == nullptr) {
+        return false;
+    }
+    const auto &raw = std::visit(
+        [](auto &&arg) -> const std::unordered_map<int32_t, ::common::FilterPtr> & { return arg.GetDynamicFilters(); },
+        *hashTables);
+    return !raw.empty();
+}
+
+std::unordered_map<uint32_t, ::common::FilterPtr> LookupJoinOperator::getPendingDynamicFilters()
+{
+    if (dynamicFiltersPushed_ || hashTables == nullptr) {
+        return {};
+    }
+    const auto &raw = std::visit(
+        [](auto &&arg) -> const std::unordered_map<int32_t, ::common::FilterPtr> & { return arg.GetDynamicFilters(); },
+        *hashTables);
+    const auto &buildCols = std::visit(
+        [](auto &&arg) -> const std::vector<int32_t> & { return arg.GetBuildHashCols(); }, *hashTables);
+    std::unordered_map<uint32_t, ::common::FilterPtr> pending;
+    const size_t n = std::min(probeHashCols.size(), buildCols.size());
+    for (size_t i = 0; i < n; ++i) {
+        if (probeHashCols[i] >= originalProbeColsCount) {
+            // Expression probe key: the channel lives in the columns LookupJoinWithExprOperator
+            // appends, which no upstream operator has. Publishing it would let Driver hand a
+            // bogus channel to a scan, which silently drops the filter while still counting it
+            // as applied and thus enabling the passthrough replacement.
+            LogDebug("DFP: skip pending filter for expression probe key channel=%d", probeHashCols[i]);
+            continue;
+        }
+        auto it = raw.find(buildCols[i]);
+        if (it != raw.end() && it->second != nullptr) {
+            pending[static_cast<uint32_t>(probeHashCols[i])] = it->second;
+        }
+    }
+    return pending;
 }
 
 void LookupJoinOperator::PrepareCurrentProbe()
@@ -444,6 +533,15 @@ int32_t LookupJoinOperator::AddInput(VectorBatch *vecBatch)
     if (firstVecBatch) {
         firstVecBatch = false;
         InitFirst();
+        MaybeEnableReplaceWithDynamicFilter();
+    }
+
+    // Scan already applied an exact unique-key filter; skip the hash probe.
+    if (canReplaceWithDynamicFilter_) {
+        curInputBatch = vecBatch;
+        curProbePosition = 0;
+        SetStatus(OMNI_STATUS_NORMAL);
+        return 0;
     }
     curInputBatch = vecBatch;
     taperChainHeadsBatch_ = nullptr;
@@ -465,6 +563,10 @@ int32_t LookupJoinOperator::GetOutput(VectorBatch **outputVecBatch)
             SetStatus(OMNI_STATUS_FINISHED);
         }
         return 0;
+    }
+
+    if (canReplaceWithDynamicFilter_) {
+        return EmitReplacedWithDynamicFilterOutput(outputVecBatch);
     }
 
     auto inputRowCount = curInputBatch->GetRowCount();
@@ -524,6 +626,90 @@ void LookupJoinOperator::InitFirst()
             auto &&arg) { arg.InitBuildFilterCols(buildFilterCols, originalProbeColsCount, tableBuildFilterColPtrs); },
             *hashTables);
     }
+}
+
+void LookupJoinOperator::MaybeEnableReplaceWithDynamicFilter()
+{
+    canReplaceWithDynamicFilter_ = false;
+    if (!dynamicFiltersPushed_ || hashTables == nullptr) {
+        // Runs once per operator (guarded by firstVecBatch), so this is one line per join, not per batch.
+        LogDebug("DFP: canReplace skipped: pushed=%d hashTables=%d", static_cast<int>(dynamicFiltersPushed_),
+            static_cast<int>(hashTables != nullptr));
+        return;
+    }
+    // Align with Velox HashProbe: only replace probe when at least one filter
+    // reached an operator that can execute it (canAddDynamicFilter / Scan).
+    if (dynamicFiltersAppliedCount_ == 0) {
+        LogDebug("DFP: canReplace skipped: filter did not reach a scan (applied=0)");
+        return;
+    }
+    // Passthrough claims every probe row has a build match, which only holds if the scan dropped
+    // the rows the filter rejects. A scan that took the filter for row group pruning alone still
+    // returns non-matching rows, and passing those through would invent join output.
+    if (dynamicFiltersEnforcedCount_ == 0) {
+        LogDebug("DFP: canReplace skipped: scan prunes with the filter but does not drop rows by it");
+        return;
+    }
+    if (simpleFilter != nullptr) {
+        LogDebug("DFP: canReplace skipped: join carries a non-key filter");
+        return;
+    }
+    if (joinType != OMNI_JOIN_TYPE_INNER && joinType != OMNI_JOIN_TYPE_LEFT_SEMI) {
+        LogDebug("DFP: canReplace skipped: joinType=%d is neither inner nor left semi",
+            static_cast<int>(joinType));
+        return;
+    }
+    // Passthrough emits the probe batch untouched, so the join must produce nothing from the build
+    // side and key on a single probe column.
+    if (probeHashCols.size() != 1 || !buildOutputCols.empty()) {
+        LogDebug("DFP: canReplace skipped: probeHashCols=%zu buildOutputCols=%zu", probeHashCols.size(),
+            buildOutputCols.size());
+        return;
+    }
+    const auto &raw = std::visit(
+        [](auto &&arg) -> const std::unordered_map<int32_t, ::common::FilterPtr> & { return arg.GetDynamicFilters(); },
+        *hashTables);
+    if (raw.empty()) {
+        LogDebug("DFP: canReplace skipped: build side kept no dynamic filter probeCh=%d", probeHashCols[0]);
+        return;
+    }
+    for (const auto &[channel, filter] : raw) {
+        (void)channel;
+        if (filter != nullptr && filter->kind() == ::common::FilterKind::kBigintValuesUsingBloomFilter) {
+            LogDebug("DFP: canReplace skipped bloom probeCh=%d", probeHashCols[0]);
+            return;
+        }
+    }
+    const bool hasDuplicateKeys = std::visit([](auto &&arg) { return arg.HasDuplicateKeys(); }, *hashTables);
+    if (hasDuplicateKeys) {
+        LogDebug("DFP: canReplace skipped duplicate build keys probeCh=%d", probeHashCols[0]);
+        return;
+    }
+    canReplaceWithDynamicFilter_ = true;
+    int filterKind = -1;
+    if (!raw.empty() && raw.begin()->second != nullptr) {
+        filterKind = static_cast<int>(raw.begin()->second->kind());
+    }
+    LogDebug("DFP: canReplaceWithDynamicFilter enabled joinType=%d probeCh=%d filterKind=%d "
+            "filterCount=%zu appliedCount=%zu",
+        static_cast<int>(joinType), probeHashCols[0], filterKind, raw.size(), dynamicFiltersAppliedCount_);
+}
+
+int32_t LookupJoinOperator::EmitReplacedWithDynamicFilterOutput(VectorBatch **outputVecBatch)
+{
+    outputBuilder->BuildPassthroughProbeOutput(curInputBatch, outputVecBatch, buildSide);
+    VectorHelper::FreeVecBatch(curInputBatch);
+    curInputBatch = nullptr;
+    curProbePosition = 0;
+    if (noMoreInput_) {
+        SetStatus(OMNI_STATUS_FINISHED);
+    }
+    if ((*outputVecBatch != nullptr)) {
+        UpdateGetOutputInfo((*outputVecBatch)->GetRowCount());
+    } else {
+        UpdateGetOutputInfo(0);
+    }
+    return 0;
 }
 
 template <typename T, bool hasJoinFilter, JoinType joinType, bool hasNull>
@@ -3444,6 +3630,42 @@ void NO_INLINE LookupJoinOutputBuilder::ConstructBuildColumns(VectorBatch *vecto
         }
         vectorBatch->Append(buildColumn);
     }
+}
+
+void LookupJoinOutputBuilder::BuildPassthroughProbeOutput(
+    VectorBatch *probeInput, VectorBatch **outputVecBatch, BuildSide buildSide)
+{
+    const int32_t rowCount = probeInput->GetRowCount();
+    auto output = std::make_unique<VectorBatch>(rowCount);
+    auto *outputPtr = output.get();
+    for (size_t j = 0; j < probeOutputCols.size(); ++j) {
+        auto *column = probeInput->Get(probeOutputCols[j]);
+        outputPtr->Append(VectorHelper::SliceVector(column, 0, rowCount));
+    }
+    if (buildSide == OMNI_BUILD_LEFT && !buildOutputCols.empty()) {
+        BaseVector **pVector = output->GetVectors();
+        std::rotate(pVector, pVector + probeOutputCols.size(), pVector + output->GetVectorCount());
+    }
+    std::vector<int32_t> tmpVec(outputList);
+    if (!tmpVec.empty()) {
+        BaseVector **pVector = output->GetVectors();
+        for (int i = 0; i < static_cast<int>(tmpVec.size()); i++) {
+            if (tmpVec[i] != i) {
+                auto temp = pVector[i];
+                int src = tmpVec[i];
+                int dst = i;
+                do {
+                    pVector[dst] = pVector[src];
+                    tmpVec[dst] = dst;
+                    dst = src;
+                    src = tmpVec[dst];
+                } while (src != i);
+                pVector[dst] = temp;
+                tmpVec[dst] = dst;
+            }
+        }
+    }
+    *outputVecBatch = output.release();
 }
 
 void LookupJoinOutputBuilder::BuildOutput(

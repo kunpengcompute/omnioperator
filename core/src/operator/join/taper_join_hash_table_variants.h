@@ -9,8 +9,15 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <mutex>
+#include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
+
+#include "reader/common/Filter.h"
+#include "operator/join/dynamic_filter_generation.h"
+#include "util/debug.h"
 
 #include "common_join.h"
 #include "memory/simple_arena_allocator.h"
@@ -577,6 +584,16 @@ public:
     const std::vector<int32_t>& GetTaperStoredColIndices() const { return taperStoredColIndices_; }
     const std::vector<int32_t>& GetBuildHashCols() const { return buildHashCols_; }
 
+    // Same filter as the classic table: one integer build key, walked out of the row container
+    // after the hash table exists. Float, decimal, timestamp and string keys are left unset
+    // because the scan reader only evaluates an integer in-list.
+    void BuildDynamicFilters();
+
+    const std::unordered_map<int32_t, ::common::FilterPtr> &GetDynamicFilters() const
+    {
+        return dynamicFilters_;
+    }
+
     /// Returns a varchar resolver (row, rcColIdx) -> string_view bound to the
     /// handler owning partition 'idx''s RowContainer. The resolver is cached on
     /// this table so the returned pointer stays valid; null when the handler
@@ -598,6 +615,11 @@ public:
 
     bool HasDuplicates() const { return hasDuplicates_; }
 
+    bool HasDuplicateKeys() const
+    {
+        return dynamicFiltersBuilt_ ? dynamicFilterDuplicateKeys_ : hasDuplicates_;
+    }
+
     // --- Key type for template dispatch ---------------------------------------
     KeyType keyType{};
 
@@ -605,6 +627,11 @@ private:
     DataTypes* buildTypes_ = nullptr;
     DataTypes* probeTypes_ = nullptr;
     std::vector<int32_t> buildHashCols_;
+    std::mutex dynamicFiltersMutex_;
+    std::unordered_map<int32_t, ::common::FilterPtr> dynamicFilters_;
+    bool dynamicFiltersBuilt_ = false;
+    // Distinct non-null keys only. hasDuplicates_ also counts null rows, which must not block passthrough.
+    bool dynamicFilterDuplicateKeys_ = false;
     std::vector<int32_t> buildOutputCols;
     std::vector<int32_t> buildFilterCols;
     std::vector<int32_t> taperStoredColIndices_;
@@ -932,6 +959,127 @@ void TaperJoinHashTableVariants<KeyType, NeedVisited>::BuildTaperHashTableFixed(
         handler->EmplaceBatch(keys, rows, n, isNulls);
     }
     hasDuplicates_ = hasDuplicates_ || handler->HasDuplicates();
+}
+
+template <typename KeyType, bool NeedVisited>
+void TaperJoinHashTableVariants<KeyType, NeedVisited>::BuildDynamicFilters()
+{
+    std::lock_guard<std::mutex> lock(dynamicFiltersMutex_);
+    if (dynamicFiltersBuilt_) {
+        return;
+    }
+    // Keep the join's own duplicate bit when this build cannot produce a filter. A finished
+    // integer scan replaces it with duplicates among the non-null keys only.
+    auto finishWithoutFilter = [&]() {
+        dynamicFilterDuplicateKeys_ = hasDuplicates_;
+        dynamicFiltersBuilt_ = true;
+    };
+
+    bool anyContainer = false;
+    bool pendingInput = false;
+    for (uint32_t p = 0; p < tableCount_; ++p) {
+        if (p < inputVecBatches_.size() && !inputVecBatches_[p].empty()) {
+            pendingInput = true;
+        }
+        if (GetTaperRowContainer(static_cast<int>(p)) != nullptr) {
+            anyContainer = true;
+        }
+    }
+    // Rows are copied into the container by Prepare. A caller that arrives before that has to
+    // be able to come back; an empty build is final.
+    if (!anyContainer) {
+        if (!pendingInput) {
+            finishWithoutFilter();
+        }
+        return;
+    }
+    if (!JoinDropsUnmatchedProbeRows(joinType_, buildSide_)) {
+        LogDebug("DFP: skip filter generation, unsupported joinType=%d buildSide=%d",
+            static_cast<int>(joinType_), static_cast<int>(buildSide_));
+        finishWithoutFilter();
+        return;
+    }
+    if (isMultiColumn_ || isSer_ || buildHashCols_.size() != 1) {
+        LogDebug("DFP: skip filter generation, composite/multi-column or serialized taper key (cols=%zu multi=%d ser=%d)",
+            buildHashCols_.size(), static_cast<int>(isMultiColumn_), static_cast<int>(isSer_));
+        finishWithoutFilter();
+        return;
+    }
+    const auto typeId = buildTypes_->GetIds()[buildHashCols_[0]];
+    const bool integerKey = typeId == type::OMNI_BYTE || typeId == type::OMNI_SHORT || typeId == type::OMNI_INT ||
+        typeId == type::OMNI_DATE32 || typeId == type::OMNI_LONG;
+    if (!integerKey) {
+        LogDebug("DFP: skip filter generation, taper key type %d is not byte/short/int/date32/long",
+            static_cast<int>(typeId));
+        finishWithoutFilter();
+        return;
+    }
+
+    std::unordered_set<int64_t> values;
+    bool overflow = false;
+    bool duplicateKeys = false;
+    const size_t kMax = ::common::kMaxInListSizeForDynamicFilter;
+    const auto &storedCols = taperStoredColIndices_.empty() ? buildHashCols_ : taperStoredColIndices_;
+    const auto found = std::find(storedCols.begin(), storedCols.end(), buildHashCols_[0]);
+    const int32_t keyColIdx = (found != storedCols.end())
+        ? static_cast<int32_t>(std::distance(storedCols.begin(), found)) : 0;
+
+    auto readKey = [typeId](const char *row, int32_t offset) -> int64_t {
+        switch (typeId) {
+            case type::OMNI_BYTE:
+                return static_cast<int64_t>(RowContainer::ReadValue<int8_t>(row, offset));
+            case type::OMNI_SHORT:
+                return static_cast<int64_t>(RowContainer::ReadValue<int16_t>(row, offset));
+            case type::OMNI_INT:
+            case type::OMNI_DATE32:
+                return static_cast<int64_t>(RowContainer::ReadValue<int32_t>(row, offset));
+            case type::OMNI_LONG:
+                return RowContainer::ReadValue<int64_t>(row, offset);
+            default:
+                return 0;
+        }
+    };
+
+    constexpr int32_t kBlock = 1024;
+    for (uint32_t p = 0; p < tableCount_ && !overflow; ++p) {
+        RowContainer *rc = GetTaperRowContainer(static_cast<int>(p));
+        if (rc == nullptr || rc->NumRows() <= 0) {
+            continue;
+        }
+        const auto keyCol = rc->ColumnAt(keyColIdx);
+        char *rows[kBlock];
+        RowContainerIterator it;
+        int32_t n = 0;
+        while (!overflow && (n = rc->ListRows(&it, kBlock, rows)) > 0) {
+            for (int32_t i = 0; i < n; ++i) {
+                if (rows[i] == nullptr ||
+                    RowContainer::IsNullAt(rows[i], keyCol.NullByte(), keyCol.NullMask())) {
+                    continue;
+                }
+                if (!values.insert(readKey(rows[i], keyCol.Offset())).second) {
+                    duplicateKeys = true;
+                }
+                if (values.size() > kMax) {
+                    overflow = true;
+                    break;
+                }
+            }
+        }
+    }
+    dynamicFilterDuplicateKeys_ = overflow || duplicateKeys;
+    dynamicFiltersBuilt_ = true;
+    if (overflow) {
+        LogDebug("DFP: skip filter generation, distinct keys > %zu", kMax);
+        return;
+    }
+    auto filter = ::common::chooseCommonFilter(values, /*nullAllowed*/ false);
+    if (filter == nullptr) {
+        LogDebug("DFP: skip filter generation, chooseCommonFilter returned null distinct=%zu", values.size());
+        return;
+    }
+    dynamicFilters_[buildHashCols_[0]] = std::move(filter);
+    LogDebug("DFP: generated filter buildChannel=%d distinct=%zu kind=%d", buildHashCols_[0], values.size(),
+        static_cast<int>(dynamicFilters_[buildHashCols_[0]]->kind()));
 }
 
 } // namespace op

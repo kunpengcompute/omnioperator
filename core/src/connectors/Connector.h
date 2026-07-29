@@ -26,6 +26,7 @@
 #include "reader/common/ReadMode.h"
 #include <type/data_type.h>
 #include <unordered_map>
+#include "reader/common/Filter.h"
 #include "codegen/expr_evaluator.h"
 #include "util/format.h"
 
@@ -70,6 +71,15 @@ public:
 
     // Returns true if the connector table handle supports index lookup.
     virtual bool supportsIndexLookup() const
+    {
+        return false;
+    }
+
+    // Returns true if the scan built from this handle physically drops the rows rejected by a
+    // pushed filter, rather than only using the filter to skip stripes and row groups. Callers
+    // that want to replace a downstream operation with a pass-through (see
+    // Operator::enforcesDynamicFilterPerRow) may only do so when this is true.
+    virtual bool dropsFilteredRows() const
     {
         return false;
     }
@@ -183,6 +193,8 @@ public:
     {
         return 0;
     }
+
+    virtual void addDynamicFilter(type::column_index_t /*channel*/, ::common::FilterPtr /*filter*/) {}
 };
 
 // Collection of context data for use in a DataSource, IndexSource or DataSink.

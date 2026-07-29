@@ -14,6 +14,7 @@
 #include "operator/config/operator_config.h"
 #include "operator/execution_context.h"
 #include "operator/operator.h"
+#include "operator/util/identity_projection.h"
 #include "operator/operator_factory.h"
 #include "operator/status.h"
 #include "plannode/planNode.h"
@@ -101,6 +102,8 @@ public:
         : projectedVecs(nullptr), exprEvaluator(exprEvaluator)
     {
         SetOperatorName(metricsNameFilter);
+        FillProjectIdentity(identityProjections_, exprEvaluator->GetProjections(),
+            exprEvaluator->GetProjectExprs());
     }
 
     ~FilterAndProjectOperator() override = default;

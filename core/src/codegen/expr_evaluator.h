@@ -262,6 +262,11 @@ public:
         return projections;
     }
 
+    const std::vector<Expr *> &GetProjectExprs() const
+    {
+        return projExprs;
+    }
+
     int32_t GetProjectVecCount()
     {
         return projectVecCount;

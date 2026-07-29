@@ -192,6 +192,11 @@ public:
 
     static constexpr const char *kHdfsReadMode = "hdfs_read_mode";
 
+    /// Push BHJ build-side join-key filters to the probe TableScan (default off).
+    static constexpr const char *kDynamicFilterPushdownEnabled = "dynamic_filter_pushdown_enabled";
+    static constexpr const char *kDynamicFilterPushdownEnabledSpark =
+        "spark.gluten.sql.columnar.backend.omni.dynamicFilterPushdown.enabled";
+
     uint64_t maxRowCount() const
     {
         static constexpr uint64_t kDefault = 12UL << 20;
@@ -466,6 +471,15 @@ public:
     common::ReadMode HdfsReadMode() const
     {
         return common::ToReadMode(get<int32_t>(kHdfsReadMode, 0));
+    }
+
+    bool dynamicFilterPushdownEnabled() const
+    {
+        if (get<bool>(kDynamicFilterPushdownEnabled, false)) {
+            return true;
+        }
+        // Spark session key may be forwarded into native conf as-is (keys containing "omni").
+        return get<bool>(kDynamicFilterPushdownEnabledSpark, false);
     }
 
     /// Test-only method to override the current query config properties.

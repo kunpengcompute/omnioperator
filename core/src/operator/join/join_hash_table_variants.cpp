@@ -3,10 +3,12 @@
  * @Description: join hash table
  */
 #include "join_hash_table_variants.h"
+#include "dynamic_filter_generation.h"
 #include "operator/util/operator_util.h"
 #include "vector/unsafe_vector.h"
 #include <cstdio>
 #include "simd/sve.h"
+#include "util/debug.h"
 
 namespace omniruntime {
 namespace op {
@@ -1196,6 +1198,125 @@ void JoinHashTableVariants<KeyType, RowRefListType>::InitBuildFilterCols(std::ve
             auto buildColumns = GetColumns(hashTableIdx)[buildFilterCol];
             tableBuildFilterColPtrs[hashTableIdx].emplace_back(buildColumns);
         }
+    }
+}
+
+template <typename KeyType, typename RowRefListType>
+void JoinHashTableVariants<KeyType, RowRefListType>::BuildDynamicFilters()
+{
+    std::lock_guard<std::mutex> lock(dynamicFiltersMutex_);
+    if (dynamicFiltersBuilt_) {
+        return;
+    }
+    // Deliberately not marked built when no table exists yet: a caller that arrives before the
+    // build has to be able to come back. Every other exit below is final.
+    bool anyTable = false;
+    for (uint32_t p = 0; p < hashTableCount; ++p) {
+        if (arrayTables[p] || hashTables[p] || sve32HashTables[p]) {
+            anyTable = true;
+            break;
+        }
+    }
+    if (!anyTable) {
+        return;
+    }
+    // A filter on the probe side only keeps the join result unchanged when unmatched probe rows
+    // are not part of the output. A RIGHT join built from the left keeps them, so it must not
+    // generate; RIGHT with the build on the right emits unmatched build rows instead.
+    if (!JoinDropsUnmatchedProbeRows(joinType, buildSide)) {
+        LogDebug("DFP: skip filter generation, unsupported joinType=%d buildSide=%d", static_cast<int>(joinType),
+            static_cast<int>(buildSide));
+        dynamicFiltersBuilt_ = true;
+        return;
+    }
+    if (isMultiCols || buildHashCols.size() != 1) {
+        LogDebug("DFP: skip filter generation, composite/multi-column join key (cols=%zu multi=%d)",
+            buildHashCols.size(), static_cast<int>(isMultiCols));
+        dynamicFiltersBuilt_ = true;
+        return;
+    }
+    // The hash key of FLOAT/DOUBLE/TIMESTAMP/DECIMAL is the raw bits, and BOOLEAN filters go through
+    // testBool. Pushing an integer in-list onto those readers either throws or drops every row.
+    {
+        const auto typeId = buildTypes->GetIds()[buildHashCols[0]];
+        const bool integerKey = typeId == type::OMNI_BYTE || typeId == type::OMNI_SHORT ||
+            typeId == type::OMNI_INT || typeId == type::OMNI_DATE32 || typeId == type::OMNI_LONG;
+        if (!integerKey) {
+            LogDebug("DFP: skip filter generation, key type %d is not byte/short/int/date32/long",
+                static_cast<int>(typeId));
+            dynamicFiltersBuilt_ = true;
+            return;
+        }
+    }
+    if constexpr (!IS_SIMPLE_KEY) {
+        LogDebug("DFP: skip filter generation, key type is not int8/int16/int32/int64");
+        dynamicFiltersBuilt_ = true;
+        return;
+    } else {
+        std::unordered_set<int64_t> values;
+        bool overflow = false;
+        const size_t kMax = ::common::kMaxInListSizeForDynamicFilter;
+        for (uint32_t p = 0; p < hashTableCount && !overflow; ++p) {
+            if (hashTableTypes[p] == HashTableImplementationType::ARRAY_HASH_TABLE && arrayTables[p]) {
+                const int64_t minVal = maxMins[p].second;
+                arrayTables[p]->ForEachValue([&](auto *rowRef, int index) {
+                    if (index >= 0 && rowRef != nullptr && rowRef->GetRowCount() > 1) {
+                        hasDuplicateKeys_ = true;
+                    }
+                    if (overflow || index < 0) {
+                        return;
+                    }
+                    values.insert(minVal + static_cast<int64_t>(index));
+                    if (values.size() > kMax) {
+                        overflow = true;
+                    }
+                });
+            } else if (hashTables[p]) {
+                hashTables[p]->hashmap.ForEachKV([&](const KeyType &key, auto *rowRef) {
+                    if (rowRef != nullptr && rowRef->GetRowCount() > 1) {
+                        hasDuplicateKeys_ = true;
+                    }
+                    if (overflow) {
+                        return;
+                    }
+                    values.insert(static_cast<int64_t>(key));
+                    if (values.size() > kMax) {
+                        overflow = true;
+                    }
+                });
+            } else if (sve32HashTables[p]) {
+                // SVE is only selected for a single INT/DATE32 key. The slot key is that int32's bits,
+                // including the all-ones value, which the table stores beside the slot array.
+                sve32HashTables[p]->ForEachOccupied([&](uint32_t key, uint32_t handle) {
+                    if (handle < sve32RowRefPools[p].size()) {
+                        auto *rowRef = sve32RowRefPools[p][handle];
+                        if (rowRef != nullptr && rowRef->GetRowCount() > 1) {
+                            hasDuplicateKeys_ = true;
+                        }
+                    }
+                    if (overflow) {
+                        return;
+                    }
+                    values.insert(static_cast<int64_t>(static_cast<int32_t>(key)));
+                    if (values.size() > kMax) {
+                        overflow = true;
+                    }
+                });
+            }
+        }
+        dynamicFiltersBuilt_ = true;
+        if (overflow) {
+            LogDebug("DFP: skip filter generation, distinct keys > %zu", kMax);
+            return;
+        }
+        auto filter = ::common::chooseCommonFilter(values, /*nullAllowed*/ false);
+        if (filter == nullptr) {
+            LogDebug("DFP: skip filter generation, chooseCommonFilter returned null distinct=%zu", values.size());
+            return;
+        }
+        dynamicFilters_[buildHashCols[0]] = std::move(filter);
+        LogDebug("DFP: generated filter buildChannel=%d distinct=%zu kind=%d", buildHashCols[0],
+            values.size(), static_cast<int>(dynamicFilters_[buildHashCols[0]]->kind()));
     }
 }
 

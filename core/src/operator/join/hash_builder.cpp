@@ -183,16 +183,23 @@ HashBuilderOperatorFactory *HashBuilderOperatorFactory::CreateHashBuilderOperato
         1, enableSveJoin, enableTaper);
 }
 
+void HashBuilderOperatorFactory::SetDynamicFilterPushdownEnabled(bool enabled)
+{
+    dynamicFilterPushdownEnabled_ = enabled;
+}
+
 Operator *HashBuilderOperatorFactory::CreateOperator()
 {
     int32_t partitionIndex =
         operatorIndex++ % std::visit([&](auto &&arg) { return arg.GetHashTableCount(); }, *hashTablesVariants);
-    return new HashBuilderOperator(this->buildTypes, hashTablesVariants, partitionIndex);
+    return new HashBuilderOperator(this->buildTypes, hashTablesVariants, partitionIndex,
+        dynamicFilterPushdownEnabled_);
 }
 
 HashBuilderOperator::HashBuilderOperator(const DataTypes &buildTypes, HashTableVariants *hashTables,
-    int32_t partitionIndex)
-    : buildTypes(buildTypes), partitionIndex(partitionIndex), hashTablesVariants(hashTables)
+    int32_t partitionIndex, bool dynamicFilterPushdownEnabled)
+    : buildTypes(buildTypes), partitionIndex(partitionIndex), hashTablesVariants(hashTables),
+      dynamicFilterPushdownEnabled_(dynamicFilterPushdownEnabled)
 {
     SetOperatorName(opNameForHashBuilder);
 }
@@ -243,6 +250,9 @@ int32_t HashBuilderOperator::GetOutput(omniruntime::vec::VectorBatch **outputVec
                 }
             },
             *hashTablesVariants);
+    }
+    if (dynamicFilterPushdownEnabled_) {
+        std::visit([&](auto &&arg) { arg.BuildDynamicFilters(); }, *hashTablesVariants);
     }
     SetStatus(OMNI_STATUS_FINISHED);
     std::visit([&](auto &&arg) { arg.SetStatus(OMNI_STATUS_FINISHED); }, *hashTablesVariants);
