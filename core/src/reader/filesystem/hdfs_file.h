@@ -26,6 +26,8 @@
 
 namespace fs {
 
+std::string GetHdfsLastExceptionDetails();
+
 class HdfsReadableFile : public ReadableFile {
 
 public:
