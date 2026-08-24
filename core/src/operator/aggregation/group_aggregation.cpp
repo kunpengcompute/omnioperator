@@ -1109,7 +1109,7 @@ void HashAggregationOperator::InitSpillInfos()
     } else {
         groupByCloIdx.resize(1, 0);
     }
-    aggregationSort = std::make_unique<AggregationSort>(aggregators);
+    aggregationSort = std::make_unique<AggregationSort>(aggregators, serialize == nullptr);
 }
 
 void SetArrayVector(VectorBatch *vecBatch, DataTypePtr elementType, int32_t rowCount)

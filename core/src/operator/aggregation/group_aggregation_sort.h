@@ -16,7 +16,10 @@
 namespace omniruntime::op {
 class AggregationSort {
 public:
-    explicit AggregationSort(std::vector<std::unique_ptr<Aggregator>> &aggregators) : aggregators(aggregators)
+    // needKeyBuffer must be false only for handlers whose ParseHashMapToVector overload leaves kvString
+    // untouched, i.e. the serialize handler, which points kvVec at keys already materialized in the arena.
+    explicit AggregationSort(std::vector<std::unique_ptr<Aggregator>> &aggregators, bool needKeyBuffer = true)
+        : aggregators(aggregators), needKeyBuffer(needKeyBuffer)
     {
         for (auto &aggregator : aggregators) {
             aggVectorCounts.emplace_back(aggregator->GetSpillType().size());
@@ -26,7 +29,9 @@ public:
     void ResizeKvVector(size_t size)
     {
         kvVec.resize(size);
-        kvString.resize(size);
+        if (needKeyBuffer) {
+            kvString.resize(size);
+        }
         groupCount = size;
     }
 
@@ -79,8 +84,10 @@ public:
 
     void ClearVector()
     {
-        kvVec.clear();
-        kvString.clear();
+        // Give the capacity back rather than only clearing. These buffers sit idle between two spills,
+        // and keeping them resident raises the baseline that the next spill threshold is compared against.
+        std::vector<omniruntime::op::KeyValue>().swap(kvVec);
+        std::vector<std::string>().swap(kvString);
     }
 
     size_t GetRowCount()
@@ -102,6 +109,7 @@ private:
     std::vector<AggregateState *> groupStates;
     size_t groupCount = 0;
     std::vector<int32_t> aggVectorCounts;
+    bool needKeyBuffer = true;
 
     static ALWAYS_INLINE bool HashKeyCompareWithHashVal(const omniruntime::op::KeyValue &a, omniruntime::op::KeyValue &b)
     {
