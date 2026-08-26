@@ -149,16 +149,32 @@ void JoinResultBuilder::JoinFilterExprCodeGen(OverflowConfig *overflowConfig)
     memset(lengths, 0, sizeof(int32_t) * originalAllColsCount);
 }
 
-VectorBatch *JoinResultBuilder::NewEmptyVectorBatch() const
+VectorBatch *JoinResultBuilder::NewEmptyVectorBatch(int32_t rowCount) const
 {
     // using smart ptr to avoid memory leak when task recovery
-    auto vectorBatch = std::make_unique<VectorBatch>(maxRowCount);
+    auto vectorBatch = std::make_unique<VectorBatch>(rowCount);
 
     for (auto &type : allTypes) {
         // ARRAY/MAP/ROW must use CreateComplexVector; CreateFlatVector only supports primitive types
-        vectorBatch->Append(VectorHelper::CreateComplexVector(type.get(), maxRowCount));
+        vectorBatch->Append(VectorHelper::CreateComplexVector(type.get(), rowCount));
     }
     return vectorBatch.release();
+}
+
+void JoinResultBuilder::EnsureBuildVectorBatchCapacity(int32_t rowCount)
+{
+    if (rowCount <= 0) {
+        return;
+    }
+
+    if (buildVectorBatch == nullptr) {
+        buildVectorBatch = NewEmptyVectorBatch(rowCount);
+        return;
+    }
+
+    if (rowCount > buildVectorBatch->GetRowCount()) {
+        buildVectorBatch->Expand(static_cast<size_t>(rowCount));
+    }
 }
 
 template <type::DataTypeId typeId>
@@ -535,9 +551,7 @@ int32_t JoinResultBuilder::ConstructLeftJoinOutput()
         return 0;
     }
 
-    if (buildVectorBatch == nullptr) {
-        buildVectorBatch = NewEmptyVectorBatch();
-    }
+    EnsureBuildVectorBatchCapacity(rowBase + numOutputRows);
 
     for (int32_t columnIdx = 0; columnIdx < leftTableOutputColsCount; columnIdx++) {
         int32_t outPos = rowBase;
@@ -788,8 +802,10 @@ int32_t JoinResultBuilder::AddJoinValueAddresses()
     // 1 represents the rowCount of buildVectorBatch has reached the maxRowCount
     // 0 represents the rowCount of buildVectorBatch doesn't reached the maxRowCount
     if (buildVectorBatch == nullptr) {
-        buildVectorBatch = NewEmptyVectorBatch();
         buildRowCount = 0;
+        if (joinType != JoinType::OMNI_JOIN_TYPE_LEFT) {
+            buildVectorBatch = NewEmptyVectorBatch(maxRowCount);
+        }
     }
 
     switch (joinType) {
@@ -840,7 +856,7 @@ VectorBatch *GetVectorBatchFromSlice(VectorBatch *vectorBatch, std::vector<DataT
 int32_t JoinResultBuilder::GetOutput(omniruntime::vec::VectorBatch **outputVecBatch)
 {
     if (buildVectorBatchRowCount > 0) {
-        if (buildVectorBatchRowCount == maxRowCount) {
+        if (buildVectorBatchRowCount == maxRowCount || buildVectorBatchRowCount == buildVectorBatch->GetRowCount()) {
             *outputVecBatch = buildVectorBatch;
         } else {
             *outputVecBatch = GetVectorBatchFromSlice(buildVectorBatch, allTypes, buildVectorBatchRowCount);

@@ -154,7 +154,9 @@ private:
 
     bool CanFreeRightBatches(bool isPreMatched, int32_t leftBatchId, int32_t rightBatchId);
 
-    VectorBatch *NewEmptyVectorBatch() const;
+    VectorBatch *NewEmptyVectorBatch(int32_t rowCount) const;
+
+    void EnsureBuildVectorBatchCapacity(int32_t rowCount);
 
     void UpdateLeftAntiJoinHandler(int32_t addressPosition, std::vector<int8_t> &isSameBufferedKeyMatched,
         int32_t inputSize);
