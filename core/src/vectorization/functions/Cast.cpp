@@ -1062,6 +1062,10 @@ void CastFunction::CastTimestampToString(BaseVector* input, BaseVector*& result,
     };
 
     if (input->GetEncoding() == OMNI_ENCODING_CONST) {
+        if (input->IsNull(0)) {
+            result->SetNulls(0, true, size);
+            return;
+        }
         Timestamp inputValue = Timestamp::fromMicros(static_cast<ConstVector<int64_t> *>(input)->GetConstValue());
         auto strView = formatTimestamp(inputValue);
         for (int32_t row = 0; row < size; ++row) {
