@@ -1,0 +1,10 @@
+aux_source_directory(${CMAKE_CURRENT_LIST_DIR} PARQUET_TESTS_LIST)
+set(PARQUET_TEST_TARGET parquettest)
+
+add_library(${PARQUET_TEST_TARGET} STATIC ${PARQUET_TESTS_LIST})
+target_compile_options(${PARQUET_TEST_TARGET} PUBLIC)
+target_link_libraries(${PARQUET_TEST_TARGET} ${OMNI_READER_SO})
+target_include_directories(${PARQUET_TEST_TARGET} PUBLIC ${CMAKE_BINARY_DIR}/src)
+target_include_directories(${PARQUET_TEST_TARGET} PUBLIC $ENV{JAVA_HOME}/include)
+target_include_directories(${PARQUET_TEST_TARGET} PUBLIC "$ENV{JAVA_HOME}/include")
+target_include_directories(${PARQUET_TEST_TARGET} PUBLIC "$ENV{JAVA_HOME}/include/linux")

@@ -20,10 +20,13 @@
 #ifndef OMNI_RUNTIME_ENCODING_H
 #define OMNI_RUNTIME_ENCODING_H
 
+#include <type_traits>
+#include <cstdint>
 #include <vector/vector_common.h>
 #include <parquet/arrow/reader.h>
 #include <arrow/util/bitmap_writer.h>
-#include <arrow/util/rle_encoding.h>
+#include <arrow/util/spaced.h>
+#include "OmniParquetRleDecoder.h"
 #include <arrow/status.h>
 #include <parquet/encoding.h>
 
@@ -31,6 +34,8 @@ using namespace omniruntime::vec;
 using namespace arrow;
 
 namespace omniruntime::reader {
+
+    enum class FilterDecodeKind : uint8_t { kNone, kPacked, kDictCache };
 
     class ParquetDecoderImpl : virtual public ::parquet::Decoder {
     public:
@@ -101,6 +106,15 @@ namespace omniruntime::reader {
             ::parquet::ParquetException::NYI("ParquetTypedDecoder for Decode");
         }
 
+        virtual void BindFilterDecode([[maybe_unused]] uint8_t* rowBits, [[maybe_unused]] int32_t* rowOff,
+                                      [[maybe_unused]] const DictFilterCache* dictFilter = nullptr) {}
+
+        virtual FilterDecodeKind LastFilterDecode() const { return FilterDecodeKind::kNone; }
+
+        virtual int LastPackedCount() const { return 0; }
+
+        virtual void ClearFilterBindings() {}
+
         virtual int DecodeArrowNonNull(int num_values, omniruntime::vec::BaseVector** outBaseVec, int64_t offset) {
             ::parquet::ParquetException::NYI("ParquetTypedDecoder for DecodeArrowNonNull");
         }
@@ -149,7 +163,7 @@ namespace omniruntime::reader {
         void SetData(int num_values, const uint8_t* data, int len) override {
             num_values_ = num_values;
             if (len == 0) {
-                idx_decoder_ = ::arrow::util::RleDecoder(data, len, 1);
+                idx_decoder_.Reset(data, len, 1);
                 return;
             }
             uint8_t bit_width = *data;
@@ -157,14 +171,35 @@ namespace omniruntime::reader {
                 throw ::parquet::ParquetException("Invalid or corrupted bit_width " +
                                        std::to_string(bit_width) + ". Maximum allowed is 32.");
             }
-            idx_decoder_ = ::arrow::util::RleDecoder(++data, --len, bit_width);
+            idx_decoder_.Reset(data + 1, len - 1, bit_width);
         }
 
         int Decode(T* buffer, int num_values) override {
             num_values = std::min(num_values, num_values_);
-            int decoded_values =
-                    idx_decoder_.GetBatchWithDict(reinterpret_cast<const T*>(dictionary_->data()),
-                                                  dictionary_length_, buffer, num_values);
+            used_kind_ = FilterDecodeKind::kNone;
+            last_packed_count_ = 0;
+            int decoded_values = 0;
+            const T* dict = reinterpret_cast<const T*>(dictionary_->data());
+            if constexpr (std::is_arithmetic_v<T> && !std::is_same_v<T, bool>) {
+                if (packed_on_) {
+                    int32_t packed = 0;
+                    decoded_values = idx_decoder_.GetBatchWithDictPacked(
+                        dict, dictionary_length_, buffer, num_values, row_bits_, row_off_, &packed);
+                    used_kind_ = FilterDecodeKind::kPacked;
+                    last_packed_count_ = packed;
+                }
+            }
+            if (used_kind_ != FilterDecodeKind::kPacked) {
+                if (dict_cache_on_) {
+                    int32_t packed = num_values;
+                    decoded_values = idx_decoder_.GetBatchWithDict(
+                        dict, dictionary_length_, buffer, num_values, row_bits_, row_off_, &dict_filter_, &packed);
+                    used_kind_ = FilterDecodeKind::kDictCache;
+                    last_packed_count_ = dict_filter_.pack_hits ? packed : num_values;
+                } else {
+                    decoded_values = idx_decoder_.GetBatchWithDict(dict, dictionary_length_, buffer, num_values);
+                }
+            }
             if (decoded_values != num_values) {
                 ::parquet::ParquetException::EofException();
             }
@@ -175,11 +210,14 @@ namespace omniruntime::reader {
         int DecodeSpaced(T* buffer, int num_values, int null_count, const uint8_t* valid_bits,
                 int64_t valid_bits_offset) override {
             num_values = std::min(num_values, num_values_);
-            if (num_values != idx_decoder_.GetBatchWithDictSpaced(
-                    reinterpret_cast<const T*>(dictionary_->data()),
-                    dictionary_length_, buffer, num_values, null_count, valid_bits,
-                    valid_bits_offset)) {
+            const int present = num_values - null_count;
+            const int decoded = idx_decoder_.GetBatchWithDict(
+                reinterpret_cast<const T*>(dictionary_->data()), dictionary_length_, buffer, present);
+            if (decoded != present) {
                 ::parquet::ParquetException::EofException();
+            }
+            if (null_count > 0) {
+                SpacedExpand<T>(buffer, num_values, null_count, const_cast<uint8_t*>(valid_bits), valid_bits_offset);
             }
             num_values_ -= num_values;
             return num_values;
@@ -224,6 +262,31 @@ namespace omniruntime::reader {
             *dictionary = reinterpret_cast<T*>(dictionary_->mutable_data());
         }
 
+        void BindFilterDecode(uint8_t* rowBits, int32_t* rowOff,
+                              const DictFilterCache* dictFilter = nullptr) override {
+            row_bits_ = rowBits;
+            row_off_ = rowOff;
+            if (dictFilter != nullptr && dictFilter->cache != nullptr && rowBits != nullptr && rowOff != nullptr) {
+                dict_filter_ = *dictFilter;
+                dict_cache_on_ = true;
+                packed_on_ = false;
+            } else {
+                dict_filter_ = {};
+                dict_cache_on_ = false;
+                packed_on_ = rowBits != nullptr && rowOff != nullptr;
+            }
+        }
+
+        FilterDecodeKind LastFilterDecode() const override { return used_kind_; }
+
+        int LastPackedCount() const override { return last_packed_count_; }
+
+        void ClearFilterBindings() override {
+            BindFilterDecode(nullptr, nullptr);
+            used_kind_ = FilterDecodeKind::kNone;
+            last_packed_count_ = 0;
+        }
+
         virtual int DecodeArrowNonNull(int num_values, omniruntime::vec::BaseVector** outBaseVec, int64_t offset) {
             ::parquet::ParquetException::NYI("ParquetTypedDecoder for DecodeArrowNonNull");
         }
@@ -256,7 +319,15 @@ namespace omniruntime::reader {
 
         std::shared_ptr<::parquet::ResizableBuffer> byte_array_offsets_;
 
-        ::arrow::util::RleDecoder idx_decoder_;
+        OmniParquetRleDecoder idx_decoder_;
+
+        bool packed_on_ = false;
+        bool dict_cache_on_ = false;
+        FilterDecodeKind used_kind_ = FilterDecodeKind::kNone;
+        int last_packed_count_ = 0;
+        DictFilterCache dict_filter_;
+        uint8_t* row_bits_ = nullptr;
+        int32_t* row_off_ = nullptr;
     };
 
     template <typename Type>
@@ -592,13 +663,12 @@ namespace omniruntime::reader {
             }
 
             auto decoder_data = data + 4;
-            decoder_ = std::make_shared<::arrow::util::RleDecoder>(decoder_data, num_bytes,
+            decoder_ = std::make_shared<OmniParquetRleDecoder>(decoder_data, num_bytes,
                     /*bit_width=*/1);
         }
 
         int Decode(bool* buffer, int max_values) override {
             max_values = std::min(max_values, num_values_);
-
             if (decoder_->GetBatch(buffer, max_values) != max_values) {
                 ::parquet::ParquetException::EofException();
             }
@@ -624,7 +694,7 @@ namespace omniruntime::reader {
         }
 
     private:
-        std::shared_ptr<::arrow::util::RleDecoder> decoder_;
+        std::shared_ptr<OmniParquetRleDecoder> decoder_;
     };
 
     class ParquetPlainFLBADecoder : public ParquetPlainDecoder<::parquet::FLBAType>, virtual public ::parquet::FLBADecoder {

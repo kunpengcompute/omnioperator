@@ -55,10 +55,42 @@ namespace omniruntime::reader {
             return field_;
         }
 
+        void SetPackedSelectBits(uint8_t* bits) {
+            if (auto *rr = ActiveRecordReader()) {
+                rr->SetPackedSelectBits(bits);
+            }
+        }
+
+        bool UsedPackedSelect() const {
+            const auto *rr = ActiveRecordReader();
+            return rr != nullptr && rr->UsedPackedSelect();
+        }
+
+        void SetDictCacheFilter(common::PredicateCondition* pred, int32_t col, uint8_t* row_bits, int32_t row_n,
+                                FilterBitCombine combine = FilterBitCombine::kSet, bool pack_hits = false) {
+            if (auto *rr = ActiveRecordReader()) {
+                rr->SetDictCacheFilter(pred, col, row_bits, row_n, combine, pack_hits);
+            }
+        }
+
+        bool DictCacheFilledBits() const {
+            const auto *rr = ActiveRecordReader();
+            return rr != nullptr && rr->DictCacheFilledBits();
+        }
+
+        void ClearFilterBindings() {
+            if (auto *rr = ActiveRecordReader()) {
+                rr->ClearFilterBindings();
+            }
+        }
+
     protected:
         std::shared_ptr<::parquet::arrow::ReaderContext> ctx_;
         std::shared_ptr<::arrow::Field> field_;
     private:
+        OmniRecordReader *ActiveRecordReader() { return record_reader_.get(); }
+        const OmniRecordReader *ActiveRecordReader() const { return record_reader_.get(); }
+
         void NextRowGroup();
         std::unique_ptr<::parquet::arrow::FileColumnIterator> input_;
         const ::parquet::ColumnDescriptor* descr_;

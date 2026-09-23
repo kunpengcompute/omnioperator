@@ -19,6 +19,7 @@ else ()
     add_subdirectory(reader/filesystem)
     add_subdirectory(reader/io/arrowadapter)
     add_subdirectory(reader/io/orcfile)
+    add_subdirectory(reader/parquet)
 if (DEFINED ENABLE_BENCHMARK AND ENABLE_BENCHMARK STREQUAL "ON")
     find_package(benchmark REQUIRED)
     add_subdirectory(benchmark)
@@ -45,6 +46,7 @@ endif ()
             filesystemtest
             arrowadaptertest
             orcfiletest
+            parquettest
             )
 
     # find gtest package
