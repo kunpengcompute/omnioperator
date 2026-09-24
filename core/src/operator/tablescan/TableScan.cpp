@@ -113,6 +113,7 @@ int32_t TableScanOperator::GetOutput(VectorBatch **outputVecBatch)
         VectorBatch *data = std::move(dataOptional).value();
         if (data != nullptr) {
             if (data->GetRowCount() == 0) {
+                VectorHelper::FreeVecBatch(data);
                 needNewSplit_ = true;
                 continue;
             }
