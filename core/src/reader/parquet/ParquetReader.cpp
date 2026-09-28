@@ -121,7 +121,7 @@ void BindDictCache(ColumnReaders &readers, common::PredicateCondition *pred, con
     if (plan.Empty()) {
         return;
     }
-    BindCacheCols(readers, pred, plan.and_cols, bits, n, FilterBitCombine::kAnd, plan.CanPackHits());
+    BindCacheCols(readers, pred, plan.and_cols, bits, n, FilterBitCombine::kAnd, false);
     const bool or_into_main = plan.WritesOrIntoMain();
     if (!or_into_main) {
         or_scratch.resize(plan.or_groups.size());

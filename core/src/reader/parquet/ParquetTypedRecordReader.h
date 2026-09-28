@@ -654,20 +654,20 @@ namespace omniruntime::reader {
             }
             int64_t num_decoded = this->current_decoder_->Decode(ValuesHead<T>(), values_to_read);
             CheckNumberDecoded(num_decoded, values_to_read);
-            if (!packed_select_enabled_) {
+            if (!packed_select_enabled_ || filter_row_bits_ == nullptr) {
                 return;
             }
             if (this->current_decoder_ != nullptr &&
                 this->current_decoder_->LastFilterDecode() == FilterDecodeKind::kPacked) {
                 last_dense_packed_count_ = this->current_decoder_->LastPackedCount();
-                last_packed_nulls_ = 0;
-                packed_output_ = true;
-                any_packed_in_batch_ = true;
-                ClearNullBits(values_written_, last_dense_packed_count_);
             } else {
-                packed_output_ = false;
-                last_dense_packed_count_ = values_to_read;
+                last_dense_packed_count_ = LeftPackDecodedPage(ValuesHead<T>(), static_cast<int32_t>(values_to_read));
+                filter_row_off_ += static_cast<int32_t>(values_to_read);
             }
+            last_packed_nulls_ = 0;
+            packed_output_ = true;
+            any_packed_in_batch_ = true;
+            ClearNullBits(values_written_, last_dense_packed_count_);
         }
 
         void SetPackedSelectBits(uint8_t* bits) override {
