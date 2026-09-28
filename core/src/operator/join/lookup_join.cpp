@@ -288,6 +288,11 @@ BlockingReason LookupJoinOperator::IsBlocked(ContinueFuture* future)
     return BlockingReason::kNotBlocked;
 }
 
+bool LookupJoinOperator::needsInput()
+{
+    return !isFinished() && !noMoreInput_ && curInputBatch == nullptr;
+}
+
 void LookupJoinOperator::PrepareCurrentProbe()
 {
     int32_t columnCount = probeTypes.GetSize();

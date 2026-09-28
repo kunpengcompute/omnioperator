@@ -241,6 +241,7 @@ public:
     int32_t GetOutput(omniruntime::vec::VectorBatch **outputVecBatch) override;
     OmniStatus Close() override;
     BlockingReason IsBlocked(ContinueFuture* future) override;
+    bool needsInput() override;
 
 private:
     void InitFirst();
