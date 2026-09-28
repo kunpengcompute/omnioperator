@@ -15,6 +15,7 @@
 #include "type/data_types.h"
 #include "vector_batch.h"
 #include "util/debug.h"
+#include <string>
 #include <type_traits>
 /*
  * row format:
@@ -303,7 +304,13 @@ public:
                 return CalElementSize<OMNI_ARRAY>(bv);
                 break;
             default:
-                throw omniruntime::exception::OmniException("UNSUPPORTED_ERROR", "This type not supported yet");
+                throw omniruntime::exception::OmniException(
+                    "UNSUPPORTED_ERROR",
+                    "This type not supported yet: typeId=" +
+                        std::to_string(static_cast<int32_t>(bv->GetTypeId())) +
+                        ", encoding=" +
+                        std::to_string(static_cast<int32_t>(bv->GetEncoding())) +
+                        ", size=" + std::to_string(bv->GetSize()));
         }
     }
 
@@ -528,7 +535,13 @@ private:
                 return SerializeArrayElements<OMNI_ARRAY>(writeBuffer, bv);
                 break;
             default:
-                throw omniruntime::exception::OmniException("UNSUPPORTED_ERROR", "This type not supported yet");
+                throw omniruntime::exception::OmniException(
+                    "UNSUPPORTED_ERROR",
+                    "This type not supported yet: typeId=" +
+                        std::to_string(static_cast<int32_t>(bv->GetTypeId())) +
+                        ", encoding=" +
+                        std::to_string(static_cast<int32_t>(bv->GetEncoding())) +
+                        ", size=" + std::to_string(bv->GetSize()));
         }
     }
 
