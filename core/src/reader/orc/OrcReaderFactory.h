@@ -8,7 +8,6 @@
 #include <unordered_map>
 #include <algorithm>
 #include <iterator>
-#include <sstream>
 
 #include "reader/filesystem/hdfs_file.h"
 #include "util/debug.h"
@@ -108,60 +107,24 @@ public:
         // Use the mappings to update included columns list
         std::list<std::string> updateIncludedColumnsList;
         for (const auto& col : originIncludedColumnsList) {
-            std::string lookupName = col;
-            size_t dotPos = col.find('.');
-            if (dotPos != std::string::npos) {
-                lookupName = col.substr(0, dotPos);
-            }
-
-            // Check if the column has a mapping
-            auto mapIt = sparkOrcColumnsMapping.find(lookupName);
+            // ORC allows a top-level field name to contain '.', for example
+            // `logHead.neId`. Resolve the complete field name first.
+            auto mapIt = sparkOrcColumnsMapping.find(col);
             if (mapIt != sparkOrcColumnsMapping.end()) {
-                // Get the mapped ORC column name
-                std::string orcColName = mapIt->second;
+                updateIncludedColumnsList.push_back(mapIt->second);
+                continue;
+            }
 
-                // Replace the original column name with the mapped ORC column name
-                std::string updatedColName;
-                if (dotPos != std::string::npos) {
-                    // For nested columns, only replace the part before the dot
-                    updatedColName = orcColName + col.substr(dotPos);
-                } else {
-                    // For non-nested columns, use the mapped name directly
-                    updatedColName = orcColName;
-                }
-
-                updateIncludedColumnsList.push_back(updatedColName);
+            // If the complete name is absent, treat the name as a nested path.
+            size_t dotPos = col.find('.');
+            if (dotPos == std::string::npos) {
+                continue;
             }
-        }
-
-        if (::fs::ShouldLogHdfsFileRead(uri->Path())) {
-            std::ostringstream originIncluded;
-            for (const auto& col : originIncludedColumnsList) {
-                if (originIncluded.tellp() > 0) {
-                    originIncluded << ',';
-                }
-                originIncluded << col;
+            const std::string parentName = col.substr(0, dotPos);
+            auto parentIt = sparkOrcColumnsMapping.find(parentName);
+            if (parentIt != sparkOrcColumnsMapping.end()) {
+                updateIncludedColumnsList.push_back(parentIt->second + col.substr(dotPos));
             }
-            std::ostringstream mappedIncluded;
-            for (const auto& col : updateIncludedColumnsList) {
-                if (mappedIncluded.tellp() > 0) {
-                    mappedIncluded << ',';
-                }
-                mappedIncluded << col;
-            }
-            std::ostringstream orcColumns;
-            for (const auto& col : orcColumnNames) {
-                if (orcColumns.tellp() > 0) {
-                    orcColumns << ',';
-                }
-                orcColumns << col;
-            }
-            std::string diagMsg = "GLUTEN_ORC_READ_DIAG event=NATIVE_ORC_INCLUDE_COLUMNS "
-                "reader_impl=current-omnioperator reader_side=native path=" + uri->Path() +
-                " orc_columns=[" + orcColumns.str() + "]"
-                " origin_included=[" + originIncluded.str() + "]"
-                " mapped_included=[" + mappedIncluded.str() + "]";
-            LogWarn("%s", diagMsg.c_str());
         }
 
         options->SetIncludedColumnsList(updateIncludedColumnsList);
