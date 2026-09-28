@@ -8,6 +8,10 @@
 #include <unordered_map>
 #include <algorithm>
 #include <iterator>
+#include <sstream>
+
+#include "reader/filesystem/hdfs_file.h"
+#include "util/debug.h"
 
 
 namespace omniruntime::reader {
@@ -127,6 +131,36 @@ public:
 
                 updateIncludedColumnsList.push_back(updatedColName);
             }
+        }
+
+        if (::fs::ShouldLogHdfsFileRead(uri->Path())) {
+            std::ostringstream originIncluded;
+            for (const auto& col : originIncludedColumnsList) {
+                if (originIncluded.tellp() > 0) {
+                    originIncluded << ',';
+                }
+                originIncluded << col;
+            }
+            std::ostringstream mappedIncluded;
+            for (const auto& col : updateIncludedColumnsList) {
+                if (mappedIncluded.tellp() > 0) {
+                    mappedIncluded << ',';
+                }
+                mappedIncluded << col;
+            }
+            std::ostringstream orcColumns;
+            for (const auto& col : orcColumnNames) {
+                if (orcColumns.tellp() > 0) {
+                    orcColumns << ',';
+                }
+                orcColumns << col;
+            }
+            std::string diagMsg = "GLUTEN_ORC_READ_DIAG event=NATIVE_ORC_INCLUDE_COLUMNS "
+                "reader_impl=current-omnioperator reader_side=native path=" + uri->Path() +
+                " orc_columns=[" + orcColumns.str() + "]"
+                " origin_included=[" + originIncluded.str() + "]"
+                " mapped_included=[" + mappedIncluded.str() + "]";
+            LogWarn("%s", diagMsg.c_str());
         }
 
         options->SetIncludedColumnsList(updateIncludedColumnsList);
