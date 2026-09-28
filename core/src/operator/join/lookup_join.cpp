@@ -349,6 +349,10 @@ LookupJoinOperator::LookupJoinOperator(const type::DataTypes &probeTypes, std::v
 
 LookupJoinOperator::~LookupJoinOperator()
 {
+    if (curInputBatch != nullptr) {
+        VectorHelper::FreeVecBatch(curInputBatch);
+        curInputBatch = nullptr;
+    }
     delete[] probeHashColumns;
     delete[] probeOutputColumns;
     delete[] probeFilterColumns;
