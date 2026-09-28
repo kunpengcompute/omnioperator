@@ -452,6 +452,10 @@ int32_t LookupJoinOperator::AddInput(VectorBatch *vecBatch)
         SetStatus(OMNI_STATUS_NORMAL);
         return 0;
     }
+    if (curInputBatch != nullptr) {
+        VectorHelper::FreeVecBatch(curInputBatch);
+        curInputBatch = nullptr;
+    }
     UpdateAddInputInfo(vecBatch->GetRowCount());
     if (firstVecBatch) {
         firstVecBatch = false;
