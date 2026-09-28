@@ -107,29 +107,23 @@ public:
         // Use the mappings to update included columns list
         std::list<std::string> updateIncludedColumnsList;
         for (const auto& col : originIncludedColumnsList) {
-            std::string lookupName = col;
-            size_t dotPos = col.find('.');
-            if (dotPos != std::string::npos) {
-                lookupName = col.substr(0, dotPos);
+            // ORC allows a top-level field name to contain '.', for example
+            // `logHead.neId`. Resolve the complete field name first.
+            auto mapIt = sparkOrcColumnsMapping.find(col);
+            if (mapIt != sparkOrcColumnsMapping.end()) {
+                updateIncludedColumnsList.push_back(mapIt->second);
+                continue;
             }
 
-            // Check if the column has a mapping
-            auto mapIt = sparkOrcColumnsMapping.find(lookupName);
-            if (mapIt != sparkOrcColumnsMapping.end()) {
-                // Get the mapped ORC column name
-                std::string orcColName = mapIt->second;
-
-                // Replace the original column name with the mapped ORC column name
-                std::string updatedColName;
-                if (dotPos != std::string::npos) {
-                    // For nested columns, only replace the part before the dot
-                    updatedColName = orcColName + col.substr(dotPos);
-                } else {
-                    // For non-nested columns, use the mapped name directly
-                    updatedColName = orcColName;
-                }
-
-                updateIncludedColumnsList.push_back(updatedColName);
+            // If the complete name is absent, treat the name as a nested path.
+            size_t dotPos = col.find('.');
+            if (dotPos == std::string::npos) {
+                continue;
+            }
+            const std::string parentName = col.substr(0, dotPos);
+            auto parentIt = sparkOrcColumnsMapping.find(parentName);
+            if (parentIt != sparkOrcColumnsMapping.end()) {
+                updateIncludedColumnsList.push_back(parentIt->second + col.substr(dotPos));
             }
         }
 
@@ -155,11 +149,28 @@ public:
                 }
                 orcColumns << col;
             }
+            std::ostringstream sparkColumns;
+            for (const auto& col : sparkColumnNames) {
+                if (sparkColumns.tellp() > 0) {
+                    sparkColumns << ',';
+                }
+                sparkColumns << col;
+            }
+            std::ostringstream sparkOrcMap;
+            for (const auto& entry : sparkOrcColumnsMapping) {
+                if (sparkOrcMap.tellp() > 0) {
+                    sparkOrcMap << ',';
+                }
+                sparkOrcMap << entry.first << "->" << entry.second;
+            }
             std::string diagMsg = "GLUTEN_ORC_READ_DIAG event=NATIVE_ORC_INCLUDE_COLUMNS "
                 "reader_impl=current-omnioperator reader_side=native path=" + uri->Path() +
+                " isMissMetadata=" + (isMissMetadata ? "true" : "false") +
+                " spark_columns=[" + sparkColumns.str() + "]"
                 " orc_columns=[" + orcColumns.str() + "]"
                 " origin_included=[" + originIncluded.str() + "]"
-                " mapped_included=[" + mappedIncluded.str() + "]";
+                " mapped_included=[" + mappedIncluded.str() + "]"
+                " spark_orc_mapping=[" + sparkOrcMap.str() + "]";
             LogWarn("%s", diagMsg.c_str());
         }
 
