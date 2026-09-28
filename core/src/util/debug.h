@@ -6,8 +6,11 @@
 #define __DEBUG_H__
 
 #include <chrono>
+#include <cstring>
 #include <stdexcept>
 #include <stdarg.h>
+#include <string>
+#include <vector>
 #include "config.h"
 #include "util/global_log.h"
 
@@ -67,18 +70,22 @@ template <typename T>
 void LogInner(T logLevel, const char *fileName, const char *funcName, int line, const char *format, ...)
 {
     if (static_cast<int>(logLevel) >= GetLogLevel()) {
+        std::string prefix = "[" + std::string(fileName) + "][" +
+            std::string(funcName) + "][" + std::to_string(line) + "]:";
+
         va_list argPtr;
-        char logBuf[GLOBAL_LOG_BUF_SIZE];
-
-        auto ret1 = snprintf(logBuf, GLOBAL_LOG_BUF_SIZE - 1, "[%s][%s][%d]:", fileName,
-            funcName, line);
         va_start(argPtr, format);
-        auto ret2 =
-            vsnprintf(logBuf + ret1, GLOBAL_LOG_BUF_SIZE - 1 - ret1, format, argPtr);
-        va_end(argPtr);
-        logBuf[ret1 + ret2 + 1] = '\0';
+        va_list argPtr2;
+        va_copy(argPtr2, argPtr);
+        int msgLen = vsnprintf(nullptr, 0, format, argPtr2);
+        va_end(argPtr2);
 
-        Log(logBuf, logLevel);
+        std::vector<char> buf(prefix.size() + (msgLen < 0 ? 0 : msgLen) + 1, '\0');
+        memcpy(buf.data(), prefix.data(), prefix.size());
+        vsnprintf(buf.data() + prefix.size(), buf.size() - prefix.size(), format, argPtr);
+        va_end(argPtr);
+
+        Log(buf.data(), logLevel);
         return;
     }
 }
