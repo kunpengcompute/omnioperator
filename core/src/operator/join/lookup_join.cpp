@@ -1040,7 +1040,7 @@ bool LookupJoinOperator::needsInput()
     if (probeRestoreActive_ || HasPendingRestoreProbeInput()) {
         return false;
     }
-    return Operator::needsInput() && curInputBatch == nullptr;
+    return !isFinished() && !noMoreInput_ && curInputBatch == nullptr;
 }
 
 void LookupJoinOperator::PrepareCurrentProbe()

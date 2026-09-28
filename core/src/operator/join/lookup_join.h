@@ -232,7 +232,6 @@ public:
     OmniStatus Close() override;
     BlockingReason IsBlocked(ContinueFuture* future) override;
     bool needsInput() override;
-
     bool IsRestoreRoundActive() const
     {
         return probeRestoreActive_;
