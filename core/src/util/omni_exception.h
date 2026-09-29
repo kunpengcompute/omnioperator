@@ -15,17 +15,13 @@
 namespace omniruntime::exception {
 class OmniException : public std::exception {
 public:
-    OmniException(const std::string &errorCode, const std::string &message)
-        : errorCode(errorCode), message(message), throwStack(TraceUtil::GetStack()) {}
+    OmniException(const std::string &errorCode, const std::string &message) : errorCode(errorCode), message(message) {}
 
-    OmniException(const char *errorCode, const char *message)
-        : errorCode(errorCode), message(message), throwStack(TraceUtil::GetStack()) {}
+    OmniException(const char *errorCode, const char *message) : errorCode(errorCode), message(message) {}
 
-    OmniException(const char *message)
-        : errorCode("RUNTIME_ERROR:"), message(message), throwStack(TraceUtil::GetStack()) {}
+    OmniException(const char *message) : errorCode("RUNTIME_ERROR:"), message(message) {}
 
-    OmniException(const std::string &message)
-        : errorCode("RUNTIME_ERROR:"), message(message), throwStack(TraceUtil::GetStack()) {}
+    OmniException(const std::string &message) : errorCode("RUNTIME_ERROR:"), message(message) {}
 
     const char *what() const noexcept override
     {
@@ -55,12 +51,11 @@ private:
         if (!pipelineContext.empty()) {
             elaborateMessage += pipelineContext + "\n";
         }
-        elaborateMessage += "Throw stack: " + throwStack + "\n";
+        elaborateMessage += "Stack: " + TraceUtil::GetStack() + "\n";
     }
 
     std::string errorCode;
     std::string message;
-    std::string throwStack;
     mutable std::string pipelineContext;
     mutable std::string elaborateMessage;
 };
