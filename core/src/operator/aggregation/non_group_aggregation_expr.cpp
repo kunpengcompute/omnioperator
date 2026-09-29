@@ -54,7 +54,8 @@ AggregationWithExprOperatorFactory::AggregationWithExprOperatorFactory(
             }
             aggSimpleFilters.clear();
             throw omniruntime::exception::OmniException("EXPRESSION_NOT_SUPPORT",
-                "The expression is not supported yet.");
+                "The expression is not supported yet. context=NonGroupAggregationFilter index=" +
+                std::to_string(i) + " expr=" + aggFilter->toString());
         }
     }
 

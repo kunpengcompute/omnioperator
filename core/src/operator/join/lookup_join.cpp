@@ -261,7 +261,8 @@ void LookupJoinOperatorFactory::JoinFilterCodeGen(Expr *filterExpr, OverflowConf
     if (!result) {
         delete simpleFilter;
         simpleFilter = nullptr;
-        throw omniruntime::exception::OmniException("EXPRESSION_NOT_SUPPORT", "The expression is not supported yet.");
+        throw omniruntime::exception::OmniException("EXPRESSION_NOT_SUPPORT",
+            "The expression is not supported yet. context=LookupJoinFilter expr=" + filterExpr->toString());
     }
 }
 
