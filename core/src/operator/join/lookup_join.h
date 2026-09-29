@@ -374,6 +374,7 @@ private:
     int32_t *buildFilterTypeIds = nullptr;
     omniruntime::vec::BaseVector **probeFilterColumns = nullptr;
     int64_t *values = nullptr;
+    int64_t *arraySizes = nullptr;
     bool *nulls = nullptr;
     int32_t *lengths = nullptr;
     std::vector<std::vector<BaseVector **>> tableBuildFilterColPtrs;

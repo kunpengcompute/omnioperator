@@ -314,6 +314,7 @@ LookupJoinOperator::LookupJoinOperator(const type::DataTypes &probeTypes, std::v
         auto buildColsCount = std::visit([&](auto &&arg) { return arg.GetBuildDataTypes()->GetSize(); }, *hashTables);
         auto allColsCount = originalProbeColsCount + buildColsCount;
         this->values = new int64_t[allColsCount]();
+        this->arraySizes = new int64_t[allColsCount]();
         this->nulls = new bool[allColsCount]();
         this->lengths = new int32_t[allColsCount]();
 
@@ -358,6 +359,7 @@ LookupJoinOperator::~LookupJoinOperator()
     delete[] probeOutputColumns;
     delete[] probeFilterColumns;
     delete[] values;
+    delete[] arraySizes;
     delete[] nulls;
     delete[] lengths;
     delete[] probeFilterTypeIds;
@@ -2338,9 +2340,14 @@ void ALWAYS_INLINE LookupJoinOperator::ProbeJoinPosition(int32_t probePosition)
             uint32_t colIdx = probeFilterCols[j];
             auto probeVec = probeFilterColumns[j];
             nulls[colIdx] = probeVec->IsNull(probePosition);
-            values[colIdx] =
-                OperatorUtil::GetValuePtrAndLength(probeVec,
-                probePosition, lengths + colIdx, probeFilterTypeIds[j]);
+            if (probeFilterTypeIds[j] == OMNI_ARRAY) {
+                arraySizes[colIdx] = reinterpret_cast<vec::ArrayVector *>(probeVec)->GetSize(probePosition);
+                values[colIdx] = reinterpret_cast<int64_t>(arraySizes + colIdx);
+                lengths[colIdx] = 0;
+            } else {
+                values[colIdx] = OperatorUtil::GetValuePtrAndLength(probeVec,
+                    probePosition, lengths + colIdx, probeFilterTypeIds[j]);
+            }
         }
     }
 }
@@ -2352,8 +2359,14 @@ bool ALWAYS_INLINE LookupJoinOperator::BuildJoinPosition(
         uint32_t colIdx = buildFilterCols[j];
         auto buildVec = (*buildFilterColPtrs)[j][buildBatchIdx];
         nulls[colIdx] = buildVec->IsNull(buildRowIdx);
-        values[colIdx] =
-            OperatorUtil::GetValuePtrAndLength(buildVec, buildRowIdx, lengths + colIdx, buildFilterTypeIds[j]);
+        if (buildFilterTypeIds[j] == OMNI_ARRAY) {
+            arraySizes[colIdx] = reinterpret_cast<vec::ArrayVector *>(buildVec)->GetSize(buildRowIdx);
+            values[colIdx] = reinterpret_cast<int64_t>(arraySizes + colIdx);
+            lengths[colIdx] = 0;
+        } else {
+            values[colIdx] = OperatorUtil::GetValuePtrAndLength(buildVec,
+                buildRowIdx, lengths + colIdx, buildFilterTypeIds[j]);
+        }
     }
     return simpleFilter->Evaluate(values, nulls, lengths, reinterpret_cast<int64_t>(contextPtr));
 }

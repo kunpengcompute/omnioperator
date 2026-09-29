@@ -435,6 +435,16 @@ template <typename T> extern DLLEXPORT T Negative(T a) {
     }
     return result;
 }
+
+// Row codegen represents ARRAY by its per-row cardinality for size(array, ...).
+extern "C" DLLEXPORT inline int32_t SizeArray(int64_t arraySize, bool arrayIsNull, bool legacySizeOfNull,
+    bool legacySizeOfNullIsNull)
+{
+    if (arrayIsNull) {
+        return legacySizeOfNull && !legacySizeOfNullIsNull ? -1 : 0;
+    }
+    return static_cast<int32_t>(arraySize);
+}
 }
 
 #endif
