@@ -326,6 +326,10 @@ std::vector<Function> MathFunctionRegistry::GetFunctions()
         Function(reinterpret_cast<void *>(Floor<int64_t>), FloorFnStr(), {}, { OMNI_LONG }, OMNI_LONG, INPUT_DATA),
         Function(reinterpret_cast<void *>(Floor<double>), FloorFnStr(), {}, { OMNI_DOUBLE }, OMNI_LONG, INPUT_DATA),
 
+        // size(array, legacySizeOfNull), used by row-codegen lookup join filters.
+        Function(reinterpret_cast<void *>(SizeArray), "size", {}, { OMNI_ARRAY, OMNI_BOOLEAN }, OMNI_INT,
+            INPUT_DATA_AND_NULL),
+
         // nanvl: returns expr1 if not NaN, otherwise returns expr2 (float and double)
         Function(reinterpret_cast<void *>(Nanvl<float>), NanvlFnStr(), {}, floatParams, OMNI_FLOAT, INPUT_DATA),
         Function(reinterpret_cast<void *>(Nanvl<double>), NanvlFnStr(), {}, doubleParams, OMNI_DOUBLE, INPUT_DATA),

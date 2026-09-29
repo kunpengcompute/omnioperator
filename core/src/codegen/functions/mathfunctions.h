@@ -16,6 +16,11 @@
 #endif
 
 namespace omniruntime::codegen::function {
+extern "C" DLLEXPORT bool IsTrue(bool value, bool isNull);
+extern "C" DLLEXPORT bool IsFalse(bool value, bool isNull);
+extern "C" DLLEXPORT bool IsNotTrue(bool value, bool isNull);
+extern "C" DLLEXPORT bool IsNotFalse(bool value, bool isNull);
+
 // Absolute value
 template <typename T> extern DLLEXPORT T Abs(T x)
 {
@@ -436,12 +441,15 @@ template <typename T> extern DLLEXPORT T Negative(T a) {
     return result;
 }
 
-// Adaptor emits FUNCTION is_true / is_false / is_not_true / is_not_false.
-// Same INPUT_DATA + trailing isNull layout as GetHourFromTimestamp.
-extern "C" DLLEXPORT bool IsTrue(bool value, bool isNull);
-extern "C" DLLEXPORT bool IsFalse(bool value, bool isNull);
-extern "C" DLLEXPORT bool IsNotTrue(bool value, bool isNull);
-extern "C" DLLEXPORT bool IsNotFalse(bool value, bool isNull);
+// Row codegen represents ARRAY by its per-row cardinality for size(array, ...).
+extern "C" DLLEXPORT inline int32_t SizeArray(int64_t arraySize, bool arrayIsNull, bool legacySizeOfNull,
+    bool legacySizeOfNullIsNull)
+{
+    if (arrayIsNull) {
+        return legacySizeOfNull && !legacySizeOfNullIsNull ? -1 : 0;
+    }
+    return static_cast<int32_t>(arraySize);
+}
 }
 
 #endif

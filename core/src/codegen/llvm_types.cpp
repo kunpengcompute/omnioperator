@@ -39,6 +39,8 @@ LLVMTypes::LLVMTypes(llvm::LLVMContext &context) : context(context)
         { OMNI_VARCHAR, I8PtrType() },
         { OMNI_CHAR, I8PtrType() },
         { OMNI_VARBINARY, I8PtrType() },
+        // Row codegen represents an ARRAY input by its per-row cardinality.
+        { OMNI_ARRAY, I64Type() },
         { OMNI_ROW, I64Type() }
     };
 }
