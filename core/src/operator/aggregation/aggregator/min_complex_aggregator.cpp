@@ -112,11 +112,11 @@ void MinComplexAggregator::ExtractValues(const AggregateState *state,
 {
     const auto *complexState = ComplexState::ConstCastState(state + aggStateOffset);
     if (complexState->isEmpty) {
-        vectors[0]->SetNull(rowIndex);
+        VectorHelper::SetNull(vectors[0], rowIndex);
         return;
     }
     if (complexState->currentValue == nullptr) {
-        vectors[0]->SetNull(rowIndex);
+        VectorHelper::SetNull(vectors[0], rowIndex);
         return;
     }
     SetComplexColValue(vectors[0], targetColTypeId_, rowIndex, complexState->currentValue);
@@ -129,11 +129,11 @@ void MinComplexAggregator::ExtractValuesBatch(std::vector<AggregateState *> &gro
     for (int32_t i = 0; i < rowCount; i++) {
         const auto *complexState = ComplexState::ConstCastState(groupStates[i] + aggStateOffset);
         if (complexState->isEmpty) {
-            vectors[0]->SetNull(i);
+            VectorHelper::SetNull(vectors[0], i);
             continue;
         }
         if (complexState->currentValue == nullptr) {
-            vectors[0]->SetNull(i);
+            VectorHelper::SetNull(vectors[0], i);
             continue;
         }
         SetComplexColValue(vectors[0], targetColTypeId_, i, complexState->currentValue);
@@ -147,11 +147,11 @@ void MinComplexAggregator::ExtractValuesForSpill(std::vector<AggregateState *> &
     for (int32_t rowIndex = 0; rowIndex < rowCount; rowIndex++) {
         auto *complexState = ComplexState::CastState(groupStates[rowIndex] + aggStateOffset);
         if (complexState->isEmpty) {
-            vectors[0]->SetNull(rowIndex);
+            VectorHelper::SetNull(vectors[0], rowIndex);
             continue;
         }
         if (complexState->currentValue == nullptr) {
-            vectors[0]->SetNull(rowIndex);
+            VectorHelper::SetNull(vectors[0], rowIndex);
         } else {
             SetComplexColValue(vectors[0], targetColTypeId_, rowIndex, complexState->currentValue);
         }
@@ -195,7 +195,7 @@ void MinComplexAggregator::ProcessAlignAggSchema(VectorBatch *result, BaseVector
     BaseVector *outVector = VectorHelper::CreateComplexVector(targetColDataType_.get(), rowCount);
     for (int index = 0; index < rowCount; index++) {
         if (nullMap != nullptr && (*nullMap)[index]) {
-            outVector->SetNull(index);
+            VectorHelper::SetNull(outVector, index);
             continue;
         }
         vec::BaseVector *slice = GetComplexColSlice(originVector, targetColTypeId_, index);

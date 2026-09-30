@@ -120,23 +120,23 @@ void MaxByComplexAggregator<COL2_ID>::ExtractValues(const AggregateState *state,
     const auto *complexState = State::ConstCastState(state + aggStateOffset);
     if (this->outputPartial) {
         if (complexState->isEmpty) {
-            vectors[0]->SetNull(rowIndex);
-            vectors[1]->SetNull(rowIndex);
+            VectorHelper::SetNull(vectors[0], rowIndex);
+            VectorHelper::SetNull(vectors[1], rowIndex);
             return;
         }
         if (complexState->targetValue == nullptr) {
-            vectors[0]->SetNull(rowIndex);
+            VectorHelper::SetNull(vectors[0], rowIndex);
         } else {
             SetComplexColValue(vectors[0], targetColTypeId_, rowIndex, complexState->targetValue);
         }
         static_cast<sortKeyTypeVec *>(vectors[1])->SetValue(rowIndex, complexState->sortKey);
     } else {
         if (complexState->isEmpty) {
-            vectors[0]->SetNull(rowIndex);
+            VectorHelper::SetNull(vectors[0], rowIndex);
             return;
         }
         if (complexState->targetValue == nullptr) {
-            vectors[0]->SetNull(rowIndex);
+            VectorHelper::SetNull(vectors[0], rowIndex);
             return;
         }
         SetComplexColValue(vectors[0], targetColTypeId_, rowIndex, complexState->targetValue);
@@ -154,12 +154,12 @@ void MaxByComplexAggregator<COL2_ID>::ExtractValuesBatch(std::vector<AggregateSt
         for (int32_t i = 0; i < rowCount; i++) {
             const auto *complexState = State::ConstCastState(groupStates[i] + aggStateOffset);
             if (complexState->isEmpty) {
-                vectors[0]->SetNull(i);
-                vectors[1]->SetNull(i);
+                VectorHelper::SetNull(vectors[0], i);
+                VectorHelper::SetNull(vectors[1], i);
                 continue;
             }
             if (complexState->targetValue == nullptr) {
-                vectors[0]->SetNull(i);
+                VectorHelper::SetNull(vectors[0], i);
             } else {
                 SetComplexColValue(vectors[0], targetColTypeId_, i, complexState->targetValue);
             }
@@ -169,11 +169,11 @@ void MaxByComplexAggregator<COL2_ID>::ExtractValuesBatch(std::vector<AggregateSt
         for (int32_t i = 0; i < rowCount; i++) {
             const auto *complexState = State::ConstCastState(groupStates[i] + aggStateOffset);
             if (complexState->isEmpty) {
-                vectors[0]->SetNull(i);
+                VectorHelper::SetNull(vectors[0], i);
                 continue;
             }
             if (complexState->targetValue == nullptr) {
-                vectors[0]->SetNull(i);
+                VectorHelper::SetNull(vectors[0], i);
                 continue;
             }
             SetComplexColValue(vectors[0], targetColTypeId_, i, complexState->targetValue);
@@ -192,11 +192,11 @@ void MaxByComplexAggregator<COL2_ID>::ExtractValuesForSpill(std::vector<Aggregat
         auto *complexState = State::CastState(groupStates[rowIndex] + aggStateOffset);
         if (complexState->isEmpty) {
             sortKeyVector->SetNull(rowIndex);
-            vectors[0]->SetNull(rowIndex);
+            VectorHelper::SetNull(vectors[0], rowIndex);
             continue;
         }
         if (complexState->targetValue == nullptr) {
-            vectors[0]->SetNull(rowIndex);
+            VectorHelper::SetNull(vectors[0], rowIndex);
         } else {
             SetComplexColValue(vectors[0], targetColTypeId_, rowIndex, complexState->targetValue);
         }

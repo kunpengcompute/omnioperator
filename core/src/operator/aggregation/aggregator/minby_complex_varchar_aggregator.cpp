@@ -19,25 +19,25 @@ void MinByComplexVarcharAggregator<COL2_ID>::ExtractValues(const AggregateState 
     const auto *s = State::ConstCastState(state + aggStateOffset);
     if (this->outputPartial) {
         if (s->GetStrKeyAddress() == 0) {
-            vectors[0]->SetNull(rowIndex);
-            vectors[1]->SetNull(rowIndex);
+            VectorHelper::SetNull(vectors[0], rowIndex);
+            VectorHelper::SetNull(vectors[1], rowIndex);
             return;
         }
         std::string_view val(reinterpret_cast<const char *>(s->GetStrKeyAddress()), s->GetStrKeyLen());
         static_cast<Vector<LargeStringContainer<std::string_view>> *>(vectors[1])->SetValue(rowIndex, val);
         if (s->targetValue == nullptr) {
-            vectors[0]->SetNull(rowIndex);
+            VectorHelper::SetNull(vectors[0], rowIndex);
         } else {
             SetComplexColValue(vectors[0], targetColTypeId_, rowIndex, s->targetValue);
         }
         const_cast<State *>(s)->ReleaseSortKey();
     } else {
         if (s->GetStrKeyAddress() == 0) {
-            vectors[0]->SetNull(rowIndex);
+            VectorHelper::SetNull(vectors[0], rowIndex);
             return;
         }
         if (s->targetValue == nullptr) {
-            vectors[0]->SetNull(rowIndex);
+            VectorHelper::SetNull(vectors[0], rowIndex);
             return;
         }
         SetComplexColValue(vectors[0], targetColTypeId_, rowIndex, s->targetValue);
@@ -56,14 +56,14 @@ void MinByComplexVarcharAggregator<COL2_ID>::ExtractValuesBatch(std::vector<Aggr
         for (int32_t i = 0; i < rowCount; i++) {
             const auto *s = State::ConstCastState(groupStates[i] + aggStateOffset);
             if (s->GetStrKeyAddress() == 0) {
-                vectors[0]->SetNull(i);
-                vectors[1]->SetNull(i);
+                VectorHelper::SetNull(vectors[0], i);
+                VectorHelper::SetNull(vectors[1], i);
                 continue;
             }
             std::string_view val(reinterpret_cast<const char *>(s->GetStrKeyAddress()), s->GetStrKeyLen());
             sortKeyVector->SetValue(i, val);
             if (s->targetValue == nullptr) {
-                vectors[0]->SetNull(i);
+                VectorHelper::SetNull(vectors[0], i);
             } else {
                 SetComplexColValue(vectors[0], targetColTypeId_, i, s->targetValue);
             }
@@ -73,11 +73,11 @@ void MinByComplexVarcharAggregator<COL2_ID>::ExtractValuesBatch(std::vector<Aggr
         for (int32_t i = 0; i < rowCount; i++) {
             const auto *s = State::ConstCastState(groupStates[i] + aggStateOffset);
             if (s->GetStrKeyAddress() == 0) {
-                vectors[0]->SetNull(i);
+                VectorHelper::SetNull(vectors[0], i);
                 continue;
             }
             if (s->targetValue == nullptr) {
-                vectors[0]->SetNull(i);
+                VectorHelper::SetNull(vectors[0], i);
                 continue;
             }
             SetComplexColValue(vectors[0], targetColTypeId_, i, s->targetValue);
@@ -97,14 +97,14 @@ void MinByComplexVarcharAggregator<COL2_ID>::ExtractValuesForSpill(std::vector<A
         auto *s = State::CastState(groupStates[rowIndex] + aggStateOffset);
         if (s->GetStrKeyAddress() == 0) {
             sortKeyVector->SetNull(rowIndex);
-            vectors[0]->SetNull(rowIndex);
+            VectorHelper::SetNull(vectors[0], rowIndex);
             continue;
         }
         s->SaveSortKey();
         std::string_view val(reinterpret_cast<const char *>(s->GetStrKeyAddress()), s->GetStrKeyLen());
         sortKeyVector->SetValue(rowIndex, val);
         if (s->targetValue == nullptr) {
-            vectors[0]->SetNull(rowIndex);
+            VectorHelper::SetNull(vectors[0], rowIndex);
         } else {
             SetComplexColValue(vectors[0], targetColTypeId_, rowIndex, s->targetValue);
         }
