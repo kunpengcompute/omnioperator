@@ -94,18 +94,18 @@ void LastComplexAggregator::ExtractValues(const AggregateState *state, std::vect
     const auto *lastState = LastComplexState::ConstCastState(state + aggStateOffset);
     if (outputPartial) {
         if (lastState->valIsNull) {
-            vectors[0]->SetNull(rowIndex);
+            VectorHelper::SetNull(vectors[0], rowIndex);
         } else if (lastState->storedValue != nullptr) {
             SetComplexColValue(vectors[0], colTypeId_, rowIndex, lastState->storedValue);
         } else {
-            vectors[0]->SetNull(rowIndex);
+            VectorHelper::SetNull(vectors[0], rowIndex);
         }
         if (outputPartial && vectors.size() > 1 && vectors[1] != nullptr) {
             reinterpret_cast<vec::Vector<bool> *>(vectors[1])->SetValue(rowIndex, lastState->valueSet);
         }
     } else {
         if (!lastState->valueSet || lastState->valIsNull || lastState->storedValue == nullptr) {
-            vectors[0]->SetNull(rowIndex);
+            VectorHelper::SetNull(vectors[0], rowIndex);
             return;
         }
         SetComplexColValue(vectors[0], colTypeId_, rowIndex, lastState->storedValue);
@@ -127,18 +127,18 @@ void LastComplexAggregator::ExtractValuesBatch(std::vector<AggregateState *> &gr
         auto *lastState = LastComplexState::CastState(groupStates[i] + aggStateOffset);
         if (outputPartial) {
             if (lastState->valIsNull) {
-                vectors[0]->SetNull(i);
+                VectorHelper::SetNull(vectors[0], i);
             } else if (lastState->storedValue != nullptr) {
                 SetComplexColValue(vectors[0], colTypeId_, i, lastState->storedValue);
             } else {
-                vectors[0]->SetNull(i);
+                VectorHelper::SetNull(vectors[0], i);
             }
             if (valueSetVector != nullptr) {
                 valueSetVector->SetValue(i, lastState->valueSet);
             }
         } else {
             if (!lastState->valueSet || lastState->valIsNull || lastState->storedValue == nullptr) {
-                vectors[0]->SetNull(i);
+                VectorHelper::SetNull(vectors[0], i);
             } else {
                 SetComplexColValue(vectors[0], colTypeId_, i, lastState->storedValue);
             }
@@ -160,7 +160,7 @@ void LastComplexAggregator::ExtractValuesForSpill(std::vector<AggregateState *> 
     for (int32_t rowIndex = 0; rowIndex < rowCount; rowIndex++) {
         auto *lastState = LastComplexState::CastState(groupStates[rowIndex] + aggStateOffset);
         if (lastState->valIsNull || lastState->storedValue == nullptr) {
-            vectors[0]->SetNull(rowIndex);
+            VectorHelper::SetNull(vectors[0], rowIndex);
         } else {
             SetComplexColValue(vectors[0], colTypeId_, rowIndex, lastState->storedValue);
         }

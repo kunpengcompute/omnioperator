@@ -27,13 +27,15 @@ namespace omniruntime::vec {
         int keyLength = 0;
         for (int32_t i = 0; i < length; i++) {
             int position = startPositions[i];
-            if (UNLIKELY(IsNull(position))) {
+            newMapVector->SetOffset(i, keyLength);
+            // position == -1 means that this position in newMapVector should be set to NULL.
+            if (UNLIKELY(position == -1) || UNLIKELY(IsNull(position))) {
                 newMapVector->SetNull(i);
+                continue;
             }
             int keyIndex = this->GetOffset(position);
             int keySize = this->GetSize(position);
 
-            newMapVector->SetOffset(i, keyLength);
             keyLength += keySize;
 
             UpdateKeyPositions(keyPositions, keyIndex, keySize);
@@ -43,7 +45,7 @@ namespace omniruntime::vec {
         auto keyVector = this->GetKeyVector();
         if (UNLIKELY(keyLength == 0)) {
             auto keyDataType = VectorHelper::GetDataType(keyVector.get());
-            newMapVector->AddKeys(VectorHelper::CreateComplexVector(keyDataType.get(), length));
+            newMapVector->AddKeys(VectorHelper::CreateComplexVector(keyDataType.get(), keyLength));
         } else {
             auto newKeyVector = keyVector->CopyPositions(keyPositions.data(), 0, keyLength);
             newMapVector->AddKeys(newKeyVector);

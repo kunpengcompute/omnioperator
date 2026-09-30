@@ -277,7 +277,7 @@ void CollectListComplexAggregator::ExtractValues(const AggregateState *state, st
         type::DataTypePtr outputType = GetOutputTypes().GetType(0);
         type::DataType *elemType = GetLeafElementTypeFromOutput(outputType);
         if (elemType == nullptr) {
-            v->SetNull(rowIndex);
+            VectorHelper::SetNull(v, rowIndex);
             return;
         }
         BaseVector *elemVec = VectorHelper::CreateComplexVector(elemType, 0);
@@ -294,7 +294,7 @@ void CollectListComplexAggregator::ExtractValues(const AggregateState *state, st
     type::DataTypePtr outputType = GetOutputTypes().GetType(0);
     type::DataType *elemType = GetLeafElementTypeFromOutput(outputType);
     if (elemType == nullptr) {
-        v->SetNull(rowIndex);
+        VectorHelper::SetNull(v, rowIndex);
         return;
     }
     int32_t totalElem = 0;
