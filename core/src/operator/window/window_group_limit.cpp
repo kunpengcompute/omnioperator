@@ -570,7 +570,8 @@ static void SetPartitionStructValueFromFlat(vec::BaseVector *inputVec, int32_t i
         auto childTypeId = static_cast<type::DataTypeId>(inputChild->GetTypeId());
 
         if (inputChild->IsNull(inputPos)) {
-            outputChild->SetNull(outputPos);
+            // BaseVector::SetNull is non-virtual; complex children need their own overload to keep offsets monotonic.
+            VectorHelper::SetNull(outputChild.get(), outputPos);
         } else if (childTypeId == type::OMNI_VARCHAR || childTypeId == type::OMNI_CHAR ||
                    childTypeId == type::OMNI_VARBINARY) {
             auto value = static_cast<VarcharVector *>(inputChild.get())->GetValue(inputPos);

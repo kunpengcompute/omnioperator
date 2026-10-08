@@ -214,7 +214,6 @@ inline void SetComplexColValue(vec::BaseVector *outputVector, type::DataTypeId c
     vec::BaseVector *slice)
 {
     if (IsComplexSliceNull(slice, colTypeId)) {
-        outputVector->SetNull(rowIndex);
         if (colTypeId == type::OMNI_ROW) {
             auto *outRow = static_cast<vec::RowVector *>(outputVector);
             int32_t needSize = rowIndex + 1;
@@ -226,16 +225,13 @@ inline void SetComplexColValue(vec::BaseVector *outputVector, type::DataTypeId c
                 if (child->GetSize() < needSize) {
                     child->Expand(needSize);
                 }
-                child->SetNull(rowIndex);
             }
-        } else if (colTypeId == type::OMNI_MAP) {
-            auto *outMap = static_cast<vec::MapVector *>(outputVector);
-            int32_t destOffset = (rowIndex == 0) ? 0 : static_cast<int32_t>(outMap->GetOffset(rowIndex));
-            outMap->SetOffset(rowIndex, destOffset);
-            outMap->SetSize(rowIndex, 0);
-        } else if (colTypeId == type::OMNI_ARRAY) {
-            // ArrayVector::SetNull already sets size to 0; set explicitly so null is not interpreted as empty.
-            static_cast<vec::ArrayVector *>(outputVector)->SetSize(rowIndex, 0);
+            // RowVector::SetNull nulls the row bit and every child with per-type dispatch,
+            // so array/map/string child offsets stay monotonic; children must be expanded first.
+            outRow->SetNull(rowIndex);
+        } else {
+            // BaseVector::SetNull is non-virtual; Array/Map overloads also reset row size to 0.
+            vec::VectorHelper::SetNull(outputVector, rowIndex);
         }
         return;
     }
