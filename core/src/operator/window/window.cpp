@@ -5,6 +5,7 @@
 
 #include "window.h"
 #include "lead_lag_function.h"
+#include "vector/map_vector.h"
 
 using namespace std;
 using namespace omniruntime::vec;
@@ -882,6 +883,8 @@ void WindowOperator::PaddingPartitionVecBatch(vec::VectorBatch *partitionVecBatc
             case OMNI_LONG:
             case OMNI_DECIMAL64:
             case OMNI_TIMESTAMP:
+            case OMNI_DATE64:
+            case OMNI_TIME64:
                 PaddingPartitionVector<int64_t>(partitionVector, rowIdx, i);
                 break;
             case OMNI_DOUBLE:
@@ -901,14 +904,23 @@ void WindowOperator::PaddingPartitionVecBatch(vec::VectorBatch *partitionVecBatc
                 break;
             case OMNI_VARCHAR:
             case OMNI_CHAR:
+            case OMNI_VARBINARY:
                 PaddingPartitionVector<std::string_view>(partitionVector, rowIdx, i);
                 break;
             case OMNI_ARRAY:
                 PaddingPartitionArrayVector(partitionVector, rowIdx, i);
                 break;
+            case OMNI_MAP:
+                PaddingPartitionMapVector(partitionVector, rowIdx, i);
+                break;
             case OMNI_ROW:
                 PaddingPartitionRowVector(partitionVector, rowIdx, i);
                 break;
+            default:
+                // Fail fast instead of silently leaving pass-through rows unfilled.
+                throw omniruntime::exception::OmniException("OPERATOR_RUNTIME_ERROR",
+                    "WindowOperator::PaddingPartitionVecBatch unsupported pass-through column type: "
+                        + std::to_string(static_cast<int>(typeId)) + ", colIdx=" + std::to_string(i));
         }
     }
 }
@@ -946,6 +958,20 @@ void WindowOperator::PaddingPartitionArrayVector(vec::BaseVector *groupedVector,
         BaseVector *arraySlice = srcArray->GetValue(currentRowIdx);
         dstArray->SetValue(rowIdx, arraySlice);
         delete arraySlice;  // GetValue返回的是新分配的向量，需要手动释放
+    }
+}
+
+void WindowOperator::PaddingPartitionMapVector(vec::BaseVector *groupedVector, int32_t rowIdx, int32_t colIdx)
+{
+    auto *srcMap = static_cast<MapVector *>(currentBatch->Get(colIdx));
+    auto *dstMap = static_cast<MapVector *>(groupedVector);
+    if (srcMap->IsNull(currentRowIdx)) {
+        dstMap->SetNull(rowIdx);
+    } else {
+        // 对齐ArrayVector：Slice获取单行MapVector，SetValue内部按offset追加key/value并维护offsets
+        MapVector *mapSlice = srcMap->Slice(currentRowIdx, 1);
+        dstMap->SetValue(rowIdx, mapSlice);
+        delete mapSlice;  // Slice返回新分配的向量，需要手动释放
     }
 }
 
