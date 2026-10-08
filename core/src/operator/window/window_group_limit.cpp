@@ -7,6 +7,7 @@
 #include "operator/util/operator_util.h"
 #include "type/data_type.h"
 #include "vector/array_vector.h"
+#include "vector/map_vector.h"
 #include "vector/row_vector.h"
 #include "vector/vector_helper.h"
 
@@ -114,6 +115,22 @@ static void SetPartitionArrayValueFromFlat(vec::BaseVector *inputVec, int32_t in
     BaseVector *arrayValue = inputArrayVec->GetValue(inputPos);
     outputArrayVec->SetValue(outputPos, arrayValue);
     delete arrayValue;
+}
+
+static void SetPartitionMapValueFromFlat(vec::BaseVector *inputVec, int32_t inputPos, vec::BaseVector *outputVec,
+    int32_t outputPos)
+{
+    auto *inputMapVec = static_cast<MapVector *>(inputVec);
+    auto *outputMapVec = static_cast<MapVector *>(outputVec);
+
+    if (inputMapVec->IsNull(inputPos)) {
+        outputMapVec->SetNull(outputPos);
+        return;
+    }
+
+    MapVector *mapSlice = inputMapVec->Slice(inputPos, 1);
+    outputMapVec->SetValue(outputPos, mapSlice);
+    delete mapSlice;
 }
 
 // Forward declaration for SetPartitionStructValueFromFlat
@@ -491,7 +508,7 @@ static std::vector<CreateVectorFunc> createVectorFromDictionaryFuncs = {
 
 static std::vector<SetValueFunc> InitSetValueFromFlatFuncs()
 {
-    // Support scalar types plus array and struct types; other complex types remain unsupported (nullptr).
+    // Support scalar types plus array, map and struct types; other complex types remain unsupported (nullptr).
     std::vector<SetValueFunc> funcs(OMNI_ROW + 1, nullptr);
 
     funcs[OMNI_INT] = SetPartitionValueFromFlat<OMNI_INT>;
@@ -512,6 +529,7 @@ static std::vector<SetValueFunc> InitSetValueFromFlatFuncs()
     funcs[OMNI_FLOAT] = SetPartitionValueFromFlat<OMNI_FLOAT>;
     funcs[OMNI_VARBINARY] = SetPartitionValueFromFlat<OMNI_VARBINARY>;
     funcs[OMNI_ARRAY] = SetPartitionArrayValueFromFlat;
+    funcs[OMNI_MAP] = SetPartitionMapValueFromFlat;
     funcs[OMNI_ROW] = SetPartitionStructValueFromFlat;
 
     return funcs;
@@ -680,6 +698,10 @@ void WindowGroupLimitOperator::Prepare(BaseVector **inputVectors)
     for (int32_t i = 0; i < partitionColNum; ++i) {
         auto partitionCol = partitionCols[i];
         auto curTypeId = sourceTypeIds[partitionCol];
+        if (curTypeId < 0 || curTypeId >= static_cast<int32_t>(vectorSerializerCenter.size())
+            || vectorSerializerCenter[curTypeId] == nullptr) {
+            OMNI_THROW("WindowGroupLimit Error", "Unsupported data type for windowGroupLimit partition column.");
+        }
         serializers[i] = vectorSerializerCenter[curTypeId];
     }
 
