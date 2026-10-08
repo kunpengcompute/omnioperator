@@ -963,7 +963,8 @@ void WindowOperator::PaddingPartitionRowVector(vec::BaseVector *groupedVector, i
             
             // Copy the value from source to destination
             if (srcField->IsNull(currentRowIdx)) {
-                dstField->SetNull(rowIdx);
+                // BaseVector::SetNull is non-virtual; complex fields need their own overload to keep offsets monotonic.
+                VectorHelper::SetNull(dstField, rowIdx);
             } else {
                 // 对齐Velox：使用Slice获取指定行的数据，然后Append
                 BaseVector* srcSlice = srcField->Slice(currentRowIdx, 1);
