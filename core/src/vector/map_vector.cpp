@@ -5,6 +5,7 @@
 
 #include "map_vector.h"
 #include "vector_helper.h"
+#include "util/debug.h"
 
 namespace omniruntime::vec {
     /* *
@@ -16,6 +17,8 @@ namespace omniruntime::vec {
     MapVector *MapVector::CopyPositions(const int *positions, int positionOffset, int length)
     {
         if ((positions == nullptr) || (length < 0)) {
+            LogError("MapVector::CopyPositions invalid input: positions=%p positionOffset=%d length=%d vectorSize=%d",
+                static_cast<const void *>(positions), positionOffset, length, static_cast<int>(GetSize()));
             std::string message = "MapVector positions is null or the input length is incorrect: " + std::to_string(length) + ".";
             throw OmniException("OPERATOR_RUNTIME_ERROR", message);
         }
@@ -35,6 +38,18 @@ namespace omniruntime::vec {
             }
             int keyIndex = this->GetOffset(position);
             int keySize = this->GetSize(position);
+            if (UNLIKELY(keyIndex < 0 || keySize < 0)) {
+                // Corrupt offsets would propagate a negative length into the key/value CopyPositions
+                // and surface as a confusing error far from the corrupted row; fail fast here.
+                LogError("MapVector::CopyPositions corrupt offsets at position=%d: startOffset=%d endOffset=%d "
+                    "rowIdxInBatch=%d positionOffset=%d length=%d vectorSize=%d",
+                    position, keyIndex, keyIndex + keySize, i, positionOffset, length,
+                    static_cast<int>(GetSize()));
+                std::string message = "MapVector CopyPositions source offsets are corrupt at position: "
+                    + std::to_string(position) + ", startOffset=" + std::to_string(keyIndex)
+                    + ", size=" + std::to_string(keySize) + ".";
+                throw OmniException("OPERATOR_RUNTIME_ERROR", message);
+            }
 
             keyLength += keySize;
 

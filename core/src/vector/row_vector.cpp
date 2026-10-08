@@ -59,6 +59,10 @@ namespace {
     RowVector *RowVector::CopyPositions(const int *positions, int positionOffset, int length)
     {
         if (UNLIKELY((positions == nullptr) || (length < 0))) {
+            LogError("RowVector::CopyPositions invalid input: positions=%p positionOffset=%d length=%d vectorSize=%d "
+                "childCount=%zu",
+                static_cast<const void *>(positions), positionOffset, length, static_cast<int>(GetSize()),
+                children_.size());
             std::string message = "StructVector positions is null or the input length is incorrect: " + std::to_string(length) + ".";
             throw OmniException("OPERATOR_RUNTIME_ERROR", message);
         }

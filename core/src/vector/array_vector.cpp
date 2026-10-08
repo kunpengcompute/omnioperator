@@ -5,6 +5,7 @@
 
 #include "array_vector.h"
 #include "vector_helper.h"
+#include "util/debug.h"
 
 namespace omniruntime::vec {
 
@@ -77,6 +78,8 @@ std::string ArrayVector::GetValueToString(int index, const std::string_view &sep
 ArrayVector *ArrayVector::CopyPositions(const int *positions, int positionOffset, int length)
 {
     if (UNLIKELY((positions == nullptr) || (length < 0))) {
+        LogError("ArrayVector::CopyPositions invalid input: positions=%p positionOffset=%d length=%d vectorSize=%d",
+            static_cast<const void *>(positions), positionOffset, length, static_cast<int>(GetSize()));
         std::string message = "ArrayVector positions is null or the input length is incorrect: " + std::to_string(length) + ".";
         throw OmniException("OPERATOR_RUNTIME_ERROR", message);
     }
@@ -98,6 +101,18 @@ ArrayVector *ArrayVector::CopyPositions(const int *positions, int positionOffset
         }
         int elementIndex = this->GetOffset(position);
         int elementSize = this->GetSize(position);
+        if (UNLIKELY(elementIndex < 0 || elementSize < 0)) {
+            // Corrupt offsets would propagate a negative length into the child CopyPositions
+            // and surface as a confusing error far from the corrupted row; fail fast here.
+            LogError("ArrayVector::CopyPositions corrupt offsets at position=%d: startOffset=%d endOffset=%d "
+                "rowIdxInBatch=%d positionOffset=%d length=%d vectorSize=%d",
+                position, elementIndex, elementIndex + elementSize, i, positionOffset, length,
+                static_cast<int>(GetSize()));
+            std::string message = "ArrayVector CopyPositions source offsets are corrupt at position: "
+                + std::to_string(position) + ", startOffset=" + std::to_string(elementIndex)
+                + ", size=" + std::to_string(elementSize) + ".";
+            throw OmniException("OPERATOR_RUNTIME_ERROR", message);
+        }
         newArrayVector->SetSize(i, elementSize);
         elementLength += elementSize;
         updateElementPositions(elementPositions, elementIndex, elementSize);

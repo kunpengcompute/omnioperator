@@ -6,6 +6,7 @@
 #include "window.h"
 #include "lead_lag_function.h"
 #include "vector/map_vector.h"
+#include "util/debug.h"
 
 using namespace std;
 using namespace omniruntime::vec;
@@ -869,6 +870,16 @@ bool WindowOperator::IsSamePartition(VectorBatch *lastBatch, int32_t lastIdx)
 void WindowOperator::PaddingPartitionVecBatch(vec::VectorBatch *partitionVecBatch, int32_t rowIdx)
 {
     auto outputColSize = static_cast<int32_t>(sourceTypes.GetSize());
+    if (rowIdx == 0 && IsDebugEnable()) {
+        std::string colTypes;
+        for (int32_t i = 0; i < outputColSize; i++) {
+            colTypes += std::to_string(static_cast<int>(sourceTypes.GetType(i)->GetId()));
+            if (i + 1 < outputColSize) {
+                colTypes += ",";
+            }
+        }
+        LogDebug("WindowOperator::PaddingPartitionVecBatch begin padding spilled batch: colTypes=%s", colTypes.c_str());
+    }
     for (int32_t i = 0; i < outputColSize; i++) {
         auto partitionVector = partitionVecBatch->Get(i);
         auto typeId = sourceTypes.GetType(i)->GetId();
@@ -947,6 +958,21 @@ void WindowOperator::PaddingPartitionVector(vec::BaseVector *groupedVector, int3
     }
 }
 
+void WindowOperator::CheckPartitionPaddingOffsets(int64_t startOffset, int64_t endOffset, int32_t rowIdx,
+    int32_t colIdx, const char *vectorKind)
+{
+    if (UNLIKELY(endOffset < startOffset)) {
+        LogError("WindowOperator::PaddingPartitionVecBatch non-monotonic offsets after padding %s: "
+            "rowIdx=%d colIdx=%d startOffset=%lld endOffset=%lld srcRowIdx=%d",
+            vectorKind, rowIdx, colIdx, static_cast<long long>(startOffset), static_cast<long long>(endOffset),
+            currentRowIdx);
+        throw omniruntime::exception::OmniException("OPERATOR_RUNTIME_ERROR",
+            std::string("WindowOperator padding produced non-monotonic offsets for ") + vectorKind
+                + ": rowIdx=" + std::to_string(rowIdx) + ", colIdx=" + std::to_string(colIdx)
+                + ", startOffset=" + std::to_string(startOffset) + ", endOffset=" + std::to_string(endOffset) + ".");
+    }
+}
+
 void WindowOperator::PaddingPartitionArrayVector(vec::BaseVector *groupedVector, int32_t rowIdx, int32_t colIdx)
 {
     auto *srcArray = static_cast<ArrayVector *>(currentBatch->Get(colIdx));
@@ -959,6 +985,8 @@ void WindowOperator::PaddingPartitionArrayVector(vec::BaseVector *groupedVector,
         dstArray->SetValue(rowIdx, arraySlice);
         delete arraySlice;  // GetValue返回的是新分配的向量，需要手动释放
     }
+    CheckPartitionPaddingOffsets(dstArray->GetOffset(rowIdx), dstArray->GetOffset(rowIdx + 1), rowIdx, colIdx,
+        "ArrayVector");
 }
 
 void WindowOperator::PaddingPartitionMapVector(vec::BaseVector *groupedVector, int32_t rowIdx, int32_t colIdx)
@@ -973,6 +1001,8 @@ void WindowOperator::PaddingPartitionMapVector(vec::BaseVector *groupedVector, i
         dstMap->SetValue(rowIdx, mapSlice);
         delete mapSlice;  // Slice返回新分配的向量，需要手动释放
     }
+    CheckPartitionPaddingOffsets(dstMap->GetOffset(rowIdx), dstMap->GetOffset(rowIdx + 1), rowIdx, colIdx,
+        "MapVector");
 }
 
 void WindowOperator::PaddingPartitionRowVector(vec::BaseVector *groupedVector, int32_t rowIdx, int32_t colIdx)
