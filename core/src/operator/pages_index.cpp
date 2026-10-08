@@ -2154,7 +2154,9 @@ static ALWAYS_INLINE void SetValueRow(BaseVector *inputVector, int32_t inputInde
 {
     if constexpr (hasNull) {
         if (UNLIKELY(inputVector->IsNull(inputIndex))) {
-            outputVector->SetNull(outputIndex);
+            // BaseVector::SetNull is non-virtual; RowVector::SetNull also nulls every child with
+            // per-type dispatch so array/map/varchar child offsets stay monotonic.
+            static_cast<RowVector *>(outputVector)->SetNull(outputIndex);
             return;
         }
     }
