@@ -5,6 +5,8 @@
 
 #include "ArrayConstructorFunction.h"
 #include "vector/vector_helper.h"
+#include "vector/unsafe_vector.h"
+#include <algorithm>
 
 namespace omniruntime::vectorization {
 using namespace omniruntime::type;
@@ -146,6 +148,21 @@ void ArrayConstructorFunction::ConstructArray(const std::vector<BaseVector *> &a
     }
 
     auto *arrayResult = new ArrayVector(rowSize, resultElementVec);
+    if (numArgs == 1 && argVectors[0]->GetEncoding() == OMNI_ENCODING_CONST) {
+        // Keep flat element encoding for existing array consumers, but fill a literal
+        // such as array(0) in one pass rather than reading the same argument per row.
+        if (IsValueNull(argVectors[0], 0)) {
+            typedResultElementVec->SetNulls(0, true, rowSize);
+        } else if (rowSize > 0) {
+            std::fill_n(unsafe::UnsafeVector::GetRawValues(typedResultElementVec), rowSize,
+                GetValue<T>(argVectors[0], 0));
+        }
+        for (int32_t row = 0; row < rowSize; ++row) {
+            arrayResult->SetOffset(row + 1, row + 1);
+        }
+        result = arrayResult;
+        return;
+    }
     int64_t offset = 0;
 
     for (int32_t row = 0; row < rowSize; ++row) {

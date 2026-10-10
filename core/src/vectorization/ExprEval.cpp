@@ -5,7 +5,7 @@
 
 #include "ExprEval.h"
 #include <string>
-#include "codegen/func_signature.h"
+#include "codegen/expr_evaluator.h"
 #include "type/data_type.h"
 
 namespace omniruntime::vectorization {
@@ -182,12 +182,7 @@ ExprEval::ExprEval(VectorBatch *vectorBatch, ExecutionContext *context): context
 }
 
 ExprEval::ExprEval(ExecutionContext *context): context(context)
-{
-    // Lambda evaluation path: inherit the flattened row count set by the enclosing
-    // higher-order function (transform/filter/...) before it calls Accept(). Reading
-    // an uninitialized value here propagates garbage into ConstVector allocations.
-    rowSize = context->GetResultRowSize();
-}
+{}
 
 void ExprEval::Visit(const LiteralExpr &e)
 {
@@ -287,26 +282,24 @@ void ExprEval::Visit(const LiteralExpr &e)
         return;
     }
     if (typeId == OMNI_ARRAY) {
-        BaseVector *arrayVec = e.isNull ? nullptr : VectorHelper::CreateComplexVector(e.dataType.get(), rowSize);
+        BaseVector *arrayVec = nullptr;
         if (e.isNull) {
             VectorHelper::CreateNullArrayVector(rowSize, e.dataType, arrayVec);
+        } else {
+            arrayVec = VectorHelper::CreateComplexVector(e.dataType.get(), rowSize);
         }
         inputValues_.push(arrayVec);
         return;
     }
     if (typeId == OMNI_MAP) {
-        BaseVector *mapVec = e.isNull ? nullptr : VectorHelper::CreateComplexVector(e.dataType.get(), rowSize);
-        if (e.isNull) {
-            VectorHelper::CreateNullMapVector(rowSize, e.dataType, mapVec);
-        }
+        BaseVector *mapVec = nullptr;
+        VectorHelper::CreateNullMapVector(rowSize, e.dataType, mapVec);
         inputValues_.push(mapVec);
         return;
     }
     if (typeId == OMNI_ROW) {
-        BaseVector *rowVector = e.isNull ? nullptr : VectorHelper::CreateComplexVector(e.dataType.get(), rowSize);
-        if (e.isNull) {
-            VectorHelper::CreateNullRowVector(rowSize, e.dataType, rowVector);
-        }
+        BaseVector *rowVector = nullptr;
+        VectorHelper::CreateNullRowVector(rowSize, e.dataType, rowVector);
         inputValues_.push(rowVector);
         return;
     }
@@ -538,10 +531,6 @@ void ExprEval::Visit(const IsNullExpr &e)
 
 void ExprEval::Visit(const FuncExpr &e)
 {
-    if (e.funcName == "aggregate") {
-        VisitArrayAggregate(e);
-        return;
-    }
     for (auto arg : e.arguments) {
         arg->Accept(*this);
     }
