@@ -15,6 +15,7 @@
 #include "type/data_types.h"
 #include "vector_batch.h"
 #include "util/debug.h"
+#include <memory>
 #include <string>
 #include <type_traits>
 /*
@@ -301,8 +302,13 @@ public:
                 return CalElementSize<OMNI_VARBINARY>(bv);
                 break;
             case OMNI_ARRAY:
-                return CalElementSize<OMNI_ARRAY>(bv);
+                return CalArrayElementSize(bv);
                 break;
+            case OMNI_ROW:
+                return CalStructElementSize(bv);
+                break;
+            case OMNI_MAP:
+                return CalMapElementSize(bv);
             default:
                 throw omniruntime::exception::OmniException(
                     "UNSUPPORTED_ERROR",
@@ -339,6 +345,99 @@ public:
                 serializedValue.TransValue(bv, index);
                 elementSize += serializedValue.CompactLength();
             }
+        }
+        return elementSize;
+    }
+
+    // array (OMNI_ARRAY) element size computed via SerializedValue<BaseVector*, OMNI_ENCODING_ARRAY>
+    // so TransValue goes to ArrayVector::GetValue (correct virtual dispatch) instead of a flat Vector<T> cast.
+    int32_t CalArrayElementSize(BaseVector* bv)
+    {
+        int32_t elementSize = 0;
+        int32_t arraySize = bv->GetSize();
+        auto *arrayVector = static_cast<ArrayVector *>(bv);
+        SerializedValue<BaseVector*, OMNI_ENCODING_ARRAY> serializedValue;
+        for (int32_t index = 0; index < arraySize; index++) {
+
+            if (bv->IsNull(index)) {
+                serializedValue.SetNull();
+            } else {
+                const int64_t startOffset = arrayVector->GetOffset(index);
+                const int64_t elementCount = arrayVector->GetSize(index);
+                // Slice returns an owning raw pointer. Keep it alive while CompactLength
+                // recursively inspects the element vector, then release it on this scope exit.
+                std::unique_ptr<BaseVector> elementVector(
+                    arrayVector->GetElementVector()->Slice(startOffset, elementCount, false));
+                serializedValue.SetValue(elementVector.get());
+                elementSize += serializedValue.CompactLength();
+                continue;
+            }
+            elementSize += serializedValue.CompactLength();
+        }
+        return elementSize;
+    }
+
+    // struct (OMNI_ROW) element size computed via SerializedValue<std::vector<BaseVector*>, OMNI_ENCODING_STRUCT>
+    // so TransValue goes to RowVector::GetValue (correct virtual dispatch) instead of a flat Vector<T> cast.
+    int32_t CalStructElementSize(BaseVector* bv)
+    {
+        int32_t elementSize = 0;
+        int32_t arraySize = bv->GetSize();
+        auto *rowVector = static_cast<RowVector *>(bv);
+        // Collect children exactly like RowVector::GetValue (write path) does: children_ only.
+        // Size calc and serialization must stay symmetric, otherwise the census computed here
+        // no longer matches the bytes written by SerializeStructElements (FillBuffer invariant).
+        std::vector<BaseVector *> children;
+        children.reserve(rowVector->ChildSize());
+        for (int32_t childIndex = 0; childIndex < rowVector->ChildSize(); ++childIndex) {
+            children.push_back(rowVector->ChildAt(childIndex).get());
+        }
+        SerializedValue<std::vector<BaseVector*>, OMNI_ENCODING_STRUCT> serializedValue;
+        for (int32_t index = 0; index < arraySize; index++) {
+            if (bv->IsNull(index)) {
+                serializedValue.SetNull();
+                elementSize += serializedValue.CompactLength();
+                continue;
+            }
+
+            std::vector<std::unique_ptr<BaseVector>> childVectors;
+            std::vector<BaseVector *> childPointers;
+            childVectors.reserve(children.size());
+            childPointers.reserve(children.size());
+            for (auto *child : children) {
+                childVectors.emplace_back(child->Slice(index, 1, false));
+                childPointers.push_back(childVectors.back().get());
+            }
+            serializedValue.SetValue(std::move(childPointers));
+            elementSize += serializedValue.CompactLength();
+        }
+        return elementSize;
+    }
+
+    // map (OMNI_MAP) element size computed via SerializedValue<std::pair<BaseVector*, BaseVector*>, OMNI_ENCODING_MAP>
+    // so TransValue goes to MapVector::GetValue (correct virtual dispatch) instead of a flat Vector<T> cast.
+    int32_t CalMapElementSize(BaseVector* bv)
+    {
+        int32_t elementSize = 0;
+        int32_t arraySize = bv->GetSize();
+        auto *mapVector = static_cast<MapVector *>(bv);
+        SerializedValue<std::pair<BaseVector*, BaseVector*>, OMNI_ENCODING_MAP> serializedValue;
+        for (int32_t index = 0; index < arraySize; index++) {
+            if (bv->IsNull(index)) {
+                serializedValue.SetNull();
+            } else {
+                const int64_t startOffset = mapVector->GetOffset(index);
+                const int64_t elementCount = mapVector->GetSize(index);
+                // Both slices are owned only for this length calculation.
+                std::unique_ptr<BaseVector> keyVector(
+                    mapVector->GetKeyVector()->Slice(startOffset, elementCount, false));
+                std::unique_ptr<BaseVector> valueVector(
+                    mapVector->GetValueVector()->Slice(startOffset, elementCount, false));
+                serializedValue.SetValue(std::make_pair(keyVector.get(), valueVector.get()));
+                elementSize += serializedValue.CompactLength();
+                continue;
+            }
+            elementSize += serializedValue.CompactLength();
         }
         return elementSize;
     }
@@ -532,8 +631,13 @@ private:
                 return SerializeArrayElements<OMNI_VARBINARY>(writeBuffer, bv);
                 break;
             case OMNI_ARRAY:
-                return SerializeArrayElements<OMNI_ARRAY>(writeBuffer, bv);
+                return SerializeArrayElem(writeBuffer, bv);
                 break;
+            case OMNI_ROW:
+                return SerializeStructElements(writeBuffer, bv);
+                break;
+            case OMNI_MAP:
+                return SerializeMapElements(writeBuffer, bv);
             default:
                 throw omniruntime::exception::OmniException(
                     "UNSUPPORTED_ERROR",
@@ -568,6 +672,42 @@ private:
                 serializedValue.TransValue(bv, index);
                 writeBuffer = serializedValue.WriteBuffer(writeBuffer);
             }
+        }
+        delete bv;
+        return writeBuffer;
+    }
+
+    uint8_t *SerializeArrayElem(uint8_t *writeBuffer, BaseVector* bv)
+    {
+        int32_t arraySize = bv->GetSize();
+        SerializedValue<BaseVector*, OMNI_ENCODING_ARRAY> serializedValue;
+        for (int32_t index = 0; index < arraySize; index++) {
+            serializedValue.TransValue(bv, index);
+            writeBuffer = serializedValue.WriteBuffer(writeBuffer);
+        }
+        delete bv;
+        return writeBuffer;
+    }
+
+    uint8_t *SerializeStructElements(uint8_t *writeBuffer, BaseVector* bv)
+    {
+        int32_t arraySize = bv->GetSize();
+        SerializedValue<std::vector<BaseVector*>, OMNI_ENCODING_STRUCT> serializedValue;
+        for (int32_t index = 0; index < arraySize; index++) {
+            serializedValue.TransValue(bv, index);
+            writeBuffer = serializedValue.WriteBuffer(writeBuffer);
+        }
+        delete bv;
+        return writeBuffer;
+    }
+
+    uint8_t *SerializeMapElements(uint8_t *writeBuffer, BaseVector* bv)
+    {
+        int32_t arraySize = bv->GetSize();
+        SerializedValue<std::pair<BaseVector*, BaseVector*>, OMNI_ENCODING_MAP> serializedValue;
+        for (int32_t index = 0; index < arraySize; index++) {
+            serializedValue.TransValue(bv, index);
+            writeBuffer = serializedValue.WriteBuffer(writeBuffer);
         }
         delete bv;
         return writeBuffer;
