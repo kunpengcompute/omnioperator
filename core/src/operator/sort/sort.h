@@ -124,6 +124,10 @@ private:
         int32_t outputCol);
     void SetSpillOutputArrayVector(vec::BaseVector *outputVector, int32_t outputRowIdx, int32_t outputRowCount,
         int32_t outputCol);
+    void SetSpillOutputRowVector(vec::BaseVector *outputVector, int32_t outputRowIdx, int32_t outputRowCount,
+        int32_t outputCol);
+    void SetSpillOutputMapVector(vec::BaseVector *outputVector, int32_t outputRowIdx, int32_t outputRowCount,
+        int32_t outputCol);
 
     bool hasSorted = false;
     bool canInplaceSort = false;
