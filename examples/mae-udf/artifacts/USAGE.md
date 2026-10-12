@@ -49,6 +49,10 @@ cmake --build native/build -j
 
 首次使用本分支的 Scala UDF 接入功能，须重新编译并部署本次同步后的 `Gluten_zx` bundle（包含 JVM 和 `cpp-omni` Native 库），然后重启 Spark 应用。只替换 `libmae_udf.so` 不会更新 Gluten 的表达式转换逻辑。已有 Executor 路径修复保留，每个进程各自解析上述 `file://` 路径。
 
+本分支也同步了配套动态 UDAF 引擎。首次升级这套 UDF/UDAF 框架时，应同时重新构建部署 `OmniOperator_zx` 与 `Gluten_zx`，使用同一套新头文件和运行库，再构建外部插件；不能让新版 Gluten 搭配缺少 UDAF 注册接口的旧 Omni 库。后续仅修改 MAE 标量插件业务逻辑时，仍可按第 1 节单独编译插件。
+
+UDAF 的接口、示例和构建配置位于 Gluten 仓库的 `cpp-omni/src/udf/Udaf.h` 与 `cpp-omni/src/udf/examples/`；示例 `MyUDAF.cpp`、`MyExtraUDAF.cpp` 随框架迁移保留，构建开关为 `BUILD_CPP_UDAF_EXAMPLES`（默认关闭）。MAE 的这 15 个函数均为标量 UDF，`libmae_udf.so` 不因此新增业务聚合函数。
+
 ARM 环境请使用包含 `string_ref.h` NEON 指针修复的 Omni SDK 头文件；编译 UDF 默认优先读取 `OMNI_HOME/lib/include`，仅更新仓库源码不会更新已安装头文件。
 
 ## 3. SQL 调用
