@@ -67,8 +67,9 @@ public:
 
         for (auto &projection : projections) {
             BaseVector *projectVec = nullptr;
-            if (executionContext->queryConfig().PreferVectorizationExpression() &&
-                projection->GetExpr()->supportVectorized()) {
+            if (projection->IsStructFieldProjection() ||
+                (executionContext->queryConfig().PreferVectorizationExpression() &&
+                    projection->GetExpr()->supportVectorized())) {
                 projectVec = projection->ProjectVec(inputVecBatch, executionContext);
             } else {
                 if (!hasSetAddr) {

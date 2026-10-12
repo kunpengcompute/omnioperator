@@ -743,7 +743,8 @@ public:
         for (size_t i = 0; i < projectKeysCount; i++) {
             auto projectKey = projectKeys[i];
             auto projectRetType = projectKey->GetReturnType();
-            if (projectKey->GetType() == ExprType::FIELD_E) {
+            if (projectKey->GetType() == ExprType::FIELD_E &&
+                static_cast<const FieldExpr *>(projectKey)->input == nullptr) {
                 auto projectCol = static_cast<const FieldExpr *>(projectKey)->colVal;
                 projectCols.emplace_back(projectCol);
                 if (colIdSet.find(projectCol) == colIdSet.end()) {
@@ -787,7 +788,10 @@ public:
         for (size_t i = 0; i < projectKeysCount; i++) {
             auto projectKey = projectKeys[i];
             auto projectRetType = projectKey->GetReturnType();
-            if (projectKey->GetType() == ExprType::FIELD_E) {
+            // Only top-level fields can be identified by colVal alone. A nested
+            // field's colVal is relative to its parent, and is an expression here.
+            if (projectKey->GetType() == ExprType::FIELD_E &&
+                static_cast<const FieldExpr *>(projectKey)->input == nullptr) {
                 auto projectCol = static_cast<const FieldExpr *>(projectKey)->colVal;
                 if (colIdMap.find(projectCol) != colIdMap.end()) {
                     // already exists
@@ -837,7 +841,9 @@ public:
         auto projectionCount = projections.size();
         for (size_t i = 0; i < projectionCount; i++) {
             if (!projections[i]->IsColumnProjection()) {
-                if (executionContext->queryConfig().PreferVectorizationExpression() && projections[i]->GetExpr()->supportVectorized()) {
+                if (projections[i]->IsStructFieldProjection() ||
+                    (executionContext->queryConfig().PreferVectorizationExpression() &&
+                        projections[i]->GetExpr()->supportVectorized())) {
                     // Fallback to ExpressionEvaluator (vectorized path) when codegen projection
                     // is not supported for this expression.
                     auto projectVec = projections[i]->ProjectVec(inputVecBatch, executionContext);

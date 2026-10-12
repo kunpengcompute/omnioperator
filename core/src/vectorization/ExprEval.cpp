@@ -4,7 +4,9 @@
  */
 
 #include "ExprEval.h"
+#include <memory>
 #include <string>
+#include <vector>
 #include "codegen/expr_evaluator.h"
 #include "type/data_type.h"
 
@@ -308,38 +310,128 @@ void ExprEval::Visit(const LiteralExpr &e)
     inputValues_.push(outVec);
 }
 
-BaseVector *GetStructField(const Expr *e, const std::vector<BaseVector *> &inputVecBatch)
+BaseVector *ProjectStructField(const FieldExpr &field, const std::vector<BaseVector *> &inputs,
+    const int32_t *selectedRows, int32_t rowCount)
 {
-    auto fieldExpr = dynamic_cast<const FieldExpr *>(e);
-    if (fieldExpr != nullptr) {
-        if (fieldExpr->input == nullptr) {
-            return inputVecBatch[fieldExpr->colVal];
+    std::vector<const FieldExpr *> path;
+    const Expr *expression = &field;
+    while (expression != nullptr) {
+        const auto *step = dynamic_cast<const FieldExpr *>(expression);
+        if (step == nullptr) {
+            OMNI_THROW("Express Error:", "Struct field parent must be a field reference");
         }
-        auto tmpVec = dynamic_cast<RowVector *>(GetStructField(fieldExpr->input, inputVecBatch));
-        if (tmpVec != nullptr) {
-            return tmpVec->ChildAt(fieldExpr->colVal).get();
-        }
-        OMNI_THROW("Express Error:", "GetStructField error!!");
+        path.push_back(step);
+        expression = step->input;
     }
-    OMNI_THROW("Express Error:", "GetStructField error!");
+
+    auto rootIndex = path.back()->colVal;
+    if (rootIndex < 0 || rootIndex >= static_cast<int32_t>(inputs.size()) || inputs[rootIndex] == nullptr) {
+        OMNI_THROW("Express Error:", "Struct field root is outside the input batch");
+    }
+    auto *column = inputs[rootIndex];
+    const auto inputRowCount = column->GetSize();
+    column->SetIsField(true);
+    std::vector<RowVector *> nullableParents;
+    for (auto step = path.rbegin() + 1; step != path.rend(); ++step) {
+        auto *parent = dynamic_cast<RowVector *>(column);
+        auto childIndex = (*step)->colVal;
+        if (parent == nullptr || childIndex < 0 || childIndex >= parent->ChildSize()) {
+            OMNI_THROW("Express Error:", "Invalid Struct child field reference");
+        }
+        if (parent->HasNull()) {
+            nullableParents.push_back(parent);
+        }
+        column = parent->ChildAt(childIndex).get();
+        if (column == nullptr || column->GetSize() < inputRowCount) {
+            OMNI_THROW("Express Error:", "Struct child vector does not match its parent row count");
+        }
+    }
+
+    if (rowCount < 0 || rowCount > inputRowCount) {
+        OMNI_THROW("Express Error:", "Invalid Struct projection row count");
+    }
+    if (rowCount == 0) {
+        return VectorHelper::CreateComplexVector(field.GetReturnType().get(), 0);
+    }
+    if (selectedRows == nullptr && nullableParents.empty()) {
+        // Normal aggregation path: share the scalar child's value buffer rather
+        // than slicing/copying every child in its enclosing Struct.
+        auto *result = VectorHelper::SliceVector(column, 0, rowCount);
+        result->SetDataType(field.GetReturnType());
+        return result;
+    }
+
+    std::vector<int32_t> positions(rowCount);
+    for (int32_t row = 0; row < rowCount; ++row) {
+        auto sourceRow = selectedRows == nullptr ? row : selectedRows[row];
+        if (sourceRow < 0 || sourceRow >= inputRowCount) {
+            OMNI_THROW("Express Error:", "Struct projection row is outside the input batch");
+        }
+        positions[row] = sourceRow;
+        for (auto *parent : nullableParents) {
+            if (parent->IsNull(sourceRow)) {
+                positions[row] = -1;
+                break;
+            }
+        }
+    }
+    auto typeId = field.GetReturnTypeId();
+    if (typeId != OMNI_ROW && typeId != OMNI_ARRAY && typeId != OMNI_MAP) {
+        // Materialize only the selected scalar field, with its declared type.
+        // This also handles Const/Dictionary vectors without passing -1 to
+        // CopyPositions implementations that do not support it.
+        std::unique_ptr<BaseVector> result(
+            VectorHelper::CreateComplexVector(field.GetReturnType().get(), rowCount));
+        for (int32_t row = 0; row < rowCount; ++row) {
+            if (positions[row] == -1 || column->IsNull(positions[row])) {
+                VectorHelper::SetNull(result.get(), row);
+            } else {
+                VectorHelper::CopyValue(column, positions[row], result.get(), row);
+            }
+        }
+        return result.release();
+    }
+    // CopyPositions gives complex results independent null masks. Keep every
+    // source index valid (RowVector does not accept -1), then mask parent NULLs.
+    std::vector<int32_t> sourcePositions(rowCount);
+    for (int32_t row = 0; row < rowCount; ++row) {
+        sourcePositions[row] = selectedRows == nullptr ? row : selectedRows[row];
+    }
+    std::unique_ptr<BaseVector> result(column->CopyPositions(sourcePositions.data(), 0, rowCount));
+    if (result == nullptr) {
+        OMNI_THROW("Express Error:", "Unsupported Struct child vector encoding");
+    }
+    result->SetDataType(field.GetReturnType());
+    for (int32_t row = 0; row < rowCount; ++row) {
+        if (positions[row] == -1) {
+            result->SetNull(row);
+        }
+    }
+    return result.release();
 }
 
 void ExprEval::Visit(const FieldExpr &e)
 {
-    auto colVec = GetStructField(&e, vecBatch_);
-    auto typeId = colVec->GetTypeId();
-    // For nested field access (e.g., col_structtype.name), e.colVal is the child field
-    // index within the struct, not the top-level column index in vecBatch_.
-    // We need to traverse the FieldExpr input chain to find the root FieldExpr
-    // and use its colVal as the correct top-level column index.
-    int32_t topLevelColVal = e.colVal;
     if (e.input != nullptr) {
-        const FieldExpr* current = &e;
-        while (current->input != nullptr) {
-            current = dynamic_cast<const FieldExpr*>(current->input);
+        if (context->hasFilter) {
+            std::vector<int32_t> selectedRows;
+            selectedRows.reserve(rowSize);
+            auto *isSelected = context->GetIsSelectRow();
+            for (int32_t row = 0; row < inputRowSize; ++row) {
+                if (isSelected[row]) {
+                    selectedRows.push_back(row);
+                }
+            }
+            inputValues_.push(ProjectStructField(e, vecBatch_, selectedRows.data(),
+                static_cast<int32_t>(selectedRows.size())));
+        } else {
+            inputValues_.push(ProjectStructField(e, vecBatch_, nullptr, rowSize));
         }
-        topLevelColVal = current->colVal;
+        return;
     }
+    auto colVec = vecBatch_[e.colVal];
+    auto typeId = colVec->GetTypeId();
+    int32_t topLevelColVal = e.colVal;
     if (topLevelColVal >= 0 && topLevelColVal < static_cast<int32_t>(vecBatch_.size()) && vecBatch_[topLevelColVal] != nullptr) {
         vecBatch_[topLevelColVal]->SetIsField(true);
     }
