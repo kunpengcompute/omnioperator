@@ -8,6 +8,11 @@
 #include "memory/allocator.h"
 
 namespace omniruntime::vectorization {
+// Returns an owned projection of a nested field. Parent Struct nulls are applied
+// without changing the input's shared child vectors.
+vec::BaseVector *ProjectStructField(const expressions::FieldExpr &field,
+    const std::vector<vec::BaseVector *> &inputs, const int32_t *selectedRows, int32_t rowCount);
+
 class ExprEval : public ExprVisitor {
 public:
     ExprEval(vec::VectorBatch *vectorBatch, op::ExecutionContext *context);

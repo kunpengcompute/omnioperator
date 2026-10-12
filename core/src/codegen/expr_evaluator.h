@@ -138,6 +138,11 @@ public:
         return isColumnProjection;
     }
 
+    bool IsStructFieldProjection() const
+    {
+        return isStructFieldProjection;
+    }
+
     int GetColumnProjectionIndex() const
     {
         return columnProjectionIndex;
@@ -158,6 +163,7 @@ private:
 #endif
     bool isSupported = true;
     bool isColumnProjection = false;
+    bool isStructFieldProjection = false;
     int columnProjectionIndex = -1;
     bool isConstantProjection = false;
     bool isConstantArrayProjection = false;
