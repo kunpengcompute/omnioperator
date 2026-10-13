@@ -252,6 +252,33 @@ TEST_F(SortAggregationTest, MultipleGroupChangesInOneBatch) {
     delete factory;
 }
 
+// Regression for group-boundary bug: mid-batch group transitions must finalize each group
+// separately (previously adjacent groups were merged into one state, losing rows).
+TEST_F(SortAggregationTest, MultipleGroupChangesInOneBatch_VerifyValues) {
+    auto *factory = CreateSumFactory({0}, {{1}});
+    auto *op = factory->CreateOperator();
+    auto *batch = MakeIntBatch({1, 1, 2, 2, 2, 3}, {10, 20, 30, 40, 50, 60});
+    op->AddInput(batch);
+    op->SetNoMoreInput();
+    VectorBatch *output = nullptr;
+    op->GetOutput(&output);
+    ASSERT_NE(output, nullptr);
+    ASSERT_EQ(output->GetRowCount(), 3);
+    auto *keyCol = dynamic_cast<FlatVector *>(output->Get(0));
+    auto *sumCol = dynamic_cast<FlatVector *>(output->Get(1));
+    ASSERT_NE(keyCol, nullptr);
+    ASSERT_NE(sumCol, nullptr);
+    EXPECT_EQ(keyCol->Get<int32_t>(0), 1);
+    EXPECT_EQ(sumCol->Get<int64_t>(0), 30);
+    EXPECT_EQ(keyCol->Get<int32_t>(1), 2);
+    EXPECT_EQ(sumCol->Get<int64_t>(1), 120);
+    EXPECT_EQ(keyCol->Get<int32_t>(2), 3);
+    EXPECT_EQ(sumCol->Get<int64_t>(2), 60);
+    op->Close();
+    delete op;
+    delete factory;
+}
+
 TEST_F(SortAggregationTest, GroupStartsInOneBatchEndsInNext) {
     auto *factory = CreateSumFactory({0}, {{1}});
     auto *op = factory->CreateOperator();
