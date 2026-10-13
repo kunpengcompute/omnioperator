@@ -17,8 +17,6 @@
 
 #pragma once
 
-#include <algorithm>
-
 #include <string>
 #include <vector>
 #include "vector/vector_batch.h"
@@ -241,15 +239,11 @@ public:
         const std::vector<DataTypes> aggsOutputTypes, const std::vector<uint32_t> &aggFuncTypes,
         const std::vector<ExprPtr> &aggFilters, const std::vector<uint32_t> &maskColumns,
         const std::vector<bool> &inputRaws, const std::vector<bool> &outputPartials, const bool isStatisticalAggregate,
-        const DataTypesPtr outputType, PlanNodePtr source, Step step, bool mixedInputExpected = false,
-        bool mixedOutputEnabled = false,
-        const std::vector<std::string> &aggUdafNames = {})
+        const DataTypesPtr outputType, PlanNodePtr source, Step step, bool isSorted = false)
         : PlanNode(id), groupByKeys(groupByKeys), groupByNum(groupByNum), aggKeys(aggKeys),
           sourceDataTypes(sourceDataTypes), aggsOutputTypes(aggsOutputTypes), aggFuncTypes(aggFuncTypes),
           aggFilters(aggFilters), maskColumns(maskColumns), inputRaws(inputRaws), outputPartials(outputPartials),
-        isStatisticalAggregate(isStatisticalAggregate), outputType(outputType), sources({source}), step(step),
-        mixedInputExpected(mixedInputExpected), mixedOutputEnabled(mixedOutputEnabled),
-        aggUdafNames(aggUdafNames) {}
+        isStatisticalAggregate(isStatisticalAggregate), outputType(outputType), sources({source}), step(step), isSorted_(isSorted) {}
 
     ~AggregationNode() override = default;
 
@@ -281,13 +275,9 @@ public:
 
     const std::vector<DataTypes> &GetAggsOutputTypes() const { return aggsOutputTypes; }
 
-    const std::vector<std::string> &GetAggUdafNames() const { return aggUdafNames; }
-
     Step GetStep() const { return step;}
 
-    bool IsMixedInputExpected() const { return mixedInputExpected; }
-
-    bool IsMixedOutputEnabled() const { return mixedOutputEnabled; }
+    bool IsSorted() const { return isSorted_; }
 
 private:
     const std::vector<ExprPtr> groupByKeys;
@@ -296,7 +286,6 @@ private:
     const DataTypesPtr sourceDataTypes;
     const std::vector<DataTypes> aggsOutputTypes; // 要改成这个
     const std::vector<uint32_t> aggFuncTypes;
-    const std::vector<std::string> aggUdafNames;
     const std::vector<ExprPtr> aggFilters;
     const std::vector<uint32_t> maskColumns;
     const std::vector<bool> inputRaws;
@@ -305,8 +294,7 @@ private:
     const DataTypesPtr outputType;
     const std::vector<PlanNodePtr> sources;
     const Step step;
-    const bool mixedInputExpected;
-    const bool mixedOutputEnabled;
+    const bool isSorted_;
 };
 
 class WindowNode : public PlanNode {
@@ -512,6 +500,46 @@ enum JoinType {
 
 /// Abstract class representing inner/outer/semi/anti joins. Used as a base
 /// class for specific join implementations, e.g. hash and merge joins.
+class CascadingJoinNode : public PlanNode {
+public:
+    CascadingJoinNode(const PlanNodeId &id, int32_t cascadeLevels,
+        const std::vector<std::vector<ExprPtr>> &probeKeysList,
+        const std::vector<std::vector<ExprPtr>> &buildKeysList,
+        const std::vector<std::vector<int32_t>> &buildOutputColsList,
+        const std::vector<DataTypesPtr> &buildOutputTypesList,
+        const std::vector<PlanNodePtr> &buildNodes, PlanNodePtr probeNode)
+        : PlanNode(id), cascadeLevels_(cascadeLevels), probeKeysList_(probeKeysList),
+          buildKeysList_(buildKeysList), buildOutputColsList_(buildOutputColsList),
+          buildOutputTypesList_(buildOutputTypesList), buildNodes_(buildNodes),
+          probeNode_(std::move(probeNode)), outputType_(probeNode_->OutputType())
+    {
+        sources_.push_back(probeNode_);
+        sources_.insert(sources_.end(), buildNodes_.begin(), buildNodes_.end());
+    }
+
+    std::string_view Name() const override { return "CascadingJoin"; }
+    const DataTypesPtr &OutputType() const override { return outputType_; }
+    const std::vector<PlanNodePtr> &Sources() const override { return sources_; }
+    int32_t CascadeLevels() const { return cascadeLevels_; }
+    const std::vector<std::vector<ExprPtr>> &ProbeKeysList() const { return probeKeysList_; }
+    const std::vector<std::vector<ExprPtr>> &BuildKeysList() const { return buildKeysList_; }
+    const std::vector<std::vector<int32_t>> &BuildOutputColsList() const { return buildOutputColsList_; }
+    const std::vector<DataTypesPtr> &BuildOutputTypesList() const { return buildOutputTypesList_; }
+    const std::vector<PlanNodePtr> &BuildNodes() const { return buildNodes_; }
+    PlanNodePtr ProbeNode() const { return probeNode_; }
+
+private:
+    int32_t cascadeLevels_;
+    std::vector<std::vector<ExprPtr>> probeKeysList_;
+    std::vector<std::vector<ExprPtr>> buildKeysList_;
+    std::vector<std::vector<int32_t>> buildOutputColsList_;
+    std::vector<DataTypesPtr> buildOutputTypesList_;
+    std::vector<PlanNodePtr> buildNodes_;
+    PlanNodePtr probeNode_;
+    std::vector<PlanNodePtr> sources_;
+    DataTypesPtr outputType_;
+};
+
 class AbstractJoinNode : public PlanNode {
 public:
     AbstractJoinNode(const PlanNodeId &id, JoinType joinType_, BuildSide buildSide_, const std::vector<ExprPtr> &leftKeys_, const std::vector<ExprPtr> &rightKeys_,
@@ -732,189 +760,6 @@ public:
 private:
     const bool nullAware;
     const bool isShuffle;
-};
-
-/// Represents cascading hash joins for multi-table joins without intermediate results.
-/// Optimizes queries like A JOIN B JOIN C by avoiding intermediate result generation.
-/// Each level represents one join in the cascade.
-class CascadingJoinNode : public PlanNode {
-public:
-    CascadingJoinNode(const PlanNodeId &id, int32_t cascadeLevels,
-        const std::vector<std::vector<ExprPtr>>& probeKeysList,
-        const std::vector<std::vector<ExprPtr>>& buildKeysList,
-        const std::vector<std::vector<int32_t>>& buildOutputColsList,
-        const std::vector<DataTypesPtr>& buildOutputTypesList,
-        const std::vector<PlanNodePtr>& buildNodes,
-        PlanNodePtr probeNode)
-        : PlanNode(id),
-          cascadeLevels_(cascadeLevels),
-          probeKeysList_(probeKeysList),
-          buildKeysList_(buildKeysList),
-          buildOutputColsList_(buildOutputColsList),
-          buildOutputTypesList_(buildOutputTypesList),
-          buildNodes_(buildNodes),
-          probeNode_(std::move(probeNode))
-    {
-        if (cascadeLevels_ <= 0 ||
-            probeNode_ == nullptr ||
-            probeNode_->OutputType() == nullptr) {
-            throw omniruntime::exception::OmniException(
-                "INVALID_ARGUMENT",
-                "Invalid CascadingJoin root probe metadata");
-        }
-
-        const size_t levelCount =
-            static_cast<size_t>(cascadeLevels_);
-
-        if (probeKeysList_.size() != levelCount ||
-            buildKeysList_.size() != levelCount ||
-            buildOutputColsList_.size() != levelCount ||
-            buildOutputTypesList_.size() != levelCount ||
-            buildNodes_.size() != levelCount) {
-            throw omniruntime::exception::OmniException(
-                "INVALID_ARGUMENT",
-                "CascadingJoin level metadata size mismatch");
-        }
-
-        // CascadingJoin is a multi-source PlanNode:
-        //
-        //   source[0] = root probe
-        //   source[1] = level-0 build
-        //   source[2] = level-1 build
-        //   ...
-        sources_.push_back(probeNode_);
-        for (const auto& buildNode : buildNodes_) {
-            if (buildNode == nullptr ||
-                buildNode->OutputType() == nullptr) {
-                throw omniruntime::exception::OmniException(
-                    "INVALID_ARGUMENT",
-                    "Invalid CascadingJoin build node metadata");
-            }
-            sources_.push_back(buildNode);
-        }
-
-        // IMPORTANT:
-        //
-        // CascadingLookupJoinOperator::BuildFinalOutput() physically emits:
-        //
-        //   root probe selected columns
-        //   + level-0 selected build columns
-        //   + level-1 selected build columns
-        //   + ...
-        //
-        // At present the probe side emits the complete root-probe schema, and
-        // buildOutputColsList_[level] describes the build columns emitted for
-        // that level.
-        //
-        // Therefore CascadingJoinNode::OutputType() MUST describe exactly this
-        // expanded physical schema. Returning buildOutputTypesList_.back()
-        // reports only the final build table and causes parent Project/Filter
-        // nodes to resolve valid fields against an undersized input schema,
-        // e.g.:
-        //
-        //   Field index 3 out of range [0, 3)
-        //
-        // when the final build table has only three columns.
-        std::vector<DataTypePtr> outputTypes;
-
-        if (probeNode_ != nullptr && probeNode_->OutputType() != nullptr) {
-            const auto& probeTypes = probeNode_->OutputType()->Get();
-            outputTypes.insert(
-                outputTypes.end(),
-                probeTypes.begin(),
-                probeTypes.end());
-        }
-
-        for (size_t level = 0; level < levelCount; ++level) {
-            const auto& buildTypes = buildOutputTypesList_[level];
-            if (buildTypes == nullptr) {
-                throw omniruntime::exception::OmniException(
-                    "INVALID_ARGUMENT",
-                    "CascadingJoin build output type cannot be null");
-            }
-
-            const int32_t buildTypeCount = buildTypes->GetSize();
-            const auto& outputCols = buildOutputColsList_[level];
-
-            for (int32_t outputCol : outputCols) {
-                if (outputCol < 0 || outputCol >= buildTypeCount) {
-                    throw omniruntime::exception::OmniException(
-                        "INVALID_ARGUMENT",
-                        "CascadingJoin build output column is outside build schema");
-                }
-
-                outputTypes.emplace_back(
-                    buildTypes->GetType(outputCol));
-            }
-        }
-
-        outputType_ =
-            std::make_shared<DataTypes>(
-                std::move(outputTypes));
-    }
-
-    std::string_view Name() const override
-    {
-        return "CascadingJoin";
-    }
-
-    int32_t CascadeLevels() const
-    {
-        return cascadeLevels_;
-    }
-
-    const std::vector<std::vector<ExprPtr>>& ProbeKeysList() const
-    {
-        return probeKeysList_;
-    }
-
-    const std::vector<std::vector<ExprPtr>>& BuildKeysList() const
-    {
-        return buildKeysList_;
-    }
-
-    const std::vector<std::vector<int32_t>>& BuildOutputColsList() const
-    {
-        return buildOutputColsList_;
-    }
-
-    const std::vector<DataTypesPtr>& BuildOutputTypesList() const
-    {
-        return buildOutputTypesList_;
-    }
-
-    const std::vector<PlanNodePtr>& BuildNodes() const
-    {
-        return buildNodes_;
-    }
-
-    PlanNodePtr ProbeNode() const
-    {
-        return probeNode_;
-    }
-
-    const DataTypesPtr &OutputType() const override
-    {
-        return outputType_;
-    }
-
-    const std::vector<PlanNodePtr> &Sources() const override
-    {
-        return sources_;
-    }
-
-private:
-    const int32_t cascadeLevels_;
-    const std::vector<std::vector<ExprPtr>> probeKeysList_;
-    const std::vector<std::vector<ExprPtr>> buildKeysList_;
-    const std::vector<std::vector<int32_t>> buildOutputColsList_;
-    const std::vector<DataTypesPtr> buildOutputTypesList_;
-    const std::vector<PlanNodePtr> buildNodes_;
-    const PlanNodePtr probeNode_;
-    std::vector<PlanNodePtr> sources_;
-
-    // Exact physical output schema produced by CascadingLookupJoinOperator.
-    DataTypesPtr outputType_;
 };
 
 /// Represents inner/outer/semi/anti merge joins. Translates to an
