@@ -222,7 +222,7 @@ public:
 
     void ParseEnhanceJson(const std::string &enhancementJson, FileFormat format);
 
-    void ParsePredicate();
+    void ParsePredicate(const std::vector<std::string> &batchColumnNames);
 
     void ParseParquetPredicate();
 

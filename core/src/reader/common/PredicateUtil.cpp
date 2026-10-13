@@ -193,6 +193,89 @@ namespace common {
         }
     }
 
+    // Neutralize a leaf as a constant. isTrue must match the leaf's polarity:
+    // positive polarity (even number of enclosing NOTs) -> TRUE, negative
+    // polarity (odd number) -> FALSE. Both keep the rewritten predicate a
+    // superset of the original, so upper-layer filtering still sees every
+    // surviving row.
+    void RewriteLeafAsConstant(nlohmann::json &node, bool isTrue) {
+        node = nlohmann::json::object();
+        node["op"] = static_cast<int>(isTrue ? TRUE : FALSE);
+        node["index"] = 0;
+        node["dataType"] = static_cast<int>(omniruntime::type::OMNI_BYTE);
+        node["value"] = isTrue ? "1" : "0";
+    }
+
+    bool RemapVecPredicateConditionIndex(nlohmann::json &node,
+        const std::vector<std::string> &includedColumns,
+        const std::vector<std::string> &batchColumnNames,
+        int32_t notDepth) {
+        if (!node.contains("op")) {
+            return false;
+        }
+        PredicateOperatorType op = node["op"].get<PredicateOperatorType>();
+        switch (op) {
+            case TRUE:
+            case FALSE: {
+                return false;
+            }
+            case OR:
+            case AND: {
+                bool leftModified = false;
+                bool rightModified = false;
+                if (node.contains("left")) {
+                    leftModified = RemapVecPredicateConditionIndex(node["left"], includedColumns, batchColumnNames, notDepth);
+                }
+                if (node.contains("right")) {
+                    rightModified = RemapVecPredicateConditionIndex(node["right"], includedColumns, batchColumnNames, notDepth);
+                }
+                return leftModified || rightModified;
+            }
+            case NOT: {
+                if (node.contains("child")) {
+                    return RemapVecPredicateConditionIndex(node["child"], includedColumns, batchColumnNames, notDepth + 1);
+                }
+                return false;
+            }
+            case EQUAL_TO:
+            case GREATER_THAN:
+            case GREATER_THAN_OR_EQUAL:
+            case LESS_THAN:
+            case LESS_THAN_OR_EQUAL:
+            case IS_NOT_NULL:
+            case IS_NULL: {
+                if (!node.contains("index") || !node["index"].is_number()) {
+                    return false;
+                }
+                int32_t index = node["index"].get<int32_t>();
+                if (index < 0 || static_cast<size_t>(index) >= includedColumns.size()) {
+                    // Index points outside the Spark included-column list: the
+                    // referenced column is unavailable, so neutralize the leaf.
+                    RewriteLeafAsConstant(node, (notDepth % 2) == 0);
+                    return true;
+                }
+                const std::string &colName = includedColumns[index];
+                for (size_t i = 0; i < batchColumnNames.size(); ++i) {
+                    if (batchColumnNames[i] == colName) {
+                        int32_t newIndex = static_cast<int32_t>(i);
+                        bool changed = newIndex != index;
+                        node["index"] = newIndex;
+                        return changed;
+                    }
+                }
+                // The leaf references a Java-side column that does not appear as a
+                // top-level column in the native recordBatch (e.g. a struct
+                // sub-field expanded on the Java side but read as one struct
+                // column natively). Neutralize it by polarity.
+                RewriteLeafAsConstant(node, (notDepth % 2) == 0);
+                return true;
+            }
+            default: {
+                return false;
+            }
+        }
+    }
+
     std::unique_ptr<PredicateCondition> BuildVecPredicateCondition(nlohmann::json &json, int32_t columnCount) {
         if (!json.contains("vecPredicateCondition")) {
             return nullptr;
