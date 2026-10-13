@@ -408,8 +408,16 @@ void ReaderOptions::ParseEnhanceJson(const std::string &enhancementJson)
     }
 }
 
-void ReaderOptions::ParsePredicate()
+void ReaderOptions::ParsePredicate(const std::vector<std::string> &batchColumnNames)
 {
+    if (enhancementJson_->contains("vecPredicateCondition")) {
+        std::vector<std::string> includedColumns(includedColumnsList_.begin(), includedColumnsList_.end());
+        std::string condStr = enhancementJson_->at("vecPredicateCondition").get<std::string>();
+        auto jsonCond = nlohmann::json::parse(condStr);
+        if (common::RemapVecPredicateConditionIndex(jsonCond, includedColumns, batchColumnNames, 0)) {
+            (*enhancementJson_)["vecPredicateCondition"] = jsonCond.dump();
+        }
+    }
     ParseJson(*enhancementJson_, includedColumnsList_, julianPtr_, predicatePtr_, searchArgument_);
     if (batchLen_ > 0 && predicatePtr_ != nullptr) {
         predicatePtr_->init(batchLen_);

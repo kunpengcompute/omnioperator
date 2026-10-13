@@ -106,12 +106,23 @@ public:
 
         // Use the mappings to update included columns list
         std::list<std::string> updateIncludedColumnsList;
+        // Top-level columns of the native recordBatch, in first-appearance order.
+        // Built from the same name-resolution logic as updateIncludedColumnsList:
+        // a column whose complete name matches is itself a top-level column
+        // (ORC allows top-level names containing '.'), while a nested path
+        // contributes only its parent struct. Must stay consistent with the
+        // loop below, otherwise predicate index remapping mis-aligns.
+        std::vector<std::string> batchColumnNames;
+        std::unordered_set<std::string> seenTopColumns;
         for (const auto& col : originIncludedColumnsList) {
             // ORC allows a top-level field name to contain '.', for example
             // `logHead.neId`. Resolve the complete field name first.
             auto mapIt = sparkOrcColumnsMapping.find(col);
             if (mapIt != sparkOrcColumnsMapping.end()) {
                 updateIncludedColumnsList.push_back(mapIt->second);
+                if (seenTopColumns.insert(mapIt->second).second) {
+                    batchColumnNames.push_back(mapIt->second);
+                }
                 continue;
             }
 
@@ -124,6 +135,9 @@ public:
             auto parentIt = sparkOrcColumnsMapping.find(parentName);
             if (parentIt != sparkOrcColumnsMapping.end()) {
                 updateIncludedColumnsList.push_back(parentIt->second + col.substr(dotPos));
+                if (seenTopColumns.insert(parentIt->second).second) {
+                    batchColumnNames.push_back(parentIt->second);
+                }
             }
         }
 
@@ -175,7 +189,7 @@ public:
         }
 
         options->SetIncludedColumnsList(updateIncludedColumnsList);
-        options->ParsePredicate();
+        options->ParsePredicate(batchColumnNames);
 
         return std::move(orcReader);
     }

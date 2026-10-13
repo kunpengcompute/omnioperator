@@ -33,6 +33,22 @@ namespace common {
             std::unique_ptr<common::TimeRebaseInfo> rebaseInfo
     );
 
+    // Remap the leaf index of a vecPredicateCondition from the Spark (expanded
+    // leaf) column ordering into the native recordBatch (top-level) column
+    // ordering. Leaves that reference struct sub-fields, which do NOT exist as
+    // standalone columns in the native recordBatch, are rewritten as a
+    // constant so they do not participate in filtering. notDepth is the number
+    // of NOT nodes wrapping the current node: a leaf under an even notDepth
+    // (positive polarity) is rewritten as TRUE, and under an odd notDepth
+    // (negative polarity) as FALSE. This keeps the rewritten predicate a
+    // superset of the original one under AND/OR/NOT, so no row is wrongly
+    // filtered out and the exact filtering is left to the upper layer.
+    // Returns true if any leaf was modified.
+    bool RemapVecPredicateConditionIndex(nlohmann::json &node,
+        const std::vector<std::string> &includedColumns,
+        const std::vector<std::string> &batchColumnNames,
+        int32_t notDepth);
+
     bool GetFlatBaseVectorsFromBitMark(std::vector<BaseVector *> &baseVectors, std::vector<BaseVector *> &result,
         uint8_t *bitMark, int32_t vectorSize, const std::set<int32_t>& isNullSet, const std::set<int32_t>& isNotNullSet);
 }
