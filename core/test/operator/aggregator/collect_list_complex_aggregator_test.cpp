@@ -431,4 +431,70 @@ TEST(CollectListComplexAggregatorTest, PartialProcessGroupRowOfIntOrderPreserved
     VectorHelper::FreeVecBatch(vecBatch);
 }
 
+// ---- Complete mode (inputRaw=true, outputPartial=false): single-stage aggregation with final output ----
+TEST(CollectListComplexAggregatorTest, FactoryCompleteRowOfInt)
+{
+    CollectListAggregatorFactory factory;
+    std::vector<int32_t> channels = {0};
+    auto rowType = RowOf({IntType()});
+    DataTypes inputTypes(std::vector<DataTypePtr>{rowType});
+    DataTypes outputTypes(std::vector<DataTypePtr>{ArrayOf(rowType)});
+    auto agg = factory.CreateAggregator(inputTypes, outputTypes, channels, true, false, false);
+    ASSERT_NE(agg, nullptr);
+    EXPECT_TRUE(agg->IsInputRaw());
+    EXPECT_FALSE(agg->IsOutputPartial());
+    EXPECT_EQ(agg->GetStateSize(), 8u);
+    EXPECT_NE(dynamic_cast<CollectListComplexAggregator *>(agg.get()), nullptr);
+}
+
+TEST(CollectListComplexAggregatorTest, CompleteProcessGroupRowOfIntMultiBatchFinalOutput)
+{
+    CollectListAggregatorFactory factory;
+    std::vector<int32_t> channels = {0};
+    auto rowType = RowOf({IntType()});
+    DataTypes inputTypes(std::vector<DataTypePtr>{rowType});
+    DataTypes outputTypes(std::vector<DataTypePtr>{ArrayOf(rowType)});
+    auto agg = factory.CreateAggregator(inputTypes, outputTypes, channels, true, false, false);
+    ASSERT_NE(agg, nullptr);
+
+    auto executionContext = std::make_unique<ExecutionContext>();
+    agg->SetExecutionContext(executionContext.get());
+
+    // Two input batches, simulating consecutive AddInput rounds of a single Complete-stage operator.
+    RowVector *colVec1 = BuildRowIntColumn(3, {42, 99, 7});
+    VectorBatch *vecBatch1 = new VectorBatch(3);
+    vecBatch1->Append(colVec1);
+    RowVector *colVec2 = BuildRowIntColumn(2, {5, 13});
+    VectorBatch *vecBatch2 = new VectorBatch(2);
+    vecBatch2->Append(colVec2);
+
+    auto state = NewAndInitState(agg.get());
+    agg->ProcessGroup(state.get(), vecBatch1, 0, 3);
+    agg->ProcessGroup(state.get(), vecBatch2, 0, 2);
+
+    BaseVector *outVec = VectorHelper::CreateComplexVector(outputTypes.GetType(0).get(), 1);
+    std::vector<BaseVector *> extractVectors = {outVec};
+    agg->ExtractValues(state.get(), extractVectors, 0);
+
+    auto *arrayVec = static_cast<ArrayVector *>(extractVectors[0]);
+    EXPECT_FALSE(arrayVec->IsNull(0));
+    std::shared_ptr<BaseVector> listElem = arrayVec->GetArrayAt(0, false);
+    ASSERT_NE(listElem, nullptr);
+    auto *rowsVec = static_cast<RowVector *>(listElem.get());
+    EXPECT_EQ(rowsVec->GetSize(), 5);  // all rows from both batches, order preserved
+
+    const int32_t expected[5] = {42, 99, 7, 5, 13};
+    for (int32_t i = 0; i < 5; i++) {
+        RowVector *rowSlice = rowsVec->Slice(i, 1);
+        auto *child = static_cast<Vector<int32_t> *>(rowSlice->ChildAt(0).get());
+        EXPECT_EQ(child->GetValue(0), expected[i]);
+        delete rowSlice;
+    }
+
+    delete outVec;
+    static_cast<CollectListComplexAggregator *>(agg.get())->DestroyState(state.get());
+    VectorHelper::FreeVecBatch(vecBatch1);
+    VectorHelper::FreeVecBatch(vecBatch2);
+}
+
 }  // namespace omniruntime
