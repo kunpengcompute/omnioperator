@@ -217,7 +217,9 @@ bool Projection::Initialize(bool filter, const DataTypes &inputDataTypes, Overfl
         return SetLiteralValue(static_cast<const LiteralExpr *>(expr));
     }
 
-    // OMNI_ARRAY is not supported by codegen (ToLLVMType returns null). Only allow constant-array path.
+    // Complex outputs must fall back to Spark execution: ToLLVMType maps OMNI_ARRAY/OMNI_ROW to
+    // i64, so codegen compiles but Project cannot materialize the result (CreateFlatVector
+    // throws on complex types). Constant outputs are short-circuited above.
     if (expr->GetReturnTypeId() == OMNI_ARRAY) {
         const auto *f = dynamic_cast<const FuncExpr *>(expr);
         if (f && f->funcName == "array" && !f->arguments.empty()) {
@@ -243,6 +245,10 @@ bool Projection::Initialize(bool filter, const DataTypes &inputDataTypes, Overfl
                 return true;
             }
         }
+        return false;
+    }
+
+    if (expr->GetReturnTypeId() == OMNI_ROW || expr->GetReturnTypeId() == OMNI_MAP) {
         return false;
     }
 
