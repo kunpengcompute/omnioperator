@@ -328,7 +328,7 @@ public:
 
 private:
     bool *isSelectRow;
-    int32_t resultRowSize;
+    int32_t resultRowSize = 0;
     mem::SimpleArenaAllocator arena;
     bool hasError = false;
     std::string errorMessage;
