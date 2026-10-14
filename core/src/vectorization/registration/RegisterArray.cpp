@@ -33,7 +33,8 @@ namespace omniruntime::vectorization {
 void RegisterArrayFunctions(const std::string &prefix)
 {
     std::vector<DataTypeId> supportValueTypes = {OMNI_BOOLEAN, OMNI_BYTE, OMNI_SHORT, OMNI_INT, OMNI_LONG, OMNI_FLOAT,
-        OMNI_DOUBLE, OMNI_VARCHAR, OMNI_DATE32, OMNI_TIMESTAMP, OMNI_DECIMAL64, OMNI_DECIMAL128};
+        OMNI_DOUBLE, OMNI_VARCHAR, OMNI_DATE32, OMNI_TIMESTAMP, OMNI_DECIMAL64, OMNI_DECIMAL128,
+        OMNI_ARRAY, OMNI_MAP, OMNI_ROW};
 
     for (auto &valueType : supportValueTypes) {
         VectorFunction::RegisterVectorFunction("element_at", {OMNI_ARRAY, OMNI_INT}, valueType,

@@ -81,12 +81,12 @@ namespace omniruntime::vectorization {
             paddedLeft->SetIsField(true);
             paddedRight->SetIsField(true);
 
+            context->SetResultRowSize(totalElements);
             ExprEval lambdaEval(context);
             lambdaEval.paramNameToIdxMap = lambdaExpr->paramNameToIdxMap_;
             lambdaEval.lambdaParams_.push_back(paddedLeft);
             lambdaEval.lambdaParams_.push_back(paddedRight);
 
-            context->SetResultRowSize(totalElements);
             lambdaBody->Accept(lambdaEval);
             context->SetResultRowSize(rowSize);
             BaseVector *flatResultVec = lambdaEval.GetResult();

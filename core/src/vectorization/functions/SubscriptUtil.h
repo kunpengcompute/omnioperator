@@ -105,6 +105,32 @@ public:
         });
 
         auto elementVector = arrayVector->GetElementVector();
+        if (elementVector->GetTypeId() == OMNI_ROW) {
+            auto *sourceRow = dynamic_cast<RowVector *>(elementVector.get());
+            OMNI_CHECK(sourceRow != nullptr, "array row element is not a RowVector");
+            std::vector<std::shared_ptr<BaseVector>> children;
+            children.reserve(sourceRow->ChildSize());
+            for (int32_t childIdx = 0; childIdx < sourceRow->ChildSize(); ++childIdx) {
+                auto *sourceChild = sourceRow->ChildAt(childIdx).get();
+                auto childType = VectorHelper::GetDataType(sourceChild);
+                auto *child = VectorHelper::CreateComplexVector(childType.get(), rowSize);
+                rows.applyToSelected([&](auto row) {
+                    if (dicIndex[row] >= 0 && !sourceChild->IsNull(dicIndex[row])) {
+                        VectorHelper::CopyValue(sourceChild, dicIndex[row], child, row);
+                    } else {
+                        child->SetNull(row);
+                    }
+                });
+                children.emplace_back(child);
+            }
+            auto *rowResult = new RowVector(rowSize, children);
+            for (int32_t row = 0; row < rowSize; ++row) {
+                if (dicIndex[row] < 0) {
+                    rowResult->SetNull(row);
+                }
+            }
+            return rowResult;
+        }
         auto result = VectorHelper::CreateDictionaryVector(dicIndex, rowSize, elementVector.get(),
             elementVector->GetTypeId());
         for (auto i = 0; i < rowSize; i++) {

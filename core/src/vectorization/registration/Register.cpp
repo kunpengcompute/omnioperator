@@ -22,8 +22,6 @@ extern void RegisterConversionFunctions(const std::string &prefix);
 
 extern void RegisterDatetimeFunctions(const std::string &prefix);
 
-extern void RegisterFlinkDatetimeFunctions(const std::string &prefix);
-
 extern void RegisterJsonFunctions(const std::string &prefix);
 
 extern void RegisterMapFunctions(const std::string &prefix);
@@ -48,10 +46,7 @@ extern void RegisterHashFunctions(const std::string &prefix);
 
 extern void RegisterCollectionFunctions(const std::string &prefix);
 
-// Functions whose Flink semantics differ from Spark's; see RegisterFlink*.cpp.
-extern void RegisterFlinkCompareFunctions(const std::string &prefix);
-
-extern void RegisterFlinkStringFunctions(const std::string &prefix);
+extern void RegisterStructFunctions(const std::string &prefix);
 
 int RegisterFunctions::Register()
 {
@@ -66,7 +61,6 @@ void RegisterFunctions::RegisterAllFunctions(const std::string &prefix)
     RegisterConditionalFunctions(prefix);
     RegisterConversionFunctions(prefix);
     RegisterDatetimeFunctions(prefix);
-    RegisterFlinkDatetimeFunctions(prefix);
     RegisterJsonFunctions(prefix);
     RegisterMapFunctions(prefix);
     RegisterMathFunctions(prefix);
@@ -78,8 +72,7 @@ void RegisterFunctions::RegisterAllFunctions(const std::string &prefix)
     RegisterRegexpFunctions(prefix);
     RegisterHashFunctions(prefix);
     RegisterCollectionFunctions(prefix);
-    RegisterFlinkCompareFunctions(prefix);
-    RegisterFlinkStringFunctions(prefix);
+    RegisterStructFunctions(prefix);
 }
 
 // Called from CreateProjections/ProjectionOperatorFactory so that ProjectVec can resolve

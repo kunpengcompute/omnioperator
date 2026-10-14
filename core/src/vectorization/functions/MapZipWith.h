@@ -163,13 +163,13 @@ namespace omniruntime::vectorization {
             mergedLeftValues->SetIsField(true);
             mergedRightValues->SetIsField(true);
 
+            context->SetResultRowSize(totalMergedElements);
             ExprEval lambdaEval(context);
             lambdaEval.paramNameToIdxMap = lambdaExpr->paramNameToIdxMap_;
             lambdaEval.lambdaParams_.push_back(mergedKeys);
             lambdaEval.lambdaParams_.push_back(mergedLeftValues);
             lambdaEval.lambdaParams_.push_back(mergedRightValues);
 
-            context->SetResultRowSize(totalMergedElements);
             lambdaBody->Accept(lambdaEval);
             context->SetResultRowSize(rowSize);
             BaseVector *lambdaResult = lambdaEval.GetResult();
