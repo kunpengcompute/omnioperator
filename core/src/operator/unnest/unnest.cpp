@@ -404,13 +404,13 @@ void UnnestOperator::generateStructRepeatedValues(omniruntime::vec::BaseVector* 
                 if (inputRowVector->IsNull(i)) {
                     outputRowVector->SetNull(index);
                     for (int32_t c = 0; c < outputRowVector->ChildSize(); ++c) {
-                        outputRowVector->ChildAt(c)->SetNull(index);
+                        VectorHelper::SetNull(outputRowVector->ChildAt(c).get(), index);
                     }
                 } else {
                     outputRowVector->SetNotNull(index);
                     for (int32_t c = 0; c < inputRowVector->ChildSize(); ++c) {
                         if (inputRowVector->ChildAt(c)->IsNull(i)) {
-                            outputRowVector->ChildAt(c)->SetNull(index);
+                            VectorHelper::SetNull(outputRowVector->ChildAt(c).get(), index);
                         } else {
                             outputRowVector->ChildAt(c)->SetNotNull(index);
                             VectorHelper::CopyValue(
@@ -656,7 +656,7 @@ omniruntime::vec::BaseVector* UnnestOperator::generateUnrepeatedRowValues(
                 for (int32_t j = 0; j < rawMaxSizes_[i]; ++j) {
                     outputRowVector->SetNull(index);
                     for (int32_t c = 0; c < outputRowVector->ChildSize(); ++c) {
-                        outputRowVector->ChildAt(c)->SetNull(index);
+                        VectorHelper::SetNull(outputRowVector->ChildAt(c).get(), index);
                     }
                     index++;
                 }
@@ -669,7 +669,7 @@ omniruntime::vec::BaseVector* UnnestOperator::generateUnrepeatedRowValues(
                 if (elementVector->IsNull(srcIdx)) {
                     outputRowVector->SetNull(index);
                     for (int32_t c = 0; c < outputRowVector->ChildSize(); ++c) {
-                        outputRowVector->ChildAt(c)->SetNull(index);
+                        VectorHelper::SetNull(outputRowVector->ChildAt(c).get(), index);
                     }
                 } else {
                     outputRowVector->SetNotNull(index);
@@ -677,7 +677,7 @@ omniruntime::vec::BaseVector* UnnestOperator::generateUnrepeatedRowValues(
                         auto* srcChild = elementVector->ChildAt(c).get();
                         auto* dstChild = outputRowVector->ChildAt(c).get();
                         if (srcChild->IsNull(srcIdx)) {
-                            dstChild->SetNull(index);
+                            VectorHelper::SetNull(dstChild, index);
                         } else {
                             dstChild->SetNotNull(index);
                             VectorHelper::CopyValue(srcChild, srcIdx, dstChild, index);
@@ -690,7 +690,7 @@ omniruntime::vec::BaseVector* UnnestOperator::generateUnrepeatedRowValues(
                 for (int32_t j = length; j < rawMaxSizes_[i]; ++j) {
                     outputRowVector->SetNull(index);
                     for (int32_t c = 0; c < outputRowVector->ChildSize(); ++c) {
-                        outputRowVector->ChildAt(c)->SetNull(index);
+                        VectorHelper::SetNull(outputRowVector->ChildAt(c).get(), index);
                     }
                     index++;
                 }

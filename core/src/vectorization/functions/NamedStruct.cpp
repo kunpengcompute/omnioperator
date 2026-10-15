@@ -96,7 +96,7 @@ void NamedStructFunction::Apply(std::stack<BaseVector *> &args, const DataTypePt
             BaseVector *dstVec = resultRow->ChildAt(static_cast<int32_t>(childIdx)).get();
             int32_t readRow = (srcVec->GetEncoding() == OMNI_ENCODING_CONST) ? 0 : row;
             if (srcVec->IsNull(readRow)) {
-                dstVec->SetNull(row);
+                VectorHelper::SetNull(dstVec, row);
             } else {
                 DataTypeId fieldTypeId = rowType->Type(static_cast<int>(childIdx))->GetId();
                 int64_t *pOffset = (fieldTypeId == OMNI_MAP) ? &mapRunningOffsets[childIdx] : nullptr;
