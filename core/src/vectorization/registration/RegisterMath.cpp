@@ -8,11 +8,8 @@
 #include "../functions/Comparisons.h"
 #include "../functions/IsNull.h"
 #include "../functions/MathFunctions.h"
-#include "../functions/MathDecimalFunctions.h"
 #include "../functions/HexFunctions.h"
-#include "../functions/BinFunction.h"
 #include "../functions/ConvFunction.h"
-#include "../functions/FlinkRandomFunctions.h"
 #include "RegistrationHelpers.h"
 
 namespace omniruntime::vectorization {
@@ -45,23 +42,17 @@ void RegisterMathFunctions(const std::string &prefix)
     RegisterFunction<CosFunction, double, double>(prefix + "cos", {OMNI_DOUBLE}, OMNI_DOUBLE);
     RegisterFunction<CoshFunction, double, double>(prefix + "cosh", {OMNI_DOUBLE}, OMNI_DOUBLE);
     RegisterFunction<SinFunction, double, double>(prefix + "sin", {OMNI_DOUBLE}, OMNI_DOUBLE);
-    RegisterFunction<TanFunction, double, double>(prefix + "tan", {OMNI_DOUBLE}, OMNI_DOUBLE);
 	RegisterFunction<CbrtFunction, double, double>(prefix + "cbrt", {OMNI_DOUBLE}, OMNI_DOUBLE);
 	RegisterFunction<CeilFunction, int64_t, int64_t>(prefix + "ceil", {OMNI_LONG}, OMNI_LONG);
-    RegisterFunction<CeilFunction, int64_t, double>(prefix + "ceil", {OMNI_DOUBLE}, OMNI_LONG);
-    RegisterFunction<CeilFunction, int32_t, int32_t>(prefix + "ceil", {OMNI_INT}, OMNI_INT);
-	RegisterFunction<CeilFunction, double, double>(prefix + "ceil", {OMNI_DOUBLE}, OMNI_DOUBLE);
+	RegisterFunction<CeilFunction, int64_t, double>(prefix + "ceil", {OMNI_DOUBLE}, OMNI_LONG);
     RegisterFunction<SignFunction, double, double>(prefix + "sign", {OMNI_DOUBLE}, OMNI_DOUBLE);
     RegisterFunction<SinhFunction, double, double>(prefix + "sinh", {OMNI_DOUBLE}, OMNI_DOUBLE);
-    RegisterFunction<TanhFunction, double, double>(prefix + "tanh", {OMNI_DOUBLE}, OMNI_DOUBLE);
     RegisterFunction<HypotFunction, double, double, double>(prefix + "hypot", {OMNI_DOUBLE, OMNI_DOUBLE}, OMNI_DOUBLE);
     RegisterFunction<SqrtFunction, double, double>(prefix + "sqrt", {OMNI_DOUBLE}, OMNI_DOUBLE);
     RegisterFunction<DegreesFunction, double, double>(prefix + "degrees", {OMNI_DOUBLE}, OMNI_DOUBLE);
-    RegisterFunction<RadiansFunction, double, double>(prefix + "radians", {OMNI_DOUBLE}, OMNI_DOUBLE);
     RegisterFunction<ExpFunction, double, double>(prefix + "exp", {OMNI_DOUBLE}, OMNI_DOUBLE);
     RegisterFunction<SecFunction, double, double>(prefix + "sec", {OMNI_DOUBLE}, OMNI_DOUBLE);
     RegisterFunction<CscFunction, double, double>(prefix + "csc", {OMNI_DOUBLE}, OMNI_DOUBLE);
-    RegisterFunction<LnFunction, double, double>(prefix + "ln", {OMNI_DOUBLE}, OMNI_DOUBLE);
     RegisterFunction<Log1pFunction, double, double>(prefix + "log1p", {OMNI_DOUBLE}, OMNI_DOUBLE);
     RegisterFunction<Log10Function, double, double>(prefix + "log10", {OMNI_DOUBLE}, OMNI_DOUBLE);
     RegisterFunction<Log2Function, double, double>(prefix + "log2", {OMNI_DOUBLE}, OMNI_DOUBLE);
@@ -79,38 +70,10 @@ void RegisterMathFunctions(const std::string &prefix)
     RegisterFunction<RandFunction, double>(prefix + "random", {}, OMNI_DOUBLE);
     RegisterFunction<RandSeedFunctionInt32, double, int32_t>(prefix + "random", {OMNI_INT}, OMNI_DOUBLE);
     RegisterFunction<RandSeedFunctionInt64, double, int64_t>(prefix + "random", {OMNI_LONG}, OMNI_DOUBLE);
-    // flink_rand() / flink_rand(seed) -> DOUBLE in [0,1), Flink RAND() / RAND(seed) semantics.
-    // Registered under a dedicated name to coexist with the existing Velox/Spark "rand" above.
-    // Seeded overload replicates java.util.Random for value-by-value parity with native Flink.
-    RegisterFunction<FlinkRandFunction, double>(prefix + "flink_rand", {}, OMNI_DOUBLE);
-    RegisterFunction<FlinkRandSeedFunction, double, int32_t>(prefix + "flink_rand", {OMNI_INT}, OMNI_DOUBLE);
-    // rand_integer(bound) / rand_integer(seed, bound) -> INT in [0, bound), Flink semantics.
-    // Seeded overload replicates java.util.Random for value-by-value parity with native Flink.
-    RegisterFunction<FlinkRandIntegerFunction, int32_t, int32_t>(prefix + "rand_integer", {OMNI_INT}, OMNI_INT);
-    RegisterFunction<FlinkRandIntegerSeedFunction, int32_t, int32_t, int32_t>(
-        prefix + "rand_integer", {OMNI_INT, OMNI_INT}, OMNI_INT);
-
-    // pi()/e() — 0-arg constant functions returning Math.PI / Math.E (DOUBLE).
-    // Matches Flink PI()/E() (NILADIC, DOUBLE, deterministic constant).
-    RegisterFunction<PiFunction, double>(prefix + "pi", {}, OMNI_DOUBLE);
-    RegisterFunction<EFunction, double>(prefix + "e", {}, OMNI_DOUBLE);
-
     // Register round: round(expr) default scale=0, round(expr, scale)
     RegisterUnaryIntegralNumeric<RoundFunction>(prefix + "round");
     RegisterUnaryFloatingPoint<RoundFunction>(prefix + "round");
     RegisterRoundNumericWithScale<RoundFunction>(prefix + "round");
-
-    // Register truncate: truncate(expr) default scale=0, truncate(expr, scale).
-    // Mirrors Flink TRUNCATE(numeric, integer): truncates toward zero (DOWN) to `scale` decimals.
-    // Same overload set as round (byte/short/int/long/float/double); DECIMAL not yet supported.
-    RegisterUnaryIntegralNumeric<TruncateFunction>(prefix + "truncate");
-    RegisterUnaryFloatingPoint<TruncateFunction>(prefix + "truncate");
-    RegisterRoundNumericWithScale<TruncateFunction>(prefix + "truncate");
-
-    // bin function: converts integer to its binary string (Flink BIN, Long.toBinaryString).
-    // INT is sign-extended to 64 bits to match Flink's int->long widening.
-    RegisterFunction<BinBigintFunction, std::string, int64_t>(prefix + "bin", {OMNI_LONG}, OMNI_VARCHAR);
-    RegisterFunction<BinIntFunction, std::string, int32_t>(prefix + "bin", {OMNI_INT}, OMNI_VARCHAR);
 
     // hex function: converts integer/string/binary to hexadecimal string
     RegisterFunction<HexBigintFunction, std::string, int64_t>(prefix + "hex", {OMNI_LONG}, OMNI_VARCHAR);
@@ -118,32 +81,10 @@ void RegisterMathFunctions(const std::string &prefix)
     RegisterFunction<HexVarcharFunction, std::string, std::string_view>(prefix + "hex", {OMNI_CHAR}, OMNI_VARCHAR);
     RegisterFunction<HexVarbinaryFunction, std::string, std::string_view>(prefix + "hex", {OMNI_VARBINARY}, OMNI_VARCHAR);
 
-    // Register floor: floor(long) -> long, floor(double) -> long (Spark), floor(double) -> double (Flink)
-    // In Spark, floor must return Long type; in Flink, floor(DOUBLE) returns DOUBLE
-    RegisterFunction<FloorFunction, int64_t, double>(prefix + "floor", {OMNI_DOUBLE}, OMNI_LONG);
-    RegisterFunction<FloorFunction, int32_t, int32_t>(prefix + "floor", {OMNI_INT}, OMNI_INT);
+    // Register floor: floor(long) -> long, floor(double) -> long
+    // In Spark, floor must return Long type
     RegisterFunction<FloorFunction, int64_t, int64_t>(prefix + "floor", {OMNI_LONG}, OMNI_LONG);
-    RegisterFunction<FloorFunction, double, double>(prefix + "floor", {OMNI_DOUBLE}, OMNI_DOUBLE);
-
-    // Register floor/ceil/abs/negative for DECIMAL64 via vectorized path. Gate placeholders per
-    // name (return type == input id); FuncExpr overrides with the scale-aware FloorDecimalFunction /
-    // CeilDecimalFunction / AbsDecimalFunction built from the operand DataType (precision/scale),
-    // same pattern as sign below.
-    {
-        auto gate = std::make_shared<FloorDecimalFunction>(type::DataTypePtr(nullptr));
-        VectorFunction::RegisterVectorFunction(prefix + "floor", {OMNI_DECIMAL64}, OMNI_DECIMAL64, gate);
-        VectorFunction::RegisterVectorFunction(prefix + "floor", {OMNI_DECIMAL128}, OMNI_DECIMAL128, gate);
-    }
-    {
-        auto gate = std::make_shared<CeilDecimalFunction>(type::DataTypePtr(nullptr));
-        VectorFunction::RegisterVectorFunction(prefix + "ceil", {OMNI_DECIMAL64}, OMNI_DECIMAL64, gate);
-        VectorFunction::RegisterVectorFunction(prefix + "ceil", {OMNI_DECIMAL128}, OMNI_DECIMAL128, gate);
-    }
-    {
-        auto gate = std::make_shared<AbsDecimalFunction>(type::DataTypePtr(nullptr));
-        VectorFunction::RegisterVectorFunction(prefix + "abs", {OMNI_DECIMAL64}, OMNI_DECIMAL64, gate);
-        VectorFunction::RegisterVectorFunction(prefix + "abs", {OMNI_DECIMAL128}, OMNI_DECIMAL128, gate);
-    }
+    RegisterFunction<FloorFunction, int64_t, double>(prefix + "floor", {OMNI_DOUBLE}, OMNI_LONG);
 
     // Register factorial: factorial(int) -> bigint
     // Input: int32 (OMNI_INT), Output: int64 (OMNI_LONG)
@@ -170,36 +111,5 @@ void RegisterMathFunctions(const std::string &prefix)
         prefix + "width_bucket", {OMNI_DOUBLE, OMNI_DOUBLE, OMNI_DOUBLE, OMNI_LONG}, OMNI_LONG);
     RegisterFunction<NormalizeNaNAndZero, float, float>(prefix + "NormalizeNaNAndZero", {OMNI_FLOAT}, OMNI_FLOAT);
     RegisterFunction<NormalizeNaNAndZero, double, double>(prefix + "NormalizeNaNAndZero", {OMNI_DOUBLE}, OMNI_DOUBLE);
-
-    // Enable unary math on DECIMAL inputs (asin/... listed in DecimalMathFunctionTable()),
-    // mirroring Flink's per-function doubleValue overloads. The jsonparser gate
-    // (ParseJSONFunc) only builds a FuncExpr when the signature resolves in a registry,
-    // so we register a placeholder per name x {DECIMAL64,DECIMAL128} -> DOUBLE (same idea as
-    // the shared CastFunction placeholder in RegisterConversionFunctions). FuncExpr then
-    // overrides it with a scale-aware DecimalToDoubleMathFunction built from the operand
-    // DataType (precision/scale), which this DataTypeId-only registry cannot carry.
-    for (const auto &entry : DecimalMathFunctionTable()) {
-        auto gate = std::make_shared<DecimalToDoubleMathFunction>(type::DataTypePtr(nullptr), entry.second);
-        VectorFunction::RegisterVectorFunction(prefix + entry.first, {OMNI_DECIMAL64}, OMNI_DOUBLE, gate);
-        VectorFunction::RegisterVectorFunction(prefix + entry.first, {OMNI_DECIMAL128}, OMNI_DOUBLE, gate);
-    }
-    // Same for binary decimal math (atan2): register all DECIMAL64/DECIMAL128 operand combos so
-    // the gate passes for mixed-precision args; FuncExpr overrides with the scale-aware function.
-    for (const auto &entry : DecimalBinaryMathFunctionTable()) {
-        auto gate = std::make_shared<BinaryDecimalToDoubleMathFunction>(
-            type::DataTypePtr(nullptr), type::DataTypePtr(nullptr), entry.second);
-        VectorFunction::RegisterVectorFunction(prefix + entry.first, {OMNI_DECIMAL64, OMNI_DECIMAL64}, OMNI_DOUBLE, gate);
-        VectorFunction::RegisterVectorFunction(prefix + entry.first, {OMNI_DECIMAL64, OMNI_DECIMAL128}, OMNI_DOUBLE, gate);
-        VectorFunction::RegisterVectorFunction(prefix + entry.first, {OMNI_DECIMAL128, OMNI_DECIMAL64}, OMNI_DOUBLE, gate);
-        VectorFunction::RegisterVectorFunction(prefix + entry.first, {OMNI_DECIMAL128, OMNI_DECIMAL128}, OMNI_DOUBLE, gate);
-    }
-    // sign(DECIMAL(p,s)) -> DECIMAL(p,s) (scale-preserving, mirrors DecimalDataUtils.sign). Gate
-    // placeholder per decimal id (return type == input id); FuncExpr overrides with the scale-aware
-    // SignDecimalFunction. Uses the same input/output DataTypeId (no cross-type combos).
-    {
-        auto signGate = std::make_shared<SignDecimalFunction>(type::DataTypePtr(nullptr));
-        VectorFunction::RegisterVectorFunction(prefix + "sign", {OMNI_DECIMAL64}, OMNI_DECIMAL64, signGate);
-        VectorFunction::RegisterVectorFunction(prefix + "sign", {OMNI_DECIMAL128}, OMNI_DECIMAL128, signGate);
-    }
 }
 }

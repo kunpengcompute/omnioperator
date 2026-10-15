@@ -122,21 +122,21 @@ using namespace omniruntime::type;
     };
 
     template <typename T>
-    struct CoshFunction {
-        template <typename TInput>
-        ALWAYS_INLINE Status call(TInput &result, const TInput &a)
-        {
-            result = std::cosh(a);
-            return Status::OK();
-        }
-    };
-
-    template <typename T>
     struct SinFunction {
         template <typename TInput>
         ALWAYS_INLINE Status call(TInput &result, const TInput &a)
         {
             result = std::sin(a);
+            return Status::OK();
+        }
+    };
+
+    template <typename T>
+    struct CoshFunction {
+        template <typename TInput>
+        ALWAYS_INLINE Status call(TInput &result, const TInput &a)
+        {
+            result = std::cosh(a);
             return Status::OK();
         }
     };
