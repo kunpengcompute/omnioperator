@@ -5,25 +5,14 @@
 
 #include "ExprEval.h"
 #include <string>
-#include "codegen/expr_evaluator.h"
+#include "codegen/func_signature.h"
 #include "type/data_type.h"
-#include "vectorization/functions/TryArithmetic.h"
-#include "vectorization/functions/Md5ConcatWsFusion.h"
 
 namespace omniruntime::vectorization {
 using namespace omniruntime::expressions;
 using namespace omniruntime::mem;
 using namespace omniruntime::vec;
 using namespace omniruntime::op;
-
-BaseVector *PreserveDecimalType(BaseVector *source, BaseVector *projected)
-{
-    if (source->GetDataType() != nullptr &&
-        (source->GetTypeId() == OMNI_DECIMAL64 || source->GetTypeId() == OMNI_DECIMAL128)) {
-        VectorHelper::SetVectorDataType(projected, source->GetDataType().get());
-    }
-    return projected;
-}
 
 template <typename T>
 BaseVector *ColumnProjectionHelper(BaseVector *colVec, int32_t numSelectedRows)
@@ -35,13 +24,12 @@ BaseVector *ColumnProjectionHelper(BaseVector *colVec, int32_t numSelectedRows)
         if (constVec->HasNull() && constVec->IsNull(0)) {
             newConst->SetNulls(0, true, numSelectedRows);
         }
-        return PreserveDecimalType(colVec, newConst);
+        return newConst;
     }
     if (colVec->GetEncoding() == OMNI_DICTIONARY) {
-        return PreserveDecimalType(
-            colVec, reinterpret_cast<Vector<DictionaryContainer<T>> *>(colVec)->Slice(0, numSelectedRows));
+        return reinterpret_cast<Vector<DictionaryContainer<T>> *>(colVec)->Slice(0, numSelectedRows);
     }
-    return PreserveDecimalType(colVec, reinterpret_cast<Vector<T> *>(colVec)->Slice(0, numSelectedRows));
+    return reinterpret_cast<Vector<T> *>(colVec)->Slice(0, numSelectedRows);
 }
 
 template <typename T>
@@ -54,15 +42,13 @@ BaseVector *ColumnProjectionCopyPositionsHelper(BaseVector *colVec, int32_t *sel
         if (constVec->HasNull() && constVec->IsNull(0)) {
             newConst->SetNulls(0, true, numSelectedRows);
         }
-        return PreserveDecimalType(colVec, newConst);
+        return newConst;
     }
     if (colVec->GetEncoding() == OMNI_DICTIONARY) {
-        return PreserveDecimalType(colVec,
-            reinterpret_cast<Vector<DictionaryContainer<T>> *>(colVec)->CopyPositions(
-                selectedRows, 0, numSelectedRows));
+        return reinterpret_cast<Vector<DictionaryContainer<T>> *>(colVec)->CopyPositions(selectedRows, 0,
+            numSelectedRows);
     }
-    return PreserveDecimalType(
-        colVec, reinterpret_cast<Vector<T> *>(colVec)->CopyPositions(selectedRows, 0, numSelectedRows));
+    return reinterpret_cast<Vector<T> *>(colVec)->CopyPositions(selectedRows, 0, numSelectedRows);
 }
 
 template <typename T>
@@ -145,7 +131,6 @@ void ConstantColumnProjection(ExecutionContext *context, BaseVector *outVec, con
     switch (literalVal.GetReturnTypeId()) {
         case OMNI_INT:
         case OMNI_DATE32:
-        case OMNI_INTERVAL_MONTHS:
             SetConstantValues<int32_t>(literalVal.intVal, outVec);
             break;
         case OMNI_SHORT:
@@ -157,7 +142,6 @@ void ConstantColumnProjection(ExecutionContext *context, BaseVector *outVec, con
         case OMNI_LONG:
         case OMNI_DECIMAL64:
         case OMNI_TIMESTAMP:
-        case OMNI_INTERVAL_DAY_TIME:
             SetConstantValues<int64_t>(literalVal.longVal, outVec);
             break;
         case OMNI_DOUBLE:
@@ -213,7 +197,6 @@ void ExprEval::Visit(const LiteralExpr &e)
         switch (e.dataType->GetId()) {
             case OMNI_INT:
             case OMNI_DATE32:
-            case OMNI_INTERVAL_MONTHS:
                 constVec = new ConstVector(e.intVal, typeId, rowSize);
                 break;
             case OMNI_SHORT:
@@ -225,7 +208,6 @@ void ExprEval::Visit(const LiteralExpr &e)
             case OMNI_LONG:
             case OMNI_TIMESTAMP:
             case OMNI_DECIMAL64:
-            case OMNI_INTERVAL_DAY_TIME:
                 constVec = new ConstVector(e.longVal, typeId, rowSize);
                 break;
             case OMNI_DOUBLE:
@@ -288,9 +270,6 @@ void ExprEval::Visit(const LiteralExpr &e)
         }
         if (constVec != nullptr && e.isNull) {
             constVec->SetNulls(0, true, constVec->GetSize());
-        }
-        if (constVec != nullptr && (typeId == OMNI_DECIMAL64 || typeId == OMNI_DECIMAL128)) {
-            VectorHelper::SetVectorDataType(constVec, e.dataType.get());
         }
         inputValues_.push(constVec);
         return;
@@ -384,7 +363,6 @@ void ExprEval::Visit(const FieldExpr &e)
         switch (typeId) {
             case OMNI_INT:
             case OMNI_DATE32:
-            case OMNI_INTERVAL_MONTHS:
                 inputValues_.push(ColumnProjectionCopyPositionsHelper<int32_t>(colVec, selectRow, selectSize));
                 break;
             case OMNI_SHORT:
@@ -395,19 +373,9 @@ void ExprEval::Visit(const FieldExpr &e)
                 break;
             case OMNI_LONG:
             case OMNI_TIMESTAMP:
-            case OMNI_INTERVAL_DAY_TIME:
+            case OMNI_DECIMAL64:
                 inputValues_.push(ColumnProjectionCopyPositionsHelper<int64_t>(colVec, selectRow, selectSize));
                 break;
-            case OMNI_DECIMAL64:
-            {
-                auto projVec = ColumnProjectionCopyPositionsHelper<int64_t>(colVec, selectRow, selectSize);
-                auto retType = e.GetReturnType();
-                if (retType != nullptr) {
-                    VectorHelper::SetVectorDataType(projVec, retType.get());
-                }
-                inputValues_.push(projVec);
-                break;
-            }
             case OMNI_DOUBLE:
                 inputValues_.push(ColumnProjectionCopyPositionsHelper<double>(colVec, selectRow, selectSize));
                 break;
@@ -418,15 +386,8 @@ void ExprEval::Visit(const FieldExpr &e)
                 inputValues_.push(ColumnProjectionCopyPositionsHelper<bool>(colVec, selectRow, selectSize));
                 break;
             case OMNI_DECIMAL128:
-            {
-                auto projVec = ColumnProjectionCopyPositionsHelper<Decimal128>(colVec, selectRow, selectSize);
-                auto retType = e.GetReturnType();
-                if (retType != nullptr) {
-                    VectorHelper::SetVectorDataType(projVec, retType.get());
-                }
-                inputValues_.push(projVec);
+                inputValues_.push(ColumnProjectionCopyPositionsHelper<Decimal128>(colVec, selectRow, selectSize));
                 break;
-            }
             case OMNI_VARCHAR:
             case OMNI_CHAR:
             case OMNI_VARBINARY:
@@ -449,7 +410,6 @@ void ExprEval::Visit(const FieldExpr &e)
     switch (typeId) {
         case OMNI_INT:
         case OMNI_DATE32:
-        case OMNI_INTERVAL_MONTHS:
             inputValues_.push(ColumnProjectionHelper<int32_t>(colVec, rowSize));
             break;
         case OMNI_SHORT:
@@ -460,19 +420,9 @@ void ExprEval::Visit(const FieldExpr &e)
             break;
         case OMNI_LONG:
         case OMNI_TIMESTAMP:
-        case OMNI_INTERVAL_DAY_TIME:
+        case OMNI_DECIMAL64:
             inputValues_.push(ColumnProjectionHelper<int64_t>(colVec, rowSize));
             break;
-        case OMNI_DECIMAL64:
-        {
-            auto projVec = ColumnProjectionHelper<int64_t>(colVec, rowSize);
-            auto retType = e.GetReturnType();
-            if (retType != nullptr) {
-                VectorHelper::SetVectorDataType(projVec, retType.get());
-            }
-            inputValues_.push(projVec);
-            break;
-        }
         case OMNI_DOUBLE:
             inputValues_.push(ColumnProjectionHelper<double>(colVec, rowSize));
             break;
@@ -483,15 +433,8 @@ void ExprEval::Visit(const FieldExpr &e)
             inputValues_.push(ColumnProjectionHelper<bool>(colVec, rowSize));
             break;
         case OMNI_DECIMAL128:
-        {
-            auto projVec = ColumnProjectionHelper<Decimal128>(colVec, rowSize);
-            auto retType = e.GetReturnType();
-            if (retType != nullptr) {
-                VectorHelper::SetVectorDataType(projVec, retType.get());
-            }
-            inputValues_.push(projVec);
+            inputValues_.push(ColumnProjectionHelper<Decimal128>(colVec, rowSize));
             break;
-        }
         case OMNI_VARCHAR:
         case OMNI_CHAR:
         case OMNI_VARBINARY:
@@ -525,21 +468,12 @@ void ExprEval::Visit(const BinaryExpr &e)
 {
     e.left->Accept(*this);
     e.right->Accept(*this);
-
-    auto vectorFunction = e.vectorFunction;
-    if (e.arithmeticOp != ArithmeticOp::INVALID && e.evalMode != ArithmeticEvalMode::LEGACY) {
-        if (e.checkedArithmeticVectorFunction == nullptr) {
-            e.checkedArithmeticVectorFunction = CreateBinaryArithmeticFunction(
-                e.arithmeticOp, e.evalMode, e.left->dataType, e.right->dataType, e.dataType);
-        }
-        vectorFunction = e.checkedArithmeticVectorFunction;
-    }
-    if (vectorFunction == nullptr) {
+    if (e.vectorFunction == nullptr) {
         OMNI_THROW("Vectorization Error:", "Vector function not found for binary expression");
     }
 
     BaseVector *result = nullptr;
-    vectorFunction->Apply(inputValues_, e.dataType, result, context);
+    e.vectorFunction->Apply(inputValues_, e.dataType, result, context);
     inputValues_.push(result);
 }
 
@@ -561,25 +495,15 @@ void ExprEval::Visit(const InExpr &e)
     inputValues_.push(result);
 }
 
-void ExprEval::Visit(const InSubqueryExpr &e)
+void ExprEval::Visit(const InSubqueryExpr &)
 {
-    // Evaluate the probe value
-    e.value->Accept(*this);
-
-    // Evaluate the subquery result
-    e.subqueryResult->Accept(*this);
-
-    // Get the vector function for in_subquery
-    if (e.vectorFunction == nullptr) {
-        OMNI_THROW("Vectorization Error:", "Vector function not found for in_subquery expression");
-    }
-
-    BaseVector *result = nullptr;
-    e.vectorFunction->Apply(inputValues_, e.dataType, result, context);
-    inputValues_.push(result);
 }
 
 void ExprEval::Visit(const BetweenExpr &e) {}
+
+void ExprEval::Visit(const SimilarExpr &)
+{
+}
 
 void ExprEval::Visit(const IfExpr &e)
 {
@@ -620,47 +544,12 @@ void ExprEval::Visit(const IsNullExpr &e)
     inputValues_.push(result);
 }
 
-bool ExprEval::TryEvaluateMd5ConcatWsFusion(const FuncExpr &e)
-{
-    const auto fusionPlan = Md5ConcatWsFusion::Match(e);
-    if (fusionPlan.has_value()) {
-        std::vector<DataTypeId> fusedArgTypes(fusionPlan->concatWs->arguments.size());
-        std::transform(fusionPlan->concatWs->arguments.begin(), fusionPlan->concatWs->arguments.end(),
-            fusedArgTypes.begin(), [](Expr *expr) -> DataTypeId { return expr->GetReturnTypeId(); });
-        auto fusedSignature = std::make_shared<codegen::FunctionSignature>(
-            fusionPlan->fusedFunctionName, fusedArgTypes, e.dataType->GetId());
-        auto fusedFunction = VectorFunction::Find(fusedSignature, context->queryConfigRef());
-        if (fusedFunction != nullptr) {
-            for (Expr *argument : fusionPlan->concatWs->arguments) {
-                argument->Accept(*this);
-            }
-            BaseVector *fusedResult = nullptr;
-            fusedFunction->Apply(inputValues_, e.dataType, fusedResult, context);
-            inputValues_.push(fusedResult);
-            return true;
-        }
-    }
-    return false;
-}
-
-void ExprEval::Visit(const SimilarExpr &e)
-{
-    e.value->Accept(*this);
-    e.pattern->Accept(*this);
-    if (e.vectorFunction == nullptr) {
-        OMNI_THROW("Vectorization Error:", "Vector function not found for similar_to expression");
-    }
-    BaseVector *result = nullptr;  // SimilarFunction::Apply allocates result internally (Coalesce pattern)
-    e.vectorFunction->Apply(inputValues_, e.dataType, result, context);
-    inputValues_.push(result);
-}
-
 void ExprEval::Visit(const FuncExpr &e)
 {
-    if (TryEvaluateMd5ConcatWsFusion(e)) {
+    if (e.funcName == "aggregate") {
+        VisitArrayAggregate(e);
         return;
     }
-
     for (auto arg : e.arguments) {
         arg->Accept(*this);
     }
@@ -669,8 +558,7 @@ void ExprEval::Visit(const FuncExpr &e)
     }
     BaseVector *result = nullptr;
     auto resolved = e.vectorFunction;
-    bool needQueryConfig = (e.funcName == "spark_partition_id" || e.funcName == "uuid" || e.funcName == "rand"
-        || e.funcName == "flink_localtime" || e.funcName == "flink_localtimestamp" || e.funcName == "flink_current_date");
+    bool needQueryConfig = (e.funcName == "spark_partition_id" || e.funcName == "uuid" || e.funcName == "rand");
     if (resolved == nullptr || needQueryConfig) {
         std::vector<DataTypeId> argTypes(e.arguments.size());
         std::transform(e.arguments.begin(), e.arguments.end(), argTypes.begin(),
@@ -695,59 +583,12 @@ void ExprEval::Visit(const FuncExpr &e)
     if (e.funcName == "to_json" && !e.arguments.empty()) {
         context->SetToJsonInputType(e.arguments[0]->dataType.get());
     }
-    // json_string (Flink JSON_STRING) needs the same input DataType for ROW field names.
-    if (e.funcName == "json_string" && !e.arguments.empty()) {
-        context->SetToJsonInputType(e.arguments[0]->dataType.get());
-    }
 
     resolved->Apply(inputValues_, e.dataType, result, context);
     inputValues_.push(result);
 }
 
-void ExprEval::Visit(const SwitchExpr &e)
-{
-    std::vector<std::pair<BaseVector *, BaseVector *>> whenVecs;
-    whenVecs.reserve(e.whenClause.size());
-    for (const auto &when : e.whenClause) {
-        when.first->Accept(*this);
-        auto *condVec = inputValues_.top();
-        inputValues_.pop();
-        when.second->Accept(*this);
-        auto *resultVec = inputValues_.top();
-        inputValues_.pop();
-        whenVecs.emplace_back(condVec, resultVec);
-    }
-    BaseVector *elseVec = nullptr;
-    if (e.falseExpr != nullptr) {
-        e.falseExpr->Accept(*this);
-        elseVec = inputValues_.top();
-        inputValues_.pop();
-    }
-
-    auto *result = VectorHelper::CreateFlatVector(e.dataType->GetId(), rowSize);
-    for (int32_t row = 0; row < rowSize; ++row) {
-        BaseVector *selected = elseVec;
-        for (const auto &when : whenVecs) {
-            if (!when.first->IsNull(row) &&
-                VectorHelper::GetValueFromVector<bool>(when.first, row)) {
-                selected = when.second;
-                break;
-            }
-        }
-        if (selected == nullptr || selected->IsNull(row)) {
-            VectorHelper::SetNull(result, row);
-        } else {
-            VectorHelper::CopyValue(selected, row, result, row);
-        }
-    }
-
-    for (auto &when : whenVecs) {
-        delete when.first;
-        delete when.second;
-    }
-    delete elseVec;
-    inputValues_.push(result);
-}
+void ExprEval::Visit(const SwitchExpr &e) {}
 
 void ExprEval::Visit(const ParamRefExpr &e) {
     int32_t paramIdx = paramNameToIdxMap[e.paramName_];
