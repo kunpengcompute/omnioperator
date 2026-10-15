@@ -5,7 +5,7 @@
 
 #include "ExprEval.h"
 #include <string>
-#include "codegen/expr_evaluator.h"
+#include "codegen/func_signature.h"
 #include "type/data_type.h"
 
 namespace omniruntime::vectorization {
@@ -538,6 +538,10 @@ void ExprEval::Visit(const IsNullExpr &e)
 
 void ExprEval::Visit(const FuncExpr &e)
 {
+    if (e.funcName == "aggregate") {
+        VisitArrayAggregate(e);
+        return;
+    }
     for (auto arg : e.arguments) {
         arg->Accept(*this);
     }

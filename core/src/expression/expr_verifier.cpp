@@ -299,6 +299,39 @@ void ExprVerifier::Visit(const IsNullExpr &isNullExpr)
 
 void ExprVerifier::Visit(const FuncExpr &funcExpr)
 {
+    if (funcExpr.funcName == "aggregate") {
+        this->isSupportVectorization_ = true;
+        this->isSupportCodegen_ = false;
+        const auto &args = funcExpr.arguments;
+        auto *merge = args.size() >= 3 ? dynamic_cast<LambdaExpr *>(args[2]) : nullptr;
+        auto *finish = args.size() == 4 ? dynamic_cast<LambdaExpr *>(args[3]) : nullptr;
+        auto *arrayType = !args.empty() ? dynamic_cast<ArrayType *>(args[0]->dataType.get()) : nullptr;
+        bool valid = (args.size() == 3 || args.size() == 4) && arrayType &&
+            merge && merge->GetParamNum() == 2 &&
+            *merge->paramTypes_[0] == *args[1]->dataType &&
+            *merge->paramTypes_[1] == *arrayType->ElementType() && *merge->body_->dataType == *args[1]->dataType;
+        if (args.size() == 4) {
+            valid = valid && finish && finish->GetParamNum() == 1 &&
+                *finish->paramTypes_[0] == *args[1]->dataType && *finish->body_->dataType == *funcExpr.dataType;
+        } else if (valid) {
+            valid = *args[1]->dataType == *funcExpr.dataType;
+        }
+        if (!valid) {
+            this->isSupportVectorization_ = false;
+            unSupportedReason = "aggregate requires array, zero, merge(state, element), optional finish(state)";
+            return;
+        }
+        for (auto *arg : args) {
+            if (!VisitExpr(*arg)) {
+                this->isSupportVectorization_ = false;
+                if (unSupportedReason.empty()) {
+                    unSupportedReason = "Unsupported aggregate argument or lambda body";
+                }
+                return;
+            }
+        }
+        return;
+    }
     if (funcExpr.vectorFunction == nullptr) {
         this->isSupportVectorization_ = false;
     }
@@ -370,6 +403,9 @@ void ExprVerifier::Visit(const FuncExpr &funcExpr)
     auto function = codegen::FunctionRegistry::LookupFunction(signature.get());
     if (function == nullptr) {
         this->isSupportCodegen_ = false;
+        if (funcExpr.vectorFunction == nullptr && unSupportedReason.empty()) {
+            unSupportedReason = "No native implementation for function: " + funcExpr.funcName;
+        }
         return;
     }
 }

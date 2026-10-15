@@ -510,6 +510,9 @@ public:
     }
     bool supportVectorized() const override
     {
+        if (funcName == "aggregate") {
+            return arguments.size() >= 3 && arguments[0]->supportVectorized() && arguments[1]->supportVectorized();
+        }
         if (vectorFunction == nullptr) {
             return false;
         }

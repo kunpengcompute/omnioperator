@@ -73,7 +73,16 @@ std::vector<BaseVector *> GetConstantInputs(const std::vector<Expr *> &arguments
                 case OMNI_VARBINARY:
                     constantInputs.push_back(new ConstVector(std::string_view(*literalExpr->stringVal), typeId));
                     break;
-                default: LogError("Do not support such vector type %d", typeId);
+                // Complex literals are evaluated by ExprEval. They are not scalar
+                // constants for function factories; preserve their argument slots.
+                case OMNI_ARRAY:
+                case OMNI_MAP:
+                case OMNI_ROW:
+                    constantInputs.push_back(nullptr);
+                    break;
+                default:
+                    constantInputs.push_back(nullptr);
+                    LogError("Do not support such vector type %d", typeId);
             }
         } else {
             constantInputs.push_back(nullptr);
