@@ -287,20 +287,26 @@ void ExprEval::Visit(const LiteralExpr &e)
         return;
     }
     if (typeId == OMNI_ARRAY) {
-        BaseVector *arrayVec = nullptr;
-        VectorHelper::CreateNullArrayVector(rowSize, e.dataType, arrayVec);
+        BaseVector *arrayVec = e.isNull ? nullptr : VectorHelper::CreateComplexVector(e.dataType.get(), rowSize);
+        if (e.isNull) {
+            VectorHelper::CreateNullArrayVector(rowSize, e.dataType, arrayVec);
+        }
         inputValues_.push(arrayVec);
         return;
     }
     if (typeId == OMNI_MAP) {
-        BaseVector *mapVec = nullptr;
-        VectorHelper::CreateNullMapVector(rowSize, e.dataType, mapVec);
+        BaseVector *mapVec = e.isNull ? nullptr : VectorHelper::CreateComplexVector(e.dataType.get(), rowSize);
+        if (e.isNull) {
+            VectorHelper::CreateNullMapVector(rowSize, e.dataType, mapVec);
+        }
         inputValues_.push(mapVec);
         return;
     }
     if (typeId == OMNI_ROW) {
-        BaseVector *rowVector = nullptr;
-        VectorHelper::CreateNullRowVector(rowSize, e.dataType, rowVector);
+        BaseVector *rowVector = e.isNull ? nullptr : VectorHelper::CreateComplexVector(e.dataType.get(), rowSize);
+        if (e.isNull) {
+            VectorHelper::CreateNullRowVector(rowSize, e.dataType, rowVector);
+        }
         inputValues_.push(rowVector);
         return;
     }
