@@ -127,6 +127,8 @@ OmniStatus SortAggregationOperator::Init()
     for (auto &dt : outputTypes) {
         rowSize += OperatorUtil::GetTypeSize(dt);
     }
+    outputBatchSize_ = OperatorUtil::GetConfiguredMaxRowCount(
+        rowSize > 0 ? rowSize : 1, &executionContext->queryConfigRef());
 
     return OMNI_STATUS_NORMAL;
 }
@@ -215,8 +217,7 @@ void SortAggregationOperator::FinalizeCurrentGroup()
     outputGroup.keyNulls = cachedKeyNulls;
     outputGroup.stringLengths = cachedKeyStringLengths;
     if (totalAggStatesSize > 0) {
-        auto *stateCopy = reinterpret_cast<AggregateState *>(
-            executionContext->GetArena()->Allocate(totalAggStatesSize));
+        auto *stateCopy = AcquireStateSlot();
         memcpy(stateCopy, currentGroupState, totalAggStatesSize);
         outputGroup.state = stateCopy;
     }
@@ -229,6 +230,32 @@ void SortAggregationOperator::ResetAggStates()
         for (auto &aggregator : aggregators) {
             aggregator->InitState(currentGroupState);
         }
+    }
+}
+
+AggregateState *SortAggregationOperator::AcquireStateSlot()
+{
+    if (freeStateSlots_.empty()) {
+        int32_t slotsPerBlock = outputBatchSize_ > 0 ? outputBatchSize_ : 1;
+        auto block = std::make_unique<uint8_t[]>(
+            static_cast<size_t>(slotsPerBlock) * static_cast<size_t>(totalAggStatesSize));
+        auto *base = block.get();
+        freeStateSlots_.reserve(freeStateSlots_.size() + static_cast<size_t>(slotsPerBlock));
+        for (int32_t i = 0; i < slotsPerBlock; ++i) {
+            freeStateSlots_.push_back(
+                reinterpret_cast<AggregateState *>(base + static_cast<size_t>(i) * totalAggStatesSize));
+        }
+        stateSlotBlocks_.push_back(std::move(block));
+    }
+    AggregateState *slot = freeStateSlots_.back();
+    freeStateSlots_.pop_back();
+    return slot;
+}
+
+void SortAggregationOperator::ReleaseStateSlot(AggregateState *slot)
+{
+    if (slot != nullptr) {
+        freeStateSlots_.push_back(slot);
     }
 }
 
@@ -287,25 +314,37 @@ int32_t SortAggregationOperator::AddInput(VectorBatch *vecBatch)
 int32_t SortAggregationOperator::GetOutput(VectorBatch **outputVecBatch)
 {
     if (!hasInputedData()) {
+        if (noMoreInput_) {
+            SetStatus(OMNI_STATUS_FINISHED);
+        }
         return 0;
     }
 
+    // While more input may still arrive, only emit once a full batch of finalized
+    // groups has accumulated; the in-flight group is never finalized here because
+    // later batches can still append rows with the same key.
     if (!noMoreInput_) {
-        SetStatus(OMNI_STATUS_NORMAL);
-        return 0;
+        int32_t pendingCount = static_cast<int32_t>(pendingOutputGroups.size()) - outputCursor;
+        if (pendingCount < outputBatchSize_) {
+            SetStatus(OMNI_STATUS_NORMAL);
+            return 0;
+        }
     }
 
-    if (hasGroupStarted) {
+    if (noMoreInput_ && hasGroupStarted) {
         FinalizeCurrentGroup();
         hasGroupStarted = false;
     }
 
     if (pendingOutputGroups.empty() || outputCursor >= static_cast<int32_t>(pendingOutputGroups.size())) {
-        SetStatus(OMNI_STATUS_FINISHED);
+        if (noMoreInput_) {
+            SetStatus(OMNI_STATUS_FINISHED);
+        }
         return 0;
     }
 
-    int32_t outputRowCount = static_cast<int32_t>(pendingOutputGroups.size()) - outputCursor;
+    int32_t remaining = static_cast<int32_t>(pendingOutputGroups.size()) - outputCursor;
+    int32_t outputRowCount = remaining < outputBatchSize_ ? remaining : outputBatchSize_;
     auto *output = new VectorBatch(outputRowCount);
     for (auto &dt : outputTypes) {
         auto typeId = dt->GetId();
@@ -357,9 +396,8 @@ int32_t SortAggregationOperator::GetOutput(VectorBatch **outputVecBatch)
     int32_t groupColNum = static_cast<int32_t>(groupByCols.size());
     size_t aggNum = aggregators.size();
 
-    for (int32_t outRow = 0; outputCursor < static_cast<int32_t>(pendingOutputGroups.size());
-         ++outputCursor, ++outRow) {
-        auto &group = pendingOutputGroups[outputCursor];
+    for (int32_t outRow = 0; outRow < outputRowCount; ++outRow) {
+        auto &group = pendingOutputGroups[static_cast<size_t>(outputCursor) + outRow];
         size_t keyOffset = 0;
 
         for (int32_t i = 0; i < groupColNum; ++i) {
@@ -388,7 +426,7 @@ int32_t SortAggregationOperator::GetOutput(VectorBatch **outputVecBatch)
     if (aggNum > 0 && totalAggStatesSize > 0) {
         std::vector<AggregateState *> allStates(outputRowCount);
         for (int32_t row = 0; row < outputRowCount; ++row) {
-            allStates[row] = pendingOutputGroups[outputCursor - outputRowCount + row].state;
+            allStates[row] = pendingOutputGroups[static_cast<size_t>(outputCursor) + row].state;
         }
         int32_t aggOutputStartIndex = groupColNum;
         for (size_t aggIndex = 0; aggIndex < aggNum; ++aggIndex) {
@@ -402,26 +440,45 @@ int32_t SortAggregationOperator::GetOutput(VectorBatch **outputVecBatch)
             aggregator->ExtractValuesBatch(allStates, adaptAggVectors, 0, outputRowCount);
         }
 
-        // Pending states are memcpy copies into the arena; after extraction release each
-        // aggregator's state-owned complex copies here, otherwise they stay live until the
-        // aggregator destructor (arena memory alone never frees them).
+        // Pending states live in recycled slots; after extraction release each
+        // aggregator's state-owned complex copies and return the slot, otherwise
+        // the payload stays live until the aggregator destructor.
         for (int32_t row = 0; row < outputRowCount; ++row) {
             for (auto &aggregator : aggregators) {
                 aggregator->DestroyState(allStates[row]);
             }
+            ReleaseStateSlot(allStates[row]);
         }
     }
 
-    pendingOutputGroups.clear();
-    outputCursor = 0;
+    // Release the emitted groups' key storage immediately instead of holding all
+    // keys until the end; states were already released above via DestroyState.
+    for (int32_t row = 0; row < outputRowCount; ++row) {
+        auto &group = pendingOutputGroups[static_cast<size_t>(outputCursor) + row];
+        group.keyData = std::vector<uint8_t>();
+        group.keyNulls = std::vector<bool>();
+        group.stringLengths = std::vector<uint32_t>();
+        group.state = nullptr;
+    }
+    outputCursor += outputRowCount;
+    if (outputCursor >= static_cast<int32_t>(pendingOutputGroups.size())) {
+        pendingOutputGroups.clear();
+        outputCursor = 0;
+    }
     *outputVecBatch = output;
-    SetStatus(OMNI_STATUS_FINISHED);
+    if (noMoreInput_ && pendingOutputGroups.empty()) {
+        SetStatus(OMNI_STATUS_FINISHED);
+    }
     return outputRowCount;
 }
 
 OmniStatus SortAggregationOperator::Close()
 {
     executionContext->GetArena()->Reset();
+    // State slots are plain heap blocks outside the arena; return them here
+    // instead of waiting for operator destruction.
+    freeStateSlots_.clear();
+    stateSlotBlocks_.clear();
     UpdateCloseInfo();
     return OMNI_STATUS_NORMAL;
 }

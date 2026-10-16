@@ -71,6 +71,10 @@ private:
 
     void ResetAggStates();
 
+    AggregateState *AcquireStateSlot();
+
+    void ReleaseStateSlot(AggregateState *slot);
+
     void OutputGroup(VectorBatch *output, int32_t outputRowIdx);
 
     std::vector<ColumnIndex> groupByCols;
@@ -101,6 +105,14 @@ private:
     std::vector<PendingOutputGroup> pendingOutputGroups;
     std::vector<type::DataTypePtr> outputTypes;
     int32_t outputCursor = 0;
+    int32_t outputBatchSize_ = 0;
+
+    // Rotating slots back pendingOutputGroups[].state: FinalizeCurrentGroup copies
+    // the live group state into a recycled slot instead of appending into the
+    // operator arena, so pending state bytes stay bounded by the downstream
+    // consumption lag rather than the total group count.
+    std::vector<std::unique_ptr<uint8_t[]>> stateSlotBlocks_;
+    std::vector<AggregateState *> freeStateSlots_;
 };
 
 class SortAggregationOperatorFactory : public AggregationCommonOperatorFactory {

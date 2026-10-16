@@ -55,6 +55,18 @@ public:
 
     int32_t GetOutput(omniruntime::vec::VectorBatch **outputVecBatch) override;
 
+    void setNoMoreInput(bool noMoreInput) override
+    {
+        noMoreInput_ = noMoreInput;
+        sortAggOperator->setNoMoreInput(noMoreInput);
+    }
+
+    void noMoreInput() override
+    {
+        noMoreInput_ = true;
+        sortAggOperator->noMoreInput();
+    }
+
     void ProcessRow(uintptr_t rowValues[], int32_t lens[]);
 
     OmniStatus Close() override;
