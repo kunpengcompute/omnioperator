@@ -228,20 +228,16 @@ void SortAggregationWithExprOperator::ProcessRow(uintptr_t rowValues[], int32_t 
 
 int32_t SortAggregationWithExprOperator::GetOutput(VectorBatch **outputVecBatch)
 {
-    if (!noMoreInput_) {
-        SetStatus(OMNI_STATUS_NORMAL);
-        return 0;
-    }
     if (isFinished() || sortAggOperator->isFinished()) {
         UpdateSpilledMetrics(sortAggOperator);
         SetStatus(OMNI_STATUS_FINISHED);
         return 0;
     }
+    // Stream mode: while more input may still arrive, the inner operator may
+    // return 0 batches (pending groups below outputBatchSize_) without being
+    // finished, so completion is derived from the inner status only.
     int32_t status = sortAggOperator->GetOutput(outputVecBatch);
     SetStatus(sortAggOperator->GetStatus());
-    if (*outputVecBatch == nullptr) {
-        SetStatus(OMNI_STATUS_FINISHED);
-    }
 
     if (status == OMNI_STATUS_FINISHED) {
         UpdateSpilledMetrics(sortAggOperator);
