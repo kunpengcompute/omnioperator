@@ -90,6 +90,15 @@ public:
     void ExtractValuesForSpill(std::vector<AggregateState *> &groupStates, std::vector<BaseVector *> &vectors) override;
     void InitState(AggregateState *state) override;
     void InitStates(std::vector<AggregateState *> &groupStates) override;
+    void DestroyState(AggregateState *state) override
+    {
+        auto *s = ComplexVarcharState::CastState(state + aggStateOffset);
+        s->ReleaseSortKey();
+        if (s->targetValue != nullptr) {
+            ownedValues_.Release(s->targetValue);
+            s->targetValue = nullptr;
+        }
+    }
     std::vector<DataTypePtr> GetSpillType() override;
     size_t GetStateSize() override { return sizeof(ComplexVarcharState); }
     void ProcessGroupUnspill(std::vector<UnspillRowInfo> &unspillRows, int32_t rowCount, int32_t &vectorIndex) override;

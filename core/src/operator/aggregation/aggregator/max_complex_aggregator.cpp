@@ -37,6 +37,15 @@ void MaxComplexAggregator::InitStates(std::vector<AggregateState *> &groupStates
     }
 }
 
+void MaxComplexAggregator::DestroyState(AggregateState *state)
+{
+    auto *complexState = ComplexState::CastState(state + aggStateOffset);
+    if (complexState->currentValue != nullptr) {
+        ownedValues_.Release(complexState->currentValue);
+        complexState->currentValue = nullptr;
+    }
+}
+
 std::vector<DataTypePtr> MaxComplexAggregator::GetSpillType()
 {
     std::vector<DataTypePtr> spillTypes;

@@ -401,6 +401,15 @@ int32_t SortAggregationOperator::GetOutput(VectorBatch **outputVecBatch)
             aggOutputStartIndex += oneAggOutputCols;
             aggregator->ExtractValuesBatch(allStates, adaptAggVectors, 0, outputRowCount);
         }
+
+        // Pending states are memcpy copies into the arena; after extraction release each
+        // aggregator's state-owned complex copies here, otherwise they stay live until the
+        // aggregator destructor (arena memory alone never frees them).
+        for (int32_t row = 0; row < outputRowCount; ++row) {
+            for (auto &aggregator : aggregators) {
+                aggregator->DestroyState(allStates[row]);
+            }
+        }
     }
 
     pendingOutputGroups.clear();
