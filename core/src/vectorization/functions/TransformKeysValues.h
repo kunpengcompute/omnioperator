@@ -26,7 +26,6 @@ namespace omniruntime::vectorization {
         {
             BaseVector *arrBaseVec = args.top();
             args.pop();
-            auto arrGuard = MakeVectorArgGuard(arrBaseVec);
 
             const expressions::LambdaExpr *lambdaExpr = context->GetCurrentLambda();
             if (lambdaExpr == nullptr) {
@@ -34,7 +33,7 @@ namespace omniruntime::vectorization {
             }
             expressions::Expr *lambdaBody = lambdaExpr->GetBody();
             if (lambdaBody->GetType() == expressions::ExprType::PARAM_REF_E) {
-                result = arrGuard.release();
+                result = arrBaseVec;
                 return;
             }
             int32_t mapRowSize = arrBaseVec->GetSize();
@@ -45,8 +44,19 @@ namespace omniruntime::vectorization {
             auto srcKeyEleTypeId = srcMapVec->GetKeyVector()->GetTypeId();
             auto srcValueEleTypeId = srcMapVec->GetValueVector()->GetTypeId();
 
+            auto outMapType = std::dynamic_pointer_cast<MapType>(outputType);
+            DataTypePtr outKeyType = outMapType != nullptr ? outMapType->Key() : nullptr;
+            DataTypePtr outValueType = outMapType != nullptr ? outMapType->Value() : nullptr;
+
             result = new MapVector(mapRowSize);
             auto *dstMapVec = static_cast<MapVector *>(result);
+            auto emptyProjection = [dstMapVec, &outKeyType, &outValueType, srcKeyEleTypeId, srcValueEleTypeId]() {
+                if (outKeyType != nullptr && outValueType != nullptr) {
+                    VectorHelper::EmptyMapProjection(dstMapVec, outKeyType, outValueType);
+                } else {
+                    VectorHelper::EmptyMapProjection(dstMapVec, srcKeyEleTypeId, srcValueEleTypeId);
+                }
+            };
 
             for (int32_t i = 0; i < mapRowSize; ++i) {
                 if (srcMapVec->IsNull(i)) {
@@ -56,7 +66,8 @@ namespace omniruntime::vectorization {
             }
 
             if (mapRowSize == 0 || srcMapVec->GetNullCount() == mapRowSize) {
-                VectorHelper::EmptyMapProjection(dstMapVec, srcKeyEleTypeId, srcValueEleTypeId);
+                emptyProjection();
+                delete srcMapVec;
                 return;
             }
 
@@ -66,7 +77,8 @@ namespace omniruntime::vectorization {
             valueElementVec = srcMapVec->GetValueVector().get();
             if (keyElementVec == nullptr || keyElementVec->GetSize() == 0 ||
                 valueElementVec == nullptr || valueElementVec->GetSize() == 0) {
-                VectorHelper::EmptyMapProjection(dstMapVec, srcKeyEleTypeId, srcValueEleTypeId);
+                emptyProjection();
+                delete srcMapVec;
                 return;
             }
             keyElementVec->SetIsField(true);
@@ -82,6 +94,7 @@ namespace omniruntime::vectorization {
             context->SetResultRowSize(mapRowSize);
             BaseVector *flatResultVec = lambdaEval.GetResult();
             if (flatResultVec == nullptr) {
+                delete srcMapVec;
                 throw OmniException("TRANSFORM_ERROR", "Lambda execute return null result");
             }
 
@@ -92,6 +105,7 @@ namespace omniruntime::vectorization {
                 dstMapVec->SetKeyVector(srcMapVec->GetKeyVector());
                 dstMapVec->AddValues(flatResultVec);
             }
+            delete srcMapVec;
         }
     };
 }

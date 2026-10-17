@@ -26,7 +26,6 @@ namespace omniruntime::vectorization {
         {
             BaseVector *arrBaseVec = args.top();
             args.pop();
-            auto arrGuard = MakeVectorArgGuard(arrBaseVec);
 
             const expressions::LambdaExpr *lambdaExpr = context->GetCurrentLambda();
             if (lambdaExpr == nullptr) {
@@ -37,7 +36,7 @@ namespace omniruntime::vectorization {
             }
             expressions::Expr *lambdaBody = lambdaExpr->GetBody();
             if (lambdaBody->GetType() == expressions::ExprType::PARAM_REF_E) {
-                result = arrGuard.release();
+                result = arrBaseVec;
                 return;
             }
 
@@ -51,6 +50,15 @@ namespace omniruntime::vectorization {
             }
             auto srcEleTypeId = srcArrVec->GetElementVector()->GetTypeId();
 
+            auto outArrayType = std::dynamic_pointer_cast<ArrayType>(outputType);
+            DataTypePtr outEleType = outArrayType != nullptr ? outArrayType->ElementType() : nullptr;
+            auto emptyProjection = [&outEleType, srcEleTypeId](ArrayVector *dstArr) {
+                if (outEleType != nullptr) {
+                    VectorHelper::EmptyArrayProjection(dstArr, outEleType);
+                } else {
+                    VectorHelper::EmptyArrayProjection(dstArr, srcEleTypeId);
+                }
+            };
 
             int32_t arrRowSize = srcArrVec->GetSize();
             result = new ArrayVector(arrRowSize);
@@ -67,24 +75,16 @@ namespace omniruntime::vectorization {
             }
 
             if (arrRowSize == 0 || srcArrVec->GetNullCount() == arrRowSize) {
-                if (srcEleTypeId == OMNI_ARRAY) {
-                    auto emptyInnerVec = new ArrayVector(0);
-                    dstArrVec->SetElementVector(std::shared_ptr<BaseVector>(emptyInnerVec));
-                } else {
-                    VectorHelper::EmptyArrayProjection(dstArrVec, srcEleTypeId);
-                }
+                emptyProjection(dstArrVec);
+                delete srcArrVec;
                 return;
             }
 
             BaseVector *flatElementVec = srcArrVec->GetElementVector().get();
             flatElementVec->SetIsField(true);
             if (flatElementVec == nullptr || flatElementVec->GetSize() == 0) {
-                if (srcEleTypeId == OMNI_ARRAY) {
-                    auto emptyInnerVec = new ArrayVector(0);
-                    dstArrVec->SetElementVector(std::shared_ptr<BaseVector>(emptyInnerVec));
-                } else {
-                    VectorHelper::EmptyArrayProjection(dstArrVec, srcEleTypeId);
-                }
+                emptyProjection(dstArrVec);
+                delete srcArrVec;
                 return;
             }
 
@@ -97,10 +97,12 @@ namespace omniruntime::vectorization {
             context->SetResultRowSize(dstArrVec->GetSize());
             BaseVector *flatResultVec = lambdaEval.GetResult();
             if (flatResultVec == nullptr) {
+                delete srcArrVec;
                 throw OmniException("TRANSFORM_ERROR", "Lambda execute return null result");
             }
 
             dstArrVec->SetElementVectorFromRaw(flatResultVec);
+            delete srcArrVec;
         }
     };
 }

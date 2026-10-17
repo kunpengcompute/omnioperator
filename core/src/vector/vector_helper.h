@@ -1862,6 +1862,17 @@ public:
         dstArrVec->SetElementVector(std::shared_ptr<BaseVector>(emptyElemVec));
     }
 
+    // Preferred overload: keeps the full element type (e.g. struct fields, nested
+    // array/map element types, decimal precision) instead of a bare DataTypeId,
+    // so complex element vectors are created with a correct schema.
+    static void EmptyArrayProjection(ArrayVector *dstArrVec, const DataTypePtr &elementType)
+    {
+        if (dstArrVec == nullptr || elementType == nullptr) {
+            return;
+        }
+        dstArrVec->SetElementVector(CreateComplexVectorShared(elementType.get(), 0));
+    }
+
     static void EmptyMapProjection(MapVector *dstArrVec, DataTypeId keyTypeId, DataTypeId valueTypeId)
     {
         if (dstArrVec == nullptr) {
@@ -1871,6 +1882,17 @@ public:
         auto emptyValueElemVec = VectorHelper::CreateFlatVector(static_cast<int32_t>(valueTypeId),0);
         dstArrVec->SetKeyVector(std::shared_ptr<BaseVector>(emptyKeyElemVec));
         dstArrVec->SetValueVector(std::shared_ptr<BaseVector>(emptyValueElemVec));
+    }
+
+    // Preferred overload: keeps full key/value types so complex values (struct,
+    // nested array/map, decimal) get correctly schematized empty vectors.
+    static void EmptyMapProjection(MapVector *dstMapVec, const DataTypePtr &keyType, const DataTypePtr &valueType)
+    {
+        if (dstMapVec == nullptr || keyType == nullptr || valueType == nullptr) {
+            return;
+        }
+        dstMapVec->SetKeyVector(CreateComplexVectorShared(keyType.get(), 0));
+        dstMapVec->SetValueVector(CreateComplexVectorShared(valueType.get(), 0));
     }
 
     static void CreateNullArrayVector(int32_t rowSize, const DataTypePtr& dataType, BaseVector*& output)

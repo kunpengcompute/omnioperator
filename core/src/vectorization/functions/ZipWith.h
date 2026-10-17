@@ -26,10 +26,8 @@ namespace omniruntime::vectorization {
         {
             BaseVector *rightBaseVec = args.top();
             args.pop();
-            auto rightGuard = MakeVectorArgGuard(rightBaseVec);
             BaseVector *leftBaseVec = args.top();
             args.pop();
-            auto leftGuard = MakeVectorArgGuard(leftBaseVec);
 
             const expressions::LambdaExpr *lambdaExpr = context->GetCurrentLambda();
             if (lambdaExpr == nullptr) {
@@ -66,7 +64,15 @@ namespace omniruntime::vectorization {
             if (totalElements == 0) {
                 auto leftEleVec = leftArrVec->GetElementVector();
                 DataTypeId eleTypeId = leftEleVec ? leftEleVec->GetTypeId() : OMNI_INT;
-                VectorHelper::EmptyArrayProjection(dstArrVec, eleTypeId);
+                auto outArrayType = std::dynamic_pointer_cast<ArrayType>(outputType);
+                DataTypePtr outEleType = outArrayType != nullptr ? outArrayType->ElementType() : nullptr;
+                if (outEleType != nullptr) {
+                    VectorHelper::EmptyArrayProjection(dstArrVec, outEleType);
+                } else {
+                    VectorHelper::EmptyArrayProjection(dstArrVec, eleTypeId);
+                }
+                delete leftArrVec;
+                delete rightArrVec;
                 return;
             }
 
@@ -91,10 +97,14 @@ namespace omniruntime::vectorization {
             context->SetResultRowSize(rowSize);
             BaseVector *flatResultVec = lambdaEval.GetResult();
             if (flatResultVec == nullptr) {
+                delete leftArrVec;
+                delete rightArrVec;
                 throw OmniException("ZIP_WITH_ERROR", "Lambda execute return null result");
             }
 
             dstArrVec->SetElementVectorFromRaw(flatResultVec);
+            delete leftArrVec;
+            delete rightArrVec;
         }
 
     private:
