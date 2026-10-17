@@ -164,6 +164,8 @@ extern "C" DLLEXPORT double NormalizeNaNAndZero(double value);
 
 extern "C" DLLEXPORT double PowerDouble(double base, double exponent);
 
+extern "C" DLLEXPORT double Log10Double(double value);
+
 // float binary operations
 extern "C" DLLEXPORT float AddFloat(float left, float right);
 
