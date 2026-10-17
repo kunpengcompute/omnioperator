@@ -1344,8 +1344,8 @@ void VectorHelper::CopyFlatVector(BaseVector *destVector, BaseVector *srcVector,
 
     auto srcSize = srcVector->GetSize();
     if (UNLIKELY(offset + length > srcSize)) {
-        std::string message("Copy vector out of src range(needed size:%d, real size:%d).", offset + length,
-            srcSize);
+        const std::string message = "Copy vector out of src range (needed size: " +
+            std::to_string(offset + length) + ", real size: " + std::to_string(srcSize) + ").";
         throw OmniException("OPERATOR_RUNTIME_ERROR", message);
     }
 

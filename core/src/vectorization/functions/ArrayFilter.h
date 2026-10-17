@@ -46,15 +46,25 @@ namespace omniruntime::vectorization {
             std::shared_ptr<BaseVector> elementVecHolder = srcArrVec->GetElementVector();
             auto srcEleTypeId = elementVecHolder->GetTypeId();
 
+            auto outArrayType = std::dynamic_pointer_cast<ArrayType>(outputType);
+            DataTypePtr outEleType = outArrayType != nullptr ? outArrayType->ElementType() : nullptr;
+
             int32_t arrRowSize = srcArrVec->GetSize();
             result = new ArrayVector(arrRowSize);
             auto *dstArrVec = static_cast<ArrayVector *>(result);
+            auto emptyProjection = [dstArrVec, &outEleType, srcEleTypeId]() {
+                if (outEleType != nullptr) {
+                    VectorHelper::EmptyArrayProjection(dstArrVec, outEleType);
+                } else {
+                    VectorHelper::EmptyArrayProjection(dstArrVec, srcEleTypeId);
+                }
+            };
 
             if (arrRowSize == 0 || srcArrVec->GetNullCount() == arrRowSize) {
                 for (int32_t i = 0; i < arrRowSize; ++i) {
                     dstArrVec->SetNull(i);
                 }
-                VectorHelper::EmptyArrayProjection(dstArrVec, srcEleTypeId);
+                emptyProjection();
                 delete srcArrVec;
                 return;
             }
@@ -66,12 +76,11 @@ namespace omniruntime::vectorization {
                         dstArrVec->SetNull(i);
                     }
                 }
-                VectorHelper::EmptyArrayProjection(dstArrVec, srcEleTypeId);
+                emptyProjection();
                 delete srcArrVec;
                 return;
             }
             flatElementVec->SetIsField(true);
-
             int32_t elemSize = flatElementVec->GetSize();
             std::unique_ptr<BaseVector> lambdaInputHolder(flatElementVec->Slice(0, elemSize));
             BaseVector *lambdaInputVec = lambdaInputHolder.get();
@@ -139,7 +148,7 @@ namespace omniruntime::vectorization {
 
             int32_t selectedCount = static_cast<int32_t>(selectedIndices.size());
             if (selectedCount == 0) {
-                VectorHelper::EmptyArrayProjection(dstArrVec, srcEleTypeId);
+                emptyProjection();
             } else {
                 BaseVector *filteredElements = flatElementVec->CopyPositions(
                     selectedIndices.data(), 0, selectedCount);

@@ -64,7 +64,13 @@ namespace omniruntime::vectorization {
             if (totalElements == 0) {
                 auto leftEleVec = leftArrVec->GetElementVector();
                 DataTypeId eleTypeId = leftEleVec ? leftEleVec->GetTypeId() : OMNI_INT;
-                VectorHelper::EmptyArrayProjection(dstArrVec, eleTypeId);
+                auto outArrayType = std::dynamic_pointer_cast<ArrayType>(outputType);
+                DataTypePtr outEleType = outArrayType != nullptr ? outArrayType->ElementType() : nullptr;
+                if (outEleType != nullptr) {
+                    VectorHelper::EmptyArrayProjection(dstArrVec, outEleType);
+                } else {
+                    VectorHelper::EmptyArrayProjection(dstArrVec, eleTypeId);
+                }
                 delete leftArrVec;
                 delete rightArrVec;
                 return;

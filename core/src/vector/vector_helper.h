@@ -20,52 +20,9 @@ namespace omniruntime::vec {
 class VectorHelper {
 public:
     static RowBatch *TransRowBatchFromVectorBatch(VectorBatch *vecBatch);
+
     static BaseVector *CreateStringDictionary(const int32_t *values, int32_t valueSize,
         Vector<LargeStringContainer<std::string_view>> *vector, bool valueAsNullifyIndices = false);
-    static BaseVector *CreateVector(int32_t vectorEncodingId, int32_t dataTypeId, int32_t size,
-        int32_t capacityInBytes = INITIAL_STRING_SIZE);
-    static void SetVectorDataType(BaseVector* vec, DataType* dataType);
-    static BaseVector *CreateComplexVector(DataType* dataType, int32_t size);
-    static std::shared_ptr<BaseVector> CreateComplexVectorShared(DataType* dataType, int32_t size);
-    static BaseVector *CreateEmptyComplexVector(DataType* dataType, int32_t size);
-    static BaseVector *CreateFlatVector(int32_t dataTypeId, int32_t size, int32_t capacityInBytes = INITIAL_STRING_SIZE);
-    static std::shared_ptr<BaseVector> CreateFlatVectorShared(int32_t dataTypeId, int32_t size,
-        int32_t capacityInBytes = INITIAL_STRING_SIZE);
-    static void SetValue(vec::BaseVector *vector, int32_t index, void *value);
-    static void SetNull(vec::BaseVector *vector, int index);
-    static void CopyValue(vec::BaseVector *srcVector, int32_t srcIndex, vec::BaseVector *dstVector, int32_t dstIndex);
-    static void PrintVecBatch(VectorBatch *vecBatch);
-    static void PrintVec(BaseVector *vector, int32_t rowCount);
-    static void PrintVecVector(std::vector<BaseVector*> *vecVector, int32_t rowCount);
-    static void PrintStructVectorValue(BaseVector* vector, int32_t rowIndex);
-    static void PrintArrayVectorValue(BaseVector* vector, int32_t rowIndex);
-    static void PrintArrayVectorOffsetsAndNulls(BaseVector* vector, int32_t rowIndex);
-    static void PrintMapVectorValue(MapVector *mapVec, int32_t rowIndex);
-    static void PrintVectorValue(BaseVector *vector, int32_t rowIndex);
-    static BaseVector *CreateDictionaryVector(int *values, int valueSize, BaseVector *vector, int dataTypeId, bool valueAsNullifyIndices = false);
-    static void *UnsafeGetValuesDictionary(BaseVector *vector);
-    static BaseVector *CastConstVectorToVector(BaseVector *vector);
-    static void *UnsafeGetValues(BaseVector *vector);
-    static void *UnsafeGetOffsetsAddr(BaseVector *vector);
-    static BaseVector *SliceDictionaryVector(BaseVector *vector, int positionOffset, int length);
-    static BaseVector *SliceConstVector(BaseVector *vector, int length);
-    static BaseVector *SliceVector(BaseVector *vector, int positionOffset, int length);
-    static BaseVector *CopyPositionsDictionaryVector(BaseVector *vector, int *positions, int offset, int length);
-    static std::unique_ptr<VectorBatch> CopyVectorBatch(VectorBatch *src);
-    static BaseVector *CopyPositionsVector(BaseVector *vector, int *positions, int offset, int length);
-    static void *UnsafeGetDictionary(BaseVector *vector);
-    static void AppendVector(BaseVector *destVector, int32_t offset, BaseVector *srcVector, int32_t length);
-    static void ExpandElementVector(BaseVector *elementVec, type::DataTypeId typeId, int32_t newSize);
-    static BaseVector *DecodeVarcharDictionaryVector(BaseVector *vector);
-    static BaseVector *DecodeDictionaryVector(BaseVector *vector);
-    static void CopyFlatVector(BaseVector *destVector, BaseVector *srcVector, int32_t offset, int32_t length);
-    static DataTypePtr GetDataType(BaseVector *srcVector);
-    static void EmptyArrayProjection(ArrayVector *dstArrVec, DataTypeId typeId);
-    static void EmptyMapProjection(MapVector *dstArrVec, DataTypeId keyTypeId, DataTypeId valueTypeId);
-    static void CreateNullArrayVector(int32_t rowSize, const DataTypePtr& dataType, BaseVector*& output);
-    static void CreateNullMapVector(int32_t rowSize, const DataTypePtr& dataType, BaseVector*& output);
-    static void CreateNullRowVector(int32_t rowSize, const DataTypePtr& dataType, BaseVector*& output);
-    static std::string_view GetStringValueFromVector(BaseVector *vec, int32_t row);
 
     template <typename T> static BaseVector *CreateDictionary(int32_t *values, int32_t valueSize, Vector<T> *vector, bool valueAsNullifyIndices = false)
     {
@@ -81,6 +38,28 @@ public:
         return new Vector<DictionaryContainer<T>>(valueSize, dictionary, nullsBuffer.get(), TYPE_ID<T>);
     }
 
+    /* *
+     * string vector creation helper
+     * @param vectorSize
+     */
+    static ALWAYS_INLINE BaseVector *CreateStringVector(uint32_t vectorSize)
+    {
+        return new Vector<LargeStringContainer<std::string_view>>(vectorSize);
+    }
+
+    static BaseVector *CreateVector(int32_t vectorEncodingId, int32_t dataTypeId, int32_t size,
+        int32_t capacityInBytes = INITIAL_STRING_SIZE);
+
+    static void SetVectorDataType(BaseVector* vec, DataType* dataType);
+
+    static BaseVector *CreateComplexVector(DataType* dataType, int32_t size);
+
+    static std::shared_ptr<BaseVector> CreateComplexVectorShared(DataType* dataType, int32_t size);
+
+    static BaseVector *CreateEmptyComplexVector(DataType* dataType, int32_t size);
+
+    static BaseVector *CreateFlatVector(int32_t dataTypeId, int32_t size, int32_t capacityInBytes = INITIAL_STRING_SIZE);
+
     template <type::DataTypeId typeId>
     static BaseVector *CreateFlatVector(int32_t size, int32_t capacityInBytes = INITIAL_STRING_SIZE)
     {
@@ -90,6 +69,9 @@ public:
         }
         return new Vector<T>(size, typeId);
     }
+
+    static std::shared_ptr<BaseVector> CreateFlatVectorShared(int32_t dataTypeId, int32_t size,
+        int32_t capacityInBytes = INITIAL_STRING_SIZE);
 
     template <type::DataTypeId typeId>
     static std::shared_ptr<BaseVector> CreateFlatVectorShared(int32_t size,
@@ -123,6 +105,8 @@ public:
         }
         return;
     }
+
+    static void SetValue(vec::BaseVector *vector, int32_t index, void *value);
 
     template <type::DataTypeId typeId>
     static typename type::NativeType<typeId>::type GetFlatValue(vec::BaseVector *vector, int index)
@@ -213,6 +197,16 @@ public:
         SetFlatValue<typeId>(dstVector, dstIndex, value);
     }
 
+    static void SetNull(vec::BaseVector *vector, int index);
+
+    static void CopyValue(vec::BaseVector *srcVector, int32_t srcIndex, vec::BaseVector *dstVector, int32_t dstIndex);
+
+    static void PrintVecBatch(VectorBatch *vecBatch);
+
+    static void PrintVec(BaseVector *vector, int32_t rowCount);
+
+    static void PrintVecVector(std::vector<BaseVector*> *vecVector, int32_t rowCount);
+
     template <type::DataTypeId typeId> static void PrintArrayElement(BaseVector* elementVec, int32_t index) {
         using namespace omniruntime::type;
         using T = typename NativeType<typeId>::type;
@@ -222,6 +216,10 @@ public:
             std::cout << std::dec << static_cast<Vector<T> *>(elementVec)->GetValue(index);
         }
     }
+
+    static void PrintStructVectorValue(BaseVector* vector, int32_t rowIndex);
+
+    static void PrintArrayVectorValue(BaseVector* vector, int32_t rowIndex);
 
     template <type::DataTypeId typeId> static void PrintDictionaryVectorValue(BaseVector *vector, int32_t rowIndex)
     {
@@ -234,6 +232,8 @@ public:
             std::cout << std::dec << static_cast<Vector<DictionaryContainer<T>> *>(vector)->GetValue(rowIndex) << "\t";
         }
     }
+
+    static void PrintArrayVectorOffsetsAndNulls(BaseVector* vector, int32_t rowIndex);
 
     template <type::DataTypeId typeId> static void PrintFlatVectorValue(BaseVector *vector, int32_t rowIndex)
     {
@@ -270,84 +270,37 @@ public:
         }
     }
 
-    template <typename T> static BaseVector *DecodeFlatDictionaryVector(BaseVector *vector)
-    {
-        int size = vector->GetSize();
-        auto *flatVector = new Vector<T>(size);
-        auto dicVector = reinterpret_cast<Vector<DictionaryContainer<T>> *>(vector);
-        for (int i = 0; i < size; i++) {
-            if (dicVector->IsNull(i)) {
-                flatVector->SetNull(i);
-            } else {
-                flatVector->SetValue(i, dicVector->GetValue(i));
-            }
-        }
-        return flatVector;
-    }
+    static void PrintMapVectorValue(MapVector *mapVec, int32_t rowIndex);
 
-    template <typename T>
-    static void CopyFlatVector(BaseVector *destVector, BaseVector *srcVector, int32_t offset, int32_t length)
-    {
-        // copy values
-        auto destValues = unsafe::UnsafeVector::GetRawValues(static_cast<Vector<T> *>(destVector));
-        auto srcValues = unsafe::UnsafeVector::GetRawValues(static_cast<Vector<T> *>(srcVector)) + offset;
-        memcpy(destValues, srcValues, length * sizeof(T));
-    }
+    static void PrintVectorValue(BaseVector *vector, int32_t rowIndex);
 
-    template <typename T>
-    static bool GetValueFromVector(BaseVector *vec, int32_t row, T& result) {
-        Encoding encoding = vec->GetEncoding();
-        if (encoding == OMNI_ENCODING_CONST) {
-            auto *constVec = static_cast<ConstVector<T> *>(vec);
-            if (constVec->IsNull(row)) {
-                return false;
-            }
-            result = constVec->GetConstValue();
-            return true;
-        }
-        if (encoding == OMNI_FLAT) {
-            auto *flatVec = static_cast<Vector<T> *>(vec);
-            if (flatVec->IsNull(row)) {
-                return false;
-            } else {
-                result = flatVec->GetValue(row);
-                return true;
-            }
-        }
-        if (encoding == OMNI_DICTIONARY) {
-            auto *dictVec = static_cast<Vector<DictionaryContainer<T>> *>(vec);
-            if (dictVec->IsNull(row)) {
-                return false;
-            }
-            result = dictVec->GetValue(row);
-            return true;
-        }
-        OMNI_THROW("GetValueFromVector Failed! ", "Unsupported encoding type");
-    }
+    // valueAsNullifyIndices means that if values[i] is -1, then the corresponding dictionary value should be set to null
+    static BaseVector *CreateDictionaryVector(int *values, int valueSize, BaseVector *vector, int dataTypeId, bool valueAsNullifyIndices = false);
 
-    template <typename T>
-    static T GetValueFromVector(BaseVector *vec, int32_t row) {
-        Encoding encoding = vec->GetEncoding();
+    static void *UnsafeGetValuesDictionary(BaseVector *vector);
 
-        if (encoding == OMNI_ENCODING_CONST) {
-            auto *constVec = static_cast<ConstVector<T> *>(vec);
-            return constVec->GetConstValue();
-        } else if (encoding == OMNI_FLAT) {
-            auto *flatVec = static_cast<Vector<T> *>(vec);
-            return flatVec->GetValue(row);
-        } else if (encoding == OMNI_DICTIONARY) {
-            auto *dictVec = static_cast<Vector<DictionaryContainer<T>> *>(vec);
-            return dictVec->GetValue(row);
-        } else {
-            OMNI_THROW("OMNI RUNTIME ERROR", "Unsupported encoding type");
-        }
-    }
+    static BaseVector *CastConstVectorToVector(BaseVector *vector);
 
-    // ---- ALWAYS_INLINE methods (must stay in header) ----
-    static ALWAYS_INLINE BaseVector *CreateStringVector(uint32_t vectorSize)
-    {
-        return new Vector<LargeStringContainer<std::string_view>>(vectorSize);
-    }
+    static void *UnsafeGetValues(BaseVector *vector);
+
+    static void *UnsafeGetOffsetsAddr(BaseVector *vector);
+
+    static BaseVector *SliceDictionaryVector(BaseVector *vector, int positionOffset, int length);
+    static BaseVector *SliceConstVector(BaseVector *vector, int length);
+
+    static BaseVector *SliceVector(BaseVector *vector, int positionOffset, int length);
+
+    static BaseVector *CopyPositionsDictionaryVector(BaseVector *vector, int *positions, int offset, int length);
+
+    static std::unique_ptr<VectorBatch> CopyVectorBatch(VectorBatch *src);
+
+    static BaseVector *CopyPositionsVector(BaseVector *vector, int *positions, int offset, int length);
+
+    static void *UnsafeGetDictionary(BaseVector *vector);
+
+    static void AppendVector(BaseVector *destVector, int32_t offset, BaseVector *srcVector, int32_t length);
+
+    static void ExpandElementVector(BaseVector *elementVec, type::DataTypeId typeId, int32_t newSize);
 
     static ALWAYS_INLINE void AppendVectors(VectorBatch *vectorBatch, const type::DataTypes &sourceTypes,
         int64_t positionCount)
@@ -391,72 +344,112 @@ public:
         vecBatch->FreeAllVectors();
         delete vecBatch;
     }
+
+    template <typename T> static BaseVector *DecodeFlatDictionaryVector(BaseVector *vector)
+    {
+        int size = vector->GetSize();
+        auto *flatVector = new Vector<T>(size);
+        auto dicVector = reinterpret_cast<Vector<DictionaryContainer<T>> *>(vector);
+        for (int i = 0; i < size; i++) {
+            if (dicVector->IsNull(i)) {
+                flatVector->SetNull(i);
+            } else {
+                flatVector->SetValue(i, dicVector->GetValue(i));
+            }
+        }
+        return flatVector;
+    }
+
+    static BaseVector *DecodeVarcharDictionaryVector(BaseVector *vector);
+
+    static BaseVector *DecodeDictionaryVector(BaseVector *vector);
+
+    template <typename T>
+    static void CopyFlatVector(BaseVector *destVector, BaseVector *srcVector, int32_t offset, int32_t length)
+    {
+        // copy values
+        auto destValues = unsafe::UnsafeVector::GetRawValues(static_cast<Vector<T> *>(destVector));
+        auto srcValues = unsafe::UnsafeVector::GetRawValues(static_cast<Vector<T> *>(srcVector)) + offset;
+        memcpy(destValues, srcValues, length * sizeof(T));
+    }
+
+    // used for copy from flat vector to another flat vector, and it does not support string types
+    static void CopyFlatVector(BaseVector *destVector, BaseVector *srcVector, int32_t offset, int32_t length);
+
+    static DataTypePtr GetDataType(BaseVector *srcVector);
+
+    static void EmptyArrayProjection(ArrayVector *dstArrVec, DataTypeId typeId);
+
+    // Preferred overload: keeps the full element type (e.g. struct fields, nested
+    // array/map element types, decimal precision) instead of a bare DataTypeId,
+    // so complex element vectors are created with a correct schema.
+    static void EmptyArrayProjection(ArrayVector *dstArrVec, const DataTypePtr &elementType)
+    {
+        if (dstArrVec == nullptr || elementType == nullptr) {
+            return;
+        }
+        dstArrVec->SetElementVector(CreateComplexVectorShared(elementType.get(), 0));
+    }
+
+    static void EmptyMapProjection(MapVector *dstArrVec, DataTypeId keyTypeId, DataTypeId valueTypeId);
+
+    // Preferred overload: keeps full key/value types so complex values (struct,
+    // nested array/map, decimal) get correctly schematized empty vectors.
+    static void EmptyMapProjection(MapVector *dstMapVec, const DataTypePtr &keyType, const DataTypePtr &valueType)
+    {
+        if (dstMapVec == nullptr || keyType == nullptr || valueType == nullptr) {
+            return;
+        }
+        dstMapVec->SetKeyVector(CreateComplexVectorShared(keyType.get(), 0));
+        dstMapVec->SetValueVector(CreateComplexVectorShared(valueType.get(), 0));
+    }
+
+    static void CreateNullArrayVector(int32_t rowSize, const DataTypePtr& dataType, BaseVector*& output);
+
+    static void CreateNullMapVector(int32_t rowSize, const DataTypePtr& dataType, BaseVector*& output);
+
+    static void CreateNullRowVector(int32_t rowSize, const DataTypePtr& dataType, BaseVector*& output);
+
+    template <typename T>
+    static bool GetValueFromVector(BaseVector *vec, int32_t row, T& result) {
+        Encoding encoding = vec->GetEncoding();
+        if (encoding == OMNI_ENCODING_CONST) {
+            auto *constVec = static_cast<ConstVector<T> *>(vec);
+            result = constVec->GetConstValue();
+            return true;
+        }
+        if (encoding == OMNI_FLAT) {
+            auto *flatVec = static_cast<Vector<T> *>(vec);
+            if (flatVec->IsNull(row)) {
+                return false;
+            } else {
+                result = flatVec->GetValue(row);
+                return true;
+            }
+        }
+        OMNI_THROW("GetValueFromVector Failed! ", "Unsupported encoding type");
+    }
+
+    template <typename T>
+    static T GetValueFromVector(BaseVector *vec, int32_t row) {
+        Encoding encoding = vec->GetEncoding();
+
+        if (encoding == OMNI_ENCODING_CONST) {
+            auto *constVec = static_cast<ConstVector<T> *>(vec);
+            return constVec->GetConstValue();
+        } else if (encoding == OMNI_FLAT) {
+            auto *flatVec = static_cast<Vector<T> *>(vec);
+            return flatVec->GetValue(row);
+        } else if (encoding == OMNI_DICTIONARY) {
+            auto *dictVec = static_cast<Vector<DictionaryContainer<T>> *>(vec);
+            return dictVec->GetValue(row);
+        } else {
+            OMNI_THROW("OMNI RUNTIME ERROR", "Unsupported encoding type");
+        }
+    }
+
+    static std::string_view GetStringValueFromVector(BaseVector *vec, int32_t row);
 };
-
-// --- CreateFlatVector<typeId> ---
-extern template BaseVector *VectorHelper::CreateFlatVector<OMNI_BOOLEAN>(int32_t, int32_t);
-extern template BaseVector *VectorHelper::CreateFlatVector<OMNI_BYTE>(int32_t, int32_t);
-extern template BaseVector *VectorHelper::CreateFlatVector<OMNI_SHORT>(int32_t, int32_t);
-extern template BaseVector *VectorHelper::CreateFlatVector<OMNI_INT>(int32_t, int32_t);
-extern template BaseVector *VectorHelper::CreateFlatVector<OMNI_DATE32>(int32_t, int32_t);
-extern template BaseVector *VectorHelper::CreateFlatVector<OMNI_LONG>(int32_t, int32_t);
-extern template BaseVector *VectorHelper::CreateFlatVector<OMNI_DATE64>(int32_t, int32_t);
-extern template BaseVector *VectorHelper::CreateFlatVector<OMNI_TIMESTAMP>(int32_t, int32_t);
-extern template BaseVector *VectorHelper::CreateFlatVector<OMNI_FLOAT>(int32_t, int32_t);
-extern template BaseVector *VectorHelper::CreateFlatVector<OMNI_DOUBLE>(int32_t, int32_t);
-extern template BaseVector *VectorHelper::CreateFlatVector<OMNI_DECIMAL64>(int32_t, int32_t);
-extern template BaseVector *VectorHelper::CreateFlatVector<OMNI_DECIMAL128>(int32_t, int32_t);
-extern template BaseVector *VectorHelper::CreateFlatVector<OMNI_CHAR>(int32_t, int32_t);
-extern template BaseVector *VectorHelper::CreateFlatVector<OMNI_VARCHAR>(int32_t, int32_t);
-extern template BaseVector *VectorHelper::CreateFlatVector<OMNI_VARBINARY>(int32_t, int32_t);
-
-// --- GetFlatValue<typeId> ---
-extern template bool VectorHelper::GetFlatValue<OMNI_BOOLEAN>(vec::BaseVector *, int);
-extern template int8_t VectorHelper::GetFlatValue<OMNI_BYTE>(vec::BaseVector *, int);
-extern template int16_t VectorHelper::GetFlatValue<OMNI_SHORT>(vec::BaseVector *, int);
-extern template int32_t VectorHelper::GetFlatValue<OMNI_INT>(vec::BaseVector *, int);
-extern template int32_t VectorHelper::GetFlatValue<OMNI_DATE32>(vec::BaseVector *, int);
-extern template int64_t VectorHelper::GetFlatValue<OMNI_LONG>(vec::BaseVector *, int);
-extern template int64_t VectorHelper::GetFlatValue<OMNI_DATE64>(vec::BaseVector *, int);
-extern template int64_t VectorHelper::GetFlatValue<OMNI_TIMESTAMP>(vec::BaseVector *, int);
-extern template float VectorHelper::GetFlatValue<OMNI_FLOAT>(vec::BaseVector *, int);
-extern template double VectorHelper::GetFlatValue<OMNI_DOUBLE>(vec::BaseVector *, int);
-extern template int64_t VectorHelper::GetFlatValue<OMNI_DECIMAL64>(vec::BaseVector *, int);
-extern template Decimal128 VectorHelper::GetFlatValue<OMNI_DECIMAL128>(vec::BaseVector *, int);
-extern template std::string_view VectorHelper::GetFlatValue<OMNI_CHAR>(vec::BaseVector *, int);
-extern template std::string_view VectorHelper::GetFlatValue<OMNI_VARCHAR>(vec::BaseVector *, int);
-extern template std::string_view VectorHelper::GetFlatValue<OMNI_VARBINARY>(vec::BaseVector *, int);
-
-// --- GetFlatValuePtr<typeId> ---
-extern template void *VectorHelper::GetFlatValuePtr<OMNI_BOOLEAN>(vec::BaseVector *);
-extern template void *VectorHelper::GetFlatValuePtr<OMNI_BYTE>(vec::BaseVector *);
-extern template void *VectorHelper::GetFlatValuePtr<OMNI_SHORT>(vec::BaseVector *);
-extern template void *VectorHelper::GetFlatValuePtr<OMNI_INT>(vec::BaseVector *);
-extern template void *VectorHelper::GetFlatValuePtr<OMNI_DATE32>(vec::BaseVector *);
-extern template void *VectorHelper::GetFlatValuePtr<OMNI_LONG>(vec::BaseVector *);
-extern template void *VectorHelper::GetFlatValuePtr<OMNI_DATE64>(vec::BaseVector *);
-extern template void *VectorHelper::GetFlatValuePtr<OMNI_TIMESTAMP>(vec::BaseVector *);
-extern template void *VectorHelper::GetFlatValuePtr<OMNI_FLOAT>(vec::BaseVector *);
-extern template void *VectorHelper::GetFlatValuePtr<OMNI_DOUBLE>(vec::BaseVector *);
-extern template void *VectorHelper::GetFlatValuePtr<OMNI_DECIMAL64>(vec::BaseVector *);
-extern template void *VectorHelper::GetFlatValuePtr<OMNI_DECIMAL128>(vec::BaseVector *);
-extern template void *VectorHelper::GetFlatValuePtr<OMNI_CHAR>(vec::BaseVector *);
-extern template void *VectorHelper::GetFlatValuePtr<OMNI_VARCHAR>(vec::BaseVector *);
-extern template void *VectorHelper::GetFlatValuePtr<OMNI_VARBINARY>(vec::BaseVector *);
-
-// --- GetValueFromVector<T> (返回 T) ---
-extern template bool VectorHelper::GetValueFromVector<bool>(BaseVector *, int32_t);
-extern template int8_t VectorHelper::GetValueFromVector<int8_t>(BaseVector *, int32_t);
-extern template int16_t VectorHelper::GetValueFromVector<int16_t>(BaseVector *, int32_t);
-extern template int32_t VectorHelper::GetValueFromVector<int32_t>(BaseVector *, int32_t);
-extern template int64_t VectorHelper::GetValueFromVector<int64_t>(BaseVector *, int32_t);
-extern template float VectorHelper::GetValueFromVector<float>(BaseVector *, int32_t);
-extern template double VectorHelper::GetValueFromVector<double>(BaseVector *, int32_t);
-extern template Decimal128 VectorHelper::GetValueFromVector<Decimal128>(BaseVector *, int32_t);
-
-// --- GetValueFromVector<T> (返回 bool, 3 参数) ---
-extern template bool VectorHelper::GetValueFromVector<bool>(BaseVector *, int32_t, bool &);
-extern template bool VectorHelper::GetValueFromVector<int64_t>(BaseVector *, int32_t, int64_t &);
 }
 
 #endif // OMNI_RUNTIME_VECTOR_HELPER_H

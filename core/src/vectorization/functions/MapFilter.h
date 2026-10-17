@@ -38,14 +38,25 @@ namespace omniruntime::vectorization {
             auto srcKeyTypeId = srcMapVec->GetKeyVector()->GetTypeId();
             auto srcValueTypeId = srcMapVec->GetValueVector()->GetTypeId();
 
+            auto outMapType = std::dynamic_pointer_cast<MapType>(outputType);
+            DataTypePtr outKeyType = outMapType != nullptr ? outMapType->Key() : nullptr;
+            DataTypePtr outValueType = outMapType != nullptr ? outMapType->Value() : nullptr;
+
             result = new MapVector(mapRowSize);
             auto *dstMapVec = static_cast<MapVector *>(result);
+            auto emptyProjection = [dstMapVec, &outKeyType, &outValueType, srcKeyTypeId, srcValueTypeId]() {
+                if (outKeyType != nullptr && outValueType != nullptr) {
+                    VectorHelper::EmptyMapProjection(dstMapVec, outKeyType, outValueType);
+                } else {
+                    VectorHelper::EmptyMapProjection(dstMapVec, srcKeyTypeId, srcValueTypeId);
+                }
+            };
 
             if (mapRowSize == 0 || srcMapVec->GetNullCount() == mapRowSize) {
                 for (int32_t i = 0; i < mapRowSize; ++i) {
                     dstMapVec->SetNull(i);
                 }
-                VectorHelper::EmptyMapProjection(dstMapVec, srcKeyTypeId, srcValueTypeId);
+                emptyProjection();
                 delete srcMapVec;
                 return;
             }
@@ -59,7 +70,7 @@ namespace omniruntime::vectorization {
                         dstMapVec->SetNull(i);
                     }
                 }
-                VectorHelper::EmptyMapProjection(dstMapVec, srcKeyTypeId, srcValueTypeId);
+                emptyProjection();
                 delete srcMapVec;
                 return;
             }
@@ -122,7 +133,7 @@ namespace omniruntime::vectorization {
 
             int32_t selectedCount = static_cast<int32_t>(selectedIndices.size());
             if (selectedCount == 0) {
-                VectorHelper::EmptyMapProjection(dstMapVec, srcKeyTypeId, srcValueTypeId);
+                emptyProjection();
             } else {
                 BaseVector *filteredKeys = keyElementVec->CopyPositions(
                     selectedIndices.data(), 0, selectedCount);

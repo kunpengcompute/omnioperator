@@ -119,7 +119,14 @@ namespace omniruntime::vectorization {
             }
 
             if (totalMergedElements == 0) {
-                VectorHelper::EmptyMapProjection(dstMap, keyTypeId, leftValueTypeId);
+                auto outMapType = std::dynamic_pointer_cast<MapType>(outputType);
+                DataTypePtr outKeyType = outMapType != nullptr ? outMapType->Key() : nullptr;
+                DataTypePtr outValueType = outMapType != nullptr ? outMapType->Value() : nullptr;
+                if (outKeyType != nullptr && outValueType != nullptr) {
+                    VectorHelper::EmptyMapProjection(dstMap, outKeyType, outValueType);
+                } else {
+                    VectorHelper::EmptyMapProjection(dstMap, keyTypeId, leftValueTypeId);
+                }
                 delete leftMap;
                 delete rightMap;
                 return;
