@@ -250,6 +250,7 @@ std::vector<Function> MathFunctionRegistry::GetFunctions()
         Function(reinterpret_cast<void *>(NormalizeNaNAndZero), NormalizeNaNAndZeroFnStr(), {}, { OMNI_DOUBLE },
             OMNI_DOUBLE, INPUT_DATA),
         Function(reinterpret_cast<void *>(PowerDouble), PowerFnStr(), {}, doubleParams, OMNI_DOUBLE, INPUT_DATA),
+        Function(reinterpret_cast<void *>(Log10Double), "log10", {}, { OMNI_DOUBLE }, OMNI_DOUBLE, INPUT_DATA),
 
         // insert native function for each float operations
         Function(reinterpret_cast<void *>(AddFloat), AddFnStr(), {}, floatParams, OMNI_FLOAT, INPUT_DATA),
