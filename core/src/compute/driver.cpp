@@ -110,7 +110,6 @@ void OmniDriver::close()
 #define CALL_OPERATOR(call, operatorPtr, operatorId, operatorMethod)                                    \
         opCallStatus_.Start(operatorId, operatorMethod);                                                \
         call;                                                                                           \
-        opCallStatus_.TimeSegmentStatistic(operatorPtr, operatorMethod);                                \
         opCallStatus_.Stop();                                                                           \
 
 void OpCallStatus::Start(int32_t operatorId, const char* operatorMethod)
@@ -148,24 +147,6 @@ CpuWallTiming OmniDriver::processLazyIoStats(op::Operator& op, const CpuWallTimi
         timing.wallNanos - wallDelta,
         timing.cpuNanos - 0,
     };
-}
-
-void OpCallStatus::TimeSegmentStatistic(op::Operator* op, const char* operatorMethod) const
-{
-    const int64_t cpuTimeSegment = ThreadCpuNanos() - cpuTimeStartNs;
-    std::string_view opMethod(operatorMethod);
-    if (opMethod != kOpMethodAddInput && opMethod != kOpMethodGetOutput) {
-        LogDebug("not input or output for operator");
-        return;
-    }
-    auto &lockedStats = op->stats();
-    if (opMethod == kOpMethodAddInput) {
-        lockedStats.addInputTime.cpuNanos = cpuTimeSegment / static_cast<int64_t>(1e6);
-        lockedStats.addInputTime.count = 1;
-    } else if (opMethod == kOpMethodGetOutput) {
-        lockedStats.getOutputTime.cpuNanos = cpuTimeSegment / static_cast<int64_t>(1e6);
-        lockedStats.getOutputTime.count = 1;
-    }
 }
 
 StopReason OmniDriver::RunInternal(
