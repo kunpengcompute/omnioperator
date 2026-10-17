@@ -11,6 +11,7 @@
 #include "vectorization/functions/Cast.h"
 #include "vectorization/functions/NamedStruct.h"
 #include "vectorization/functions/MapFunction.h"
+#include "vectorization/functions/DecimalArithmetic.h"
 #include "type/data_type.h"
 #include "vector/vector.h"
 #include "codegen/func_registry.h"
@@ -471,6 +472,21 @@ std::string GetStringOp(Operator op)
     }
 }
 
+static std::shared_ptr<VectorFunction> CreateDecimalDivideFunction(Operator op, const DataTypePtr &leftType,
+    const DataTypePtr &rightType, const DataTypePtr &resultType)
+{
+    if (op != Operator::DIV || leftType == nullptr || rightType == nullptr || resultType == nullptr) {
+        return nullptr;
+    }
+    DataTypeId leftId = leftType->GetId();
+    DataTypeId rightId = rightType->GetId();
+    DataTypeId resultId = resultType->GetId();
+    if (leftId == rightId && leftId == resultId && (leftId == OMNI_DECIMAL64 || leftId == OMNI_DECIMAL128)) {
+        return std::make_shared<vectorization::DecimalDivideFunction>(leftType, rightType, resultType);
+    }
+    return nullptr;
+}
+
 BinaryExpr::BinaryExpr(Operator bop, Expr *leftExpr, Expr *rightExpr, DataTypePtr dt)
 {
     op = bop;
@@ -480,6 +496,9 @@ BinaryExpr::BinaryExpr(Operator bop, Expr *leftExpr, Expr *rightExpr, DataTypePt
     std::vector<omniruntime::type::DataTypeId> args = {left->dataType->GetId(), right->dataType->GetId()};
     auto signature = std::make_shared<FunctionSignature>(GetStringOp(bop), args, dataType->GetId());
     vectorFunction = VectorFunction::Find(signature);
+    if (vectorFunction == nullptr) {
+        vectorFunction = CreateDecimalDivideFunction(bop, left->dataType, right->dataType, dataType);
+    }
 }
 
 BinaryExpr::~BinaryExpr()
