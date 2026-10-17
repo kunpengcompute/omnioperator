@@ -25,6 +25,9 @@ public:
     void Visit(const omniruntime::expressions::ParamRefExpr &e) override;
     void Visit(const omniruntime::expressions::LambdaExpr &e) override;
 
+    /* Render the whole expression tree into a string instead of stdout. */
+    std::string Print(const omniruntime::expressions::Expr &e);
+
 private:
     std::string BinaryExprPrinterHelper(const omniruntime::expressions::Operator &op,
         const omniruntime::type::DataType &type) const;

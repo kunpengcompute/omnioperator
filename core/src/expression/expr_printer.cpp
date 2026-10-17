@@ -5,6 +5,7 @@
 #include "expr_printer.h"
 #include <cstdio>
 #include <iostream>
+#include <sstream>
 #include <string>
 #include <algorithm>
 #include <map>
@@ -414,4 +415,13 @@ void ExprPrinter::Visit(const LambdaExpr &e)
     e.GetBody()->Accept(*this);
     std::cout << indent + ")" << '\n';
     this->indentationDepth--;
+}
+
+string ExprPrinter::Print(const omniruntime::expressions::Expr &e)
+{
+    std::ostringstream oss;
+    auto *oldBuf = std::cout.rdbuf(oss.rdbuf());
+    e.Accept(*this);
+    std::cout.rdbuf(oldBuf);
+    return oss.str();
 }

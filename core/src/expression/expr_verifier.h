@@ -41,8 +41,32 @@ public:
 
 private:
     std::string unSupportedReason = "";
+    std::string codegenBlockReason;
+    std::string vectorBlockReason;
     bool isSupportCodegen_ = true;
     bool isSupportVectorization_ = true;
+    int depth_ = 0;
+
+    /* Record the first node that disables one execution path, which is the fallback root cause. */
+    void BlockCodegen(const Expr &e, const std::string &why)
+    {
+        if (isSupportCodegen_) {
+            isSupportCodegen_ = false;
+            codegenBlockReason = DescribeNode(e) + " " + why;
+        }
+    }
+
+    void BlockVectorization(const Expr &e, const std::string &why)
+    {
+        if (isSupportVectorization_) {
+            isSupportVectorization_ = false;
+            vectorBlockReason = DescribeNode(e) + " " + why;
+        }
+    }
+
+    void ComposeUnSupportedReason();
+
+    static std::string DescribeNode(const Expr &e);
 
     static bool AreInvalidDataTypes(omniruntime::type::DataTypeId type1, omniruntime::type::DataTypeId type2);
 };
