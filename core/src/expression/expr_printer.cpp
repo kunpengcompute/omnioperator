@@ -5,6 +5,7 @@
 #include "expr_printer.h"
 #include <cstdio>
 #include <iostream>
+#include <sstream>
 #include <string>
 #include <algorithm>
 #include <map>
@@ -118,12 +119,6 @@ void ExprPrinter::Visit(const UnaryExpr &e)
         case Operator::NOT:
             output += "Unary:" + TypeUtil::TypeToString(e.GetReturnTypeId()) + "(NOT ";
             break;
-        case Operator::NEG:
-            output += "Unary:" + TypeUtil::TypeToString(e.GetReturnTypeId()) + "(NEGATIVE ";
-            break;
-        case Operator::POS:
-            output += "Unary:" + TypeUtil::TypeToString(e.GetReturnTypeId()) + "(POSITIVE ";
-            break;
         default:
             output += "InvalidUnaryOperator:" + to_string(static_cast<int32_t>(e.op)) + "(";
             break;
@@ -156,12 +151,10 @@ void ExprPrinter::Visit(const LiteralExpr &e)
             break;
         case OMNI_INT:
         case OMNI_DATE32:
-        case OMNI_INTERVAL_MONTHS:
             output += GetIntValOutput(e);
             break;
         case OMNI_TIMESTAMP:
         case OMNI_LONG:
-        case OMNI_INTERVAL_DAY_TIME:
             output += GetLongValOutput(e);
             break;
         case OMNI_DOUBLE:
@@ -238,18 +231,15 @@ void ExprPrinter::Visit(const InSubqueryExpr &e)
 {
     string indent = GenerateIndentation();
     string output = indent + "InSubquery:" + TypeUtil::TypeToString(e.GetReturnTypeId()) + "(";
-    std::cout << output << '\n';
+    output_ << output << '\n';
     this->indentationDepth++;
 
-    // Print probe value
-    std::cout << GenerateIndentation() << "ProbeValue: ";
+    output_ << GenerateIndentation() << "ProbeValue: ";
     e.value->Accept(*this);
-
-    // Print subquery column index
-    std::cout << GenerateIndentation() << "SubqueryColIdx: " << e.subqueryColIdx << '\n';
+    output_ << GenerateIndentation() << "SubqueryColIdx: " << e.subqueryColIdx << '\n';
 
     this->indentationDepth--;
-    std::cout << indent << ")" << '\n';
+    output_ << indent + ")" << '\n';
 }
 
 /*
@@ -390,11 +380,11 @@ void ExprPrinter::Visit(const SimilarExpr &e)
 {
     string indent = GenerateIndentation();
     string output = indent + "Similar:" + TypeUtil::TypeToString(e.GetReturnTypeId()) + "(";
-    std::cout << output << '\n';
+    output_ << output << '\n';
     this->indentationDepth++;
     e.value->Accept(*this);
     e.pattern->Accept(*this);
-    std::cout << indent + ")" << '\n';
+    output_ << indent + ")" << '\n';
     this->indentationDepth--;
 }
 
@@ -453,4 +443,13 @@ void ExprPrinter::Visit(const LambdaExpr &e)
     e.GetBody()->Accept(*this);
     std::cout << indent + ")" << '\n';
     this->indentationDepth--;
+}
+
+string ExprPrinter::Print(const omniruntime::expressions::Expr &e)
+{
+    std::ostringstream oss;
+    auto *oldBuf = std::cout.rdbuf(oss.rdbuf());
+    e.Accept(*this);
+    std::cout.rdbuf(oldBuf);
+    return oss.str();
 }
