@@ -79,7 +79,6 @@ struct OpCallStatus {
 
     void Start(int32_t operatorId, const char* operatorMethod);
     void Stop();
-    void TimeSegmentStatistic(op::Operator* op, const char* operatorMethod) const;
 
 private:
     /// cpu time (ns) when the operator call started.
