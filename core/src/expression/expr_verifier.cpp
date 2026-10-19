@@ -65,6 +65,24 @@ std::string OpName(omniruntime::expressions::Operator op)
             return "OP" + std::to_string(static_cast<int>(op));
     }
 }
+
+std::string DescribeType(const DataTypePtr &type)
+{
+    std::string result = TypeUtil::TypeToString(type->GetId());
+    if (TypeUtil::IsDecimalType(type->GetId())) {
+        const auto &decimal = static_cast<const DecimalDataType &>(*type);
+        result += "(" + std::to_string(decimal.GetPrecision()) + "," + std::to_string(decimal.GetScale()) + ")";
+    }
+    return result;
+}
+
+std::string DescribeArgument(const Expr &expr)
+{
+    if (expr.GetType() == ExprType::LAMBDA_E) {
+        return "Lambda(return=" + DescribeType(expr.dataType) + ")";
+    }
+    return DescribeType(expr.dataType);
+}
 } // namespace
 
 namespace omniruntime {
@@ -112,8 +130,11 @@ std::string ExprVerifier::DescribeNode(const Expr &e)
             return "Field(col=" + std::to_string(field.colVal) + ","
                 + TypeUtil::TypeToString(e.GetReturnTypeId()) + (field.input != nullptr ? ",nested)" : ")");
         }
-        case ExprType::BINARY_E:
-            return "Binary(" + OpName(static_cast<const BinaryExpr &>(e).op) + ")";
+        case ExprType::BINARY_E: {
+            const auto &binary = static_cast<const BinaryExpr &>(e);
+            return "Binary(" + OpName(binary.op) + ",left=" + DescribeArgument(*binary.left) +
+                ",right=" + DescribeArgument(*binary.right) + ",result=" + DescribeType(e.dataType) + ")";
+        }
         case ExprType::UNARY_E:
             return "Unary(" + OpName(static_cast<const UnaryExpr &>(e).op) + ")";
         case ExprType::IN_E:
@@ -128,8 +149,18 @@ std::string ExprVerifier::DescribeNode(const Expr &e)
             return "Coalesce";
         case ExprType::IS_NULL_E:
             return "IsNull";
-        case ExprType::FUNC_E:
-            return "Function(" + static_cast<const FuncExpr &>(e).funcName + ")";
+        case ExprType::FUNC_E: {
+            const auto &function = static_cast<const FuncExpr &>(e);
+            std::string args;
+            const size_t maxArgs = 8;
+            for (size_t i = 0; i < function.arguments.size() && i < maxArgs; ++i) {
+                args += (i == 0 ? "" : ",") + DescribeArgument(*function.arguments[i]);
+            }
+            if (function.arguments.size() > maxArgs) {
+                args += ",...(" + std::to_string(function.arguments.size()) + " args)";
+            }
+            return "Function(" + function.funcName + ",args=[" + args + "],result=" + DescribeType(e.dataType) + ")";
+        }
         case ExprType::LAMBDA_E:
             return "Lambda";
         case ExprType::PARAM_REF_E:

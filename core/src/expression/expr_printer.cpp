@@ -90,14 +90,14 @@ void ExprPrinter::Visit(const BinaryExpr &e)
         message = "InvalidBinaryOperator:" + to_string(static_cast<int32_t>(e.op)) + "(";
     }
     message = indent + message;
-    std::cout << message << '\n';
+    output_ << message << '\n';
 
     this->indentationDepth++;
     (e.left)->Accept(*this);
 
     (e.right)->Accept(*this);
     string lastParentheses = indent + ")";
-     std::cout << lastParentheses << '\n';
+     output_ << lastParentheses << '\n';
     this->indentationDepth--;
 }
 
@@ -123,11 +123,11 @@ void ExprPrinter::Visit(const UnaryExpr &e)
             output += "InvalidUnaryOperator:" + to_string(static_cast<int32_t>(e.op)) + "(";
             break;
     }
-    std::cout << output << '\n';
+    output_ << output << '\n';
     this->indentationDepth++;
     (e.exp)->Accept(*this);
     string lastParentheses = indent + ")";
-    std::cout << lastParentheses << '\n';
+    output_ << lastParentheses << '\n';
     this->indentationDepth--;
 }
 
@@ -135,8 +135,8 @@ void ExprPrinter::Visit(const LiteralExpr &e)
 {
     string output = GenerateIndentation();
     if(e.isNull){
-        output += "Literal:isnull " + to_string(e.GetReturnTypeId());
-        std::cout << output << '\n';
+        output += "Literal:" + TypeUtil::TypeToString(e.GetReturnTypeId()) + ":NULL";
+        output_ << output << '\n';
         return;
     }
     switch (e.GetReturnTypeId()) {
@@ -178,10 +178,15 @@ void ExprPrinter::Visit(const LiteralExpr &e)
         case OMNI_DECIMAL128:
             output += GetDecimal128ValOutput(e);
             break;
+        case OMNI_ARRAY:
+        case OMNI_MAP:
+        case OMNI_ROW:
+            output += "Literal:" + TypeUtil::TypeToString(e.GetReturnTypeId()) + ":complex constant";
+            break;
         default:
             output += "Literal:invalid DataType " + to_string(e.GetReturnTypeId());
     }
-    std::cout << output << '\n';
+    output_ << output << '\n';
 }
 
 void ExprPrinter::Visit(const FieldExpr &e)
@@ -198,7 +203,16 @@ void ExprPrinter::Visit(const FieldExpr &e)
         output += ")";
     }
     output += ":#" + to_string(e.colVal);
-    std::cout << output << '\n';
+    if (e.input != nullptr) {
+        output += "(input=";
+        output_ << output << '\n';
+        ++indentationDepth;
+        e.input->Accept(*this);
+        --indentationDepth;
+        output_ << GenerateIndentation() << ")" << '\n';
+        return;
+    }
+    output_ << output << '\n';
 }
 
 /*
@@ -216,12 +230,12 @@ void ExprPrinter::Visit(const InExpr &e)
 {
     string indent = GenerateIndentation();
     string output = indent + "In:" + TypeUtil::TypeToString(e.GetReturnTypeId()) + "(";
-    std::cout << output << '\n';
+    output_ << output << '\n';
     this->indentationDepth++;
     for (uint32_t i = 0; i < e.arguments.size(); i++) {
         (e.arguments[i])->Accept(*this);
         if (i == e.arguments.size() - 1) {
-            std::cout << indent + ")" << '\n';
+            output_ << indent + ")" << '\n';
         }
     }
     this->indentationDepth--;
@@ -245,14 +259,14 @@ void ExprPrinter::Visit(const SwitchExpr &e)
 {
     string indent = GenerateIndentation();
     string output = indent + "Switch:" + TypeUtil::TypeToString(e.GetReturnTypeId()) + "(";
-    std::cout << output << '\n';
+    output_ << output << '\n';
     this->indentationDepth++;
     for (const auto &i : e.whenClause) {
         (i.first)->Accept(*this);
         (i.second)->Accept(*this);
     }
     e.falseExpr->Accept(*this);
-    std::cout << indent + ")" << '\n';
+    output_ << indent + ")" << '\n';
     this->indentationDepth--;
 }
 /*
@@ -269,14 +283,14 @@ void ExprPrinter::Visit(const BetweenExpr &e)
 {
     string indent = GenerateIndentation();
     string output = indent + "Between:" + TypeUtil::TypeToString(e.GetReturnTypeId()) + "(";
-    std::cout << output << '\n';
+    output_ << output << '\n';
     this->indentationDepth++;
     (e.value)->Accept(*this);
 
     (e.lowerBound)->Accept(*this);
 
     (e.upperBound)->Accept(*this);
-    std::cout << indent + ")" << '\n';
+    output_ << indent + ")" << '\n';
     this->indentationDepth--;
 }
 
@@ -303,14 +317,14 @@ void ExprPrinter::Visit(const IfExpr &e)
 {
     string indent = GenerateIndentation();
     string output = indent + "If:" + TypeUtil::TypeToString(e.GetReturnTypeId()) + "(";
-    std::cout << output << '\n';
+    output_ << output << '\n';
     this->indentationDepth++;
     e.condition->Accept(*this);
 
     e.trueExpr->Accept(*this);
 
     e.falseExpr->Accept(*this);
-    std::cout << indent + ")" << '\n';
+    output_ << indent + ")" << '\n';
     this->indentationDepth--;
 }
 
@@ -330,12 +344,12 @@ void ExprPrinter::Visit(const CoalesceExpr &e)
 {
     string indent = GenerateIndentation();
     string output = indent + "Coalesce:" + TypeUtil::TypeToString(e.GetReturnTypeId()) + "(";
-    std::cout << output << '\n';
+    output_ << output << '\n';
     this->indentationDepth++;
     e.value1->Accept(*this);
 
     e.value2->Accept(*this);
-    std::cout << indent + ")" << '\n';
+    output_ << indent + ")" << '\n';
     this->indentationDepth--;
 }
 
@@ -353,10 +367,10 @@ void ExprPrinter::Visit(const IsNullExpr &e)
 {
     string indent = GenerateIndentation();
     string output = indent + "IsNull:" + TypeUtil::TypeToString(e.GetReturnTypeId()) + "(";
-    std::cout << output << '\n';
+    output_ << output << '\n';
     this->indentationDepth++;
     e.value->Accept(*this);
-    std::cout << indent + ")" << '\n';
+    output_ << indent + ")" << '\n';
     this->indentationDepth--;
 }
 
@@ -386,12 +400,12 @@ void ExprPrinter::Visit(const FuncExpr &e)
     }
 
     string output = indent + "Function:" + ":" + e.funcName + ":" + typeStr + "(";
-    std::cout << output << '\n';
+    output_ << output << '\n';
     this->indentationDepth++;
     for (uint32_t i = 0; i < e.arguments.size(); i++) {
         (e.arguments[i])->Accept(*this);
         if (i == e.arguments.size() - 1) {
-            std::cout << indent + ")" << '\n';
+            output_ << indent + ")" << '\n';
         }
     }
     this->indentationDepth--;
@@ -401,27 +415,26 @@ void ExprPrinter::Visit(const ParamRefExpr &e)
 {
     string indent = GenerateIndentation();
     string output = indent + "ParamRef:" + TypeUtil::TypeToString(e.GetReturnTypeId()) + "(";
-    std::cout << output << '\n';
-    std::cout<< e.paramName_<<'\n';
-    std::cout << indent + ")" << '\n';
+    output_ << output << '\n';
+    output_<< e.paramName_<<'\n';
+    output_ << indent + ")" << '\n';
 }
 
 void ExprPrinter::Visit(const LambdaExpr &e)
 {
     string indent = GenerateIndentation();
     string output = indent + "Lambda:" + TypeUtil::TypeToString(e.GetReturnTypeId()) + "(";
-    std::cout << output << '\n';
+    output_ << output << '\n';
     this->indentationDepth++;
     e.GetBody()->Accept(*this);
-    std::cout << indent + ")" << '\n';
+    output_ << indent + ")" << '\n';
     this->indentationDepth--;
 }
 
 string ExprPrinter::Print(const omniruntime::expressions::Expr &e)
 {
     std::ostringstream oss;
-    auto *oldBuf = std::cout.rdbuf(oss.rdbuf());
-    e.Accept(*this);
-    std::cout.rdbuf(oldBuf);
+    ExprPrinter printer(oss);
+    e.Accept(printer);
     return oss.str();
 }
