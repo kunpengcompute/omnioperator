@@ -4,6 +4,7 @@
  */
 
 #include <gtest/gtest.h>
+#include <memory>
 #include <stack>
 #include <string>
 #include <vector>
@@ -579,4 +580,76 @@ TEST(StructFunctionTest, NamedStructStruct) {
     delete result;
     delete context;
     delete batch;
+}
+
+namespace {
+std::unique_ptr<RowVector> ConstructBorrowedStruct(const std::vector<BaseVector *> &fields,
+    const std::vector<DataTypePtr> &types)
+{
+    std::stack<BaseVector *> args;
+    std::vector<std::string> names;
+    for (size_t i = 0; i < fields.size(); ++i) {
+        fields[i]->SetIsField(true);
+        args.push(fields[i]);
+        names.push_back("field" + std::to_string(i));
+    }
+    NamedStructFunction function(types);
+    ExecutionContext context;
+    BaseVector *result = nullptr;
+    function.Apply(args, std::make_shared<RowType>(types, names), result, &context);
+    return std::unique_ptr<RowVector>(static_cast<RowVector *>(result));
+}
+} // namespace
+
+TEST(StructFunctionTest, IntegralStructCopiesFlatSliceAndBroadcastsNullConst)
+{
+    auto input = std::make_unique<Vector<int32_t>>(3);
+    input->SetValue(1, 42);
+    input->SetNull(2);
+    std::unique_ptr<BaseVector> slice(input->Slice(1, 2));
+    ConstVector<int64_t> nullValue(0, OMNI_LONG, 2);
+    nullValue.SetNull(0);
+    auto result = ConstructBorrowedStruct({slice.get(), &nullValue}, {IntType(), LongType()});
+    auto *counts = static_cast<Vector<int32_t> *>(result->ChildAt(0).get());
+    EXPECT_EQ(counts->GetValue(0), 42);
+    for (int row = 0; row < 2; ++row) {
+        EXPECT_FALSE(result->IsNull(row));
+        EXPECT_EQ(counts->IsNull(row), row == 1);
+        EXPECT_TRUE(result->ChildAt(1)->IsNull(row));
+    }
+    counts->SetValue(0, -1);
+    counts->SetNull(0);
+    EXPECT_EQ(input->GetValue(1), 42);
+    EXPECT_FALSE(slice->IsNull(0));
+    slice.reset();
+    input.reset();
+    EXPECT_TRUE(counts->IsNull(1));
+}
+
+TEST(StructFunctionTest, IntegralStructDictionarySlicePreservesNullAndOffset)
+{
+    auto values = std::make_shared<omniruntime::mem::AlignedBuffer<int64_t>>(4);
+    for (int i = 0; i < 4; ++i) {
+        values->GetBuffer()[i] = i * 100;
+    }
+    std::vector<int32_t> ids{0, 2, -1, 1};
+    auto container = std::make_shared<DictionaryContainer<int64_t>>(ids, 4, values, 3, 1);
+    Vector<DictionaryContainer<int64_t>> source(4, container, nullptr, OMNI_LONG);
+    source.SetNull(2);
+    std::unique_ptr<BaseVector> slice(source.Slice(1, 3));
+    auto result = ConstructBorrowedStruct({slice.get()}, {LongType()});
+    auto *output = static_cast<Vector<int64_t> *>(result->ChildAt(0).get());
+    EXPECT_EQ(output->GetValue(0), 300);
+    EXPECT_TRUE(output->IsNull(1));
+    EXPECT_EQ(output->GetValue(2), 200);
+}
+
+TEST(StructFunctionTest, EmptyIntegralStructDoesNotReadConst)
+{
+    Vector<int32_t> input(0);
+    ConstVector<int64_t> constant(7, OMNI_LONG, 0);
+    auto result = ConstructBorrowedStruct({&input, &constant}, {IntType(), LongType()});
+    EXPECT_EQ(result->GetSize(), 0);
+    EXPECT_EQ(result->ChildAt(0)->GetSize(), 0);
+    EXPECT_EQ(result->ChildAt(1)->GetSize(), 0);
 }
