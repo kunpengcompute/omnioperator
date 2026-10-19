@@ -689,6 +689,15 @@ public:
     void Accept(ExprVisitor &visitor) const override;
     ExprType GetType() const override;
 
+    bool supportVectorized() const override
+    {
+        return true;
+    }
+
+    std::string toString() const override
+    {
+        return "ParamRef:" + paramName_;
+    }
 };
 
 
@@ -711,6 +720,21 @@ public:
 
     Expr *GetBody() const { return body_; }
 
+    bool supportVectorized() const override
+    {
+        return body_ != nullptr && body_->supportVectorized();
+    }
+
+    std::string toString() const override
+    {
+        std::string output = "Lambda(";
+        for (const auto &entry : paramNameToIdxMap_) {
+            output += entry.first + ":#" + std::to_string(entry.second) + ",";
+        }
+        output += ") -> ";
+        output += body_ != nullptr ? body_->toString() : "";
+        return output;
+    }
 };
 
 } // namespace expressions

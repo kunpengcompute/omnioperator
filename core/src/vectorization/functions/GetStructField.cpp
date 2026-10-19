@@ -14,7 +14,7 @@ using namespace omniruntime::vec;
 void GetStructFieldFunction::Apply(std::stack<BaseVector *> &args, const DataTypePtr &, BaseVector *&result,
     op::ExecutionContext *context) const
 {
-    OMNI_CHECK(args.size() == 2, "get_struct_field expects a struct and an ordinal");
+    OMNI_CHECK(args.size() >= 2, "get_struct_field expects a struct and an ordinal");
     BaseVector *ordinalArg = args.top();
     args.pop();
     BaseVector *structArg = args.top();

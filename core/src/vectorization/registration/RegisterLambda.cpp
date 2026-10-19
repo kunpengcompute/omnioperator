@@ -80,6 +80,7 @@ namespace omniruntime::vectorization {
             RegisterTransformSingleType("transform", elemType, transformFunc);
         });
         RegisterTransformSingleType("transform", OMNI_ARRAY, transformFunc);
+        RegisterTransformSingleType("transform", OMNI_ROW, transformFunc);
 
         auto transformKeysFunc = std::make_shared<TransformKeysValuesVectorFunction<true>>();
         BatchRegister(BASE_DATA_TYPES, [&](DataTypeId elemType) {

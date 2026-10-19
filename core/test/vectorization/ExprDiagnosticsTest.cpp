@@ -59,3 +59,13 @@ TEST(ExprDiagnosticsTest, ComplexLiteralsAndNestedFieldAreUnambiguous)
     EXPECT_EQ(tree, stream.str());
     EXPECT_EQ(printer.Print(field), tree);
 }
+
+TEST(ExprDiagnosticsTest, FieldReferenceWithoutEvaluationBatchThrows)
+{
+    omniruntime::op::ExecutionContext context;
+    context.SetResultRowSize(1);
+    ExprEval evaluator(&context);
+    FieldExpr field(18, IntType());
+
+    EXPECT_ANY_THROW(evaluator.VisitExpr(field));
+}
