@@ -17,6 +17,92 @@ using namespace omniruntime::type;
 using namespace omniruntime::vec;
 using namespace omniruntime::op;
 
+// Decimal multiplication needs a wide intermediate before rounding to the
+// declared result scale. Two precision-38 operands fit in a 256-bit integer.
+class DecimalMultiplyFunction : public VectorFunction {
+public:
+    DecimalMultiplyFunction(DataTypePtr leftType, DataTypePtr rightType)
+        : leftType(std::move(leftType)), rightType(std::move(rightType)) {}
+
+    void Apply(std::stack<BaseVector *> &args, const DataTypePtr &outputType, BaseVector *&result,
+        ExecutionContext *context) const override
+    {
+        std::unique_ptr<BaseVector> right(args.top());
+        args.pop();
+        std::unique_ptr<BaseVector> left(args.top());
+        args.pop();
+        const auto &outType = static_cast<const DecimalDataType &>(*outputType);
+        int32_t scaleDelta = static_cast<const DecimalDataType &>(*leftType).GetScale() +
+            static_cast<const DecimalDataType &>(*rightType).GetScale() - outType.GetScale();
+        int256_t factor = PowerOfTen(std::abs(scaleDelta));
+        int256_t limit = PowerOfTen(outType.GetPrecision());
+        auto output = std::unique_ptr<BaseVector>(
+            VectorHelper::CreateFlatVector(outputType->GetId(), context->GetResultRowSize()));
+        for (int32_t row = 0; row < context->GetResultRowSize(); ++row) {
+            if (left->IsNull(row) || right->IsNull(row)) {
+                output->SetNull(row);
+                continue;
+            }
+            int256_t product = Read(left.get(), row) * Read(right.get(), row);
+            bool negative = product < 0;
+            if (negative) {
+                product.Negate();
+            }
+            if (scaleDelta > 0) {
+                int256_t remainder = product % factor;
+                product = product / factor;
+                if (remainder >= factor / 2) {
+                    product = product + 1;
+                }
+            } else if (scaleDelta < 0) {
+                // Check before scaling so the intermediate cannot overflow.
+                if (product > (limit - 1) / factor) {
+                    output->SetNull(row);
+                    continue;
+                }
+                product = product * factor;
+            }
+            if (product >= limit) {
+                output->SetNull(row);
+                continue;
+            }
+            int128_t value = static_cast<int128_t>(product.ConvertTo<uint128_t>());
+            if (negative) {
+                value = -value;
+            }
+            if (outputType->GetId() == OMNI_DECIMAL64) {
+                int64_t unscaled = static_cast<int64_t>(value);
+                VectorHelper::SetValue(output.get(), row, &unscaled);
+            } else {
+                Decimal128 unscaled(value);
+                VectorHelper::SetValue(output.get(), row, &unscaled);
+            }
+        }
+        result = output.release();
+    }
+
+private:
+    static int256_t PowerOfTen(int32_t scale)
+    {
+        int256_t result = 1;
+        for (int32_t i = 0; i < scale; ++i) {
+            result = result * 10;
+        }
+        return result;
+    }
+
+    static int256_t Read(BaseVector *vector, int32_t row)
+    {
+        if (vector->GetTypeId() == OMNI_DECIMAL64) {
+            return VectorHelper::GetValueFromVector<int64_t>(vector, row);
+        }
+        return VectorHelper::GetValueFromVector<Decimal128>(vector, row).ToInt128();
+    }
+
+    DataTypePtr leftType;
+    DataTypePtr rightType;
+};
+
 // The generic DivideFunction template only sees raw unscaled values, so decimal
 // division -- which needs both operand scales plus the result scale -- has no
 // SimpleFunctionRegistry signature and BinaryExpr.vectorFunction stays nullptr.

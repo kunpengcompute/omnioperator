@@ -472,16 +472,21 @@ std::string GetStringOp(Operator op)
     }
 }
 
-static std::shared_ptr<VectorFunction> CreateDecimalDivideFunction(Operator op, const DataTypePtr &leftType,
+static std::shared_ptr<VectorFunction> CreateDecimalArithmeticFunction(Operator op, const DataTypePtr &leftType,
     const DataTypePtr &rightType, const DataTypePtr &resultType)
 {
-    if (op != Operator::DIV || leftType == nullptr || rightType == nullptr || resultType == nullptr) {
+    if (leftType == nullptr || rightType == nullptr || resultType == nullptr) {
         return nullptr;
     }
     DataTypeId leftId = leftType->GetId();
     DataTypeId rightId = rightType->GetId();
     DataTypeId resultId = resultType->GetId();
-    if (leftId == rightId && leftId == resultId && (leftId == OMNI_DECIMAL64 || leftId == OMNI_DECIMAL128)) {
+    if (op == Operator::MUL && TypeUtil::IsDecimalType(leftId) && TypeUtil::IsDecimalType(rightId) &&
+        TypeUtil::IsDecimalType(resultId)) {
+        return std::make_shared<vectorization::DecimalMultiplyFunction>(leftType, rightType);
+    }
+    if (op == Operator::DIV && leftId == rightId && leftId == resultId &&
+        (leftId == OMNI_DECIMAL64 || leftId == OMNI_DECIMAL128)) {
         return std::make_shared<vectorization::DecimalDivideFunction>(leftType, rightType, resultType);
     }
     return nullptr;
@@ -497,7 +502,7 @@ BinaryExpr::BinaryExpr(Operator bop, Expr *leftExpr, Expr *rightExpr, DataTypePt
     auto signature = std::make_shared<FunctionSignature>(GetStringOp(bop), args, dataType->GetId());
     vectorFunction = VectorFunction::Find(signature);
     if (vectorFunction == nullptr) {
-        vectorFunction = CreateDecimalDivideFunction(bop, left->dataType, right->dataType, dataType);
+        vectorFunction = CreateDecimalArithmeticFunction(bop, left->dataType, right->dataType, dataType);
     }
 }
 
