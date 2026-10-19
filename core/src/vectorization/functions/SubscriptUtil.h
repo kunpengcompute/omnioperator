@@ -12,6 +12,90 @@ using namespace omniruntime::type;
 using namespace omniruntime::vec;
 using namespace omniruntime::op;
 
+inline BaseVector *ProjectArrayElements(int32_t *positions, int32_t size, BaseVector *elements,
+    const DataTypePtr &outputType, bool materialize = false)
+{
+    if (size == 0) {
+        return VectorHelper::CreateComplexVector(outputType.get(), 0);
+    }
+    auto typeId = elements->GetTypeId();
+    if (typeId == OMNI_ROW || typeId == OMNI_ARRAY || typeId == OMNI_MAP) {
+        std::vector<int32_t> selected(size);
+        for (int32_t row = 0; row < size; ++row) {
+            selected[row] = positions[row] < 0 || elements->IsNull(positions[row]) ? -1 : positions[row];
+        }
+        std::unique_ptr<BaseVector> result;
+        if (typeId == OMNI_ROW) {
+            auto *source = static_cast<RowVector *>(elements);
+            auto rowType = std::static_pointer_cast<RowType>(outputType);
+            auto rows = std::make_unique<RowVector>(size);
+            for (int32_t child = 0; child < source->ChildSize(); ++child) {
+                rows->AddChild(ProjectArrayElements(selected.data(), size, source->ChildAt(child).get(),
+                    rowType->Type(child), true));
+            }
+            result = std::move(rows);
+        } else {
+            result.reset(VectorHelper::CreateComplexVector(outputType.get(), size));
+            auto *arrays = typeId == OMNI_ARRAY ? static_cast<ArrayVector *>(elements) : nullptr;
+            auto *maps = typeId == OMNI_MAP ? static_cast<MapVector *>(elements) : nullptr;
+            std::vector<int32_t> childPositions;
+            // Build offsets explicitly: NULL rows consume no child positions.
+            for (int32_t row = 0; row < size; ++row) {
+                if (selected[row] >= 0) {
+                    auto begin = arrays ? arrays->GetOffset(selected[row]) : maps->GetOffset(selected[row]);
+                    auto length = arrays ? arrays->GetSize(selected[row]) : maps->GetSize(selected[row]);
+                    for (int64_t index = begin; index < begin + length; ++index) {
+                        childPositions.push_back(index);
+                    }
+                }
+                if (arrays) {
+                    static_cast<ArrayVector *>(result.get())->SetOffset(row + 1, childPositions.size());
+                } else {
+                    static_cast<MapVector *>(result.get())->SetOffset(row + 1, childPositions.size());
+                }
+            }
+            if (arrays) {
+                auto arrayType = std::static_pointer_cast<ArrayType>(outputType);
+                static_cast<ArrayVector *>(result.get())->SetElementVector(std::shared_ptr<BaseVector>(
+                    ProjectArrayElements(childPositions.data(), childPositions.size(),
+                        arrays->GetElementVector().get(), arrayType->ElementType(), true)));
+            } else {
+                auto mapType = std::static_pointer_cast<MapType>(outputType);
+                auto *target = static_cast<MapVector *>(result.get());
+                target->SetKeyVector(std::shared_ptr<BaseVector>(ProjectArrayElements(childPositions.data(),
+                    childPositions.size(), maps->GetKeyVector().get(), mapType->Key(), true)));
+                target->SetValueVector(std::shared_ptr<BaseVector>(ProjectArrayElements(childPositions.data(),
+                    childPositions.size(), maps->GetValueVector().get(), mapType->Value(), true)));
+            }
+        }
+        for (int32_t row = 0; row < size; ++row) {
+            if (selected[row] < 0) {
+                VectorHelper::SetNull(result.get(), row);
+            }
+        }
+        return result.release();
+    }
+    // Complex vectors cross JNI with flat children; nested dictionary children are unsupported.
+    if (materialize) {
+        auto result = std::unique_ptr<BaseVector>(VectorHelper::CreateComplexVector(outputType.get(), size));
+        for (int32_t row = 0; row < size; ++row) {
+            if (positions[row] < 0 || elements->IsNull(positions[row])) {
+                VectorHelper::SetNull(result.get(), row);
+            } else {
+                VectorHelper::CopyValue(elements, positions[row], result.get(), row);
+            }
+        }
+        return result.release();
+    }
+    auto *result = VectorHelper::CreateDictionaryVector(positions, size, elements, typeId);
+    for (int32_t row = 0; row < size; ++row) {
+        if (positions[row] < 0) {
+            result->SetNull(row);
+        }
+    }
+    return result;
+}
+
 /// Generic subscript/element_at implementation for both array and map data
 /// types.
 ///
@@ -43,7 +127,7 @@ public:
         rows.setFromBitsNegate(nullBits, size);
         switch (inputs[1]->GetTypeId()) {
             case OMNI_ARRAY:
-                result = applyArray(rows, inputs, context);
+                result = applyArray(rows, inputs, context, outputType);
                 break;
             case OMNI_MAP:
                 result = applyMap(rows, inputs, context);
@@ -58,16 +142,16 @@ public:
     }
 
     BaseVector *applyArray(const SelectivityVector &rows, std::vector<BaseVector *> &args,
-        ExecutionContext *context) const
+        ExecutionContext *context, const DataTypePtr &outputType) const
     {
         auto arrayArg = args[1];
         auto indexArg = args[0];
 
         switch (indexArg->GetTypeId()) {
             case OMNI_INT:
-                return applyArrayTyped<int32_t>(rows, arrayArg, indexArg, context);
+                return applyArrayTyped<int32_t>(rows, arrayArg, indexArg, context, outputType);
             case OMNI_LONG:
-                return applyArrayTyped<int64_t>(rows, arrayArg, indexArg, context);
+                return applyArrayTyped<int64_t>(rows, arrayArg, indexArg, context, outputType);
             default: OMNI_THROW("Unsupported type for element_at index {}", std::to_string(indexArg->GetTypeId()));
         }
     }
@@ -77,7 +161,7 @@ public:
 
     template <typename I>
     BaseVector *applyArrayTyped(const SelectivityVector &rows, BaseVector *arrayArg, BaseVector *indexArg,
-        ExecutionContext *context) const
+        ExecutionContext *context, const DataTypePtr &outputType) const
     {
         auto rowSize = arrayArg->GetSize();
         int32_t dicIndex[rowSize];
@@ -86,6 +170,9 @@ public:
 
         auto offset = arrayVector->GetOffsets();
         rows.applyToSelected([&](auto row) {
+            if (indexArg->IsNull(row)) {
+                return;
+            }
             I index = VectorHelper::GetValueFromVector<I>(indexArg, row);
             if (index == 0) {
                 OMNI_THROW("Runtime Error:", "The index 0 is invalid!. An index shall be either < 0 or > 0 (the first element has index 1)");
@@ -94,51 +181,18 @@ public:
             if (rowArraySize <= 0) {
                 dicIndex[row] = -1;
             } else {
-                int32_t realIndex;
+                int64_t realIndex;
                 if (index > 0) {
                     realIndex = index - 1;
                 } else if (index < 0) {
                     realIndex = rowArraySize + index;
                 }
-                dicIndex[row] = rowArraySize <= realIndex ? -1 : offset[row] + realIndex;
+                dicIndex[row] = realIndex < 0 || rowArraySize <= realIndex ? -1 : offset[row] + realIndex;
             }
         });
 
         auto elementVector = arrayVector->GetElementVector();
-        if (elementVector->GetTypeId() == OMNI_ROW) {
-            auto *sourceRow = dynamic_cast<RowVector *>(elementVector.get());
-            OMNI_CHECK(sourceRow != nullptr, "array row element is not a RowVector");
-            std::vector<std::shared_ptr<BaseVector>> children;
-            children.reserve(sourceRow->ChildSize());
-            for (int32_t childIdx = 0; childIdx < sourceRow->ChildSize(); ++childIdx) {
-                auto *sourceChild = sourceRow->ChildAt(childIdx).get();
-                auto childType = VectorHelper::GetDataType(sourceChild);
-                auto *child = VectorHelper::CreateComplexVector(childType.get(), rowSize);
-                rows.applyToSelected([&](auto row) {
-                    if (dicIndex[row] >= 0 && !sourceChild->IsNull(dicIndex[row])) {
-                        VectorHelper::CopyValue(sourceChild, dicIndex[row], child, row);
-                    } else {
-                        child->SetNull(row);
-                    }
-                });
-                children.emplace_back(child);
-            }
-            auto *rowResult = new RowVector(rowSize, children);
-            for (int32_t row = 0; row < rowSize; ++row) {
-                if (dicIndex[row] < 0) {
-                    rowResult->SetNull(row);
-                }
-            }
-            return rowResult;
-        }
-        auto result = VectorHelper::CreateDictionaryVector(dicIndex, rowSize, elementVector.get(),
-            elementVector->GetTypeId());
-        for (auto i = 0; i < rowSize; i++) {
-            if (dicIndex[i] == -1) {
-                result->SetNull(i);
-            }
-        }
-        return result;
+        return ProjectArrayElements(dicIndex, rowSize, elementVector.get(), outputType);
     }
 };
 
@@ -160,7 +214,7 @@ public:
         auto rows = SelectivityVector(size);
         rows.setFromBitsNegate(nullBits, size);
 
-        result = applyArray(rows, inputs, context);
+        result = applyArray(rows, inputs, context, outputType);
         for (auto input : inputs) {
             if (input != nullptr) {
                 delete input;
@@ -169,21 +223,21 @@ public:
     }
 
     BaseVector *applyArray(const SelectivityVector &rows, std::vector<BaseVector *> &args,
-        ExecutionContext *context) const
+        ExecutionContext *context, const DataTypePtr &outputType) const
     {
         auto arrayArg = args[1];
         auto indexArg = args[0];
 
         switch (indexArg->GetTypeId()) {
             case OMNI_INT:
-                return applyArrayTyped<int32_t>(rows, arrayArg, indexArg, context);
+                return applyArrayTyped<int32_t>(rows, arrayArg, indexArg, context, outputType);
             default: OMNI_THROW("Unsupported type for element_at index {}", std::to_string(indexArg->GetTypeId()));
         }
     }
 
     template <typename I>
     BaseVector *applyArrayTyped(const SelectivityVector &rows, BaseVector *arrayArg, BaseVector *indexArg,
-        ExecutionContext *context) const
+        ExecutionContext *context, const DataTypePtr &outputType) const
     {
         auto rowSize = arrayArg->GetSize();
         int32_t dicIndex[rowSize];
@@ -192,6 +246,9 @@ public:
 
         auto offset = arrayVector->GetOffsets();
         rows.applyToSelected([&](auto row) {
+            if (indexArg->IsNull(row)) {
+                return;
+            }
             I index = VectorHelper::GetValueFromVector<I>(indexArg, row);
             auto rowArraySize = offset[row+1] - offset[row];
             if (rowArraySize <= 0 || index < 0) {
@@ -202,14 +259,7 @@ public:
         });
 
         auto elementVector = arrayVector->GetElementVector();
-        auto result = VectorHelper::CreateDictionaryVector(dicIndex, rowSize, elementVector.get(),
-            elementVector->GetTypeId());
-        for (auto i = 0; i < rowSize; i++) {
-            if (dicIndex[i] == -1) {
-                result->SetNull(i);
-            }
-        }
-        return result;
+        return ProjectArrayElements(dicIndex, rowSize, elementVector.get(), outputType);
     }
 };
 }

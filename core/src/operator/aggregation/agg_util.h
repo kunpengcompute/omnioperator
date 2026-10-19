@@ -67,7 +67,7 @@ public:
 
         for (auto &projection : projections) {
             BaseVector *projectVec = nullptr;
-            if (projection->IsStructFieldProjection() ||
+            if (projection->IsStructFieldProjection() || !projection->IsSupported() ||
                 (executionContext->queryConfig().PreferVectorizationExpression() &&
                     projection->GetExpr()->supportVectorized())) {
                 projectVec = projection->ProjectVec(inputVecBatch, executionContext);

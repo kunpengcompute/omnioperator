@@ -43,10 +43,10 @@ private:
         int32_t rowSize) const;
 
     void ConstructArrayNested(const std::vector<BaseVector *> &argVectors, BaseVector *&result,
-        int32_t rowSize) const;
+        int32_t rowSize, const DataTypePtr &outputType) const;
 
     void ConstructArrayMap(const std::vector<BaseVector *> &argVectors, BaseVector *&result,
-        int32_t rowSize) const;
+        int32_t rowSize, const DataTypePtr &outputType) const;
 
     void ConstructArrayStruct(const std::vector<BaseVector *> &argVectors, BaseVector *&result,
         int32_t rowSize) const;

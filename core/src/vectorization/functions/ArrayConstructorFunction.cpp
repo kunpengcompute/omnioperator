@@ -4,6 +4,7 @@
  */
 
 #include "ArrayConstructorFunction.h"
+#include "ComplexVectorGather.h"
 #include "vector/vector_helper.h"
 #include "vector/unsafe_vector.h"
 #include <algorithm>
@@ -112,10 +113,10 @@ void ArrayConstructorFunction::Apply(std::stack<BaseVector *> &args, const DataT
             ConstructArrayVarchar(argVectors, result, rowSize);
             break;
         case OMNI_ARRAY:
-            ConstructArrayNested(argVectors, result, rowSize);
+            ConstructArrayNested(argVectors, result, rowSize, outputType);
             break;
         case OMNI_MAP:
-            ConstructArrayMap(argVectors, result, rowSize);
+            ConstructArrayMap(argVectors, result, rowSize, outputType);
             break;
         case OMNI_ROW:
             ConstructArrayStruct(argVectors, result, rowSize);
@@ -222,182 +223,54 @@ void ArrayConstructorFunction::ConstructArrayVarchar(const std::vector<BaseVecto
 }
 
 void ArrayConstructorFunction::ConstructArrayNested(const std::vector<BaseVector *> &argVectors,
-    BaseVector *&result, int32_t rowSize) const
+    BaseVector *&result, int32_t rowSize, const DataTypePtr &outputType) const
 {
     size_t numArgs = argVectors.size();
     int64_t totalMiddleElements = static_cast<int64_t>(rowSize) * static_cast<int64_t>(numArgs);
-
-    auto *firstArrayArg = dynamic_cast<ArrayVector *>(argVectors[0]);
-    if (!firstArrayArg) {
-        OMNI_THROW("ArrayConstructorFunction Error:", "Expected ArrayVector for nested array construction");
-    }
-    auto innerElementVec = firstArrayArg->GetElementVector();
-    DataTypeId innerElemTypeId = innerElementVec ? innerElementVec->GetTypeId() : OMNI_INT;
-
-    int64_t totalInnerElements = 0;
-    for (size_t argIdx = 0; argIdx < numArgs; ++argIdx) {
-        auto *arrayArg = dynamic_cast<ArrayVector *>(argVectors[argIdx]);
-        if (!arrayArg) {
-            continue;
-        }
-        for (int32_t row = 0; row < rowSize; ++row) {
-            if (!IsValueNull(argVectors[argIdx], row)) {
-                totalInnerElements += arrayArg->GetSize(row);
-            }
-        }
-    }
-
-    std::shared_ptr<BaseVector> flatInnerElements;
-    if (TypeUtil::IsStringType(innerElemTypeId)) {
-        using VarcharVector = Vector<LargeStringContainer<std::string_view>>;
-        flatInnerElements = std::shared_ptr<BaseVector>(
-            new VarcharVector(static_cast<int32_t>(totalInnerElements)));
-    } else {
-        flatInnerElements = std::shared_ptr<BaseVector>(
-            VectorHelper::CreateFlatVector(static_cast<int32_t>(innerElemTypeId),
-                static_cast<int32_t>(totalInnerElements)));
-    }
-
-    auto middleArrayVec = std::shared_ptr<BaseVector>(
-        new ArrayVector(totalMiddleElements, flatInnerElements));
-    auto *middleArray = dynamic_cast<ArrayVector *>(middleArrayVec.get());
-
-    int64_t innerOffset = 0;
-    int32_t middleIdx = 0;
+    OMNI_CHECK(rowSize >= 0 && totalMiddleElements <= std::numeric_limits<int32_t>::max(),
+        "Array constructor result exceeds vector capacity");
+    auto arrayType = std::dynamic_pointer_cast<ArrayType>(outputType);
+    OMNI_CHECK(arrayType && arrayType->ElementType()->GetId() == OMNI_ARRAY,
+        "Nested array constructor requires ARRAY<ARRAY<...>> output type");
+    std::vector<SelectedComplexValue> selected;
+    selected.reserve(totalMiddleElements);
     for (int32_t row = 0; row < rowSize; ++row) {
-        for (size_t argIdx = 0; argIdx < numArgs; ++argIdx) {
-            middleArray->SetOffset(middleIdx, static_cast<int32_t>(innerOffset));
-
-            if (IsValueNull(argVectors[argIdx], row)) {
-                middleArray->SetNull(middleIdx);
-                middleArray->SetOffset(middleIdx + 1, static_cast<int32_t>(innerOffset));
-            } else {
-                auto *arrayArg = dynamic_cast<ArrayVector *>(argVectors[argIdx]);
-                if (!arrayArg) {
-                    middleArray->SetNull(middleIdx);
-                    middleArray->SetOffset(middleIdx + 1, static_cast<int32_t>(innerOffset));
-                } else {
-                    int64_t srcStart = arrayArg->GetOffset(row);
-                    int64_t srcLen = arrayArg->GetSize(row);
-                    auto srcElemVec = arrayArg->GetElementVector();
-
-                    if (srcLen > 0 && srcElemVec) {
-                        BaseVector *srcSlice = srcElemVec->Slice(
-                            static_cast<int>(srcStart), static_cast<int>(srcLen), false);
-                        VectorHelper::AppendVector(flatInnerElements.get(),
-                            static_cast<int32_t>(innerOffset), srcSlice, static_cast<int32_t>(srcLen));
-                        delete srcSlice;
-                    }
-                    innerOffset += srcLen;
-                    middleArray->SetOffset(middleIdx + 1, static_cast<int32_t>(innerOffset));
-                }
-            }
-            middleIdx++;
+        for (auto *argument : argVectors) {
+            OMNI_CHECK(dynamic_cast<ArrayVector *>(argument), "Nested array constructor expects array arguments");
+            selected.emplace_back(argument, row);
         }
     }
-
-    auto *outerArrayResult = new ArrayVector(rowSize, middleArrayVec);
-    int64_t outerOffset = 0;
-    for (int32_t row = 0; row < rowSize; ++row) {
-        outerArrayResult->SetOffset(row, static_cast<int32_t>(outerOffset));
-        outerOffset += static_cast<int64_t>(numArgs);
-        outerArrayResult->SetOffset(row + 1, static_cast<int32_t>(outerOffset));
+    auto middle = std::shared_ptr<BaseVector>(GatherComplexValues(selected, arrayType->ElementType()));
+    auto outer = std::make_unique<ArrayVector>(rowSize, middle);
+    for (int32_t row = 0; row <= rowSize; ++row) {
+        outer->SetOffset(row, static_cast<int32_t>(row * numArgs));
     }
-
-    result = outerArrayResult;
+    result = outer.release();
 }
 
 void ArrayConstructorFunction::ConstructArrayMap(const std::vector<BaseVector *> &argVectors,
-    BaseVector *&result, int32_t rowSize) const
+    BaseVector *&result, int32_t rowSize, const DataTypePtr &outputType) const
 {
     size_t numArgs = argVectors.size();
-    int64_t totalMapElements = static_cast<int64_t>(rowSize) * static_cast<int64_t>(numArgs);
-
-    MapVector *firstMapArg = nullptr;
-    for (size_t argIdx = 0; argIdx < numArgs; ++argIdx) {
-        firstMapArg = dynamic_cast<MapVector *>(argVectors[argIdx]);
-        if (firstMapArg) break;
-    }
-    if (!firstMapArg) {
-        OMNI_THROW("ArrayConstructorFunction Error:", "Expected MapVector for map array construction");
-    }
-    DataTypeId keyTypeId = firstMapArg->GetKeyVector()->GetTypeId();
-    DataTypeId valueTypeId = firstMapArg->GetValueVector()->GetTypeId();
-
-    int64_t totalKVPairs = 0;
-    for (size_t argIdx = 0; argIdx < numArgs; ++argIdx) {
-        auto *mapArg = dynamic_cast<MapVector *>(argVectors[argIdx]);
-        if (!mapArg) continue;
-        for (int32_t row = 0; row < rowSize; ++row) {
-            if (!IsValueNull(argVectors[argIdx], row)) {
-                totalKVPairs += mapArg->GetSize(row);
-            }
-        }
-    }
-
-    auto createFlatVecByType = [](DataTypeId typeId, int32_t size) -> std::shared_ptr<BaseVector> {
-        if (TypeUtil::IsStringType(typeId)) {
-            using VarcharVector = Vector<LargeStringContainer<std::string_view>>;
-            return std::shared_ptr<BaseVector>(new VarcharVector(size));
-        }
-        return std::shared_ptr<BaseVector>(VectorHelper::CreateFlatVector(static_cast<int32_t>(typeId), size));
-    };
-    auto keyVec = createFlatVecByType(keyTypeId, static_cast<int32_t>(totalKVPairs));
-    auto valueVec = createFlatVecByType(valueTypeId, static_cast<int32_t>(totalKVPairs));
-
-    auto middleMapVec = std::shared_ptr<BaseVector>(
-        new MapVector(totalMapElements, keyVec, valueVec));
-    auto *middleMap = dynamic_cast<MapVector *>(middleMapVec.get());
-
-    int64_t kvOffset = 0;
-    int32_t mapIdx = 0;
+    auto arrayType = std::dynamic_pointer_cast<ArrayType>(outputType);
+    OMNI_CHECK(rowSize >= 0 && static_cast<int64_t>(rowSize) * static_cast<int64_t>(numArgs) <=
+            std::numeric_limits<int32_t>::max(), "Array constructor result exceeds vector capacity");
+    OMNI_CHECK(arrayType && arrayType->ElementType()->GetId() == OMNI_MAP,
+        "Map array constructor requires ARRAY<MAP<...>> output type");
+    std::vector<SelectedComplexValue> selected;
+    selected.reserve(static_cast<size_t>(rowSize) * numArgs);
     for (int32_t row = 0; row < rowSize; ++row) {
-        for (size_t argIdx = 0; argIdx < numArgs; ++argIdx) {
-            middleMap->SetOffset(mapIdx, static_cast<int32_t>(kvOffset));
-
-            if (IsValueNull(argVectors[argIdx], row)) {
-                middleMap->SetNull(mapIdx);
-                middleMap->SetOffset(mapIdx + 1, static_cast<int32_t>(kvOffset));
-            } else {
-                auto *mapArg = dynamic_cast<MapVector *>(argVectors[argIdx]);
-                if (!mapArg) {
-                    middleMap->SetNull(mapIdx);
-                    middleMap->SetOffset(mapIdx + 1, static_cast<int32_t>(kvOffset));
-                } else {
-                    int64_t srcStart = mapArg->GetOffset(row);
-                    int64_t srcLen = mapArg->GetSize(row);
-
-                    if (srcLen > 0) {
-                        auto srcKeyVec = mapArg->GetKeyVector();
-                        auto srcValueVec = mapArg->GetValueVector();
-                        BaseVector *keySlice = srcKeyVec->Slice(
-                            static_cast<int>(srcStart), static_cast<int>(srcLen), false);
-                        VectorHelper::AppendVector(keyVec.get(),
-                            static_cast<int32_t>(kvOffset), keySlice, static_cast<int32_t>(srcLen));
-                        delete keySlice;
-                        BaseVector *valueSlice = srcValueVec->Slice(
-                            static_cast<int>(srcStart), static_cast<int>(srcLen), false);
-                        VectorHelper::AppendVector(valueVec.get(),
-                            static_cast<int32_t>(kvOffset), valueSlice, static_cast<int32_t>(srcLen));
-                        delete valueSlice;
-                    }
-                    kvOffset += srcLen;
-                    middleMap->SetOffset(mapIdx + 1, static_cast<int32_t>(kvOffset));
-                }
-            }
-            mapIdx++;
+        for (auto *argument : argVectors) {
+            OMNI_CHECK(dynamic_cast<MapVector *>(argument), "Map array constructor expects map arguments");
+            selected.emplace_back(argument, row);
         }
     }
-
-    auto *outerArrayResult = new ArrayVector(rowSize, middleMapVec);
-    int64_t outerOffset = 0;
-    for (int32_t row = 0; row < rowSize; ++row) {
-        outerArrayResult->SetOffset(row, static_cast<int32_t>(outerOffset));
-        outerOffset += static_cast<int64_t>(numArgs);
-        outerArrayResult->SetOffset(row + 1, static_cast<int32_t>(outerOffset));
+    auto middle = std::shared_ptr<BaseVector>(GatherComplexValues(selected, arrayType->ElementType()));
+    auto outer = std::make_unique<ArrayVector>(rowSize, middle);
+    for (int32_t row = 0; row <= rowSize; ++row) {
+        outer->SetOffset(row, static_cast<int32_t>(row * numArgs));
     }
-
-    result = outerArrayResult;
+    result = outer.release();
 }
 
 BaseVector* ArrayConstructorFunction::CreateVectorLike(BaseVector* source, int32_t size)

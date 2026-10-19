@@ -5,6 +5,7 @@
 #pragma once
 #include "vectorization/VectorFunction.h"
 #include "vectorization/ExprEval.h"
+#include "vectorization/LambdaCapture.h"
 #include "vector/array_vector.h"
 #include "type/data_operations.h"
 #include <vector>
@@ -89,8 +90,23 @@ namespace omniruntime::vectorization {
             ExprEval lambdaEval(context);
             lambdaEval.paramNameToIdxMap = lambdaExpr->paramNameToIdxMap_;
             lambdaEval.lambdaParams_.push_back(lambdaInputVec);
+            std::vector<std::unique_ptr<BaseVector>> capturedOwned;
+            BuildLambdaCapturedVectors(context, srcArrVec, elemSize, capturedOwned, lambdaEval.capturedParams_);
 
-            lambdaBody->Accept(lambdaEval);
+            const bool hadFilter = context->hasFilter;
+            const auto *hadCaptureInputs = context->GetLambdaCaptureInputs();
+            context->SetLambdaCaptureInputs(&lambdaEval.capturedParams_);
+            context->hasFilter = false;
+            try {
+                lambdaBody->Accept(lambdaEval);
+            } catch (...) {
+                context->hasFilter = hadFilter;
+                context->SetLambdaCaptureInputs(hadCaptureInputs);
+                context->SetResultRowSize(arrRowSize);
+                throw;
+            }
+            context->hasFilter = hadFilter;
+            context->SetLambdaCaptureInputs(hadCaptureInputs);
             context->SetResultRowSize(arrRowSize);
             BaseVector *boolResultVec = lambdaEval.GetResult();
             if (boolResultVec == nullptr) {

@@ -181,6 +181,7 @@ ExprEval::ExprEval(VectorBatch *vectorBatch, ExecutionContext *context): context
     }
     inputRowSize = vectorBatch->GetRowCount();
     rowSize = context->hasFilter ? context->GetResultRowSize() : inputRowSize;
+    context->SetInputVectors(&vecBatch_);
 }
 
 ExprEval::ExprEval(ExecutionContext *context): context(context)
@@ -412,6 +413,7 @@ BaseVector *ProjectStructField(const FieldExpr &field, const std::vector<BaseVec
 
 void ExprEval::Visit(const FieldExpr &e)
 {
+    const auto &availableVectors = vecBatch_.empty() ? capturedParams_ : vecBatch_;
     if (e.input != nullptr) {
         if (context->hasFilter) {
             std::vector<int32_t> selectedRows;
@@ -422,18 +424,25 @@ void ExprEval::Visit(const FieldExpr &e)
                     selectedRows.push_back(row);
                 }
             }
-            inputValues_.push(ProjectStructField(e, vecBatch_, selectedRows.data(),
+            inputValues_.push(ProjectStructField(e, availableVectors, selectedRows.data(),
                 static_cast<int32_t>(selectedRows.size())));
         } else {
-            inputValues_.push(ProjectStructField(e, vecBatch_, nullptr, rowSize));
+            inputValues_.push(ProjectStructField(e, availableVectors, nullptr, rowSize));
         }
         return;
     }
-    auto colVec = vecBatch_[e.colVal];
+    if (e.colVal < 0 || e.colVal >= static_cast<int32_t>(availableVectors.size()) ||
+        availableVectors[e.colVal] == nullptr) {
+        OMNI_THROW("VECTORIZATION_ERROR:",
+            "FieldExpr column " + std::to_string(e.colVal) +
+            " is unavailable in the current evaluation batch (size=" +
+            std::to_string(availableVectors.size()) + ")");
+    }
+    auto colVec = availableVectors[e.colVal];
     auto typeId = colVec->GetTypeId();
     int32_t topLevelColVal = e.colVal;
-    if (topLevelColVal >= 0 && topLevelColVal < static_cast<int32_t>(vecBatch_.size()) && vecBatch_[topLevelColVal] != nullptr) {
-        vecBatch_[topLevelColVal]->SetIsField(true);
+    if (topLevelColVal >= 0 && topLevelColVal < static_cast<int32_t>(availableVectors.size()) && availableVectors[topLevelColVal] != nullptr) {
+        availableVectors[topLevelColVal]->SetIsField(true);
     }
     if (context->hasFilter) {
         auto isSelect = context->GetIsSelectRow();
@@ -488,7 +497,7 @@ void ExprEval::Visit(const FieldExpr &e)
             case OMNI_ROW:
                 inputValues_.push(reinterpret_cast<RowVector *>(colVec)->CopyPositions(selectRow, 0, selectSize));
                 break;
-            default: LogError("Do not support such vector type %d", typeIds[e.colVal]);
+            default: LogError("Do not support such vector type %d", typeId);
         }
         return;
     }
@@ -534,7 +543,7 @@ void ExprEval::Visit(const FieldExpr &e)
         case OMNI_ROW:
             inputValues_.push(reinterpret_cast<RowVector *>(colVec)->Slice(0, rowSize));
             break;
-        default: LogError("Do not support such vector type %d", typeIds[e.colVal]);
+        default: LogError("Do not support such vector type %d", typeId);
     }
 }
 
@@ -664,8 +673,12 @@ void ExprEval::Visit(const FuncExpr &e)
 void ExprEval::Visit(const SwitchExpr &e) {}
 
 void ExprEval::Visit(const ParamRefExpr &e) {
-    int32_t paramIdx = paramNameToIdxMap[e.paramName_];
-    vec::BaseVector *paramVec = lambdaParams_.at(paramIdx);
+    auto it = paramNameToIdxMap.find(e.paramName_);
+    if (it == paramNameToIdxMap.end() || it->second < 0 ||
+        it->second >= static_cast<int32_t>(lambdaParams_.size())) {
+        OMNI_THROW("VECTORIZATION_ERROR:", "Lambda parameter is unavailable: " + e.paramName_);
+    }
+    vec::BaseVector *paramVec = lambdaParams_.at(it->second);
     vec::BaseVector *toPush = paramVec->Slice(0, paramVec->GetSize());
     inputValues_.push(toPush != nullptr ? toPush : paramVec);
 }

@@ -5,6 +5,7 @@
 #define EXECUTION_CONTEXT_H
 
 #include <memory>
+#include <vector>
 #include "memory/aligned_buffer.h"
 #include "memory/simple_arena_allocator.h"
 #include "util/config/QueryConfig.h"
@@ -19,6 +20,9 @@ class LambdaExpr;
 }
 namespace type {
 class DataType;
+}
+namespace vec {
+class BaseVector;
 }
 
 namespace op {
@@ -311,6 +315,10 @@ public:
 
     void SetCurrentLambda(const omniruntime::expressions::LambdaExpr *lambda) { currentLambda_ = lambda; }
     const omniruntime::expressions::LambdaExpr *GetCurrentLambda() const { return currentLambda_; }
+    void SetInputVectors(const std::vector<vec::BaseVector *> *vectors) { inputVectors_ = vectors; }
+    const std::vector<vec::BaseVector *> *GetInputVectors() const { return inputVectors_; }
+    void SetLambdaCaptureInputs(const std::vector<vec::BaseVector *> *vectors) { lambdaCaptureInputs_ = vectors; }
+    const std::vector<vec::BaseVector *> *GetLambdaCaptureInputs() const { return lambdaCaptureInputs_; }
 
     int32_t getInputParamsNUms() const {
         return inputParamsNUms;
@@ -333,6 +341,8 @@ private:
     bool hasError = false;
     std::string errorMessage;
     const omniruntime::expressions::LambdaExpr *currentLambda_ = nullptr;
+    const std::vector<vec::BaseVector *> *inputVectors_ = nullptr;
+    const std::vector<vec::BaseVector *> *lambdaCaptureInputs_ = nullptr;
     config::QueryConfig queryConfig_;
     int32_t inputParamsNUms = 0;
     const type::DataType *toJsonInputType_ = nullptr;

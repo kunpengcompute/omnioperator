@@ -26,9 +26,7 @@ void SliceImpl::Apply(std::stack<BaseVector *> &args, const DataTypePtr &outputT
     args.pop();
 
     auto size = arrayArg->GetSize();
-    auto nullBits = reinterpret_cast<uint64_t *>(unsafe::UnsafeBaseVector::GetNulls(arrayArg));
     auto rows = SelectivityVector(size);
-    rows.setFromBitsNegate(nullBits, size);
 
     // Check if start and length arguments are the same type
     if (startArg->GetTypeId() != lengthArg->GetTypeId()) {

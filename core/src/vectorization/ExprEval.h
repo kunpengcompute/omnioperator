@@ -53,6 +53,7 @@ public:
     int32_t GetRowCount() const;
 
     std::vector<vec::BaseVector *> lambdaParams_;
+    std::vector<vec::BaseVector *> capturedParams_;
     std::unordered_map<std::string, int32_t> paramNameToIdxMap;
 
 private:
