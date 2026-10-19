@@ -67,6 +67,11 @@ public:
     void GetOutput(int32_t *outputCols, int32_t outputColsCount, omniruntime::vec::VectorBatch *outputVecBatch,
         const int32_t *sourceTypes, int32_t offset, int32_t length, int32_t outputIndex = 0) const;
 
+    // Only the Window in-memory path opts into fixed-width Struct copying.
+    void GetOutputForWindow(int32_t *outputCols, int32_t outputColsCount,
+        omniruntime::vec::VectorBatch *outputVecBatch, const int32_t *sourceTypes,
+        int32_t offset, int32_t length) const;
+
     void GetOutputInplaceSort(int32_t *outputCols, int32_t outputColsCount,
         omniruntime::vec::VectorBatch *outputVecBatch, const int32_t *sourceTypes, int32_t offset,
         int32_t length) const;
@@ -126,6 +131,10 @@ public:
     }
 
 private:
+    void GetOutputImpl(int32_t *outputCols, int32_t outputColsCount,
+        omniruntime::vec::VectorBatch *outputVecBatch, const int32_t *sourceTypes,
+        int32_t offset, int32_t length, int32_t outputIndex, bool windowStructOutput) const;
+
     void ColumnarSort(const int32_t *sortCols, const int32_t *sortAscendings, const int32_t *sortNullFirsts,
         int32_t sortColCount, int64_t *values, std::vector<uint32_t> &varcharLength, int32_t from, int32_t to,
         int32_t currentCol);

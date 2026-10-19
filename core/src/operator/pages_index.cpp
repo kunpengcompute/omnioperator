@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <unordered_map>
 #include "vector/vector.h"
 #include "vector/array_vector.h"
 #include "vector/map_vector.h"
@@ -2002,11 +2003,182 @@ void PagesIndex::Sort(const int32_t *sortCols, const int32_t *sortAscendings, co
     ColumnarSort(sortCols, sortAscendings, sortNullFirsts, sortColCount, values.data(), varcharLength, from, to, 0);
 }
 
+namespace {
+struct WindowStructRow {
+    uint32_t source;
+    uint32_t position;
+};
+
+struct WindowStructSelection {
+    std::vector<WindowStructRow> rows;
+    std::vector<uint32_t> pages;
+
+    void Prepare(const uint64_t *addresses, int32_t length, size_t sourceCount)
+    {
+        std::unordered_map<uint32_t, uint32_t> slots;
+        rows.reserve(length);
+        for (int32_t row = 0; row < length; ++row) {
+            const uint32_t page = DecodeSliceIndex(addresses[row]);
+            if (page >= sourceCount) {
+                throw OmniException("OPERATOR_RUNTIME_ERROR", "Window Struct source page is out of range");
+            }
+            auto inserted = slots.try_emplace(page, static_cast<uint32_t>(pages.size()));
+            if (inserted.second) {
+                pages.push_back(page);
+            }
+            rows.push_back({inserted.first->second, DecodePosition(addresses[row])});
+        }
+    }
+};
+
+bool SupportsWindowStructOutput(BaseVector *output, int32_t length)
+{
+    auto *row = dynamic_cast<RowVector *>(output);
+    if (row == nullptr || row->GetEncoding() != OMNI_ENCODING_STRUCT || row->GetOffset() != 0 ||
+        row->GetSize() < length || row->ChildSize() == 0) {
+        return false;
+    }
+    for (int32_t field = 0; field < row->ChildSize(); ++field) {
+        auto *child = row->ChildAt(field).get();
+        if (child == nullptr || (child->GetTypeId() != OMNI_INT && child->GetTypeId() != OMNI_LONG) ||
+            child->GetEncoding() != OMNI_FLAT || child->GetOffset() != 0 || child->GetSize() < length) {
+            return false;
+        }
+    }
+    return true;
+}
+
+struct WindowStructField {
+    BaseVector *vector;
+    Encoding encoding;
+};
+
+template <typename T, Encoding encoding>
+void CopyWindowStructField(const WindowStructSelection &selection, const std::vector<WindowStructField> &sources,
+    RowVector *output, int32_t field)
+{
+    auto *target = static_cast<Vector<T> *>(output->ChildAt(field).get());
+    for (size_t row = 0; row < selection.rows.size(); ++row) {
+        // A NULL parent may carry uninitialized child values or dictionary ids.
+        if (output->IsNull(static_cast<int32_t>(row))) {
+            continue;
+        }
+        const auto &sourceRow = selection.rows[row];
+        const auto &fieldSource = sources[sourceRow.source];
+        auto *source = fieldSource.vector;
+        Encoding sourceEncoding = encoding;
+        if constexpr (encoding == OMNI_ENCODING_INVALID) {
+            sourceEncoding = fieldSource.encoding;
+        }
+        const int32_t position = sourceEncoding == OMNI_ENCODING_CONST ? 0 : sourceRow.position;
+        if (source->IsNull(position)) {
+            target->SetNull(static_cast<int32_t>(row));
+            continue;
+        }
+        T value;
+        if (sourceEncoding == OMNI_ENCODING_CONST) {
+            value = static_cast<ConstVector<T> *>(source)->GetConstValue();
+        } else if (sourceEncoding == OMNI_DICTIONARY) {
+            value = static_cast<Vector<DictionaryContainer<T>> *>(source)->GetValue(position);
+        } else {
+            value = static_cast<Vector<T> *>(source)->GetValue(position);
+        }
+        target->SetValue(static_cast<int32_t>(row), value);
+    }
+}
+
+template <typename T>
+void CopyWindowStructField(const WindowStructSelection &selection, const std::vector<WindowStructField> &sources,
+    RowVector *output, int32_t field)
+{
+    const auto encoding = sources.front().encoding;
+    const bool uniform = std::all_of(sources.begin(), sources.end(),
+        [encoding](const WindowStructField &source) { return source.encoding == encoding; });
+    if (!uniform) {
+        CopyWindowStructField<T, OMNI_ENCODING_INVALID>(selection, sources, output, field);
+    } else if (encoding == OMNI_FLAT) {
+        CopyWindowStructField<T, OMNI_FLAT>(selection, sources, output, field);
+    } else if (encoding == OMNI_ENCODING_CONST) {
+        CopyWindowStructField<T, OMNI_ENCODING_CONST>(selection, sources, output, field);
+    } else {
+        CopyWindowStructField<T, OMNI_DICTIONARY>(selection, sources, output, field);
+    }
+}
+
+bool TryCopyWindowStruct(const WindowStructSelection &selection, BaseVector **sourceVectors,
+    RowVector *output)
+{
+    const int32_t fieldCount = output->ChildSize();
+    std::vector<RowVector *> sourceRows;
+    std::vector<std::vector<WindowStructField>> fields(fieldCount);
+    sourceRows.reserve(selection.pages.size());
+    for (auto page : selection.pages) {
+        auto *source = dynamic_cast<RowVector *>(sourceVectors[page]);
+        if (source == nullptr || source->GetEncoding() != OMNI_ENCODING_STRUCT || source->ChildSize() != fieldCount) {
+            return false;
+        }
+        for (int32_t field = 0; field < fieldCount; ++field) {
+            auto *child = source->ChildAt(field).get();
+            if (child == nullptr || child->GetTypeId() != output->ChildAt(field)->GetTypeId() ||
+                child->GetSize() != source->GetSize() ||
+                (child->GetEncoding() != OMNI_FLAT && child->GetEncoding() != OMNI_ENCODING_CONST &&
+                    child->GetEncoding() != OMNI_DICTIONARY)) {
+                return false;
+            }
+            fields[field].push_back({child, child->GetEncoding()});
+        }
+        sourceRows.push_back(source);
+    }
+    for (const auto &row : selection.rows) {
+        if (row.position >= static_cast<uint32_t>(sourceRows[row.source]->GetSize())) {
+            throw OmniException("OPERATOR_RUNTIME_ERROR", "Window Struct source row is out of range");
+        }
+    }
+
+    // No writes occur until every referenced source page has passed preflight.
+    const auto length = static_cast<int32_t>(selection.rows.size());
+    output->SetNulls(0, false, length);
+    for (int32_t field = 0; field < fieldCount; ++field) {
+        output->ChildAt(field)->SetNulls(0, false, length);
+    }
+    for (int32_t row = 0; row < length; ++row) {
+        const auto &sourceRow = selection.rows[row];
+        if (sourceRows[sourceRow.source]->IsNull(sourceRow.position)) {
+            output->SetNull(row);
+        }
+    }
+    for (int32_t field = 0; field < fieldCount; ++field) {
+        if (output->ChildAt(field)->GetTypeId() == OMNI_INT) {
+            CopyWindowStructField<int32_t>(selection, fields[field], output, field);
+        } else {
+            CopyWindowStructField<int64_t>(selection, fields[field], output, field);
+        }
+    }
+    return true;
+}
+} // namespace
+
 void PagesIndex::GetOutput(int32_t *outputCols, int32_t outputColsCount, VectorBatch *outputVecBatch,
     const int32_t *sourceTypes, int32_t offset, int32_t length, int32_t outputIndex) const
 {
+    GetOutputImpl(outputCols, outputColsCount, outputVecBatch, sourceTypes, offset, length, outputIndex, false);
+}
+
+void PagesIndex::GetOutputForWindow(int32_t *outputCols, int32_t outputColsCount, VectorBatch *outputVecBatch,
+    const int32_t *sourceTypes, int32_t offset, int32_t length) const
+{
+    if (length == 0) {
+        return;
+    }
+    GetOutputImpl(outputCols, outputColsCount, outputVecBatch, sourceTypes, offset, length, 0, true);
+}
+
+void PagesIndex::GetOutputImpl(int32_t *outputCols, int32_t outputColsCount, VectorBatch *outputVecBatch,
+    const int32_t *sourceTypes, int32_t offset, int32_t length, int32_t outputIndex, bool windowStructOutput) const
+{
     BaseVector ***inputVecBatches = this->columns;
     uint64_t *vaStart = valueAddresses + offset;
+    WindowStructSelection selection;
 
 
     for (int32_t j = 0; j < outputColsCount; j++) {
@@ -2066,6 +2238,14 @@ void PagesIndex::GetOutput(int32_t *outputCols, int32_t outputColsCount, VectorB
                 break;
             }
             case OMNI_ROW: {
+                if (windowStructOutput && SupportsWindowStructOutput(outputVector, length)) {
+                    if (selection.rows.empty()) {
+                        selection.Prepare(vaStart, length, this->inputVecBatches.size());
+                    }
+                    if (TryCopyWindowStruct(selection, inputVecBatch, static_cast<RowVector *>(outputVector))) {
+                        break;
+                    }
+                }
                 ConstructVector<OMNI_ROW>(vaStart, length, inputVecBatch, hasNull, hasDictionary, outputVector,
                     outputIndex);
                 break;
