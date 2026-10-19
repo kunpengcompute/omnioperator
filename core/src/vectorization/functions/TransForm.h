@@ -95,7 +95,7 @@ namespace omniruntime::vectorization {
             lambdaEval.lambdaParams_.push_back(flatElementVec);
             std::vector<std::unique_ptr<BaseVector>> capturedOwned;
             BuildLambdaCapturedVectors(context, srcArrVec, flatElementVec->GetSize(), capturedOwned,
-                lambdaEval.capturedParams_);
+                lambdaEval.capturedParams_, lambdaBody, &lambdaEval.capturedFieldPaths_);
 
             const bool hadFilter = context->hasFilter;
             const auto *hadCaptureInputs = context->GetLambdaCaptureInputs();

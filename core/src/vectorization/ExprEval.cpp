@@ -4,6 +4,7 @@
  */
 
 #include "ExprEval.h"
+#include "vectorization/LambdaCapture.h"
 #include <memory>
 #include <string>
 #include <vector>
@@ -415,6 +416,25 @@ void ExprEval::Visit(const FieldExpr &e)
 {
     const auto &availableVectors = vecBatch_.empty() ? capturedParams_ : vecBatch_;
     if (e.input != nullptr) {
+        std::vector<int32_t> fieldPath;
+        int32_t rootIndex = -1;
+        if (GetLambdaFieldPath(&e, rootIndex, fieldPath) &&
+            rootIndex >= 0 && rootIndex < static_cast<int32_t>(capturedFieldPaths_.size()) &&
+            capturedFieldPaths_[rootIndex] == fieldPath && !fieldPath.empty() &&
+            rootIndex < static_cast<int32_t>(capturedParams_.size()) &&
+            capturedParams_[rootIndex] != nullptr && !context->hasFilter) {
+            auto *captured = capturedParams_[rootIndex];
+            auto *projected = captured->GetEncoding() == OMNI_ENCODING_CONST
+                ? ExpandCapture(captured, std::vector<int32_t>(rowSize, 0))
+                : captured->Slice(0, rowSize);
+            if (projected == nullptr) {
+                std::vector<int32_t> positions(rowSize);
+                for (int32_t row = 0; row < rowSize; ++row) positions[row] = row;
+                projected = ExpandCapture(captured, positions);
+            }
+            inputValues_.push(projected);
+            return;
+        }
         if (context->hasFilter) {
             std::vector<int32_t> selectedRows;
             selectedRows.reserve(rowSize);

@@ -91,7 +91,9 @@ namespace omniruntime::vectorization {
             lambdaEval.paramNameToIdxMap = lambdaExpr->paramNameToIdxMap_;
             lambdaEval.lambdaParams_.push_back(lambdaInputVec);
             std::vector<std::unique_ptr<BaseVector>> capturedOwned;
-            BuildLambdaCapturedVectors(context, srcArrVec, elemSize, capturedOwned, lambdaEval.capturedParams_);
+            BuildLambdaCapturedVectors(
+                context, srcArrVec, elemSize, capturedOwned, lambdaEval.capturedParams_, lambdaBody,
+                &lambdaEval.capturedFieldPaths_);
 
             const bool hadFilter = context->hasFilter;
             const auto *hadCaptureInputs = context->GetLambdaCaptureInputs();
@@ -119,9 +121,28 @@ namespace omniruntime::vectorization {
             std::unique_ptr<BaseVector> boolResultVecHolder(boolResultVec);
 
             std::vector<int> selectedIndices;
+            selectedIndices.reserve(elemSize);
             int32_t currentOffset = 0;
             bool isConst = (boolResultVec->GetEncoding() == OMNI_ENCODING_CONST);
             int32_t boolSize = static_cast<int32_t>(boolResultVec->GetSize());
+
+            if (isConst) {
+                const bool constNull = boolResultVec->IsNull(0);
+                const bool constSelected = !constNull &&
+                    static_cast<ConstVector<bool> *>(boolResultVec)->GetConstValue();
+                if (constSelected) {
+                    delete result;
+                    result = srcArrVecHolder.release();
+                    return;
+                }
+                // A constant false or NULL predicate produces only empty arrays.
+                for (int32_t i = 0; i < arrRowSize; ++i) {
+                    if (srcArrVec->IsNull(i)) dstArrVec->SetNull(i);
+                    dstArrVec->SetOffset(i + 1, 0);
+                }
+                emptyProjection();
+                return;
+            }
 
             for (int32_t i = 0; i < arrRowSize; ++i) {
                 if (srcArrVec->IsNull(i)) {
@@ -165,6 +186,10 @@ namespace omniruntime::vectorization {
             int32_t selectedCount = static_cast<int32_t>(selectedIndices.size());
             if (selectedCount == 0) {
                 emptyProjection();
+            } else if (selectedCount == elemSize) {
+                // All elements survived. Reuse the existing element vector and
+                // avoid a second full CopyPositions pass.
+                dstArrVec->SetElementVector(elementVecHolder);
             } else {
                 BaseVector *filteredElements = flatElementVec->CopyPositions(
                     selectedIndices.data(), 0, selectedCount);

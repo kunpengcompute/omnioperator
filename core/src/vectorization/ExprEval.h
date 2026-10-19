@@ -54,6 +54,7 @@ public:
 
     std::vector<vec::BaseVector *> lambdaParams_;
     std::vector<vec::BaseVector *> capturedParams_;
+    std::vector<std::vector<int32_t>> capturedFieldPaths_;
     std::unordered_map<std::string, int32_t> paramNameToIdxMap;
 
 private:
