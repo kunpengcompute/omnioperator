@@ -6,13 +6,50 @@
 #include "max_complex_aggregator.h"
 #include "vector/vector_helper.h"
 #include "type/data_type.h"
+#include "util/debug.h"
+
+#include <cstdlib>
 
 namespace omniruntime {
 namespace op {
 
 using namespace vec;
 
-MaxComplexAggregator::~MaxComplexAggregator() = default;
+namespace {
+
+bool IsEnvEnabled(const char *name)
+{
+    const char *value = std::getenv(name);
+    return value != nullptr && value[0] == '1' && value[1] == '\0';
+}
+
+bool BatchStatsEnabled()
+{
+    static const bool enabled = IsEnvEnabled("OMNI_MAX_COMPLEX_BATCH_STATS");
+    return enabled;
+}
+
+bool BatchRowReserveEnabled()
+{
+    static const bool enabled = IsEnvEnabled("OMNI_MAX_COMPLEX_BATCH_RESERVE");
+    return enabled;
+}
+
+} // namespace
+
+MaxComplexAggregator::~MaxComplexAggregator()
+{
+    if (BatchStatsEnabled() && batchStatsCalls_ > 0) {
+        LogWarn("MAX_COMPLEX_BATCH_STATS type=%s batches=%llu rows=%llu null_rows=%llu row_append_rows=%llu "
+                "reserve_calls=%llu reserved_rows=%llu",
+            targetColTypeId_ == type::OMNI_ROW ? "ROW" : "OTHER",
+            static_cast<unsigned long long>(batchStatsCalls_), static_cast<unsigned long long>(batchStatsRows_),
+            static_cast<unsigned long long>(batchStatsNullRows_),
+            static_cast<unsigned long long>(batchStatsAppendRows_),
+            static_cast<unsigned long long>(batchStatsReserveCalls_),
+            static_cast<unsigned long long>(batchStatsReservedRows_));
+    }
+}
 
 MaxComplexAggregator::MaxComplexAggregator(const DataTypes &inputTypes, const DataTypes &outputTypes,
     const std::vector<int32_t> &channels, bool inputRaw, bool outputPartial, bool isOverflowAsNull,
@@ -134,15 +171,44 @@ void MaxComplexAggregator::ExtractValuesBatch(std::vector<AggregateState *> &gro
     std::vector<BaseVector *> &vectors, int32_t rowOffset, int32_t rowCount)
 {
     (void)rowOffset;
+    const bool collectStats = BatchStatsEnabled();
+    const bool reserveRowOutput = targetColTypeId_ == type::OMNI_ROW &&
+        BatchRowReserveEnabled();
+    auto *rowOutput = reserveRowOutput ? static_cast<RowVector *>(vectors[0]) : nullptr;
+    if (rowOutput != nullptr && rowCount > 0) {
+        rowOutput->Expand(rowCount);
+        if (collectStats) {
+            batchStatsReserveCalls_++;
+            batchStatsReservedRows_ += static_cast<uint64_t>(rowCount);
+        }
+    }
+    if (collectStats) {
+        batchStatsCalls_++;
+        batchStatsRows_ += static_cast<uint64_t>(rowCount);
+    }
     for (int32_t i = 0; i < rowCount; i++) {
         const auto *complexState = ComplexState::ConstCastState(groupStates[i] + aggStateOffset);
         if (complexState->isEmpty) {
+            if (collectStats) {
+                batchStatsNullRows_++;
+            }
             VectorHelper::SetNull(vectors[0], i);
             continue;
         }
         if (complexState->currentValue == nullptr) {
+            if (collectStats) {
+                batchStatsNullRows_++;
+            }
             VectorHelper::SetNull(vectors[0], i);
             continue;
+        }
+        if (collectStats) {
+            const bool nullValue = IsComplexSliceNull(complexState->currentValue, targetColTypeId_);
+            if (nullValue) {
+                batchStatsNullRows_++;
+            } else if (targetColTypeId_ == type::OMNI_ROW) {
+                batchStatsAppendRows_++;
+            }
         }
         SetComplexColValue(vectors[0], targetColTypeId_, i, complexState->currentValue);
     }
