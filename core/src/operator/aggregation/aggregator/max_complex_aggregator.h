@@ -9,6 +9,8 @@
 #include "complex_aggregator_util.h"
 #include "operator/aggregation/vector_getter.h"
 
+#include <cstdint>
+
 namespace omniruntime {
 namespace op {
 
@@ -66,6 +68,12 @@ private:
     type::DataTypeId targetColTypeId_;
     type::DataTypePtr targetColDataType_;
     ComplexValueOwner ownedValues_;
+    uint64_t batchStatsCalls_ = 0;
+    uint64_t batchStatsRows_ = 0;
+    uint64_t batchStatsNullRows_ = 0;
+    uint64_t batchStatsAppendRows_ = 0;
+    uint64_t batchStatsReserveCalls_ = 0;
+    uint64_t batchStatsReservedRows_ = 0;
 };
 
 } // namespace op
