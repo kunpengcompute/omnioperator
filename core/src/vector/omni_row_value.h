@@ -755,6 +755,308 @@ private:
     using DicVectorType = Vector<DictionaryContainer<T>>;
     T value;
 };
+
+/*
+ * Zero-materialization row serialization (exp-005 / P2-1): serialize one row of a complex
+ * column straight from the source vector keyed by (vector, rowIndex), instead of materializing
+ * a one-row slice tree per row (RowVector::GetValue / ArrayVector::GetValue / MapVector::GetValue
+ * in TransValue) and re-slicing inside CompactLength. Equivalence per type (source row i; null
+ * rows return PrefixLen on both paths):
+ * - ARRAY: GetValue(i) is elements->Slice(off, n) and slice element k === source element off+k
+ *   (value, null bit, nested offsets), so per-element recursion over [off, off+n) matches
+ *   CompactArrayLength(slice) / WriteBaseVectorBuffer(slice) byte for byte.
+ * - ROW: GetValue(i) fields are child->Slice(i, 1) and slice element 0 === source child row i,
+ *   so the single-element-array encoding of (child, i) matches WriteBaseVectorBuffer(childSlice)
+ *   exactly (CompactNonNegLen(1) == 1).
+ * - MAP: key/value segment recursion over [off, off+n) matches the sliced pair from GetValue(i).
+ * Scalars keep the SerializedValue path on a stack instance (no allocation), same as the legacy
+ * per-element loops in CalElementSize / SerializeArrayElements.
+ */
+namespace rowdirect {
+
+inline int32_t CompactAtRow(BaseVector *vec, int32_t rowIndex);
+inline uint8_t *WriteAtRow(BaseVector *vec, int32_t rowIndex, uint8_t *writeBuffer);
+
+using CompactAtRowFuncPtr = int32_t (*)(BaseVector *, int32_t);
+using WriteAtRowFuncPtr = uint8_t *(*)(BaseVector *, int32_t, uint8_t *);
+
+template <type::DataTypeId id, Encoding encoding = OMNI_FLAT>
+int32_t CompactScalarAtRow(BaseVector *vec, int32_t rowIndex)
+{
+    using T = typename NativeType<id>::type;
+    SerializedValue<T, encoding> value;
+    value.TransValue(vec, rowIndex);
+    return value.CompactLength();
+}
+
+template <type::DataTypeId id, Encoding encoding = OMNI_FLAT>
+uint8_t *WriteScalarAtRow(BaseVector *vec, int32_t rowIndex, uint8_t *writeBuffer)
+{
+    using T = typename NativeType<id>::type;
+    SerializedValue<T, encoding> value;
+    value.TransValue(vec, rowIndex);
+    return value.WriteBuffer(writeBuffer);
+}
+
+#define TMP_DIRECT_FUNC_CALL(FUNC, ...) (FUNC<__VA_ARGS__>)
+
+#define DIRECT_ROW_CENTER_DEF(COMPACT_CENTER, WRITE_CENTER, ENCODING_VAL)                             \
+    static std::vector<CompactAtRowFuncPtr> COMPACT_CENTER = { nullptr,                               \
+        TMP_DIRECT_FUNC_CALL(CompactScalarAtRow, type::OMNI_INT, ENCODING_VAL),                       \
+        TMP_DIRECT_FUNC_CALL(CompactScalarAtRow, type::OMNI_LONG, ENCODING_VAL),                      \
+        TMP_DIRECT_FUNC_CALL(CompactScalarAtRow, type::OMNI_DOUBLE, ENCODING_VAL),                    \
+        TMP_DIRECT_FUNC_CALL(CompactScalarAtRow, type::OMNI_BOOLEAN, ENCODING_VAL),                   \
+        TMP_DIRECT_FUNC_CALL(CompactScalarAtRow, type::OMNI_SHORT, ENCODING_VAL),                     \
+        TMP_DIRECT_FUNC_CALL(CompactScalarAtRow, type::OMNI_LONG, ENCODING_VAL),                      \
+        TMP_DIRECT_FUNC_CALL(CompactScalarAtRow, type::OMNI_DECIMAL128, ENCODING_VAL),                \
+        TMP_DIRECT_FUNC_CALL(CompactScalarAtRow, type::OMNI_INT, ENCODING_VAL),                       \
+        TMP_DIRECT_FUNC_CALL(CompactScalarAtRow, type::OMNI_LONG, ENCODING_VAL),                      \
+        TMP_DIRECT_FUNC_CALL(CompactScalarAtRow, type::OMNI_INT, ENCODING_VAL),                       \
+        TMP_DIRECT_FUNC_CALL(CompactScalarAtRow, type::OMNI_LONG, ENCODING_VAL),                      \
+        TMP_DIRECT_FUNC_CALL(CompactScalarAtRow, type::OMNI_LONG, ENCODING_VAL),                      \
+        nullptr,                                                                                      \
+        nullptr,                                                                                      \
+        TMP_DIRECT_FUNC_CALL(CompactScalarAtRow, type::OMNI_VARCHAR, ENCODING_VAL),                   \
+        TMP_DIRECT_FUNC_CALL(CompactScalarAtRow, type::OMNI_VARCHAR, ENCODING_VAL),                   \
+        nullptr,                                                                                      \
+        TMP_DIRECT_FUNC_CALL(CompactScalarAtRow, type::OMNI_BYTE, ENCODING_VAL),                      \
+        TMP_DIRECT_FUNC_CALL(CompactScalarAtRow, type::OMNI_INT, ENCODING_VAL),                       \
+        TMP_DIRECT_FUNC_CALL(CompactScalarAtRow, type::OMNI_VARBINARY, ENCODING_VAL),                 \
+        nullptr,                                                                                      \
+        nullptr,                                                                                      \
+        nullptr,                                                                                      \
+        nullptr,                                                                                      \
+        nullptr,                                                                                      \
+        nullptr,                                                                                      \
+        nullptr };                                                                                    \
+    static std::vector<WriteAtRowFuncPtr> WRITE_CENTER = { nullptr,                                   \
+        TMP_DIRECT_FUNC_CALL(WriteScalarAtRow, type::OMNI_INT, ENCODING_VAL),                         \
+        TMP_DIRECT_FUNC_CALL(WriteScalarAtRow, type::OMNI_LONG, ENCODING_VAL),                        \
+        TMP_DIRECT_FUNC_CALL(WriteScalarAtRow, type::OMNI_DOUBLE, ENCODING_VAL),                      \
+        TMP_DIRECT_FUNC_CALL(WriteScalarAtRow, type::OMNI_BOOLEAN, ENCODING_VAL),                     \
+        TMP_DIRECT_FUNC_CALL(WriteScalarAtRow, type::OMNI_SHORT, ENCODING_VAL),                       \
+        TMP_DIRECT_FUNC_CALL(WriteScalarAtRow, type::OMNI_LONG, ENCODING_VAL),                        \
+        TMP_DIRECT_FUNC_CALL(WriteScalarAtRow, type::OMNI_DECIMAL128, ENCODING_VAL),                  \
+        TMP_DIRECT_FUNC_CALL(WriteScalarAtRow, type::OMNI_INT, ENCODING_VAL),                         \
+        TMP_DIRECT_FUNC_CALL(WriteScalarAtRow, type::OMNI_LONG, ENCODING_VAL),                        \
+        TMP_DIRECT_FUNC_CALL(WriteScalarAtRow, type::OMNI_INT, ENCODING_VAL),                         \
+        TMP_DIRECT_FUNC_CALL(WriteScalarAtRow, type::OMNI_LONG, ENCODING_VAL),                        \
+        TMP_DIRECT_FUNC_CALL(WriteScalarAtRow, type::OMNI_LONG, ENCODING_VAL),                        \
+        nullptr,                                                                                      \
+        nullptr,                                                                                      \
+        TMP_DIRECT_FUNC_CALL(WriteScalarAtRow, type::OMNI_VARCHAR, ENCODING_VAL),                     \
+        TMP_DIRECT_FUNC_CALL(WriteScalarAtRow, type::OMNI_VARCHAR, ENCODING_VAL),                     \
+        nullptr,                                                                                      \
+        TMP_DIRECT_FUNC_CALL(WriteScalarAtRow, type::OMNI_BYTE, ENCODING_VAL),                        \
+        TMP_DIRECT_FUNC_CALL(WriteScalarAtRow, type::OMNI_INT, ENCODING_VAL),                         \
+        TMP_DIRECT_FUNC_CALL(WriteScalarAtRow, type::OMNI_VARBINARY, ENCODING_VAL),                   \
+        nullptr,                                                                                      \
+        nullptr,                                                                                      \
+        nullptr,                                                                                      \
+        nullptr,                                                                                      \
+        nullptr,                                                                                      \
+        nullptr,                                                                                      \
+        nullptr };
+
+DIRECT_ROW_CENTER_DEF(CompactFlatAtRowCenter, WriteFlatAtRowCenter, OMNI_FLAT)
+DIRECT_ROW_CENTER_DEF(CompactDictAtRowCenter, WriteDictAtRowCenter, OMNI_DICTIONARY)
+DIRECT_ROW_CENTER_DEF(CompactConstAtRowCenter, WriteConstAtRowCenter, OMNI_ENCODING_CONST)
+
+inline CompactAtRowFuncPtr LookupCompactFunc(Encoding enc, type::DataTypeId id)
+{
+    const std::vector<CompactAtRowFuncPtr> *table = nullptr;
+    switch (enc) {
+        case OMNI_FLAT:
+            table = &CompactFlatAtRowCenter;
+            break;
+        case OMNI_DICTIONARY:
+            table = &CompactDictAtRowCenter;
+            break;
+        case OMNI_ENCODING_CONST:
+            table = &CompactConstAtRowCenter;
+            break;
+        default:
+            break;
+    }
+    if (table == nullptr || static_cast<size_t>(id) >= table->size() || (*table)[id] == nullptr) {
+        throw exception::OmniException("UNSUPPORTED_ERROR",
+            "rowdirect: unsupported scalar column typeId=" + std::to_string(static_cast<int>(id)) +
+            " encoding=" + std::to_string(static_cast<int>(enc)));
+    }
+    return (*table)[id];
+}
+
+inline WriteAtRowFuncPtr LookupWriteFunc(Encoding enc, type::DataTypeId id)
+{
+    const std::vector<WriteAtRowFuncPtr> *table = nullptr;
+    switch (enc) {
+        case OMNI_FLAT:
+            table = &WriteFlatAtRowCenter;
+            break;
+        case OMNI_DICTIONARY:
+            table = &WriteDictAtRowCenter;
+            break;
+        case OMNI_ENCODING_CONST:
+            table = &WriteConstAtRowCenter;
+            break;
+        default:
+            break;
+    }
+    if (table == nullptr || static_cast<size_t>(id) >= table->size() || (*table)[id] == nullptr) {
+        throw exception::OmniException("UNSUPPORTED_ERROR",
+            "rowdirect: unsupported scalar column typeId=" + std::to_string(static_cast<int>(id)) +
+            " encoding=" + std::to_string(static_cast<int>(enc)));
+    }
+    return (*table)[id];
+}
+
+inline int32_t CompactArraySegmentAtRow(BaseVector *elements, int32_t offset, int32_t n)
+{
+    int32_t len = BaseSerialize::PrefixLen + BaseSerialize::CompactNonNegLen(n);
+    for (int32_t k = 0; k < n; ++k) {
+        len += CompactAtRow(elements, offset + k);
+    }
+    return len;
+}
+
+inline int32_t CompactArrayAtRow(ArrayVector *vec, int32_t rowIndex)
+{
+    if (vec->IsNull(rowIndex)) {
+        return BaseSerialize::PrefixLen;
+    }
+    int64_t offset = vec->GetOffset(rowIndex);
+    int32_t n = static_cast<int32_t>(vec->GetSize(rowIndex));
+    return CompactArraySegmentAtRow(vec->GetElementVector().get(), static_cast<int32_t>(offset), n);
+}
+
+inline int32_t CompactMapAtRow(MapVector *vec, int32_t rowIndex)
+{
+    if (vec->IsNull(rowIndex)) {
+        return BaseSerialize::PrefixLen;
+    }
+    int64_t offset = vec->GetOffset(rowIndex);
+    int32_t n = static_cast<int32_t>(vec->GetSize(rowIndex));
+    return BaseSerialize::PrefixLen
+        + CompactArraySegmentAtRow(vec->GetKeyVector().get(), static_cast<int32_t>(offset), n)
+        + CompactArraySegmentAtRow(vec->GetValueVector().get(), static_cast<int32_t>(offset), n);
+}
+
+inline int32_t CompactRowAtRow(RowVector *vec, int32_t rowIndex)
+{
+    if (vec->IsNull(rowIndex)) {
+        return BaseSerialize::PrefixLen;
+    }
+    int32_t childCount = vec->ChildSize();
+    // Each field is written as a single-element array (WriteBaseVectorBuffer of child->Slice(i,1)):
+    // PrefixLen + CompactNonNegLen(1) == PrefixLen + 1, then the one field element.
+    int32_t len = BaseSerialize::PrefixLen + BaseSerialize::CompactNonNegLen(childCount);
+    for (int32_t c = 0; c < childCount; ++c) {
+        len += BaseSerialize::PrefixLen + 1 + CompactAtRow(vec->ChildAt(c).get(), rowIndex);
+    }
+    return len;
+}
+
+inline uint8_t *WriteArraySegmentAtRow(BaseVector *elements, int32_t offset, int32_t n, uint8_t *writeBuffer)
+{
+    uint8_t metaSize = BaseSerialize::CompactNonNegLen(n);
+    *writeBuffer = (BaseSerialize::FIX_BIT | metaSize);
+    ++writeBuffer;
+    std::copy(reinterpret_cast<const uint8_t *>(&n), reinterpret_cast<const uint8_t *>(&n) + metaSize, writeBuffer);
+    writeBuffer += metaSize;
+    for (int32_t k = 0; k < n; ++k) {
+        writeBuffer = WriteAtRow(elements, offset + k, writeBuffer);
+    }
+    return writeBuffer;
+}
+
+inline uint8_t *WriteArrayAtRow(ArrayVector *vec, int32_t rowIndex, uint8_t *writeBuffer)
+{
+    if (vec->IsNull(rowIndex)) {
+        *writeBuffer = (BaseSerialize::FIX_BIT | (0x1 << BaseSerialize::NULL_POS));
+        return writeBuffer + BaseSerialize::PrefixLen;
+    }
+    int64_t offset = vec->GetOffset(rowIndex);
+    int32_t n = static_cast<int32_t>(vec->GetSize(rowIndex));
+    return WriteArraySegmentAtRow(vec->GetElementVector().get(), static_cast<int32_t>(offset), n, writeBuffer);
+}
+
+inline uint8_t *WriteMapAtRow(MapVector *vec, int32_t rowIndex, uint8_t *writeBuffer)
+{
+    if (vec->IsNull(rowIndex)) {
+        *writeBuffer = (BaseSerialize::FIX_BIT | (0x1 << BaseSerialize::NULL_POS));
+        return writeBuffer + BaseSerialize::PrefixLen;
+    }
+    *writeBuffer = BaseSerialize::FIX_BIT;
+    ++writeBuffer;
+    int64_t offset = vec->GetOffset(rowIndex);
+    int32_t n = static_cast<int32_t>(vec->GetSize(rowIndex));
+    writeBuffer = WriteArraySegmentAtRow(vec->GetKeyVector().get(), static_cast<int32_t>(offset), n, writeBuffer);
+    return WriteArraySegmentAtRow(vec->GetValueVector().get(), static_cast<int32_t>(offset), n, writeBuffer);
+}
+
+inline uint8_t *WriteRowAtRow(RowVector *vec, int32_t rowIndex, uint8_t *writeBuffer)
+{
+    if (vec->IsNull(rowIndex)) {
+        *writeBuffer = (BaseSerialize::FIX_BIT | (0x1 << BaseSerialize::NULL_POS));
+        return writeBuffer + BaseSerialize::PrefixLen;
+    }
+    int32_t childCount = vec->ChildSize();
+    uint8_t metaSize = BaseSerialize::CompactNonNegLen(childCount);
+    *writeBuffer = (BaseSerialize::FIX_BIT | metaSize);
+    ++writeBuffer;
+    std::copy(reinterpret_cast<const uint8_t *>(&childCount),
+        reinterpret_cast<const uint8_t *>(&childCount) + metaSize, writeBuffer);
+    writeBuffer += metaSize;
+    for (int32_t c = 0; c < childCount; ++c) {
+        // Single-element array encoding of field c: meta byte (FIX_BIT | 1) + one count byte.
+        *writeBuffer = (BaseSerialize::FIX_BIT | 0x1);
+        ++writeBuffer;
+        *writeBuffer = 0x1;
+        ++writeBuffer;
+        writeBuffer = WriteAtRow(vec->ChildAt(c).get(), rowIndex, writeBuffer);
+    }
+    return writeBuffer;
+}
+
+inline int32_t CompactAtRow(BaseVector *vec, int32_t rowIndex)
+{
+    switch (vec->GetTypeId()) {
+        case type::OMNI_ARRAY:
+            return CompactArrayAtRow(static_cast<ArrayVector *>(vec), rowIndex);
+        case type::OMNI_MAP:
+            return CompactMapAtRow(static_cast<MapVector *>(vec), rowIndex);
+        case type::OMNI_ROW:
+            return CompactRowAtRow(static_cast<RowVector *>(vec), rowIndex);
+        default:
+            return LookupCompactFunc(vec->GetEncoding(), vec->GetTypeId())(vec, rowIndex);
+    }
+}
+
+inline uint8_t *WriteAtRow(BaseVector *vec, int32_t rowIndex, uint8_t *writeBuffer)
+{
+    switch (vec->GetTypeId()) {
+        case type::OMNI_ARRAY:
+            return WriteArrayAtRow(static_cast<ArrayVector *>(vec), rowIndex, writeBuffer);
+        case type::OMNI_MAP:
+            return WriteMapAtRow(static_cast<MapVector *>(vec), rowIndex, writeBuffer);
+        case type::OMNI_ROW:
+            return WriteRowAtRow(static_cast<RowVector *>(vec), rowIndex, writeBuffer);
+        default:
+            return LookupWriteFunc(vec->GetEncoding(), vec->GetTypeId())(vec, rowIndex, writeBuffer);
+    }
+}
+
+// Complex columns eligible for the direct path; unexpected encodings stay on the legacy path.
+inline bool IsDirectColumn(type::DataTypeId id, Encoding enc)
+{
+    if (id != type::OMNI_ARRAY && id != type::OMNI_MAP && id != type::OMNI_ROW) {
+        return false;
+    }
+    return enc == OMNI_FLAT || enc == OMNI_ENCODING_ARRAY || enc == OMNI_ENCODING_MAP
+        || enc == OMNI_ENCODING_STRUCT;
+}
+
+} // namespace rowdirect
 }
 }
 #endif // OMNI_RUNTIME_OMNI_ROW_VALUE_H

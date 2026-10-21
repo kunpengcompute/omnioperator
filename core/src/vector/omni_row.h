@@ -561,8 +561,10 @@ public:
     {
         oneRow.resize(columnSize);
         transFuns.resize(columnSize);
+        directColumn_.resize(columnSize);
         for (int i = 0; i < types.size(); i++) {
             ConstructFuncById(i, types[i]->GetId());
+            directColumn_[i] = rowdirect::IsDirectColumn(types[i]->GetId(), OMNI_FLAT) ? 1 : 0;
         }
     }
 
@@ -571,8 +573,10 @@ public:
     {
         oneRow.resize(columnSize);
         transFuns.resize(columnSize);
+        directColumn_.resize(columnSize);
         for (int i = 0; i < types.size(); i++) {
             ConstructFuncById(i, types[i], encodings[i]);
+            directColumn_[i] = rowdirect::IsDirectColumn(types[i], encodings[i]) ? 1 : 0;
         }
     }
 
@@ -613,6 +617,37 @@ public:
 #ifdef DEBUG
         LogDebug("originBuffer + oneRowLen - writeBuffer = %d\n", originBuffer + oneRowLen - writeBuffer);
 #endif
+        return oneRowLen;
+    }
+
+    /*
+     * Zero-materialization fill (exp-005 / P2-1): complex columns (ARRAY/MAP/ROW) are
+     * serialized straight from the source vectors at rowIndex via rowdirect, skipping the
+     * one-row slice tree that TransValueFromVectorBatch would build and that CompactLength
+     * would re-slice. Scalar columns keep the transFuns + oneRow path (already allocation
+     * free), so TransValue is only invoked for them here. Byte output is identical to
+     * TransValueFromVectorBatch + FillBuffer; see experiments/exp-005/design.md.
+     */
+    int32_t FillBufferDirect(vec::VectorBatch *vb, int32_t rowIndex, SimpleArenaAllocator &arena)
+    {
+        oneRowLen = 0;
+        for (int32_t i = 0; i < columnSize; ++i) {
+            if (directColumn_[i] != 0) {
+                oneRowLen += rowdirect::CompactAtRow(vb->Get(i), rowIndex);
+            } else {
+                transFuns[i](vb->Get(i), rowIndex, oneRow[i].get());
+                oneRowLen += oneRow[i]->CompactLength();
+            }
+        }
+        originBuffer = (uint8_t *)(arena.Allocate(oneRowLen));
+        writeBuffer = originBuffer;
+        for (int32_t i = 0; i < columnSize; ++i) {
+            if (directColumn_[i] != 0) {
+                writeBuffer = rowdirect::WriteAtRow(vb->Get(i), rowIndex, writeBuffer);
+            } else {
+                writeBuffer = oneRow[i]->WriteBuffer(writeBuffer);
+            }
+        }
         return oneRowLen;
     }
 
@@ -688,6 +723,7 @@ private:
 
     std::vector<std::unique_ptr<BaseSerialize>> oneRow;
     std::vector<TransFuncPtr> transFuns;
+    std::vector<uint8_t> directColumn_;
     int32_t oneRowLen;
     // it is necessaries for shuffle when calculate partition id
     // key column is 0 -> keyColumn
