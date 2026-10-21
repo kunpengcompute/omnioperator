@@ -1,6 +1,6 @@
 /*
  * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
- * Description: Max aggregate for OMNI_ARRAY and OMNI_ROW (single column; comparison via CompareComplexSlice).
+ * Description: Max aggregate for OMNI_ARRAY and OMNI_ROW (single column; input compare via CompareComplexRowAt, unspill via CompareComplexSlice).
  */
 #ifndef OMNI_RUNTIME_MAX_COMPLEX_AGGREGATOR_H
 #define OMNI_RUNTIME_MAX_COMPLEX_AGGREGATOR_H
@@ -68,6 +68,10 @@ private:
     type::DataTypeId targetColTypeId_;
     type::DataTypePtr targetColDataType_;
     ComplexValueOwner ownedValues_;
+    uint64_t compareStatsCalls_ = 0;
+    uint64_t compareStatsNullSkips_ = 0;
+    uint64_t compareStatsFirstCopies_ = 0;
+    uint64_t compareStatsWinnerCopies_ = 0;
     uint64_t batchStatsCalls_ = 0;
     uint64_t batchStatsRows_ = 0;
     uint64_t batchStatsNullRows_ = 0;

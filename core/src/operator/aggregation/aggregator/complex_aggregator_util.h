@@ -271,13 +271,15 @@ inline int CompareComplexSlice(vec::BaseVector *sliceA, vec::BaseVector *sliceB,
 
 namespace detail {
 
-// Compare two scalar elements at the same index in two vectors; returns <0, 0, >0.
-// Null is considered less than non-null (Spark nulls first ordering).
-inline int CompareScalarElementsAt(vec::BaseVector *vecA, vec::BaseVector *vecB, int32_t index,
-    type::DataTypeId elemTypeId)
+// Compare the scalar element at indexA in vecA against the element at indexB in vecB; returns <0, 0, >0.
+// Null is considered less than non-null (Spark nulls first ordering). Indices may differ when one
+// side is an owned aggregator state slice (bare element vector or one-row row) and the other is a
+// source column vector.
+inline int CompareScalarElementsAt(vec::BaseVector *vecA, vec::BaseVector *vecB, int32_t indexA,
+    int32_t indexB, type::DataTypeId elemTypeId)
 {
-    bool nullA = vecA->IsNull(index);
-    bool nullB = vecB->IsNull(index);
+    bool nullA = vecA->IsNull(indexA);
+    bool nullB = vecB->IsNull(indexB);
     if (nullA && nullB) {
         return 0;
     }
@@ -290,25 +292,25 @@ inline int CompareScalarElementsAt(vec::BaseVector *vecA, vec::BaseVector *vecB,
     using namespace vec;
     switch (elemTypeId) {
         case type::OMNI_BOOLEAN: {
-            auto a = VectorHelper::GetFlatValue<OMNI_BOOLEAN>(vecA, index);
-            auto b = VectorHelper::GetFlatValue<OMNI_BOOLEAN>(vecB, index);
+            auto a = VectorHelper::GetFlatValue<OMNI_BOOLEAN>(vecA, indexA);
+            auto b = VectorHelper::GetFlatValue<OMNI_BOOLEAN>(vecB, indexB);
             return Compare(a, b);
         }
         case type::OMNI_BYTE: {
-            auto a = VectorHelper::GetFlatValue<OMNI_BYTE>(vecA, index);
-            auto b = VectorHelper::GetFlatValue<OMNI_BYTE>(vecB, index);
+            auto a = VectorHelper::GetFlatValue<OMNI_BYTE>(vecA, indexA);
+            auto b = VectorHelper::GetFlatValue<OMNI_BYTE>(vecB, indexB);
             return Compare(a, b);
         }
         case type::OMNI_SHORT: {
-            auto a = VectorHelper::GetFlatValue<OMNI_SHORT>(vecA, index);
-            auto b = VectorHelper::GetFlatValue<OMNI_SHORT>(vecB, index);
+            auto a = VectorHelper::GetFlatValue<OMNI_SHORT>(vecA, indexA);
+            auto b = VectorHelper::GetFlatValue<OMNI_SHORT>(vecB, indexB);
             return Compare(a, b);
         }
         case type::OMNI_INT:
         case type::OMNI_DATE32:
         case type::OMNI_TIME32: {
-            auto a = VectorHelper::GetFlatValue<OMNI_INT>(vecA, index);
-            auto b = VectorHelper::GetFlatValue<OMNI_INT>(vecB, index);
+            auto a = VectorHelper::GetFlatValue<OMNI_INT>(vecA, indexA);
+            auto b = VectorHelper::GetFlatValue<OMNI_INT>(vecB, indexB);
             return Compare(a, b);
         }
         case type::OMNI_LONG:
@@ -316,30 +318,30 @@ inline int CompareScalarElementsAt(vec::BaseVector *vecA, vec::BaseVector *vecB,
         case type::OMNI_TIME64:
         case type::OMNI_TIMESTAMP:
         case type::OMNI_DECIMAL64: {
-            auto a = VectorHelper::GetFlatValue<OMNI_LONG>(vecA, index);
-            auto b = VectorHelper::GetFlatValue<OMNI_LONG>(vecB, index);
+            auto a = VectorHelper::GetFlatValue<OMNI_LONG>(vecA, indexA);
+            auto b = VectorHelper::GetFlatValue<OMNI_LONG>(vecB, indexB);
             return Compare(a, b);
         }
         case type::OMNI_FLOAT: {
-            auto a = VectorHelper::GetFlatValue<OMNI_FLOAT>(vecA, index);
-            auto b = VectorHelper::GetFlatValue<OMNI_FLOAT>(vecB, index);
+            auto a = VectorHelper::GetFlatValue<OMNI_FLOAT>(vecA, indexA);
+            auto b = VectorHelper::GetFlatValue<OMNI_FLOAT>(vecB, indexB);
             return Compare(a, b);
         }
         case type::OMNI_DOUBLE: {
-            auto a = VectorHelper::GetFlatValue<OMNI_DOUBLE>(vecA, index);
-            auto b = VectorHelper::GetFlatValue<OMNI_DOUBLE>(vecB, index);
+            auto a = VectorHelper::GetFlatValue<OMNI_DOUBLE>(vecA, indexA);
+            auto b = VectorHelper::GetFlatValue<OMNI_DOUBLE>(vecB, indexB);
             return Compare(a, b);
         }
         case type::OMNI_DECIMAL128: {
-            auto a = VectorHelper::GetFlatValue<OMNI_DECIMAL128>(vecA, index);
-            auto b = VectorHelper::GetFlatValue<OMNI_DECIMAL128>(vecB, index);
+            auto a = VectorHelper::GetFlatValue<OMNI_DECIMAL128>(vecA, indexA);
+            auto b = VectorHelper::GetFlatValue<OMNI_DECIMAL128>(vecB, indexB);
             return Compare(a, b);
         }
         case type::OMNI_VARCHAR:
         case type::OMNI_CHAR:
         case type::OMNI_VARBINARY: {
-            std::string_view sa = VectorHelper::GetFlatValue<OMNI_VARCHAR>(vecA, index);
-            std::string_view sb = VectorHelper::GetFlatValue<OMNI_VARCHAR>(vecB, index);
+            std::string_view sa = VectorHelper::GetFlatValue<OMNI_VARCHAR>(vecA, indexA);
+            std::string_view sb = VectorHelper::GetFlatValue<OMNI_VARCHAR>(vecB, indexB);
 
             int cmp = static_cast<int>(sa.compare(sb));
             return (cmp < 0 ? -1 : (cmp > 0 ? 1 : 0));
@@ -377,7 +379,8 @@ inline int CompareArraySlices(vec::BaseVector *sliceA, vec::BaseVector *sliceB, 
             delete subA;
             delete subB;
         } else {
-            cmp = CompareScalarElementsAt(sliceA, sliceB, static_cast<int32_t>(i), elemTypeId);
+            cmp = CompareScalarElementsAt(sliceA, sliceB, static_cast<int32_t>(i), static_cast<int32_t>(i),
+                elemTypeId);
         }
         if (cmp != 0) {
             return cmp;
@@ -456,7 +459,7 @@ inline int CompareRowSlices(vec::BaseVector *sliceA, vec::BaseVector *sliceB, ty
                 return cmp;
             }
         } else {
-            int cmp = CompareScalarElementsAt(childA, childB, rowIndex, fieldTypeId);
+            int cmp = CompareScalarElementsAt(childA, childB, rowIndex, rowIndex, fieldTypeId);
             if (cmp != 0) {
                 return cmp;
             }
@@ -465,10 +468,140 @@ inline int CompareRowSlices(vec::BaseVector *sliceA, vec::BaseVector *sliceB, ty
     return 0;
 }
 
+// Forward declaration for mutual recursion (array<row>, row<array>).
+inline int CompareRowAt(vec::BaseVector *vecA, int32_t rowA, vec::BaseVector *vecB, int32_t rowB,
+    type::DataType *rowDataType);
+
+/**
+ * Zero-materialization variant of CompareArraySlices: compares the element ranges
+ * [startA, startA+lenA) and [startB, startB+lenB) directly on the source element vectors.
+ * Semantics must stay bit-identical to CompareArraySlices, including its quirks:
+ * nested ARRAY/ROW elements are compared WITHOUT element-null checks (ArrayVector::GetValue
+ * returns an empty slice for null elements, so a nested null array compares equal to an empty
+ * array), scalar elements use null-first ordering, equal prefixes fall through to the length
+ * tiebreak (shorter array is less).
+ */
+inline int CompareArrayElementsAt(vec::BaseVector *elemsA, int32_t startA, int32_t lenA,
+    vec::BaseVector *elemsB, int32_t startB, int32_t lenB, type::DataType *arrayDataType)
+{
+    type::DataTypeId elemTypeId = static_cast<type::DataTypeId>(elemsA->GetTypeId());
+    type::DataType *elementDataType = nullptr;
+    if (arrayDataType != nullptr && arrayDataType->GetId() == type::OMNI_ARRAY) {
+        elementDataType = static_cast<type::ArrayType *>(arrayDataType)->ElementType().get();
+    }
+    int32_t minLen = (lenA < lenB) ? lenA : lenB;
+    for (int32_t k = 0; k < minLen; k++) {
+        int32_t ia = startA + k;
+        int32_t ib = startB + k;
+        int cmp;
+        if (elemTypeId == type::OMNI_ROW) {
+            cmp = CompareRowAt(elemsA, ia, elemsB, ib, elementDataType);
+        } else if (elemTypeId == type::OMNI_ARRAY) {
+            auto *arrA = static_cast<vec::ArrayVector *>(elemsA);
+            auto *arrB = static_cast<vec::ArrayVector *>(elemsB);
+            cmp = CompareArrayElementsAt(arrA->GetElementVector().get(),
+                static_cast<int32_t>(arrA->GetOffset(ia)), static_cast<int32_t>(arrA->GetSize(ia)),
+                arrB->GetElementVector().get(),
+                static_cast<int32_t>(arrB->GetOffset(ib)), static_cast<int32_t>(arrB->GetSize(ib)),
+                elementDataType);
+        } else {
+            cmp = CompareScalarElementsAt(elemsA, elemsB, ia, ib, elemTypeId);
+        }
+        if (cmp != 0) {
+            return cmp;
+        }
+    }
+    if (lenA != lenB) {
+        return (lenA < lenB) ? -1 : 1;
+    }
+    return 0;
+}
+
+/**
+ * Zero-materialization variant of CompareRowSlices: compares row rowA of vecA against row rowB of
+ * vecB directly on the source child vectors. Semantics must stay bit-identical to CompareRowSlices,
+ * including row-null bits being ignored (the slice path never returns nullptr for a null row) and
+ * the field-count tiebreak when the two rows have different child counts.
+ */
+inline int CompareRowAt(vec::BaseVector *vecA, int32_t rowA, vec::BaseVector *vecB, int32_t rowB,
+    type::DataType *rowDataType)
+{
+    auto *rowVecA = static_cast<vec::RowVector *>(vecA);
+    auto *rowVecB = static_cast<vec::RowVector *>(vecB);
+    int32_t numFields = rowVecA->ChildSize();
+    if (numFields != rowVecB->ChildSize()) {
+        return (numFields < rowVecB->ChildSize()) ? -1 : 1;
+    }
+    for (int32_t c = 0; c < numFields; c++) {
+        vec::BaseVector *childA = rowVecA->ChildAt(c).get();
+        vec::BaseVector *childB = rowVecB->ChildAt(c).get();
+        type::DataTypeId fieldTypeId = static_cast<type::DataTypeId>(childA->GetTypeId());
+        type::DataType *fieldDataType = (rowDataType != nullptr && rowDataType->GetId() == type::OMNI_ROW)
+            ? static_cast<const type::RowType *>(rowDataType)->Type(c).get()
+            : nullptr;
+        int cmp;
+        if (fieldTypeId == type::OMNI_ARRAY) {
+            auto *arrA = static_cast<vec::ArrayVector *>(childA);
+            auto *arrB = static_cast<vec::ArrayVector *>(childB);
+            cmp = CompareArrayElementsAt(arrA->GetElementVector().get(),
+                static_cast<int32_t>(arrA->GetOffset(rowA)), static_cast<int32_t>(arrA->GetSize(rowA)),
+                arrB->GetElementVector().get(),
+                static_cast<int32_t>(arrB->GetOffset(rowB)), static_cast<int32_t>(arrB->GetSize(rowB)),
+                fieldDataType);
+        } else if (fieldTypeId == type::OMNI_ROW) {
+            cmp = CompareRowAt(childA, rowA, childB, rowB, fieldDataType);
+        } else {
+            cmp = CompareScalarElementsAt(childA, childB, rowA, rowB, fieldTypeId);
+        }
+        if (cmp != 0) {
+            return cmp;
+        }
+    }
+    return 0;
+}
+
 } // namespace detail
 
 /**
- * Compare two complex-type slices. Returns COMPARE_STATUS_LESS_THAN, COMPARE_STATUS_EQUAL, or COMPARE_STATUS_GREATER_THAN.
+ * Zero-materialization comparison of row rowIndex in the source complex column colVector against the
+ * owned state slice of a complex aggregator. Semantically identical to
+ * CompareComplexSlice(GetComplexColSlice(colVector, colTypeId, rowIndex), stateSlice, colTypeId,
+ * colDataType): null-first at the top level (defensive; callers skip null rows before comparing).
+ * stateSlice has the shape produced by CopyComplexSliceToOwned: OMNI_ARRAY -> bare element vector
+ * with elements at [0, n); OMNI_ROW -> one-row RowVector (compared at row 0).
+ * Allocates nothing, so per-row comparisons no longer build and destroy a one-row vector tree.
+ */
+inline int CompareComplexRowAt(vec::BaseVector *colVector, int32_t rowIndex, vec::BaseVector *stateSlice,
+    type::DataTypeId colTypeId, type::DataType *colDataType = nullptr)
+{
+    bool nullA = (colVector == nullptr) || colVector->IsNull(rowIndex);
+    if (nullA || stateSlice == nullptr) {
+        if (nullA && stateSlice == nullptr) {
+            return 0;
+        }
+        return nullA ? -1 : 1;
+    }
+    switch (colTypeId) {
+        case type::OMNI_ARRAY: {
+            auto *arrayCol = static_cast<vec::ArrayVector *>(colVector);
+            return detail::CompareArrayElementsAt(arrayCol->GetElementVector().get(),
+                static_cast<int32_t>(arrayCol->GetOffset(rowIndex)),
+                static_cast<int32_t>(arrayCol->GetSize(rowIndex)),
+                stateSlice, 0, static_cast<int32_t>(stateSlice->GetSize()), colDataType);
+        }
+        case type::OMNI_ROW:
+            return detail::CompareRowAt(colVector, rowIndex, stateSlice, 0, colDataType);
+        case type::OMNI_MAP:
+            throw omniruntime::exception::OmniException("UNSUPPORTED_ERROR",
+                "CompareComplexRowAt: Map type is not orderable in Spark; min/max on map not supported");
+        default:
+            throw omniruntime::exception::OmniException("UNSUPPORTED_ERROR",
+                "CompareComplexRowAt: unsupported col type " + std::to_string(static_cast<int>(colTypeId)));
+    }
+}
+
+/**
+ * Compare two complex-type slices. Returns COMPARE_STATUS_LESS_THAN, EQUAL, or COMPARE_STATUS_GREATER_THAN.
  * Used by collect_set with std::set for deduplication. Unified with CompareComplexSlice (same semantics).
  */
 inline int32_t ComplexSliceCompare(vec::BaseVector *leftSlice, vec::BaseVector *rightSlice,
