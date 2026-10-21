@@ -4,17 +4,40 @@
  */
 
 #pragma once
+#include <cstdlib>
 #include "vectorization/VectorFunction.h"
 #include "vectorization/SelectivityVector.h"
+#include "util/debug.h"
 
 namespace omniruntime::vectorization {
 using namespace omniruntime::type;
 using namespace omniruntime::vec;
 using namespace omniruntime::op;
 
+inline bool CanBatchCopyProjectedElements(BaseVector *elements, const DataTypePtr &outputType)
+{
+    // Complex vectors use dedicated encodings (ARRAY/MAP/STRUCT); const and dictionary sources
+    // keep the recursive path (const CopyPositions ignores positions, dictionary output would
+    // violate the flat-children JNI contract).
+    const auto encoding = elements->GetEncoding();
+    if (encoding == OMNI_ENCODING_CONST || encoding == OMNI_DICTIONARY) {
+        return false;
+    }
+    // The recursive path materializes flat children (JNI boundary contract); batch CopyPositions
+    // would keep nested dictionary encodings, so fall back in that case.
+    if (VectorHelper::HasDictionaryChild(elements)) {
+        return false;
+    }
+    // Batch copy reuses the source shape as the output, so require an exact type match;
+    // physically compatible mismatches (VARCHAR vs CHAR) keep the recursive path.
+    auto srcType = VectorHelper::GetDataType(elements);
+    return srcType != nullptr && *srcType == *outputType;
+}
+
 inline BaseVector *ProjectArrayElements(int32_t *positions, int32_t size, BaseVector *elements,
     const DataTypePtr &outputType, bool materialize = false)
 {
+    static const bool kProjectionBatchStatsEnabled = std::getenv("OMNI_PROJECTION_BATCH_STATS") != nullptr;
     if (size == 0) {
         return VectorHelper::CreateComplexVector(outputType.get(), 0);
     }
@@ -23,6 +46,15 @@ inline BaseVector *ProjectArrayElements(int32_t *positions, int32_t size, BaseVe
         std::vector<int32_t> selected(size);
         for (int32_t row = 0; row < size; ++row) {
             selected[row] = positions[row] < 0 || elements->IsNull(positions[row]) ? -1 : positions[row];
+        }
+        if (CanBatchCopyProjectedElements(elements, outputType)) {
+            // One batch CopyPositions replaces the per-child recursive materialization; NULL
+            // semantics are identical: -1 and NULL source rows become NULL rows in the copy.
+            if (kProjectionBatchStatsEnabled) {
+                LogWarn("OMNI_PROJECTION_BATCH_STATS projection_batch_copy type=%d rows=%d",
+                    static_cast<int>(typeId), static_cast<int>(size));
+            }
+            return elements->CopyPositions(selected.data(), 0, size);
         }
         std::unique_ptr<BaseVector> result;
         if (typeId == OMNI_ROW) {
@@ -77,6 +109,15 @@ inline BaseVector *ProjectArrayElements(int32_t *positions, int32_t size, BaseVe
     }
     // Complex vectors cross JNI with flat children; nested dictionary children are unsupported.
     if (materialize) {
+        // Flat scalar leaves copy in one batch: the scalar CopyPositions handles -1 and NULL
+        // source rows with the same per-row semantics as the loop below.
+        if (elements->GetEncoding() == OMNI_FLAT && typeId != OMNI_NONE && typeId != OMNI_INVALID) {
+            if (kProjectionBatchStatsEnabled) {
+                LogWarn("OMNI_PROJECTION_BATCH_STATS projection_batch_copy type=%d rows=%d",
+                    static_cast<int>(typeId), static_cast<int>(size));
+            }
+            return elements->CopyPositions(positions, 0, size);
+        }
         auto result = std::unique_ptr<BaseVector>(VectorHelper::CreateComplexVector(outputType.get(), size));
         for (int32_t row = 0; row < size; ++row) {
             if (positions[row] < 0 || elements->IsNull(positions[row])) {

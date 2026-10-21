@@ -642,14 +642,27 @@ public:
         auto startPositions = positions + positionOffset;
         for (int32_t i = 0; i < length; i++) {
             auto position = startPositions[i];
+            // position == -1 means that this row is NULL; index 0 is a placeholder that keeps the
+            // container copy in range and is never read because the row is marked NULL.
+            if (UNLIKELY(position == -1)) {
+                newNullsBuffer->SetNull(i);
+                newPositions[i] = 0;
+                continue;
+            }
             if (UNLIKELY(this->IsNull(position))) {
                 newNullsBuffer->SetNull(i);
             }
             newPositions[i] = position + this->offset;
         }
         // new container
-        std::shared_ptr<DictionaryContainer<RAW_DATA_TYPE, CONTAINER>> newContainer =
-            container->CopyPositions(newPositions.data(), length);
+        std::shared_ptr<DictionaryContainer<RAW_DATA_TYPE, CONTAINER>> newContainer;
+        if (UNLIKELY(this->size <= 0)) {
+            // An empty source has no valid positions, so every caller position must be -1; copy zero
+            // values instead of reading the empty values buffer at the placeholder index.
+            newContainer = container->CopyPositions(newPositions.data(), 0);
+        } else {
+            newContainer = container->CopyPositions(newPositions.data(), length);
+        }
         return new Vector<DictionaryContainer<RAW_DATA_TYPE, CONTAINER>>(length, newContainer, newNullsBuffer.get(),
                                                                          this->dataTypeId);
     }
