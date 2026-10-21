@@ -204,33 +204,7 @@ public:
      * @param positionOffset Starting index in this vector where data will be written
      * @param length Number of array entries to copy from source ArrayVector
      */
-    void Append(BaseVector *other, int positionOffset, int length)
-    {
-        auto *otherArrayVector = static_cast<ArrayVector *>(other);
-
-        if (length <= 0) {
-            return;
-        }
-        if (positionOffset < 0) {
-            std::string message = "Invalid append position";
-            throw OmniException("ARRAYVECTOR_APPEND_ERROR", message);
-        }
-
-        int32_t newSize = positionOffset + length;
-        Expand(newSize);
-
-        int newIndex = positionOffset;
-        for (int i = 0; i < length; i++) {
-            if (otherArrayVector->IsNull(i)) {
-                SetNull(newIndex);
-            } else {
-                auto tmp = otherArrayVector->GetValue(i);
-                SetValue(newIndex, tmp);
-                delete tmp;
-            }
-            newIndex++;
-        }
-    }
+    void Append(BaseVector *other, int positionOffset, int length);
 
 protected:
     int64_t* offsets;

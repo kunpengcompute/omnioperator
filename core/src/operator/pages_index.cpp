@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <cstdlib>
 #include <unordered_map>
 #include "vector/vector.h"
 #include "vector/vector_copy.h"
@@ -15,6 +16,7 @@
 #include "pages_index.h"
 #include "simd/func/quick_sort_simd.h"
 #include "operator/util/operator_util.h"
+#include "util/debug.h"
 
 using namespace omniruntime::vec;
 using namespace omniruntime::type;
@@ -2224,6 +2226,76 @@ static ALWAYS_INLINE void SetValueRow(BaseVector *inputVector, int32_t inputInde
     delete slice;
 }
 
+namespace {
+bool RowBatchStatsEnabled()
+{
+    const char *value = std::getenv("OMNI_PAGES_INDEX_ROW_STATS");
+    return value != nullptr && value[0] == '1' && value[1] == '\0';
+}
+} // namespace
+
+/*
+ * Segment-merging ROW builder for ConstructVector<OMNI_ROW>: consecutive output rows that read
+ * from the same input page at contiguous positions are copied with one Slice+Append pair instead
+ * of a per-row one-row RowVector tree. A run is extended only while the next row (a) decodes to
+ * the same pageIndex, (b) decodes to position+runLength, and (c) is non-null; null rows keep the
+ * single-row SetNull fast path from SetValueRow. A run of length 1 performs exactly the same
+ * Slice(pos,1)+Append(idx,1)+delete sequence as SetValueRow, so scattered orders (quick sort
+ * output) behave identically while sequential orders (window output) collapse to one segment per
+ * page. RowVector::Append reads the source slice from logical row 0, hence the Slice(pos, n).
+ */
+template <bool hasNull>
+static void ConstructVectorRows(const uint64_t *vaStart, int32_t length, BaseVector **inputVecBatch,
+    BaseVector *outputVector, int32_t outputIndex)
+{
+    const bool collectStats = RowBatchStatsEnabled();
+    int32_t segments = 0;
+    int32_t nullRows = 0;
+    int32_t maxRun = 0;
+    auto *outputRow = static_cast<RowVector *>(outputVector);
+    int32_t i = 0;
+    while (i < length) {
+        const uint64_t valueAddress = vaStart[i];
+        const uint32_t pageIndex = DecodeSliceIndex(valueAddress);
+        const uint32_t position = DecodePosition(valueAddress);
+        auto *inputVector = inputVecBatch[pageIndex];
+        if constexpr (hasNull) {
+            if (UNLIKELY(inputVector->IsNull(static_cast<int32_t>(position)))) {
+                outputRow->SetNull(outputIndex + i);
+                ++nullRows;
+                ++i;
+                continue;
+            }
+        }
+        int32_t run = 1;
+        while (i + run < length) {
+            const uint64_t nextAddress = vaStart[i + run];
+            if (DecodeSliceIndex(nextAddress) != pageIndex || DecodePosition(nextAddress) != position + run) {
+                break;
+            }
+            if constexpr (hasNull) {
+                if (UNLIKELY(inputVector->IsNull(static_cast<int32_t>(position + run)))) {
+                    break;
+                }
+            }
+            ++run;
+        }
+        auto *slice = static_cast<RowVector *>(inputVector)->Slice(static_cast<int32_t>(position), run, false);
+        outputRow->Append(slice, outputIndex + i, run);
+        delete slice;
+        ++segments;
+        if (run > maxRun) {
+            maxRun = run;
+        }
+        i += run;
+    }
+    if (collectStats) {
+        LogWarn("PAGES_INDEX_ROW_STATS rows=%d segments=%d null_rows=%d max_run=%d",
+            static_cast<int>(length), static_cast<int>(segments), static_cast<int>(nullRows),
+            static_cast<int>(maxRun));
+    }
+}
+
 template <bool hasNull, bool hasDictionary>
 static ALWAYS_INLINE void SetValueMap(BaseVector *inputVector, int32_t inputIndex, BaseVector *outputVector,
     int32_t outputIndex)
@@ -2320,6 +2392,16 @@ template <type::DataTypeId dataTypeId>
 NO_INLINE void ConstructVector(uint64_t *vaStart, int32_t length, BaseVector **inputVecBatch, bool hasNull,
     bool hasDictionary, BaseVector *outputVector, int32_t outputIndex)
 {
+    if constexpr (dataTypeId == OMNI_ROW) {
+        // ROW columns are never dictionary/const encoded (SetValueRow always casts to RowVector),
+        // so hasDictionary is irrelevant; contiguous same-page runs are batched into one Append.
+        if (hasNull) {
+            ConstructVectorRows<true>(vaStart, length, inputVecBatch, outputVector, outputIndex);
+        } else {
+            ConstructVectorRows<false>(vaStart, length, inputVecBatch, outputVector, outputIndex);
+        }
+        return;
+    }
     uint64_t *vaEnd = vaStart + length;
     if (hasNull && hasDictionary) {
         while (vaStart < vaEnd) { // here unroll is almost useless due to the excessive checks in SetValue
