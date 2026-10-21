@@ -4,15 +4,34 @@
 #include "collect_list_complex_aggregator.h"
 #include "operator/util/function_type.h"
 #include "type/data_type.h"
+#include "util/debug.h"
 #include "vector/map_vector.h"
 #include "vector/row_vector.h"
 #include "memory/thread_memory_manager.h"
+
+#include <cstdlib>
 
 namespace omniruntime {
 namespace op {
 
 using namespace omniruntime::vec;
 using namespace omniruntime::type;
+
+namespace {
+
+bool IsEnvEnabled(const char *name)
+{
+    const char *value = std::getenv(name);
+    return value != nullptr && value[0] == '1' && value[1] == '\0';
+}
+
+bool CopyStatsEnabled()
+{
+    static const bool enabled = IsEnvEnabled("OMNI_COMPLEX_COPY_STATS");
+    return enabled;
+}
+
+} // namespace
 
 // For Array<ComplexType> (e.g. Array<Array<int>>), return the leaf element type (e.g. int) for building the inner element vector.
 static type::DataType *GetLeafElementTypeFromOutput(const type::DataTypePtr &outputType)
@@ -41,6 +60,12 @@ CollectListComplexAggregator::~CollectListComplexAggregator()
         }
     }
     allocatedListAddrs_.clear();
+    if (CopyStatsEnabled() && copyStatsDirectCopies_ > 0) {
+        const char *typeName = (targetColTypeId_ == OMNI_ROW) ? "ROW"
+            : (targetColTypeId_ == OMNI_MAP) ? "MAP" : "ARRAY";
+        LogWarn("COMPLEX_COPY_STATS agg=collect_list type=%s direct_copies=%llu", typeName,
+            static_cast<unsigned long long>(copyStatsDirectCopies_));
+    }
 }
 
 std::unique_ptr<Aggregator> CollectListComplexAggregator::Create(const DataTypes &inputTypes,
@@ -187,15 +212,25 @@ void CollectListComplexAggregator::ProcessSingleInternal(AggregateState *state, 
     type::DataType *colDataType = targetColDataType_.get();
 
     if (IsInputRaw()) {
+        const bool collectStats = CopyStatsEnabled();
         for (int32_t i = 0; i < rowCount; i++) {
             int32_t rowIndex = rowOffset + i;
             if (nullMap != nullptr && (*nullMap)[i]) {
                 continue;
             }
-            BaseVector *slice = GetComplexColSlice(colVector, targetColTypeId_, rowIndex);
-            AppendComplexSliceToList(list, slice, targetColTypeId_, colDataType);
-            if (slice != nullptr) {
-                ReleaseComplexSliceCopy(slice, targetColTypeId_);
+            // Equivalent to AppendComplexSliceToList(GetComplexColSlice(colVector, T, rowIndex)):
+            // GetComplexColSlice returns nullptr exactly when the row is null, and the one-row view
+            // of a non-null row is never IsNull(0), so only non-null rows append a copy.
+            if (colVector == nullptr || colVector->IsNull(rowIndex)) {
+                continue;
+            }
+            BaseVector *owned = CopyComplexRowAt(colVector, rowIndex, targetColTypeId_, colDataType,
+                &copyPositionsScratch_);
+            if (owned != nullptr) {
+                list->push_back(owned);
+                if (collectStats) {
+                    copyStatsDirectCopies_++;
+                }
             }
         }
     } else {
@@ -227,6 +262,7 @@ void CollectListComplexAggregator::ProcessGroupInternal(std::vector<AggregateSta
     const size_t rowCount = rowStates.size();
 
     if (IsInputRaw()) {
+        const bool collectStats = CopyStatsEnabled();
         for (size_t i = 0; i < rowCount; i++) {
             int32_t rowIdx = static_cast<int32_t>(rowOffset + i);
             if (nullMap != nullptr && (*nullMap)[i]) {
@@ -237,10 +273,17 @@ void CollectListComplexAggregator::ProcessGroupInternal(std::vector<AggregateSta
             if (list == nullptr) {
                 continue;
             }
-            BaseVector *slice = GetComplexColSlice(colVector, targetColTypeId_, rowIdx);
-            AppendComplexSliceToList(list, slice, targetColTypeId_, colDataType);
-            if (slice != nullptr) {
-                ReleaseComplexSliceCopy(slice, targetColTypeId_);
+            // Same null-skip equivalence as ProcessSingleInternal.
+            if (colVector == nullptr || colVector->IsNull(rowIdx)) {
+                continue;
+            }
+            BaseVector *owned = CopyComplexRowAt(colVector, rowIdx, targetColTypeId_, colDataType,
+                &copyPositionsScratch_);
+            if (owned != nullptr) {
+                list->push_back(owned);
+                if (collectStats) {
+                    copyStatsDirectCopies_++;
+                }
             }
         }
     } else {

@@ -29,6 +29,12 @@ bool CompareStatsEnabled()
     return enabled;
 }
 
+bool CopyStatsEnabled()
+{
+    static const bool enabled = IsEnvEnabled("OMNI_COMPLEX_COPY_STATS");
+    return enabled;
+}
+
 } // namespace
 
 MinComplexAggregator::~MinComplexAggregator()
@@ -42,6 +48,11 @@ MinComplexAggregator::~MinComplexAggregator()
             static_cast<unsigned long long>(compareStatsNullSkips_),
             static_cast<unsigned long long>(compareStatsFirstCopies_),
             static_cast<unsigned long long>(compareStatsWinnerCopies_));
+    }
+    if (CopyStatsEnabled() && compareStatsFirstCopies_ + compareStatsWinnerCopies_ > 0) {
+        LogWarn("COMPLEX_COPY_STATS agg=min type=%s direct_copies=%llu",
+            targetColTypeId_ == type::OMNI_ROW ? "ROW" : "ARRAY",
+            static_cast<unsigned long long>(compareStatsFirstCopies_ + compareStatsWinnerCopies_));
     }
 }
 
@@ -109,9 +120,8 @@ void MinComplexAggregator::ProcessSingleInternal(AggregateState *state, BaseVect
             if (complexState->currentValue != nullptr) {
                 ownedValues_.Release(complexState->currentValue);
             }
-            ComplexSliceHolder sliceHolder(GetComplexColSlice(colVector, targetColTypeId_, rowIndex));
-            complexState->currentValue =
-                ownedValues_.Copy(sliceHolder.get(), targetColTypeId_, targetColDataType_.get());
+            complexState->currentValue = ownedValues_.CopyRowAt(colVector, rowIndex, targetColTypeId_,
+                targetColDataType_.get(), &copyPositionsScratch_);
             if (collectStats) {
                 compareStatsFirstCopies_++;
             }
@@ -123,9 +133,8 @@ void MinComplexAggregator::ProcessSingleInternal(AggregateState *state, BaseVect
             }
             if (cmp < 0) {
                 ownedValues_.Release(complexState->currentValue);
-                ComplexSliceHolder sliceHolder(GetComplexColSlice(colVector, targetColTypeId_, rowIndex));
-                complexState->currentValue =
-                    ownedValues_.Copy(sliceHolder.get(), targetColTypeId_, targetColDataType_.get());
+                complexState->currentValue = ownedValues_.CopyRowAt(colVector, rowIndex, targetColTypeId_,
+                    targetColDataType_.get(), &copyPositionsScratch_);
                 if (collectStats) {
                     compareStatsWinnerCopies_++;
                 }
@@ -157,9 +166,8 @@ void MinComplexAggregator::ProcessGroupInternal(std::vector<AggregateState *> &r
             if (complexState->currentValue != nullptr) {
                 ownedValues_.Release(complexState->currentValue);
             }
-            ComplexSliceHolder sliceHolder(GetComplexColSlice(colVector, targetColTypeId_, rowIdx));
-            complexState->currentValue =
-                ownedValues_.Copy(sliceHolder.get(), targetColTypeId_, targetColDataType_.get());
+            complexState->currentValue = ownedValues_.CopyRowAt(colVector, rowIdx, targetColTypeId_,
+                targetColDataType_.get(), &copyPositionsScratch_);
             if (collectStats) {
                 compareStatsFirstCopies_++;
             }
@@ -171,9 +179,8 @@ void MinComplexAggregator::ProcessGroupInternal(std::vector<AggregateState *> &r
             }
             if (cmp < 0) {
                 ownedValues_.Release(complexState->currentValue);
-                ComplexSliceHolder sliceHolder(GetComplexColSlice(colVector, targetColTypeId_, rowIdx));
-                complexState->currentValue =
-                    ownedValues_.Copy(sliceHolder.get(), targetColTypeId_, targetColDataType_.get());
+                complexState->currentValue = ownedValues_.CopyRowAt(colVector, rowIdx, targetColTypeId_,
+                    targetColDataType_.get(), &copyPositionsScratch_);
                 if (collectStats) {
                     compareStatsWinnerCopies_++;
                 }

@@ -5,7 +5,6 @@
 #ifndef OMNI_RUNTIME_COLLECT_LIST_COMPLEX_AGGREGATOR_H
 #define OMNI_RUNTIME_COLLECT_LIST_COMPLEX_AGGREGATOR_H
 
-#include <unordered_set>
 #include "typed_aggregator.h"
 #include "complex_aggregator_util.h"
 #include "vector/array_vector.h"
@@ -41,9 +40,6 @@ public:
     void InitState(AggregateState *state) override;
     void InitStates(std::vector<AggregateState *> &groupStates) override;
     void DestroyState(AggregateState *state) override;
-    // Frees every ComplexListType allocated by this aggregator; called by the
-    // aggregation operator after a successful spill.
-    void DestroyAllStates() override;
     std::vector<DataTypePtr> GetSpillType() override;
     size_t GetStateSize() override { return 8u; }
     void ProcessGroupUnspill(std::vector<UnspillRowInfo> &unspillRows, int32_t rowCount, int32_t &vectorIndex) override;
@@ -67,7 +63,9 @@ protected:
 private:
     type::DataTypeId targetColTypeId_;
     type::DataTypePtr targetColDataType_;
-    std::unordered_set<int64_t> allocatedListAddrs_;
+    std::vector<int64_t> allocatedListAddrs_;
+    std::vector<int> copyPositionsScratch_;
+    uint64_t copyStatsDirectCopies_ = 0;
 };
 
 }  // namespace op

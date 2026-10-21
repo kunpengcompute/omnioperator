@@ -13,6 +13,7 @@
 #include <memory>
 #include <set>
 #include <unordered_set>
+#include <vector>
 
 #include "vector/array_vector.h"
 #include "vector/map_vector.h"
@@ -152,6 +153,61 @@ inline vec::BaseVector *CopyComplexSliceToOwned(vec::BaseVector *slice, type::Da
 }
 
 /**
+ * Zero-materialization variant of CopyComplexSliceToOwned(GetComplexColSlice(colVector, colTypeId,
+ * rowIndex), ...): clones row rowIndex of the source complex column directly into an owned vector,
+ * without building the intermediate one-row slice tree. Returns nullptr for null rows, matching the
+ * GetComplexColSlice -> nullptr -> CopyComplexSliceToOwned(nullptr) path.
+ * Equivalence per type (source row i non-null; null rows are trivially equivalent):
+ * - OMNI_ARRAY: GetValue(i) is elements->Slice(off, n), so CopyPositionsVector(view, [0..n), 0, n)
+ *   and CopyPositionsVector(elements, [off..off+n), 0, n) read the same positions on the same
+ *   buffers; empty arrays keep the CreateEmptyComplexVector fallback (view and element vector have
+ *   the same type).
+ * - OMNI_MAP / OMNI_ROW: Slice(i, 1) row 0 is source row i (shared buffers and null bit), so
+ *   CopyPositionsVector(view, &[0], 0, 1) == CopyPositionsVector(colVector, &[i], 0, 1).
+ * positionsScratch, when provided, is reused across calls (resized, never shrunk) to avoid a
+ * per-row positions allocation for OMNI_ARRAY copies.
+ */
+inline vec::BaseVector *CopyComplexRowAt(vec::BaseVector *colVector, int32_t rowIndex,
+    type::DataTypeId colTypeId, type::DataType *colDataType = nullptr,
+    std::vector<int> *positionsScratch = nullptr)
+{
+    if (colVector == nullptr || colVector->IsNull(rowIndex)) {
+        return nullptr;
+    }
+    switch (colTypeId) {
+        case type::OMNI_ARRAY: {
+            auto *arrayCol = static_cast<vec::ArrayVector *>(colVector);
+            int offset = static_cast<int>(arrayCol->GetOffset(rowIndex));
+            int n = static_cast<int>(arrayCol->GetSize(rowIndex));
+            if (n == 0) {
+                if (colDataType != nullptr && colDataType->GetId() == type::OMNI_ARRAY) {
+                    type::ArrayType *arrayType = static_cast<type::ArrayType *>(colDataType);
+                    return vec::VectorHelper::CreateEmptyComplexVector(arrayType->ElementType().get(), 0);
+                }
+                type::DataTypePtr elemType = vec::VectorHelper::GetDataType(arrayCol->GetElementVector().get());
+                return vec::VectorHelper::CreateEmptyComplexVector(elemType.get(), 0);
+            }
+            std::vector<int> localPositions;
+            std::vector<int> &positions = (positionsScratch != nullptr) ? *positionsScratch : localPositions;
+            positions.resize(static_cast<size_t>(n));
+            for (int i = 0; i < n; i++) {
+                positions[i] = offset + i;
+            }
+            return vec::VectorHelper::CopyPositionsVector(arrayCol->GetElementVector().get(),
+                positions.data(), 0, n);
+        }
+        case type::OMNI_MAP:
+        case type::OMNI_ROW: {
+            int pos = rowIndex;
+            return vec::VectorHelper::CopyPositionsVector(colVector, &pos, 0, 1);
+        }
+        default:
+            throw omniruntime::exception::OmniException("UNSUPPORTED_ERROR",
+                "CopyComplexRowAt: unsupported target col type " + std::to_string(static_cast<int>(colTypeId)));
+    }
+}
+
+/**
  * Release a complex slice copy previously returned by CopyComplexSliceToOwned.
  */
 inline void ReleaseComplexSliceCopy(vec::BaseVector *ownedSlice, type::DataTypeId colTypeId)
@@ -185,6 +241,22 @@ public:
     vec::BaseVector *Copy(vec::BaseVector *slice, type::DataTypeId colTypeId, type::DataType *colDataType = nullptr)
     {
         ComplexSliceHolder value(CopyComplexSliceToOwned(slice, colTypeId, colDataType));
+        if (value != nullptr) {
+            values_.insert(value.get());
+        }
+        return value.release();
+    }
+
+    /**
+     * Zero-materialization variant of Copy(GetComplexColSlice(colVector, colTypeId, rowIndex), ...):
+     * clones row rowIndex of the source column directly into an owned vector without building the
+     * intermediate one-row slice tree. positionsScratch is reused across calls (resized, never shrunk)
+     * to avoid a per-row positions allocation for OMNI_ARRAY copies.
+     */
+    vec::BaseVector *CopyRowAt(vec::BaseVector *colVector, int32_t rowIndex, type::DataTypeId colTypeId,
+        type::DataType *colDataType = nullptr, std::vector<int> *positionsScratch = nullptr)
+    {
+        ComplexSliceHolder value(CopyComplexRowAt(colVector, rowIndex, colTypeId, colDataType, positionsScratch));
         if (value != nullptr) {
             values_.insert(value.get());
         }

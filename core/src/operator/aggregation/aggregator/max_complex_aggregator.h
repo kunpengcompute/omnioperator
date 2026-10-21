@@ -68,6 +68,7 @@ private:
     type::DataTypeId targetColTypeId_;
     type::DataTypePtr targetColDataType_;
     ComplexValueOwner ownedValues_;
+    std::vector<int> copyPositionsScratch_;
     uint64_t compareStatsCalls_ = 0;
     uint64_t compareStatsNullSkips_ = 0;
     uint64_t compareStatsFirstCopies_ = 0;
