@@ -690,6 +690,25 @@ TEST(PredicateCondition, CollectFilterColumnsAndDictCachePlan) {
         EXPECT_FALSE(plan.CanPackHits());
         EXPECT_FALSE(plan.WritesOrIntoMain());
     }
+    // a>1 AND (a=1 OR b=1 OR c=1) → all remaining
+    {
+        auto a1 = std::make_unique<LeafPredicateCondition<int32_t>>(common::GREATER_THAN, 0, 1);
+        auto a2 = std::make_unique<LeafPredicateCondition<int32_t>>(common::EQUAL_TO, 0, 1);
+        auto b = std::make_unique<LeafPredicateCondition<int32_t>>(common::EQUAL_TO, 1, 1);
+        auto c = std::make_unique<LeafPredicateCondition<int32_t>>(common::EQUAL_TO, 2, 1);
+        auto or_g = std::make_unique<OrPredicateCondition>(std::move(a2), std::move(b));
+        or_g = std::make_unique<OrPredicateCondition>(std::move(or_g), std::move(c));
+        AndPredicateCondition pred(std::move(a1), std::move(or_g));
+        EXPECT_TRUE(plan_empty(&pred));
+        EXPECT_EQ(cache_cols(&pred), (std::set<int32_t>{}));
+        common::DictCachePlan plan;
+        common::BuildDictCachePlan(&pred, plan);
+        EXPECT_EQ(plan.and_cols, (std::set<int32_t>{}));
+        ASSERT_EQ(plan.or_groups.size(), 0u);
+        ASSERT_EQ(plan.remaining.size(), 2u);
+        EXPECT_FALSE(plan.CanPackHits());
+        EXPECT_FALSE(plan.WritesOrIntoMain());
+    }
     // a AND NOT(b OR c) → only a (NOT wrapping OR stays remaining)
     {
         auto a = std::make_unique<LeafPredicateCondition<int32_t>>(common::EQUAL_TO, 0, 1);

@@ -742,7 +742,7 @@ namespace common {
                 !IsPureOrCacheable(orp->Right(), rightCols)) {
                 return false;
             }
-            cols.swap(leftCols);
+            cols = std::move(leftCols);
             cols.insert(rightCols.begin(), rightCols.end());
             return !cols.empty();
         }
@@ -837,13 +837,17 @@ namespace common {
         std::vector<DictCacheOrGroup> kept;
         kept.reserve(plan.or_groups.size());
         for (auto &g : plan.or_groups) {
+            bool has_conflict = false;
             for (int32_t c : conflict) {
-                g.cols.erase(c);
+                if (g.cols.count(c) != 0) {
+                    has_conflict = true;
+                    break;
+                }
             }
-            if (g.cols.size() >= 2) {
-                kept.push_back(std::move(g));
-            } else if (g.cj != nullptr) {
+            if (has_conflict) {
                 plan.remaining.push_back(g.cj);
+            } else {
+                kept.push_back(std::move(g));
             }
         }
         plan.or_groups = std::move(kept);
