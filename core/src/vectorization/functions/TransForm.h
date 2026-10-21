@@ -95,22 +95,26 @@ namespace omniruntime::vectorization {
             lambdaEval.lambdaParams_.push_back(flatElementVec);
             std::vector<std::unique_ptr<BaseVector>> capturedOwned;
             BuildLambdaCapturedVectors(context, srcArrVec, flatElementVec->GetSize(), capturedOwned,
-                lambdaEval.capturedParams_, lambdaBody, &lambdaEval.capturedFieldPaths_);
+                lambdaEval.capturedParams_, lambdaBody, &lambdaEval.capturedRootPaths_,
+                &lambdaEval.capturedRootVectors_);
 
             const bool hadFilter = context->hasFilter;
             const auto *hadCaptureInputs = context->GetLambdaCaptureInputs();
-            context->SetLambdaCaptureInputs(&lambdaEval.capturedParams_);
+            const auto *hadCapturePaths = context->GetLambdaCaptureInputPaths();
+            const auto *hadCaptureVectors = context->GetLambdaCaptureInputPathVectors();
+            context->SetLambdaCaptureInputs(&lambdaEval.capturedParams_, &lambdaEval.capturedRootPaths_,
+                &lambdaEval.capturedRootVectors_);
             context->hasFilter = false;
             try {
                 lambdaBody->Accept(lambdaEval);
             } catch (...) {
                 context->hasFilter = hadFilter;
-                context->SetLambdaCaptureInputs(hadCaptureInputs);
+                context->SetLambdaCaptureInputs(hadCaptureInputs, hadCapturePaths, hadCaptureVectors);
                 context->SetResultRowSize(dstArrVec->GetSize());
                 throw;
             }
             context->hasFilter = hadFilter;
-            context->SetLambdaCaptureInputs(hadCaptureInputs);
+            context->SetLambdaCaptureInputs(hadCaptureInputs, hadCapturePaths, hadCaptureVectors);
             context->SetResultRowSize(dstArrVec->GetSize());
             BaseVector *flatResultVec = lambdaEval.GetResult();
             if (flatResultVec == nullptr) {
