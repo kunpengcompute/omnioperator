@@ -5,12 +5,14 @@
 
 #include "NamedStruct.h"
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
 #include "vector/vector.h"
 #include "vector/array_vector.h"
 #include "vector/map_vector.h"
 #include "type/data_operations.h"
+#include "util/debug.h"
 #include "util/type_util.h"
 
 namespace omniruntime::vectorization {
@@ -18,6 +20,35 @@ using namespace omniruntime::type;
 using namespace omniruntime::vec;
 
 namespace {
+const bool kProjectionBatchStatsEnabled = std::getenv("OMNI_PROJECTION_BATCH_STATS") != nullptr;
+
+bool CanBatchCopyComplexField(BaseVector *srcVec, const DataTypePtr &fieldType)
+{
+    const auto typeId = fieldType->GetId();
+    if (typeId != OMNI_ARRAY && typeId != OMNI_MAP && typeId != OMNI_ROW) {
+        return false;
+    }
+    if (srcVec->GetTypeId() != typeId) {
+        return false;
+    }
+    // Complex vectors use dedicated encodings (ARRAY/MAP/STRUCT); const and dictionary sources
+    // keep the per-row path (const CopyPositions ignores positions, dictionary output would
+    // violate the flat-children JNI contract).
+    const auto encoding = srcVec->GetEncoding();
+    if (encoding == OMNI_ENCODING_CONST || encoding == OMNI_DICTIONARY) {
+        return false;
+    }
+    // The per-row path always writes flat children through AppendVector (JNI boundary contract);
+    // batch CopyPositions would keep nested dictionary encodings, so fall back in that case.
+    if (VectorHelper::HasDictionaryChild(srcVec)) {
+        return false;
+    }
+    // Batch copy reuses the source shape as the output child, so require an exact type match;
+    // physically compatible mismatches (VARCHAR vs CHAR) keep the per-row path.
+    auto srcType = VectorHelper::GetDataType(srcVec);
+    return srcType != nullptr && *srcType == *fieldType;
+}
+
 bool CanCopyIntegralFields(const std::vector<BaseVector *> &fields, const RowType &rowType)
 {
     for (size_t i = 0; i < fields.size(); ++i) {
@@ -179,9 +210,36 @@ void NamedStructFunction::Apply(std::stack<BaseVector *> &args, const DataTypePt
             }
         }
     } else {
+        // Complex-typed fields are copied with one batch CopyPositions per field (NULL rows are
+        // marked as -1 positions) instead of per-row GetValue/SetValue materialization; scalar,
+        // const and dictionary fields keep the original row loop below.
+        std::vector<char> batchedField(argVectors.size(), 0);
+        if (size > 0) {
+            std::vector<int> fieldPositions(size);
+            for (size_t childIdx = 0; childIdx < argVectors.size(); ++childIdx) {
+                BaseVector *srcVec = argVectors[childIdx];
+                if (!CanBatchCopyComplexField(srcVec, rowType->Type(static_cast<int>(childIdx)))) {
+                    continue;
+                }
+                for (int32_t row = 0; row < size; ++row) {
+                    fieldPositions[row] = srcVec->IsNull(row) ? -1 : row;
+                }
+                resultRow->Set(srcVec->CopyPositions(fieldPositions.data(), 0, size),
+                    static_cast<int32_t>(childIdx));
+                batchedField[childIdx] = 1;
+            }
+            if (kProjectionBatchStatsEnabled) {
+                LogWarn("OMNI_PROJECTION_BATCH_STATS named_struct_batch_copy fields=%zu/%zu size=%d",
+                    static_cast<size_t>(std::count(batchedField.begin(), batchedField.end(), 1)),
+                    argVectors.size(), static_cast<int>(size));
+            }
+        }
         std::vector<int64_t> mapRunningOffsets(argVectors.size(), 0);
         for (int32_t row = 0; row < size; ++row) {
             for (size_t childIdx = 0; childIdx < argVectors.size(); ++childIdx) {
+                if (batchedField[childIdx]) {
+                    continue;
+                }
                 BaseVector *srcVec = argVectors[childIdx];
                 BaseVector *dstVec = resultRow->ChildAt(static_cast<int32_t>(childIdx)).get();
                 int32_t readRow = (srcVec->GetEncoding() == OMNI_ENCODING_CONST) ? 0 : row;

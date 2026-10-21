@@ -71,7 +71,8 @@ namespace {
         const int* startPositions = positions + positionOffset;
         for (int32_t i = 0; i < length; i++) {
             int position = startPositions[i];
-            if (UNLIKELY(IsNull(position))) {
+            // position == -1 means that this position in newRowVector should be set to NULL.
+            if (UNLIKELY(position == -1) || UNLIKELY(IsNull(position))) {
                 newRowVector->SetNull(i);
             }
         }

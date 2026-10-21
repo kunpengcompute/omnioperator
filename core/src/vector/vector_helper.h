@@ -1853,6 +1853,34 @@ public:
         }
     }
 
+    static bool HasDictionaryChild(BaseVector *srcVector)
+    {
+        if (srcVector == nullptr) {
+            return false;
+        }
+        switch (srcVector->GetTypeId()) {
+            case type::OMNI_ROW: {
+                auto rowVector = static_cast<RowVector *>(srcVector);
+                for (int i = 0; i < rowVector->ChildSize(); i++) {
+                    if (HasDictionaryChild(rowVector->ChildAt(i).get())) {
+                        return true;
+                    }
+                }
+                return false;
+            }
+            case type::OMNI_ARRAY: {
+                return HasDictionaryChild(static_cast<ArrayVector *>(srcVector)->GetElementVector().get());
+            }
+            case type::OMNI_MAP: {
+                auto mapVector = static_cast<MapVector *>(srcVector);
+                return HasDictionaryChild(mapVector->GetKeyVector().get()) ||
+                       HasDictionaryChild(mapVector->GetValueVector().get());
+            }
+            default:
+                return srcVector->GetEncoding() == OMNI_DICTIONARY;
+        }
+    }
+
     static void EmptyArrayProjection(ArrayVector *dstArrVec, DataTypeId typeId)
     {
         if (dstArrVec == nullptr) {
