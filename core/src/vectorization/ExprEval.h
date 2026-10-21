@@ -54,7 +54,11 @@ public:
 
     std::vector<vec::BaseVector *> lambdaParams_;
     std::vector<vec::BaseVector *> capturedParams_;
-    std::vector<std::vector<int32_t>> capturedFieldPaths_;
+    // Per captured root: distinct pruned subfield paths and the parallel captured vectors.
+    // An empty path list means the root was captured as a full column (bare references or
+    // multi-path fallback), so evaluation walks it through ProjectStructField.
+    std::vector<std::vector<std::vector<int32_t>>> capturedRootPaths_;
+    std::vector<std::vector<vec::BaseVector *>> capturedRootVectors_;
     std::unordered_map<std::string, int32_t> paramNameToIdxMap;
 
 private:

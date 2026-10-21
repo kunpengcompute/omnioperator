@@ -324,8 +324,23 @@ public:
         lambdaCapturePositionsArray_ = nullptr;
     }
     const std::vector<vec::BaseVector *> *GetInputVectors() const { return inputVectors_; }
-    void SetLambdaCaptureInputs(const std::vector<vec::BaseVector *> *vectors) { lambdaCaptureInputs_ = vectors; }
+    void SetLambdaCaptureInputs(const std::vector<vec::BaseVector *> *vectors,
+        const std::vector<std::vector<std::vector<int32_t>>> *paths = nullptr,
+        const std::vector<std::vector<vec::BaseVector *>> *pathVectors = nullptr)
+    {
+        lambdaCaptureInputs_ = vectors;
+        lambdaCaptureInputPaths_ = paths;
+        lambdaCaptureInputPathVectors_ = pathVectors;
+    }
     const std::vector<vec::BaseVector *> *GetLambdaCaptureInputs() const { return lambdaCaptureInputs_; }
+    const std::vector<std::vector<std::vector<int32_t>>> *GetLambdaCaptureInputPaths() const
+    {
+        return lambdaCaptureInputPaths_;
+    }
+    const std::vector<std::vector<vec::BaseVector *>> *GetLambdaCaptureInputPathVectors() const
+    {
+        return lambdaCaptureInputPathVectors_;
+    }
 
     const std::vector<int32_t> &GetLambdaCaptureSelectedRows(int32_t inputSize)
     {
@@ -378,7 +393,7 @@ public:
     const type::DataType *GetToJsonInputType() const { return toJsonInputType_; }
 
 private:
-    bool *isSelectRow;
+    bool *isSelectRow = nullptr;
     int32_t resultRowSize = 0;
     mem::SimpleArenaAllocator arena;
     bool hasError = false;
@@ -386,6 +401,8 @@ private:
     const omniruntime::expressions::LambdaExpr *currentLambda_ = nullptr;
     const std::vector<vec::BaseVector *> *inputVectors_ = nullptr;
     const std::vector<vec::BaseVector *> *lambdaCaptureInputs_ = nullptr;
+    const std::vector<std::vector<std::vector<int32_t>>> *lambdaCaptureInputPaths_ = nullptr;
+    const std::vector<std::vector<vec::BaseVector *>> *lambdaCaptureInputPathVectors_ = nullptr;
     config::QueryConfig queryConfig_;
     int32_t inputParamsNUms = 0;
     const type::DataType *toJsonInputType_ = nullptr;
