@@ -5,6 +5,7 @@
 #include "topn.h"
 #include <vector>
 #include "vector/vector_helper.h"
+#include "vector/vector_copy.h"
 #include "operator/util/operator_util.h"
 #include "operator/omni_id_type_vector_traits.h"
 
@@ -201,19 +202,6 @@ static void ALWAYS_INLINE SetMapForSingleRowVecBatch(VectorBatch *singleRowVecBa
         return;
     }
     auto value = static_cast<MapVector *>(vector)->Slice(position, 1, false);
-    resultVector->SetNotNull(0);
-    resultVector->SetValue(0, value);
-}
-
-static void ALWAYS_INLINE SetStructForSingleRowVecBatch(VectorBatch *singleRowVecBatch, int32_t colIndex,
-    BaseVector *vector, int32_t position)
-{
-    auto resultVector = static_cast<RowVector *>(singleRowVecBatch->Get(colIndex));
-    if (vector->IsNull(position)) {
-        resultVector->SetNull(0);
-        return;
-    }
-    auto value = static_cast<RowVector *>(vector)->Slice(position, 1, false);
     resultVector->SetNotNull(0);
     resultVector->SetValue(0, value);
 }
@@ -419,6 +407,29 @@ int32_t TopNOperator::GetOutput(VectorBatch **outputVecBatch)
     auto resultVecBatchPtr = resultVecBatch.get();
     omniruntime::vec::VectorHelper::AppendVectors(resultVecBatchPtr, sourceTypes, rowCount);
     auto typeIds = sourceTypes.GetIds();
+    // Gather all Struct columns while every candidate is still alive.
+    std::vector<bool> copiedStructs;
+    std::vector<BaseVector *> structSources;
+    std::vector<vec::copy::RowReference> structRows;
+    for (int j = 0; j < sourceTypesCount; ++j) {
+        if (typeIds[j] != OMNI_ROW) {
+            continue;
+        }
+        if (copiedStructs.empty()) {
+            copiedStructs.resize(sourceTypesCount, false);
+            structSources.reserve(rowCount);
+            structRows.reserve(rowCount);
+            // Each retained candidate owns a separate single-row vector; no source hash lookup is needed.
+            for (int64_t i = 0; i < rowCount; ++i) {
+                structRows.push_back({static_cast<uint32_t>(i), 0});
+            }
+        }
+        structSources.clear();
+        for (int64_t i = 0; i < rowCount; ++i) {
+            structSources.push_back(resultVectorBatchList[i + outputtedRowCount]->Get(j));
+        }
+        copiedStructs[j] = vec::copy::TryAppendRows(structSources, structRows, resultVecBatchPtr->Get(j));
+    }
     for (int64_t i = 0; i < rowCount; i++) {
         VectorBatch *singleVecBatch = resultVectorBatchList[i + outputtedRowCount];
         for (int j = 0; j < sourceTypesCount; ++j) {
@@ -436,7 +447,9 @@ int32_t TopNOperator::GetOutput(VectorBatch **outputVecBatch)
                     SetMapValueForVectorBatch(i, singleVector, resultVector);
                     break;
                 case OMNI_ROW:
-                    SetRowValueForVectorBatch(i, singleVector, resultVector);
+                    if (!copiedStructs[j]) {
+                        SetRowValueForVectorBatch(i, singleVector, resultVector);
+                    }
                     break;
                 default:
                     SetValueForVectorBatch(typeIds[j], i, singleVector, resultVector);

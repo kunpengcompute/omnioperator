@@ -6,6 +6,7 @@
 #include "util/type_util.h"
 #include "util/debug.h"
 #include "vector/vector_helper.h"
+#include "vector/vector_copy.h"
 #include "operator/util/operator_util.h"
 #include "util/omni_exception.h"
 
@@ -348,8 +349,8 @@ void SortOperator::GetOutputFromMemory(VectorBatch **outputVecBatch)
         pagesIndex->GetOutputRadixSort(outputCols.data(), outputCols.size(), resultPtr, sourceTypes.GetIds(),
             rowCountOutputted, rowCountToOutput);
     } else {
-        pagesIndex->GetOutput(outputCols.data(), outputCols.size(), resultPtr, sourceTypes.GetIds(), rowCountOutputted,
-            rowCountToOutput);
+        pagesIndex->GetOutputWithStructCopy(outputCols.data(), outputCols.size(), resultPtr, sourceTypes.GetIds(),
+            rowCountOutputted, rowCountToOutput);
     }
 
     rowCountOutputted += rowCountToOutput;
@@ -537,6 +538,15 @@ void SortOperator::SetSpillOutputArrayVector(BaseVector *outputVector, int32_t o
 void SortOperator::SetSpillOutputRowVector(BaseVector *outputVector, int32_t outputRowIdx, int32_t outputRowCount,
     int32_t outputCol)
 {
+    // Copy before the caller advances the merger: Pop may reuse or release these batches.
+    std::vector<vec::copy::VectorRow> rows;
+    rows.reserve(outputRowCount);
+    for (int32_t i = 0; i < outputRowCount; ++i) {
+        rows.push_back({batches[i]->Get(outputCol), rowIdxes[i]});
+    }
+    if (vec::copy::TryAppendRows(rows, outputVector, outputRowIdx)) {
+        return;
+    }
     for (int32_t i = 0; i < outputRowCount; i++) {
         auto batch = batches[i];
         auto inputRowIdx = rowIdxes[i];

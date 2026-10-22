@@ -1,6 +1,6 @@
 /*
  * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
- * Description: Window Struct output regression tests.
+ * Description: PagesIndex Struct copy regression tests.
  */
 #include <initializer_list>
 #include <memory>
@@ -37,7 +37,7 @@ public:
     int slices = 0;
 };
 
-TEST(PagesIndexWindowStructTest, MixedPagesPreserveRowsNullsAndOwnership)
+TEST(PagesIndexStructCopyTest, MixedPagesPreserveRowsNullsAndOwnership)
 {
     auto rowType = std::make_shared<RowType>(std::vector<DataTypePtr>{IntType(), LongType()},
         std::vector<std::string>{"count", "total"});
@@ -82,7 +82,7 @@ TEST(PagesIndexWindowStructTest, MixedPagesPreserveRowsNullsAndOwnership)
         row->SetNull(i);
     }
     int32_t columns[] = {0, 1};
-    index.GetOutputForWindow(columns, 2, &output, types.GetIds(), 1, 5);
+    index.GetOutputWithStructCopy(columns, 2, &output, types.GetIds(), 1, 5);
     auto *counts = static_cast<Vector<int32_t> *>(row->ChildAt(0).get());
     auto *totals = static_cast<Vector<int64_t> *>(row->ChildAt(1).get());
     const int tags[] = {0, 11, 1, 11, 2};
@@ -110,7 +110,7 @@ TEST(PagesIndexWindowStructTest, MixedPagesPreserveRowsNullsAndOwnership)
     EXPECT_EQ(totals->GetValue(2), 100);
 }
 
-TEST(PagesIndexWindowStructTest, FastPathIsOptInAndUnsupportedLeavesKeepLegacy)
+TEST(PagesIndexStructCopyTest, FastPathIsOptInForFixedWidthLeaves)
 {
     for (auto leafType : {LongType(), DoubleType()}) {
         auto rowType = std::make_shared<RowType>(std::vector<DataTypePtr>{IntType(), leafType},
@@ -129,8 +129,8 @@ TEST(PagesIndexWindowStructTest, FastPathIsOptInAndUnsupportedLeavesKeepLegacy)
         VectorBatch output(2);
         VectorHelper::AppendVectors(&output, types, 2);
         int32_t columns[] = {0};
-        index.GetOutputForWindow(columns, 1, &output, types.GetIds(), 0, 2);
-        EXPECT_EQ(source->slices, leafType->GetId() == OMNI_LONG ? 0 : 2);
+        index.GetOutputWithStructCopy(columns, 1, &output, types.GetIds(), 0, 2);
+        EXPECT_EQ(source->slices, 0);
         auto *row = static_cast<RowVector *>(output.Get(0));
         EXPECT_EQ(static_cast<Vector<int32_t> *>(row->ChildAt(0).get())->GetValue(1), 8);
         if (leafType->GetId() == OMNI_DOUBLE) {
@@ -139,7 +139,7 @@ TEST(PagesIndexWindowStructTest, FastPathIsOptInAndUnsupportedLeavesKeepLegacy)
             EXPECT_EQ(static_cast<Vector<int64_t> *>(row->ChildAt(1).get())->GetValue(1), 101);
         }
         index.GetOutput(columns, 1, &output, types.GetIds(), 0, 2);
-        EXPECT_EQ(source->slices, leafType->GetId() == OMNI_LONG ? 2 : 4);
+        EXPECT_EQ(source->slices, 2);
     }
 }
 } // namespace

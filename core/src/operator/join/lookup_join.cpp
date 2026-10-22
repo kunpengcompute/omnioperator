@@ -11,6 +11,7 @@
 #include "type/data_type.h"
 #include "vector/large_string_container.h"
 #include "vector/vector_helper.h"
+#include "vector/vector_copy.h"
 #include "simd/simd.h"
 #include "hash_builder.h"
 #include "lookup_join.h"
@@ -2920,7 +2921,7 @@ template <bool isInnerJoin>
 static NO_INLINE BaseVector *ConstructBuildStructColumn(
     const std::tuple<int32_t, BaseVector ***, uint32_t, uint32_t> *buildTemp, uint32_t outputCol, int32_t numRows, RowType* structType)
 {
-    auto *ret = new RowVector(numRows);
+    auto ret = std::make_unique<RowVector>(numRows);
 
     const auto& childrenTypes = structType->Children();
     size_t childrenSize = structType->Size();
@@ -2930,6 +2931,23 @@ static NO_INLINE BaseVector *ConstructBuildStructColumn(
         // create an empty vector for each child type
         BaseVector *childVector = vec::VectorHelper::CreateComplexVector(childType, numRows);
         ret->AddChild(childVector);
+    }
+
+    std::vector<copy::VectorRow> rows;
+    rows.reserve(numRows);
+    for (int32_t i = 0; i < numRows; ++i) {
+        auto *array = std::get<1>(buildTemp[i]);
+        if constexpr (!isInnerJoin) {
+            if (array == nullptr) {
+                rows.push_back({nullptr, 0});
+                continue;
+            }
+        }
+        rows.push_back({array[outputCol][std::get<2>(buildTemp[i])],
+            static_cast<int32_t>(std::get<3>(buildTemp[i]))});
+    }
+    if (copy::TryAppendRows(rows, ret.get())) {
+        return ret.release();
     }
 
     for (int32_t i = 0; i < numRows; i++) {
@@ -2968,7 +2986,7 @@ static NO_INLINE BaseVector *ConstructBuildStructColumn(
         }
         delete srcVector;
     }
-    return ret;
+    return ret.release();
 }
 
 template<bool isInnerJoin>

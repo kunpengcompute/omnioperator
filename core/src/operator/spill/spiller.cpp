@@ -226,6 +226,7 @@ ErrorCode Spiller::Spill(PagesIndex *pagesIndex, bool canInplaceSort, bool canRa
             maxRowCount = rowCount;
         } else {
             spillVecBatch->Resize(rowCount);
+            // Struct copies append into fresh buffers; Resize does not reset nested offsets or children.
             for (int32_t col = 0; col < dataTypes.GetSize(); ++col) {
                 auto dataType = dataTypes.GetType(col);
                 if (dataType->GetId() == OMNI_ROW) {
