@@ -189,6 +189,11 @@ public:
         this->isSliced = isSliced;
     }
 
+    bool IsSliced() const
+    {
+        return isSliced;
+    }
+
     void SetIsField(const bool isField)
     {
         isField_ = isField;

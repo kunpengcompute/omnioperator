@@ -7,6 +7,7 @@
 #include <memory>
 #include "operator/util/operator_util.h"
 #include "vector/vector_helper.h"
+#include "vector/vector_copy.h"
 #include "simd/simd.h"
 #include <cstdio>
 #include "simd/sve.h"
@@ -3252,7 +3253,7 @@ template <bool isInnerJoin>
 static NO_INLINE BaseVector *ConstructBuildStructColumn(
     BaseVector *** *arrays, uint64_t *refs, uint32_t outputCol, int32_t numRows, RowType* structType)
 {
-    auto *ret = new RowVector(numRows);
+    auto ret = std::make_unique<RowVector>(numRows);
 
     const auto& childrenTypes = structType->Children();
     size_t childrenSize = structType->Size();
@@ -3301,7 +3302,7 @@ static NO_INLINE BaseVector *ConstructBuildStructColumn(
         }
         delete srcVector;
     }
-    return ret;
+    return ret.release();
 }
 
 template<bool isInnerJoin>

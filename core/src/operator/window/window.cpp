@@ -452,7 +452,7 @@ void WindowOperator::ProcessData(VectorBatch *&outputVecBatch, int32_t rowCount)
 {
     // build the output data with original input vecBatch, input data are not changed in window operator
     // we add extra columns of window result to the output vecBatch in window partition
-    pagesIndex->GetOutputForWindow(outputCols.data(), outputColsCount, outputVecBatch, sourceTypes.GetIds(),
+    pagesIndex->GetOutputWithStructCopy(outputCols.data(), outputColsCount, outputVecBatch, sourceTypes.GetIds(),
         rowCountOutputted, rowCount);
 
     for (int32_t j = 0; j < rowCount; j++) {
@@ -652,7 +652,7 @@ void WindowOperator::ProcessDataFromDisk(VectorBatch *&outputVecBatch, int32_t r
     bool needClear = true;
     if (partition != nullptr && partition->HasNext()) {
         int32_t outputCount = min(partitionRowCount - partitionOutputted, rowCount);
-        pagesIndex->GetOutput(outputCols.data(), outputColsCount, outputVecBatch, sourceTypes.GetIds(),
+        pagesIndex->GetOutputWithStructCopy(outputCols.data(), outputColsCount, outputVecBatch, sourceTypes.GetIds(),
             partitionOutputted, outputCount);
     }
 
@@ -671,7 +671,7 @@ void WindowOperator::ProcessDataFromDisk(VectorBatch *&outputVecBatch, int32_t r
             inputVecBatchForAgg = make_unique<VectorBatch>(partitionRowCount);
             inputVecBatchForAgg->ResizeVectorCount(1);
             int32_t outputCount = min(partitionRowCount, rowCount - i);
-            pagesIndex->GetOutput(outputCols.data(), outputColsCount, outputVecBatch, sourceTypes.GetIds(), 0,
+            pagesIndex->GetOutputWithStructCopy(outputCols.data(), outputColsCount, outputVecBatch, sourceTypes.GetIds(), 0,
                 outputCount, i);
         }
         partition->ProcessNextRow(inputVecBatchForAgg.get(), outputVecBatch, i);

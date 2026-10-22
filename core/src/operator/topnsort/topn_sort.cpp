@@ -2,11 +2,14 @@
  * Copyright (c) Huawei Technologies Co., Ltd. 2023-2023. All rights reserved.
  */
 #include "topn_sort.h"
+#include <algorithm>
+#include <type_traits>
 #include "operator/util/operator_util.h"
 #include "type/data_type.h"
 #include "vector/array_vector.h"
 #include "vector/row_vector.h"
 #include "vector/vector_helper.h"
+#include "vector/vector_copy.h"
 
 using namespace omniruntime::op;
 using namespace omniruntime::type;
@@ -959,22 +962,55 @@ int32_t TopNSortOperator::GetOutput(omniruntime::vec::VectorBatch **outputVecBat
     int32_t resultRowIdx = 0;
     VectorHelper::AppendVectors(result.get(), sourceTypes, outputRowCount);
     auto resultVectors = result->GetVectors();
-    for (auto iter = currentIter; iter != end; ++iter) {
-        auto mapValue = iter->second;
-        auto vecBatches = mapValue->vecBatches;
-        auto rowIndexes = mapValue->rowIndexes;
-        auto vecBatchSize = mapValue->nextIndex;
-        for (int32_t i = 0; i < vecBatchSize; i++) {
-            auto vecBatch = vecBatches[i];
-            auto rowIndex = rowIndexes[i];
-            for (int32_t j = 0; j < outputColNum; j++) {
-                setOutputValueFuncs[j](vecBatch->Get(j), rowIndex, resultVectors[j], resultRowIdx);
+    auto typeIds = sourceTypes.GetIds();
+    const bool hasStruct = std::find(typeIds, typeIds + outputColNum, OMNI_ROW) != typeIds + outputColNum;
+    std::vector<std::vector<vec::copy::VectorRow>> structRows;
+    if (hasStruct) {
+        structRows.resize(outputColNum);
+        for (int32_t j = 0; j < outputColNum; ++j) {
+            if (typeIds[j] == OMNI_ROW) {
+                structRows[j].reserve(outputRowCount);
             }
-            resultRowIdx++;
         }
+    }
+    auto copyRows = [&](auto gatherStructs) {
+        for (auto iter = currentIter; iter != end; ++iter) {
+            auto mapValue = iter->second;
+            auto vecBatches = mapValue->vecBatches;
+            auto rowIndexes = mapValue->rowIndexes;
+            auto vecBatchSize = mapValue->nextIndex;
+            for (int32_t i = 0; i < vecBatchSize; i++) {
+                auto vecBatch = vecBatches[i];
+                auto rowIndex = rowIndexes[i];
+                for (int32_t j = 0; j < outputColNum; j++) {
+                    if constexpr (decltype(gatherStructs)::value) {
+                        if (typeIds[j] == OMNI_ROW) {
+                            structRows[j].push_back({vecBatch->Get(j), rowIndex});
+                            continue;
+                        }
+                    }
+                    setOutputValueFuncs[j](vecBatch->Get(j), rowIndex, resultVectors[j], resultRowIdx);
+                }
+                resultRowIdx++;
+            }
+        }
+    };
+    if (hasStruct) {
+        copyRows(std::true_type{});
+    } else {
+        copyRows(std::false_type{});
     }
     OMNI_CHECK(resultRowIdx == outputRowCount,
         "TopNSort output row count must match the number of copied rows.");
+    // Inputs remain owned by the operator until Close; candidate selection is unchanged.
+    for (int32_t j = 0; j < outputColNum; ++j) {
+        if (typeIds[j] == OMNI_ROW && !vec::copy::TryAppendRows(structRows[j], resultVectors[j])) {
+            for (int32_t row = 0; row < resultRowIdx; ++row) {
+                const auto &source = structRows[j][row];
+                setOutputValueFuncs[j](source.vector, source.position, resultVectors[j], row);
+            }
+        }
+    }
     *outputVecBatch = result.release();
     currentIter = end;
     return 0;

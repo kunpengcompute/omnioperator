@@ -3841,6 +3841,83 @@ TEST(NativeOmniSortTest, TestSortStructNestedArrayAsc)
     DeleteSortOperatorFactory(operatorFactory);
 }
 
+TEST(NativeOmniSortTest, StructSpillAcrossReusedBuffersAndMergeBatches)
+{
+    using namespace omniruntime::type;
+    auto rowType = std::make_shared<RowType>(
+        std::vector<DataTypePtr>{VarcharType(), std::make_shared<ArrayType>(IntType())},
+        std::vector<std::string>{"text", "array"});
+    DataTypes types(std::vector<DataTypePtr>{IntType(), rowType});
+    int32_t outputCols[] = {0, 1}, sortCols[] = {0, 1}, ascending[] = {1, 1}, nullFirst[] = {1, 1};
+    // Each input produces two spill batches, including reuse of the writer's Struct output column.
+    const int rowsPerInput = OperatorUtil::GetMaxRowCount(types.Get(), outputCols, 2) + 3;
+    SparkSpillConfig spillConfig(GenerateSpillPath(), 64L << 20, 1);
+    // Two sort keys also keep this test on the ordinary PagesIndex path when radix sort is enabled.
+    auto *factory = SortOperatorFactory::CreateSortOperatorFactory(types, outputCols, 2, sortCols,
+        ascending, nullFirst, 2, OperatorConfig(spillConfig));
+    auto *op = static_cast<SortOperator *>(CreateTestOperator(factory));
+    for (int batch = 0; batch < 2; ++batch) {
+        auto *input = new VectorBatch(rowsPerInput);
+        auto *keys = new Vector<int32_t>(rowsPerInput);
+        auto *payload = static_cast<RowVector *>(VectorHelper::CreateComplexVector(rowType.get(), rowsPerInput));
+        auto *text = static_cast<VarcharVector *>(payload->ChildAt(0).get());
+        auto *array = static_cast<ArrayVector *>(payload->ChildAt(1).get());
+        auto *elements = static_cast<Vector<int32_t> *>(array->GetElementVector().get());
+        elements->Expand(rowsPerInput * 2);
+        int element = 0;
+        for (int row = 0; row < rowsPerInput; ++row) {
+            int key = (rowsPerInput - 1 - row) * 2 + batch;
+            keys->SetValue(row, key);
+            if (key % 11 == 0) {
+                payload->SetNull(row);
+                continue;
+            }
+            text->SetValue(row, std::to_string(key));
+            if (key % 7 == 0) {
+                array->SetNull(row);
+            } else {
+                array->SetSize(row, key % 3);
+                for (int i = 0; i < key % 3; ++i) {
+                    elements->SetValue(element++, key + i);
+                }
+            }
+        }
+        input->Append(keys);
+        input->Append(payload);
+        op->AddInput(input);
+    }
+    op->noMoreInput();
+    int expected = 0;
+    while (expected < rowsPerInput * 2) {
+        VectorBatch *output = nullptr;
+        op->GetOutput(&output);
+        ASSERT_NE(output, nullptr);
+        ASSERT_GT(output->GetRowCount(), 0);
+        auto *keys = static_cast<Vector<int32_t> *>(output->Get(0));
+        auto *payload = static_cast<RowVector *>(output->Get(1));
+        auto *array = static_cast<ArrayVector *>(payload->ChildAt(1).get());
+        for (int row = 0; row < output->GetRowCount(); ++row, ++expected) {
+            ASSERT_EQ(keys->GetValue(row), expected);
+            EXPECT_EQ(payload->IsNull(row), expected % 11 == 0);
+            const bool arrayNull = expected % 11 == 0 || expected % 7 == 0;
+            EXPECT_EQ(array->IsNull(row), arrayNull);
+            EXPECT_EQ(array->GetSize(row), arrayNull ? 0 : expected % 3);
+            if (expected % 11 != 0) {
+                EXPECT_EQ(static_cast<VarcharVector *>(payload->ChildAt(0).get())->GetValue(row),
+                    std::to_string(expected));
+            }
+            for (int i = 0; i < array->GetSize(row); ++i) {
+                EXPECT_EQ(static_cast<Vector<int32_t> *>(array->GetElementVector().get())->GetValue(
+                    array->GetOffset(row) + i), expected + i);
+            }
+        }
+        VectorHelper::FreeVecBatch(output);
+    }
+    EXPECT_GT(op->GetSpilledBytes(), 0);
+    omniruntime::op::Operator::DeleteOperator(op);
+    DeleteSortOperatorFactory(factory);
+}
+
 // Sort with ConstVector as non-sort data column
 TEST(NativeOmniSortTest, TestSortWithConstVectorDataColumn)
 {

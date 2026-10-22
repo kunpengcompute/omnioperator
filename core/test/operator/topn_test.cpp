@@ -34,6 +34,54 @@ void DeleteTopNOperatorFactory(TopNOperatorFactory *topNOperatorFactory)
 }
 
 
+TEST(NativeOmniTopNOperatorTest, StructOutputSurvivesCandidateRelease)
+{
+    auto rowType = std::make_shared<omniruntime::type::RowType>(
+        std::vector<DataTypePtr>{VarcharType(), IntType()}, std::vector<std::string>{"text", "value"});
+    DataTypes types(std::vector<DataTypePtr>{IntType(), rowType, rowType});
+    TopNOperatorFactory factory(types, 2, 0, std::vector<int32_t>{0}, {1}, {1}, 1);
+    auto *op = static_cast<TopNOperator *>(CreateTestOperator(&factory));
+    auto *input = new VectorBatch(6);
+    auto *keys = new Vector<int32_t>(6);
+    for (int row = 0; row < 6; ++row) {
+        keys->SetValue(row, 10 - row);
+    }
+    input->Append(keys);
+    for (int col = 1; col <= 2; ++col) {
+        auto *payload = static_cast<RowVector *>(VectorHelper::CreateComplexVector(rowType.get(), 6));
+        auto *text = static_cast<VarcharVector *>(payload->ChildAt(0).get());
+        auto *value = static_cast<Vector<int32_t> *>(payload->ChildAt(1).get());
+        for (int row = 0; row < 6; ++row) {
+            const int key = 10 - row;
+            if (key == 9 || key == 6) {
+                payload->SetNull(row);
+            } else {
+                text->SetValue(row, std::string(key, 'a' + col));
+                value->SetValue(row, key * col);
+            }
+        }
+        input->Append(payload);
+    }
+    op->AddInput(input); // Input is released; retained candidates have also undergone NULL/non-NULL replacement.
+    op->noMoreInput();
+    VectorBatch *output = nullptr;
+    op->GetOutput(&output);
+    omniruntime::op::Operator::DeleteOperator(op);
+    ASSERT_NE(output, nullptr);
+    ASSERT_EQ(output->GetRowCount(), 2);
+    EXPECT_EQ(static_cast<Vector<int32_t> *>(output->Get(0))->GetValue(0), 5);
+    EXPECT_EQ(static_cast<Vector<int32_t> *>(output->Get(0))->GetValue(1), 6);
+    for (int col = 1; col <= 2; ++col) {
+        auto *payload = static_cast<RowVector *>(output->Get(col));
+        EXPECT_FALSE(payload->IsNull(0));
+        EXPECT_TRUE(payload->IsNull(1));
+        EXPECT_EQ(static_cast<VarcharVector *>(payload->ChildAt(0).get())->GetValue(0), std::string(5, 'a' + col));
+        EXPECT_EQ(static_cast<Vector<int32_t> *>(payload->ChildAt(1).get())->GetValue(0), 5 * col);
+        EXPECT_TRUE(payload->ChildAt(0)->IsNull(1));
+    }
+    VectorHelper::FreeVecBatch(output);
+}
+
 TEST(NativeOmniTopNOperatorTest, TestTopNAscOneColumnPerformance)
 {
     // construct input data
