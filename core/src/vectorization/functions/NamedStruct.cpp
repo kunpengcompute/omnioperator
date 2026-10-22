@@ -20,7 +20,6 @@ using namespace omniruntime::type;
 using namespace omniruntime::vec;
 
 namespace {
-const bool kProjectionBatchStatsEnabled = std::getenv("OMNI_PROJECTION_BATCH_STATS") != nullptr;
 
 bool CanBatchCopyComplexField(BaseVector *srcVec, const DataTypePtr &fieldType)
 {
@@ -228,11 +227,7 @@ void NamedStructFunction::Apply(std::stack<BaseVector *> &args, const DataTypePt
                     static_cast<int32_t>(childIdx));
                 batchedField[childIdx] = 1;
             }
-            if (kProjectionBatchStatsEnabled) {
-                LogWarn("OMNI_PROJECTION_BATCH_STATS named_struct_batch_copy fields=%zu/%zu size=%d",
-                    static_cast<size_t>(std::count(batchedField.begin(), batchedField.end(), 1)),
-                    argVectors.size(), static_cast<int>(size));
-            }
+
         }
         std::vector<int64_t> mapRunningOffsets(argVectors.size(), 0);
         for (int32_t row = 0; row < size; ++row) {

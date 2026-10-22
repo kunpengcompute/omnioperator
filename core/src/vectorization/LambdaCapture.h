@@ -250,7 +250,6 @@ inline void BuildLambdaCapturedVectors(op::ExecutionContext *context, const vec:
     std::vector<std::vector<std::vector<int32_t>>> *capturedRootPaths = nullptr,
     std::vector<std::vector<vec::BaseVector *>> *capturedRootVectors = nullptr)
 {
-    static const bool kCaptureStatsEnabled = std::getenv("OMNI_LAMBDA_CAPTURE_STATS") != nullptr;
     const auto *inputs = context->GetLambdaCaptureInputs();
     if (inputs == nullptr) inputs = context->GetInputVectors();
     if (inputs == nullptr || inputs->empty()) return;
@@ -300,10 +299,7 @@ inline void BuildLambdaCapturedVectors(op::ExecutionContext *context, const vec:
             }
             owned.emplace_back(ExpandCapture(input, positions));
             raw.push_back(owned.back().get());
-            if (kCaptureStatsEnabled) {
-                LogWarn("OMNI_LAMBDA_CAPTURE_STATS root=%d mode=full paths=0 elements=%zu",
-                    index, positions.size());
-            }
+
             continue;
         }
         // Pruned mode: resolve every distinct path first so that a failure reverts the whole
@@ -331,10 +327,7 @@ inline void BuildLambdaCapturedVectors(op::ExecutionContext *context, const vec:
             }
             owned.emplace_back(ExpandCapture(input, positions));
             raw.push_back(owned.back().get());
-            if (kCaptureStatsEnabled) {
-                LogWarn("OMNI_LAMBDA_CAPTURE_STATS root=%d mode=full-fallback paths=%zu elements=%zu",
-                    index, paths.size(), positions.size());
-            }
+
             continue;
         }
         std::vector<vec::BaseVector *> slotVectors(paths.size(), nullptr);
@@ -363,10 +356,7 @@ inline void BuildLambdaCapturedVectors(op::ExecutionContext *context, const vec:
             (*capturedRootPaths)[index] = paths;
             (*capturedRootVectors)[index] = slotVectors;
         }
-        if (kCaptureStatsEnabled) {
-            LogWarn("OMNI_LAMBDA_CAPTURE_STATS root=%d mode=%s paths=%zu elements=%zu",
-                index, paths.size() == 1 ? "single" : "multi", paths.size(), positions.size());
-        }
+
     }
 }
 
