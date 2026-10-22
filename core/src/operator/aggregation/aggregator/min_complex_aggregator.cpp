@@ -8,8 +8,6 @@
 #include "type/data_type.h"
 #include "util/debug.h"
 
-#include <cstdlib>
-
 namespace omniruntime {
 namespace op {
 
@@ -17,44 +15,9 @@ using namespace vec;
 
 namespace {
 
-bool IsEnvEnabled(const char *name)
-{
-    const char *value = std::getenv(name);
-    return value != nullptr && value[0] == '1' && value[1] == '\0';
-}
-
-bool CompareStatsEnabled()
-{
-    static const bool enabled = IsEnvEnabled("OMNI_COMPLEX_COMPARE_STATS");
-    return enabled;
-}
-
-bool CopyStatsEnabled()
-{
-    static const bool enabled = IsEnvEnabled("OMNI_COMPLEX_COPY_STATS");
-    return enabled;
-}
-
 } // namespace
 
-MinComplexAggregator::~MinComplexAggregator()
-{
-    if (CompareStatsEnabled() && compareStatsCalls_ + compareStatsNullSkips_ + compareStatsFirstCopies_
-        + compareStatsWinnerCopies_ > 0) {
-        LogWarn("COMPLEX_COMPARE_STATS agg=min type=%s compare_calls=%llu null_skips=%llu "
-                "first_value_copies=%llu winner_copies=%llu",
-            targetColTypeId_ == type::OMNI_ROW ? "ROW" : "ARRAY",
-            static_cast<unsigned long long>(compareStatsCalls_),
-            static_cast<unsigned long long>(compareStatsNullSkips_),
-            static_cast<unsigned long long>(compareStatsFirstCopies_),
-            static_cast<unsigned long long>(compareStatsWinnerCopies_));
-    }
-    if (CopyStatsEnabled() && compareStatsFirstCopies_ + compareStatsWinnerCopies_ > 0) {
-        LogWarn("COMPLEX_COPY_STATS agg=min type=%s direct_copies=%llu",
-            targetColTypeId_ == type::OMNI_ROW ? "ROW" : "ARRAY",
-            static_cast<unsigned long long>(compareStatsFirstCopies_ + compareStatsWinnerCopies_));
-    }
-}
+MinComplexAggregator::~MinComplexAggregator() = default;
 
 MinComplexAggregator::MinComplexAggregator(const DataTypes &inputTypes, const DataTypes &outputTypes,
     const std::vector<int32_t> &channels, bool inputRaw, bool outputPartial, bool isOverflowAsNull,
@@ -101,16 +64,13 @@ void MinComplexAggregator::ProcessSingleInternal(AggregateState *state, BaseVect
     (void)nullMap;
     (void)vector;
     BaseVector *colVector = curVectorBatch->Get(channels[0]);
-    const bool collectStats = CompareStatsEnabled();
     for (int32_t i = 0; i < rowCount; i++) {
         int32_t rowIndex = rowOffset + i;
         // Equivalent to ShouldSkipRowTargetNull(GetComplexColSlice(...)): GetComplexColSlice returns
         // nullptr exactly when the row is null for all three complex types, and its remaining size==0
         // sub-branches are unreachable once the null bit is checked here.
         if (colVector->IsNull(rowIndex)) {
-            if (collectStats) {
-                compareStatsNullSkips_++;
-            }
+
             continue;
         }
         // state is already (base state + aggStateOffset) when called from TypedAggregator::ProcessGroup
@@ -122,22 +82,16 @@ void MinComplexAggregator::ProcessSingleInternal(AggregateState *state, BaseVect
             }
             complexState->currentValue = ownedValues_.CopyRowAt(colVector, rowIndex, targetColTypeId_,
                 targetColDataType_.get(), &copyPositionsScratch_);
-            if (collectStats) {
-                compareStatsFirstCopies_++;
-            }
+
         } else {
             int cmp = CompareComplexRowAt(colVector, rowIndex, complexState->currentValue,
                 targetColTypeId_, targetColDataType_.get());
-            if (collectStats) {
-                compareStatsCalls_++;
-            }
+
             if (cmp < 0) {
                 ownedValues_.Release(complexState->currentValue);
                 complexState->currentValue = ownedValues_.CopyRowAt(colVector, rowIndex, targetColTypeId_,
                     targetColDataType_.get(), &copyPositionsScratch_);
-                if (collectStats) {
-                    compareStatsWinnerCopies_++;
-                }
+
             }
         }
     }
@@ -150,14 +104,11 @@ void MinComplexAggregator::ProcessGroupInternal(std::vector<AggregateState *> &r
     (void)vector;
     BaseVector *colVector = curVectorBatch->Get(channels[0]);
     const size_t rowCount = rowStates.size();
-    const bool collectStats = CompareStatsEnabled();
     for (size_t i = 0; i < rowCount; i++) {
         int32_t rowIdx = static_cast<int32_t>(rowOffset + i);
         // Same null-skip equivalence as ProcessSingleInternal.
         if (colVector->IsNull(rowIdx)) {
-            if (collectStats) {
-                compareStatsNullSkips_++;
-            }
+
             continue;
         }
         auto *complexState = ComplexState::CastState(rowStates[i] + aggStateOffset);
@@ -168,22 +119,16 @@ void MinComplexAggregator::ProcessGroupInternal(std::vector<AggregateState *> &r
             }
             complexState->currentValue = ownedValues_.CopyRowAt(colVector, rowIdx, targetColTypeId_,
                 targetColDataType_.get(), &copyPositionsScratch_);
-            if (collectStats) {
-                compareStatsFirstCopies_++;
-            }
+
         } else {
             int cmp = CompareComplexRowAt(colVector, rowIdx, complexState->currentValue,
                 targetColTypeId_, targetColDataType_.get());
-            if (collectStats) {
-                compareStatsCalls_++;
-            }
+
             if (cmp < 0) {
                 ownedValues_.Release(complexState->currentValue);
                 complexState->currentValue = ownedValues_.CopyRowAt(colVector, rowIdx, targetColTypeId_,
                     targetColDataType_.get(), &copyPositionsScratch_);
-                if (collectStats) {
-                    compareStatsWinnerCopies_++;
-                }
+
             }
         }
     }

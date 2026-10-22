@@ -526,7 +526,6 @@ template <int32_t sortAscending> static int8_t ALWAYS_INLINE Decimal128Compare(D
     }
 }
 
-
 static bool ALWAYS_INLINE DoubleEqual(double left, double right)
 {
 
@@ -838,7 +837,6 @@ static void ALWAYS_INLINE QuickSortDecimal128Small(int64_t *values, uint64_t *ad
     }
 }
 
-
 template <int32_t sortAscending>
 static void ALWAYS_INLINE QuickSortDoubleSmall(int64_t *values, uint64_t *addresses, int32_t from, int32_t to)
 {
@@ -869,7 +867,6 @@ static void ALWAYS_INLINE QuickSortDoubleSmall(int64_t *values, uint64_t *addres
         addresses[j + 1] = iAddr;
     }
 }
-
 
 static Decimal128 ALWAYS_INLINE GetMedianDecimal128(Decimal128 &va, Decimal128 &vb, Decimal128 &vc)
 {
@@ -918,7 +915,6 @@ static Decimal128 ALWAYS_INLINE GetMedianDecimal128Value(int64_t *values, int32_
     }
 }
 
-
 template <int32_t sortAscending>
 static double ALWAYS_INLINE GetMedianDouble(double va, double vb, double vc)
 {
@@ -927,7 +923,6 @@ static double ALWAYS_INLINE GetMedianDouble(double va, double vb, double vc)
     int8_t bc = DoubleCompare<sortAscending>(vb, vc);
     return ((ab < 0) ? (bc < 0 ? vb : ac < 0 ? vc : va) : (bc > 0 ? vb : ac > 0 ? vc : va));
 }
-
 
 template <int32_t sortAscending>
 static double ALWAYS_INLINE GetMedianDouble(int64_t *values, int32_t a, int32_t b, int32_t c)
@@ -1049,7 +1044,6 @@ inline int8_t GetNextCompareDecimal128Right(int8_t *compareTmp, int32_t &k, int3
     }
     return compareTmp[0];
 }
-
 
 template <int32_t sortAscending>
 int8_t ALWAYS_INLINE GetNextCompareDoubleLeft(int8_t *compareTmp, int32_t &k, int32_t &limit, int32_t b, int32_t c,
@@ -1204,7 +1198,6 @@ void QuickSortDecimal128Internal(int64_t *values, uint64_t *addresses, int32_t f
         QuickSortDecimal128Internal<sortAscending>(values, addresses, n - s, n, compareTmp);
     }
 }
-
 
 template <int32_t sortAscending>
 void QuickSortDoubleInternal(int64_t *values, uint64_t *addresses, int32_t from, int32_t to, int8_t *compareTmp)
@@ -1985,7 +1978,6 @@ void PagesIndex::SortWithRadixSort(const int32_t *sortCols, const int32_t *sortA
     }
 }
 
-
 void PagesIndex::Sort(const int32_t *sortCols, const int32_t *sortAscendings, const int32_t *sortNullFirsts,
     int32_t sortColCount, int32_t from, int32_t to)
 {
@@ -2226,14 +2218,6 @@ static ALWAYS_INLINE void SetValueRow(BaseVector *inputVector, int32_t inputInde
     delete slice;
 }
 
-namespace {
-bool RowBatchStatsEnabled()
-{
-    const char *value = std::getenv("OMNI_PAGES_INDEX_ROW_STATS");
-    return value != nullptr && value[0] == '1' && value[1] == '\0';
-}
-} // namespace
-
 /*
  * Segment-merging ROW builder for ConstructVector<OMNI_ROW>: consecutive output rows that read
  * from the same input page at contiguous positions are copied with one Slice+Append pair instead
@@ -2248,10 +2232,7 @@ template <bool hasNull>
 static void ConstructVectorRows(const uint64_t *vaStart, int32_t length, BaseVector **inputVecBatch,
     BaseVector *outputVector, int32_t outputIndex)
 {
-    const bool collectStats = RowBatchStatsEnabled();
-    int32_t segments = 0;
-    int32_t nullRows = 0;
-    int32_t maxRun = 0;
+
     auto *outputRow = static_cast<RowVector *>(outputVector);
     int32_t i = 0;
     while (i < length) {
@@ -2262,7 +2243,6 @@ static void ConstructVectorRows(const uint64_t *vaStart, int32_t length, BaseVec
         if constexpr (hasNull) {
             if (UNLIKELY(inputVector->IsNull(static_cast<int32_t>(position)))) {
                 outputRow->SetNull(outputIndex + i);
-                ++nullRows;
                 ++i;
                 continue;
             }
@@ -2283,17 +2263,9 @@ static void ConstructVectorRows(const uint64_t *vaStart, int32_t length, BaseVec
         auto *slice = static_cast<RowVector *>(inputVector)->Slice(static_cast<int32_t>(position), run, false);
         outputRow->Append(slice, outputIndex + i, run);
         delete slice;
-        ++segments;
-        if (run > maxRun) {
-            maxRun = run;
-        }
         i += run;
     }
-    if (collectStats) {
-        LogWarn("PAGES_INDEX_ROW_STATS rows=%d segments=%d null_rows=%d max_run=%d",
-            static_cast<int>(length), static_cast<int>(segments), static_cast<int>(nullRows),
-            static_cast<int>(maxRun));
-    }
+
 }
 
 template <bool hasNull, bool hasDictionary>

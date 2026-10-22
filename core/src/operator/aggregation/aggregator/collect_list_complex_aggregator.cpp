@@ -9,29 +9,11 @@
 #include "vector/row_vector.h"
 #include "memory/thread_memory_manager.h"
 
-#include <cstdlib>
-
 namespace omniruntime {
 namespace op {
 
 using namespace omniruntime::vec;
 using namespace omniruntime::type;
-
-namespace {
-
-bool IsEnvEnabled(const char *name)
-{
-    const char *value = std::getenv(name);
-    return value != nullptr && value[0] == '1' && value[1] == '\0';
-}
-
-bool CopyStatsEnabled()
-{
-    static const bool enabled = IsEnvEnabled("OMNI_COMPLEX_COPY_STATS");
-    return enabled;
-}
-
-} // namespace
 
 // For Array<ComplexType> (e.g. Array<Array<int>>), return the leaf element type (e.g. int) for building the inner element vector.
 static type::DataType *GetLeafElementTypeFromOutput(const type::DataTypePtr &outputType)
@@ -60,12 +42,7 @@ CollectListComplexAggregator::~CollectListComplexAggregator()
         }
     }
     allocatedListAddrs_.clear();
-    if (CopyStatsEnabled() && copyStatsDirectCopies_ > 0) {
-        const char *typeName = (targetColTypeId_ == OMNI_ROW) ? "ROW"
-            : (targetColTypeId_ == OMNI_MAP) ? "MAP" : "ARRAY";
-        LogWarn("COMPLEX_COPY_STATS agg=collect_list type=%s direct_copies=%llu", typeName,
-            static_cast<unsigned long long>(copyStatsDirectCopies_));
-    }
+
 }
 
 std::unique_ptr<Aggregator> CollectListComplexAggregator::Create(const DataTypes &inputTypes,
@@ -212,7 +189,6 @@ void CollectListComplexAggregator::ProcessSingleInternal(AggregateState *state, 
     type::DataType *colDataType = targetColDataType_.get();
 
     if (IsInputRaw()) {
-        const bool collectStats = CopyStatsEnabled();
         for (int32_t i = 0; i < rowCount; i++) {
             int32_t rowIndex = rowOffset + i;
             if (nullMap != nullptr && (*nullMap)[i]) {
@@ -228,9 +204,7 @@ void CollectListComplexAggregator::ProcessSingleInternal(AggregateState *state, 
                 &copyPositionsScratch_);
             if (owned != nullptr) {
                 list->push_back(owned);
-                if (collectStats) {
-                    copyStatsDirectCopies_++;
-                }
+
             }
         }
     } else {
@@ -262,7 +236,6 @@ void CollectListComplexAggregator::ProcessGroupInternal(std::vector<AggregateSta
     const size_t rowCount = rowStates.size();
 
     if (IsInputRaw()) {
-        const bool collectStats = CopyStatsEnabled();
         for (size_t i = 0; i < rowCount; i++) {
             int32_t rowIdx = static_cast<int32_t>(rowOffset + i);
             if (nullMap != nullptr && (*nullMap)[i]) {
@@ -281,9 +254,7 @@ void CollectListComplexAggregator::ProcessGroupInternal(std::vector<AggregateSta
                 &copyPositionsScratch_);
             if (owned != nullptr) {
                 list->push_back(owned);
-                if (collectStats) {
-                    copyStatsDirectCopies_++;
-                }
+
             }
         }
     } else {

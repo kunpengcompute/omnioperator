@@ -23,60 +23,15 @@ bool IsEnvEnabled(const char *name)
     return value != nullptr && value[0] == '1' && value[1] == '\0';
 }
 
-bool BatchStatsEnabled()
-{
-    static const bool enabled = IsEnvEnabled("OMNI_MAX_COMPLEX_BATCH_STATS");
-    return enabled;
-}
-
 bool BatchRowReserveEnabled()
 {
     static const bool enabled = IsEnvEnabled("OMNI_MAX_COMPLEX_BATCH_RESERVE");
     return enabled;
 }
 
-bool CompareStatsEnabled()
-{
-    static const bool enabled = IsEnvEnabled("OMNI_COMPLEX_COMPARE_STATS");
-    return enabled;
-}
-
-bool CopyStatsEnabled()
-{
-    static const bool enabled = IsEnvEnabled("OMNI_COMPLEX_COPY_STATS");
-    return enabled;
-}
-
 } // namespace
 
-MaxComplexAggregator::~MaxComplexAggregator()
-{
-    if (BatchStatsEnabled() && batchStatsCalls_ > 0) {
-        LogWarn("MAX_COMPLEX_BATCH_STATS type=%s batches=%llu rows=%llu null_rows=%llu row_append_rows=%llu "
-                "reserve_calls=%llu reserved_rows=%llu",
-            targetColTypeId_ == type::OMNI_ROW ? "ROW" : "OTHER",
-            static_cast<unsigned long long>(batchStatsCalls_), static_cast<unsigned long long>(batchStatsRows_),
-            static_cast<unsigned long long>(batchStatsNullRows_),
-            static_cast<unsigned long long>(batchStatsAppendRows_),
-            static_cast<unsigned long long>(batchStatsReserveCalls_),
-            static_cast<unsigned long long>(batchStatsReservedRows_));
-    }
-    if (CompareStatsEnabled() && compareStatsCalls_ + compareStatsNullSkips_ + compareStatsFirstCopies_
-        + compareStatsWinnerCopies_ > 0) {
-        LogWarn("COMPLEX_COMPARE_STATS agg=max type=%s compare_calls=%llu null_skips=%llu "
-                "first_value_copies=%llu winner_copies=%llu",
-            targetColTypeId_ == type::OMNI_ROW ? "ROW" : "ARRAY",
-            static_cast<unsigned long long>(compareStatsCalls_),
-            static_cast<unsigned long long>(compareStatsNullSkips_),
-            static_cast<unsigned long long>(compareStatsFirstCopies_),
-            static_cast<unsigned long long>(compareStatsWinnerCopies_));
-    }
-    if (CopyStatsEnabled() && compareStatsFirstCopies_ + compareStatsWinnerCopies_ > 0) {
-        LogWarn("COMPLEX_COPY_STATS agg=max type=%s direct_copies=%llu",
-            targetColTypeId_ == type::OMNI_ROW ? "ROW" : "ARRAY",
-            static_cast<unsigned long long>(compareStatsFirstCopies_ + compareStatsWinnerCopies_));
-    }
-}
+MaxComplexAggregator::~MaxComplexAggregator() = default;
 
 MaxComplexAggregator::MaxComplexAggregator(const DataTypes &inputTypes, const DataTypes &outputTypes,
     const std::vector<int32_t> &channels, bool inputRaw, bool outputPartial, bool isOverflowAsNull,
@@ -123,16 +78,13 @@ void MaxComplexAggregator::ProcessSingleInternal(AggregateState *state, BaseVect
     (void)nullMap;
     (void)vector;
     BaseVector *colVector = curVectorBatch->Get(channels[0]);
-    const bool collectStats = CompareStatsEnabled();
     for (int32_t i = 0; i < rowCount; i++) {
         int32_t rowIndex = rowOffset + i;
         // Equivalent to ShouldSkipRowTargetNull(GetComplexColSlice(...)): GetComplexColSlice returns
         // nullptr exactly when the row is null for all three complex types, and its remaining size==0
         // sub-branches are unreachable once the null bit is checked here.
         if (colVector->IsNull(rowIndex)) {
-            if (collectStats) {
-                compareStatsNullSkips_++;
-            }
+
             continue;
         }
         // state is already (base state + aggStateOffset) when called from TypedAggregator::ProcessGroup
@@ -144,22 +96,16 @@ void MaxComplexAggregator::ProcessSingleInternal(AggregateState *state, BaseVect
             }
             complexState->currentValue = ownedValues_.CopyRowAt(colVector, rowIndex, targetColTypeId_,
                 targetColDataType_.get(), &copyPositionsScratch_);
-            if (collectStats) {
-                compareStatsFirstCopies_++;
-            }
+
         } else {
             int cmp = CompareComplexRowAt(colVector, rowIndex, complexState->currentValue,
                 targetColTypeId_, targetColDataType_.get());
-            if (collectStats) {
-                compareStatsCalls_++;
-            }
+
             if (cmp > 0) {
                 ownedValues_.Release(complexState->currentValue);
                 complexState->currentValue = ownedValues_.CopyRowAt(colVector, rowIndex, targetColTypeId_,
                     targetColDataType_.get(), &copyPositionsScratch_);
-                if (collectStats) {
-                    compareStatsWinnerCopies_++;
-                }
+
             }
         }
     }
@@ -172,14 +118,11 @@ void MaxComplexAggregator::ProcessGroupInternal(std::vector<AggregateState *> &r
     (void)vector;
     BaseVector *colVector = curVectorBatch->Get(channels[0]);
     const size_t rowCount = rowStates.size();
-    const bool collectStats = CompareStatsEnabled();
     for (size_t i = 0; i < rowCount; i++) {
         int32_t rowIdx = static_cast<int32_t>(rowOffset + i);
         // Same null-skip equivalence as ProcessSingleInternal.
         if (colVector->IsNull(rowIdx)) {
-            if (collectStats) {
-                compareStatsNullSkips_++;
-            }
+
             continue;
         }
         auto *complexState = ComplexState::CastState(rowStates[i] + aggStateOffset);
@@ -190,22 +133,16 @@ void MaxComplexAggregator::ProcessGroupInternal(std::vector<AggregateState *> &r
             }
             complexState->currentValue = ownedValues_.CopyRowAt(colVector, rowIdx, targetColTypeId_,
                 targetColDataType_.get(), &copyPositionsScratch_);
-            if (collectStats) {
-                compareStatsFirstCopies_++;
-            }
+
         } else {
             int cmp = CompareComplexRowAt(colVector, rowIdx, complexState->currentValue,
                 targetColTypeId_, targetColDataType_.get());
-            if (collectStats) {
-                compareStatsCalls_++;
-            }
+
             if (cmp > 0) {
                 ownedValues_.Release(complexState->currentValue);
                 complexState->currentValue = ownedValues_.CopyRowAt(colVector, rowIdx, targetColTypeId_,
                     targetColDataType_.get(), &copyPositionsScratch_);
-                if (collectStats) {
-                    compareStatsWinnerCopies_++;
-                }
+
             }
         }
     }
@@ -230,45 +167,27 @@ void MaxComplexAggregator::ExtractValuesBatch(std::vector<AggregateState *> &gro
     std::vector<BaseVector *> &vectors, int32_t rowOffset, int32_t rowCount)
 {
     (void)rowOffset;
-    const bool collectStats = BatchStatsEnabled();
     const bool reserveRowOutput = targetColTypeId_ == type::OMNI_ROW &&
         BatchRowReserveEnabled();
     auto *rowOutput = reserveRowOutput ? static_cast<RowVector *>(vectors[0]) : nullptr;
     if (rowOutput != nullptr && rowCount > 0) {
         rowOutput->Expand(rowCount);
-        if (collectStats) {
-            batchStatsReserveCalls_++;
-            batchStatsReservedRows_ += static_cast<uint64_t>(rowCount);
-        }
+
     }
-    if (collectStats) {
-        batchStatsCalls_++;
-        batchStatsRows_ += static_cast<uint64_t>(rowCount);
-    }
+
     for (int32_t i = 0; i < rowCount; i++) {
         const auto *complexState = ComplexState::ConstCastState(groupStates[i] + aggStateOffset);
         if (complexState->isEmpty) {
-            if (collectStats) {
-                batchStatsNullRows_++;
-            }
+
             VectorHelper::SetNull(vectors[0], i);
             continue;
         }
         if (complexState->currentValue == nullptr) {
-            if (collectStats) {
-                batchStatsNullRows_++;
-            }
+
             VectorHelper::SetNull(vectors[0], i);
             continue;
         }
-        if (collectStats) {
-            const bool nullValue = IsComplexSliceNull(complexState->currentValue, targetColTypeId_);
-            if (nullValue) {
-                batchStatsNullRows_++;
-            } else if (targetColTypeId_ == type::OMNI_ROW) {
-                batchStatsAppendRows_++;
-            }
-        }
+
         SetComplexColValue(vectors[0], targetColTypeId_, i, complexState->currentValue);
     }
 }

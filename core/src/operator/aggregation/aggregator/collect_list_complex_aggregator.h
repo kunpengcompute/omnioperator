@@ -65,7 +65,6 @@ private:
     type::DataTypePtr targetColDataType_;
     std::vector<int64_t> allocatedListAddrs_;
     std::vector<int> copyPositionsScratch_;
-    uint64_t copyStatsDirectCopies_ = 0;
 };
 
 }  // namespace op

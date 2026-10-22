@@ -69,16 +69,6 @@ private:
     type::DataTypePtr targetColDataType_;
     ComplexValueOwner ownedValues_;
     std::vector<int> copyPositionsScratch_;
-    uint64_t compareStatsCalls_ = 0;
-    uint64_t compareStatsNullSkips_ = 0;
-    uint64_t compareStatsFirstCopies_ = 0;
-    uint64_t compareStatsWinnerCopies_ = 0;
-    uint64_t batchStatsCalls_ = 0;
-    uint64_t batchStatsRows_ = 0;
-    uint64_t batchStatsNullRows_ = 0;
-    uint64_t batchStatsAppendRows_ = 0;
-    uint64_t batchStatsReserveCalls_ = 0;
-    uint64_t batchStatsReservedRows_ = 0;
 };
 
 } // namespace op
