@@ -2,6 +2,7 @@
 // Description: collect_list for complex types (ARRAY, MAP, ROW); spill and ProcessAlignAggSchema.
 
 #include "collect_list_complex_aggregator.h"
+#include "vector/vector_copy.h"
 #include "operator/util/function_type.h"
 #include "type/data_type.h"
 #include "util/debug.h"
@@ -267,64 +268,59 @@ void CollectListComplexAggregator::ProcessGroupInternal(std::vector<AggregateSta
     }
 }
 
-// Build one output row (array of complex values) from list and write to vectors[0] at rowIndex.
+// Append directly into the final output elements. Keep the legacy append for
+// layouts not supported by the shared independent-copy interface.
+static int32_t AppendListValues(const ComplexListType &list, BaseVector *target, int32_t offset)
+{
+    int32_t end = offset;
+    for (auto *source : list) {
+        end += static_cast<int32_t>(source->GetSize());
+    }
+    target->Expand(end);
+    for (auto *source : list) {
+        const int32_t size = static_cast<int32_t>(source->GetSize());
+        if (size > 0 && !copy::TryAppendRange(source, 0, size, target, offset)) {
+            VectorHelper::AppendVector(target, offset, source, size);
+        }
+        offset += size;
+    }
+    return offset;
+}
+
 void CollectListComplexAggregator::ExtractValues(const AggregateState *state, std::vector<BaseVector *> &vectors,
     int32_t rowIndex)
 {
-    BaseVector *v = vectors[0];
-    const ComplexListState *listState = ComplexListState::ConstCastState(state + aggStateOffset);
-    const ComplexListType *list = reinterpret_cast<const ComplexListType *>(listState->listAddr);
+    auto *output = static_cast<ArrayVector *>(vectors[0]);
+    const auto *listState = ComplexListState::ConstCastState(state + aggStateOffset);
+    const auto *list = reinterpret_cast<const ComplexListType *>(listState->listAddr);
+    if (GetLeafElementTypeFromOutput(GetOutputTypes().GetType(0)) == nullptr) {
+        output->SetNull(rowIndex);
+        return;
+    }
+    output->SetNotNull(rowIndex);
     if (list == nullptr || list->empty()) {
-        type::DataTypePtr outputType = GetOutputTypes().GetType(0);
-        type::DataType *elemType = GetLeafElementTypeFromOutput(outputType);
-        if (elemType == nullptr) {
-            VectorHelper::SetNull(v, rowIndex);
-            return;
-        }
-        BaseVector *elemVec = VectorHelper::CreateComplexVector(elemType, 0);
-        if (targetColTypeId_ == OMNI_ARRAY) {
-            ArrayVector *innerArr = new ArrayVector(static_cast<int64_t>(0), std::shared_ptr<BaseVector>(elemVec));
-            static_cast<ArrayVector *>(v)->SetValue(rowIndex, innerArr);
-            delete innerArr;
-        } else {
-            static_cast<ArrayVector *>(v)->SetValue(rowIndex, elemVec);
-            delete elemVec;
-        }
+        output->SetSize(rowIndex, 0);
         return;
     }
-    type::DataTypePtr outputType = GetOutputTypes().GetType(0);
-    type::DataType *elemType = GetLeafElementTypeFromOutput(outputType);
-    if (elemType == nullptr) {
-        VectorHelper::SetNull(v, rowIndex);
-        return;
-    }
-    int32_t totalElem = 0;
-    for (BaseVector *s : *list) {
-        totalElem += static_cast<int32_t>(s->GetSize());
-    }
-    BaseVector *elemVec = VectorHelper::CreateComplexVector(elemType, totalElem);
-    int32_t offset = 0;
-    for (BaseVector *s : *list) {
-        int32_t sz = static_cast<int32_t>(s->GetSize());
-        if (sz > 0) {
-            VectorHelper::AppendVector(elemVec, offset, s, sz);
-            offset += sz;
-        }
-    }
+
+    const int32_t outputOffset = static_cast<int32_t>(output->GetOffset(rowIndex));
     if (targetColTypeId_ == OMNI_ARRAY) {
-        // Array<Array<T>>: output element type is Array; SetValue expects ArrayVector.
-        ArrayVector *innerArr = new ArrayVector(static_cast<int64_t>(list->size()), std::shared_ptr<BaseVector>(elemVec));
-        for (size_t i = 0; i < list->size(); i++) {
-            int32_t sz = static_cast<int32_t>((*list)[i]->GetSize());
-            innerArr->SetSize(static_cast<int32_t>(i), sz);
-            innerArr->SetNotNull(static_cast<int32_t>(i));
+        // Each state entry holds the bare elements of one input array, including
+        // empty arrays. Preserve these boundaries directly in the final offsets.
+        auto *arrays = static_cast<ArrayVector *>(output->GetElementVector().get());
+        arrays->Expand(outputOffset + static_cast<int32_t>(list->size()));
+        const int32_t elementOffset = static_cast<int32_t>(arrays->GetOffset(outputOffset));
+        AppendListValues(*list, arrays->GetElementVector().get(), elementOffset);
+        for (size_t i = 0; i < list->size(); ++i) {
+            const int32_t row = outputOffset + static_cast<int32_t>(i);
+            arrays->SetSize(row, static_cast<int32_t>((*list)[i]->GetSize()));
+            arrays->SetNotNull(row);
         }
-        static_cast<ArrayVector *>(v)->SetValue(rowIndex, innerArr);
-        delete innerArr;
+        output->SetSize(rowIndex, static_cast<int32_t>(list->size()));
     } else {
-        // Array<Map<K,V>> or Array<Row>: output element type is Map/Row; SetValue expects MapVector/RowVector.
-        static_cast<ArrayVector *>(v)->SetValue(rowIndex, elemVec);
-        delete elemVec;
+        // ROW/MAP states already contain complete element rows.
+        const int32_t end = AppendListValues(*list, output->GetElementVector().get(), outputOffset);
+        output->SetSize(rowIndex, end - outputOffset);
     }
 }
 
