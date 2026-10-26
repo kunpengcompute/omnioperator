@@ -634,6 +634,24 @@ inline int CompareRowAt(vec::BaseVector *vecA, int32_t rowA, vec::BaseVector *ve
 
 } // namespace detail
 
+inline int CompareComplexRowsAt(vec::BaseVector *left, int32_t leftRow,
+    vec::BaseVector *right, int32_t rightRow, type::DataTypeId colTypeId, type::DataType *colDataType)
+{
+    // Both top-level rows are non-null; recursive comparators handle child NULLs.
+    if (colTypeId == type::OMNI_ROW) {
+        return detail::CompareRowAt(left, leftRow, right, rightRow, colDataType);
+    }
+    if (colTypeId == type::OMNI_ARRAY) {
+        auto *a = static_cast<vec::ArrayVector *>(left);
+        auto *b = static_cast<vec::ArrayVector *>(right);
+        return detail::CompareArrayElementsAt(a->GetElementVector().get(),
+            static_cast<int32_t>(a->GetOffset(leftRow)), static_cast<int32_t>(a->GetSize(leftRow)),
+            b->GetElementVector().get(), static_cast<int32_t>(b->GetOffset(rightRow)),
+            static_cast<int32_t>(b->GetSize(rightRow)), colDataType);
+    }
+    throw omniruntime::exception::OmniException("UNSUPPORTED_ERROR", "Complex max requires ROW or ARRAY");
+}
+
 /**
  * Zero-materialization comparison of row rowIndex in the source complex column colVector against the
  * owned state slice of a complex aggregator. Semantically identical to

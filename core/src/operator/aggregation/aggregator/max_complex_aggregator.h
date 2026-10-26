@@ -34,6 +34,9 @@ class MaxComplexAggregator : public TypedAggregator {
 public:
     ~MaxComplexAggregator() override;
 
+    void ProcessSortedGroup(std::vector<AggregateState *> &rowStates, VectorBatch *vectorBatch,
+        int32_t rowOffset, int32_t rowCount, size_t aggIdx, int32_t filterOffset) override;
+
     void ExtractValues(const AggregateState *state, std::vector<BaseVector *> &vectors, int32_t rowIndex) override;
     void ExtractValuesBatch(std::vector<AggregateState *> &groupStates, std::vector<BaseVector *> &vectors,
         int32_t rowOffset, int32_t rowCount) override;

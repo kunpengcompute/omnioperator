@@ -72,43 +72,42 @@ std::vector<DataTypePtr> MaxComplexAggregator::GetSpillType()
     return spillTypes;
 }
 
+void MaxComplexAggregator::ProcessSortedGroup(std::vector<AggregateState *> &rowStates, VectorBatch *vectorBatch,
+    int32_t rowOffset, int32_t rowCount, size_t aggIdx, int32_t filterOffset)
+{
+    if (filterOffset >= 0) {
+        Aggregator::ProcessSortedGroup(rowStates, vectorBatch, rowOffset, rowCount, aggIdx, filterOffset);
+        return;
+    }
+    ProcessSingleInternal(rowStates[0] + aggStateOffset, vectorBatch->Get(channels[0]), rowOffset, rowCount, nullptr);
+}
+
 void MaxComplexAggregator::ProcessSingleInternal(AggregateState *state, BaseVector *vector,
     const int32_t rowOffset, const int32_t rowCount, const std::shared_ptr<NullsHelper> nullMap)
 {
-    (void)nullMap;
-    (void)vector;
-    BaseVector *colVector = curVectorBatch->Get(channels[0]);
-    for (int32_t i = 0; i < rowCount; i++) {
-        int32_t rowIndex = rowOffset + i;
-        // Equivalent to ShouldSkipRowTargetNull(GetComplexColSlice(...)): GetComplexColSlice returns
-        // nullptr exactly when the row is null for all three complex types, and its remaining size==0
-        // sub-branches are unreachable once the null bit is checked here.
-        if (colVector->IsNull(rowIndex)) {
-
+    auto *complexState = ComplexState::CastState(state);
+    int32_t winner = -1;
+    for (int32_t i = 0; i < rowCount; ++i) {
+        const int32_t row = rowOffset + i;
+        if ((nullMap != nullptr && (*nullMap)[i]) || vector->IsNull(row)) {
             continue;
         }
-        // state is already (base state + aggStateOffset) when called from TypedAggregator::ProcessGroup
-        auto *complexState = ComplexState::CastState(state);
-        if (complexState->isEmpty) {
-            complexState->isEmpty = false;
-            if (complexState->currentValue != nullptr) {
-                ownedValues_.Release(complexState->currentValue);
-            }
-            complexState->currentValue = ownedValues_.CopyRowAt(colVector, rowIndex, targetColTypeId_,
-                targetColDataType_.get(), &copyPositionsScratch_);
-
-        } else {
-            int cmp = CompareComplexRowAt(colVector, rowIndex, complexState->currentValue,
-                targetColTypeId_, targetColDataType_.get());
-
-            if (cmp > 0) {
-                ownedValues_.Release(complexState->currentValue);
-                complexState->currentValue = ownedValues_.CopyRowAt(colVector, rowIndex, targetColTypeId_,
-                    targetColDataType_.get(), &copyPositionsScratch_);
-
-            }
+        const bool wins = winner < 0 ?
+            (complexState->isEmpty || CompareComplexRowAt(vector, row, complexState->currentValue,
+                targetColTypeId_, targetColDataType_.get()) > 0) :
+            CompareComplexRowsAt(vector, row, vector, winner, targetColTypeId_, targetColDataType_.get()) > 0;
+        if (wins) {
+            winner = row;
         }
     }
+    if (winner < 0) {
+        return;
+    }
+    BaseVector *value = ownedValues_.CopyRowAt(vector, winner, targetColTypeId_,
+        targetColDataType_.get(), &copyPositionsScratch_);
+    ownedValues_.Release(complexState->currentValue);
+    complexState->currentValue = value;
+    complexState->isEmpty = false;
 }
 
 void MaxComplexAggregator::ProcessGroupInternal(std::vector<AggregateState *> &rowStates,

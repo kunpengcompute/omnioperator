@@ -202,6 +202,21 @@ public:
         }
     }
 
+    // A contiguous run for one sorted group; rowStates contains its single state.
+    // The caller reuses this container. The default preserves each aggregator's
+    // existing row/filter entry points; overrides may reduce state updates for the run.
+    virtual void ProcessSortedGroup(std::vector<AggregateState *> &rowStates, VectorBatch *vectorBatch,
+        int32_t rowOffset, int32_t rowCount, size_t aggIdx, int32_t filterOffset)
+    {
+        for (int32_t row = rowOffset; row < rowOffset + rowCount; ++row) {
+            if (filterOffset >= 0) {
+                ProcessGroupFilter(rowStates, aggIdx, vectorBatch, filterOffset, row);
+            } else {
+                ProcessGroup(rowStates, vectorBatch, row);
+            }
+        }
+    }
+
     virtual void ProcessGroupUnspill(std::vector<UnspillRowInfo> &unspillRows, int32_t rowCount, int32_t &vectorIndex)
     {
         throw OmniException("UNSUPPORTED_ERROR",
