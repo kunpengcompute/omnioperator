@@ -43,14 +43,6 @@ BaseVector *TypedAggregator::GetVector(VectorBatch *vectorBatch, const int32_t r
 
 BaseVector* TypedAggregator::GetVector(VectorBatch *vectorBatch, const int32_t rowOffset, const int32_t rowCount,
     std::shared_ptr<NullsHelper> *nullMap) {
-    std::vector<BaseVector*> baseVectors;
-    auto nullsBuffer = std::make_shared<NullsBuffer>(rowCount, nullptr, 0);
-
-    std::vector<BaseVector*> vectors;
-    for (size_t i = 0; i < channels.size(); ++i) {
-        vectors.emplace_back(vectorBatch->Get(channels[i]));
-    }
-
     if (channels.size() == 1) {
         auto channel = channels[0];
         auto vector = vectorBatch->Get(channel);
@@ -61,6 +53,12 @@ BaseVector* TypedAggregator::GetVector(VectorBatch *vectorBatch, const int32_t r
         *nullMap = nullsHelper;
         return vector;
     } else {
+        auto nullsBuffer = std::make_shared<NullsBuffer>(rowCount, nullptr, 0);
+        std::vector<BaseVector*> vectors;
+        vectors.reserve(channels.size());
+        for (auto channel : channels) {
+            vectors.emplace_back(vectorBatch->Get(channel));
+        }
         for (size_t i = rowOffset; i < rowCount; ++i) {
             bool isNull = std::any_of(vectors.begin(), vectors.end(), [i](BaseVector* baseVector) {
                 return baseVector->IsNull(i);

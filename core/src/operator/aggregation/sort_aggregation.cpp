@@ -270,6 +270,7 @@ int32_t SortAggregationOperator::AddInput(VectorBatch *vecBatch)
     }
 
     UpdateAddInputInfo(rowCount);
+    std::vector<AggregateState *> rowStates(1);
 
     for (int32_t rowIdx = 0; rowIdx < rowCount; ++rowIdx) {
         if (hasGroupStarted && !CompareGroupKey(vecBatch, rowIdx)) {
@@ -285,7 +286,7 @@ int32_t SortAggregationOperator::AddInput(VectorBatch *vecBatch)
 
         size_t aggNum = aggregators.size();
         if (aggNum > 0 && totalAggStatesSize > 0) {
-            std::vector<AggregateState *> rowStates(1, currentGroupState);
+            rowStates[0] = currentGroupState;
             if (aggFiltersCount > 0) {
                 int32_t filterOffset = vecBatch->GetVectorCount() - aggFiltersCount;
                 for (size_t aggIdx = 0; aggIdx < aggNum; ++aggIdx) {
