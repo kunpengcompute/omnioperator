@@ -155,7 +155,7 @@ TEST(CollectListComplexAggregatorTest, PartialProcessGroupArrayOfIntOrderPreserv
     auto state = NewAndInitState(agg.get());
     agg->ProcessGroup(state.get(), vecBatch, 0, 3);
 
-    BaseVector *outVec = VectorHelper::CreateComplexVector(outputTypes.GetType(0).get(), 1);
+    BaseVector *outVec = VectorHelper::CreateComplexVector(outputTypes.GetType(0).get(), 2);
     std::vector<BaseVector *> extractVectors = {outVec};
     agg->ExtractValues(state.get(), extractVectors, 0);
 
@@ -185,8 +185,21 @@ TEST(CollectListComplexAggregatorTest, PartialProcessGroupArrayOfIntOrderPreserv
     EXPECT_EQ(thirdFlat->GetValue(0), 4);
     EXPECT_EQ(thirdFlat->GetValue(1), 5);
 
+    // Append an empty inner array and extract at a nonzero output offset.
+    auto *emptyBatch = new VectorBatch(1);
+    emptyBatch->Append(BuildArrayIntColumn(1, {0}, {}));
+    agg->ProcessGroup(state.get(), emptyBatch, 0, 1);
+    agg->ExtractValues(state.get(), extractVectors, 1);
+    agg->DestroyState(state.get());
+    VectorHelper::FreeVecBatch(emptyBatch);
+    auto next = arrayVec->GetArrayAt(1, false);
+    auto *nextArrays = static_cast<ArrayVector *>(next.get());
+    ASSERT_EQ(nextArrays->GetSize(), 4);
+    EXPECT_EQ(nextArrays->GetSize(3), 0);
+    auto nextFirst = nextArrays->GetArrayAt(0, false);
+    EXPECT_EQ(static_cast<Vector<int32_t> *>(nextFirst.get())->GetValue(1), 2);
+    EXPECT_EQ(arrayVec->GetSize(0), 3);
     delete outVec;
-    static_cast<CollectListComplexAggregator *>(agg.get())->DestroyState(state.get());
     VectorHelper::FreeVecBatch(vecBatch);
 }
 
