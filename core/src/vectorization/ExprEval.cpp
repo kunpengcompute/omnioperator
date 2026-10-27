@@ -5,10 +5,12 @@
 
 #include "ExprEval.h"
 #include "vectorization/LambdaCapture.h"
+#include "vectorization/functions/If.h"
+#include "vector/vector_copy.h"
 #include <memory>
 #include <string>
 #include <vector>
-#include "codegen/expr_evaluator.h"
+#include "codegen/func_signature.h"
 #include "type/data_type.h"
 
 namespace omniruntime::vectorization {
@@ -16,6 +18,39 @@ using namespace omniruntime::expressions;
 using namespace omniruntime::mem;
 using namespace omniruntime::vec;
 using namespace omniruntime::op;
+
+namespace {
+// Branch evaluation shares the input vectors but temporarily narrows their row selection.
+class BranchSelection {
+public:
+    BranchSelection(ExecutionContext *context, bool *selection, int32_t size)
+        : context_(context), filtered_(context->hasFilter), selection_(context->GetIsSelectRow()),
+          size_(context->GetResultRowSize()), lambda_(context->GetCurrentLambda())
+    {
+        context_->hasFilter = true;
+        context_->SetIsSelectRow(selection);
+        context_->SetResultRowSize(size);
+        context_->SetInputVectors(context_->GetInputVectors());
+    }
+
+    ~BranchSelection()
+    {
+        context_->hasFilter = filtered_;
+        context_->SetIsSelectRow(selection_);
+        context_->SetResultRowSize(size_);
+        context_->SetCurrentLambda(lambda_);
+        // Cached lambda positions must not outlive this branch's selection buffer.
+        context_->SetInputVectors(context_->GetInputVectors());
+    }
+
+private:
+    ExecutionContext *context_;
+    bool filtered_;
+    bool *selection_;
+    int32_t size_;
+    const LambdaExpr *lambda_;
+};
+} // namespace
 
 template <typename T>
 BaseVector *ColumnProjectionHelper(BaseVector *colVec, int32_t numSelectedRows)
@@ -186,7 +221,13 @@ ExprEval::ExprEval(VectorBatch *vectorBatch, ExecutionContext *context): context
 }
 
 ExprEval::ExprEval(ExecutionContext *context): context(context)
-{}
+{
+    // Lambda evaluation path: inherit the flattened row count set by the enclosing
+    // higher-order function (transform/filter/...) before it calls Accept(). Reading
+    // an uninitialized value here propagates garbage into ConstVector allocations.
+    rowSize = context->GetResultRowSize();
+    inputRowSize = rowSize;
+}
 
 void ExprEval::Visit(const LiteralExpr &e)
 {
@@ -286,24 +327,26 @@ void ExprEval::Visit(const LiteralExpr &e)
         return;
     }
     if (typeId == OMNI_ARRAY) {
-        BaseVector *arrayVec = nullptr;
+        BaseVector *arrayVec = e.isNull ? nullptr : VectorHelper::CreateComplexVector(e.dataType.get(), rowSize);
         if (e.isNull) {
             VectorHelper::CreateNullArrayVector(rowSize, e.dataType, arrayVec);
-        } else {
-            arrayVec = VectorHelper::CreateComplexVector(e.dataType.get(), rowSize);
         }
         inputValues_.push(arrayVec);
         return;
     }
     if (typeId == OMNI_MAP) {
-        BaseVector *mapVec = nullptr;
-        VectorHelper::CreateNullMapVector(rowSize, e.dataType, mapVec);
+        BaseVector *mapVec = e.isNull ? nullptr : VectorHelper::CreateComplexVector(e.dataType.get(), rowSize);
+        if (e.isNull) {
+            VectorHelper::CreateNullMapVector(rowSize, e.dataType, mapVec);
+        }
         inputValues_.push(mapVec);
         return;
     }
     if (typeId == OMNI_ROW) {
-        BaseVector *rowVector = nullptr;
-        VectorHelper::CreateNullRowVector(rowSize, e.dataType, rowVector);
+        BaseVector *rowVector = e.isNull ? nullptr : VectorHelper::CreateComplexVector(e.dataType.get(), rowSize);
+        if (e.isNull) {
+            VectorHelper::CreateNullRowVector(rowSize, e.dataType, rowVector);
+        }
         inputValues_.push(rowVector);
         return;
     }
@@ -420,7 +463,7 @@ void ExprEval::Visit(const FieldExpr &e)
         int32_t rootIndex = -1;
         if (GetLambdaFieldPath(&e, rootIndex, fieldPath) &&
             rootIndex >= 0 && rootIndex < static_cast<int32_t>(capturedRootPaths_.size()) &&
-            !fieldPath.empty() && !context->hasFilter) {
+            !fieldPath.empty()) {
             const auto &rootPaths = capturedRootPaths_[rootIndex];
             for (size_t slot = 0; slot < rootPaths.size(); ++slot) {
                 if (rootPaths[slot] != fieldPath ||
@@ -429,6 +472,10 @@ void ExprEval::Visit(const FieldExpr &e)
                     continue;
                 }
                 auto *captured = capturedRootVectors_[rootIndex][slot];
+                if (context->hasFilter) {
+                    inputValues_.push(ExpandCapture(captured, SelectedInputRows()));
+                    return;
+                }
                 auto *projected = captured->GetEncoding() == OMNI_ENCODING_CONST
                     ? ExpandCapture(captured, std::vector<int32_t>(rowSize, 0))
                     : captured->Slice(0, rowSize);
@@ -627,16 +674,92 @@ void ExprEval::Visit(const SimilarExpr &)
 
 void ExprEval::Visit(const IfExpr &e)
 {
-    for (auto arg : e.arguments) {
-        arg->Accept(*this);
+    if (rowSize == 0) {
+        inputValues_.push(VectorHelper::CreateComplexVector(e.dataType.get(), 0));
+        return;
     }
-    if (e.vectorFunction == nullptr) {
-        OMNI_THROW("Vectorization Error:", "Vector function not found for if expression");
+    e.arguments[0]->Accept(*this);
+    std::unique_ptr<BaseVector> condition(GetResult());
+    std::vector<int32_t> trueRows;
+    std::vector<int32_t> falseRows;
+    for (int32_t row = 0; row < rowSize; ++row) {
+        const int32_t conditionRow = condition->GetEncoding() == OMNI_ENCODING_CONST ? 0 : row;
+        const bool takeTrue = !condition->IsNull(conditionRow) &&
+            VectorHelper::GetValueFromVector<bool>(condition.get(), row);
+        (takeTrue ? trueRows : falseRows).push_back(row);
     }
+    auto trueValues = EvaluateSelected(*e.arguments[1], trueRows);
+    auto falseValues = EvaluateSelected(*e.arguments[2], falseRows);
+    if (trueRows.empty() || falseRows.empty()) {
+        auto &values = trueRows.empty() ? falseValues : trueValues;
+        if (values->GetEncoding() == OMNI_FLAT) {
+            inputValues_.push(values.release());
+            return;
+        }
+        auto result = std::unique_ptr<BaseVector>(VectorHelper::CreateComplexVector(e.dataType.get(), rowSize));
+        if (copy::TryAppendRange(values.get(), 0, rowSize, result.get())) {
+            inputValues_.push(result.release());
+            return;
+        }
+    } else {
+        std::vector<copy::RowReference> rows(rowSize);
+        for (int32_t i = 0; i < static_cast<int32_t>(trueRows.size()); ++i) rows[trueRows[i]] = {0, i};
+        for (int32_t i = 0; i < static_cast<int32_t>(falseRows.size()); ++i) rows[falseRows[i]] = {1, i};
+        auto result = std::unique_ptr<BaseVector>(VectorHelper::CreateComplexVector(e.dataType.get(), rowSize));
+        if (copy::TryAppendRows({trueValues.get(), falseValues.get()}, rows, result.get())) {
+            inputValues_.push(result.release());
+            return;
+        }
+    }
+    // Keep the existing merge for layouts not handled by the shared bulk copier.
+    std::vector<std::pair<BaseVector *, int32_t>> selected(rowSize);
+    for (int32_t i = 0; i < static_cast<int32_t>(trueRows.size()); ++i) {
+        selected[trueRows[i]] = {trueValues.get(), i};
+    }
+    for (int32_t i = 0; i < static_cast<int32_t>(falseRows.size()); ++i) {
+        selected[falseRows[i]] = {falseValues.get(), i};
+    }
+    inputValues_.push(IfFunction::CopySelectedValues(selected, e.dataType));
+}
 
-    BaseVector *result = nullptr;
-    e.vectorFunction->Apply(inputValues_, e.dataType, result, context);
-    inputValues_.push(result);
+std::vector<int32_t> ExprEval::SelectedInputRows() const
+{
+    std::vector<int32_t> rows;
+    rows.reserve(rowSize);
+    for (int32_t row = 0; row < inputRowSize; ++row) {
+        if (!context->hasFilter || context->GetIsSelectRow()[row]) {
+            rows.push_back(row);
+        }
+    }
+    return rows;
+}
+
+std::unique_ptr<BaseVector> ExprEval::EvaluateSelected(const Expr &expr, const std::vector<int32_t> &rows)
+{
+    if (rows.empty()) {
+        return nullptr;
+    }
+    // Literals do not read input rows; avoid a selected evaluator for common IF(..., 1, 0).
+    if (rows.size() == static_cast<size_t>(rowSize) || expr.GetType() == ExprType::LITERAL_E) {
+        expr.Accept(*this);
+        return std::unique_ptr<BaseVector>(GetResult());
+    }
+    const auto inputRows = SelectedInputRows();
+    auto selection = std::make_unique<bool[]>(inputRowSize);
+    for (auto row : rows) {
+        selection[inputRows[row]] = true;
+    }
+    BranchSelection scope(context, selection.get(), static_cast<int32_t>(rows.size()));
+    ExprEval branch(context);
+    branch.inputRowSize = inputRowSize;
+    branch.vecBatch_ = vecBatch_;
+    branch.lambdaParams_ = lambdaParams_;
+    branch.capturedParams_ = capturedParams_;
+    branch.capturedRootPaths_ = capturedRootPaths_;
+    branch.capturedRootVectors_ = capturedRootVectors_;
+    branch.paramNameToIdxMap = paramNameToIdxMap;
+    expr.Accept(branch);
+    return std::unique_ptr<BaseVector>(branch.GetResult());
 }
 
 void ExprEval::Visit(const CoalesceExpr &e)
@@ -666,6 +789,10 @@ void ExprEval::Visit(const IsNullExpr &e)
 
 void ExprEval::Visit(const FuncExpr &e)
 {
+    if (e.funcName == "aggregate") {
+        VisitArrayAggregate(e);
+        return;
+    }
     for (auto arg : e.arguments) {
         arg->Accept(*this);
     }
@@ -713,6 +840,10 @@ void ExprEval::Visit(const ParamRefExpr &e) {
         OMNI_THROW("VECTORIZATION_ERROR:", "Lambda parameter is unavailable: " + e.paramName_);
     }
     vec::BaseVector *paramVec = lambdaParams_.at(it->second);
+    if (context->hasFilter) {
+        inputValues_.push(ExpandCapture(paramVec, SelectedInputRows()));
+        return;
+    }
     vec::BaseVector *toPush = paramVec->Slice(0, paramVec->GetSize());
     inputValues_.push(toPush != nullptr ? toPush : paramVec);
 }

@@ -254,13 +254,33 @@ inline void BuildLambdaCapturedVectors(op::ExecutionContext *context, const vec:
     if (inputs == nullptr) inputs = context->GetInputVectors();
     if (inputs == nullptr || inputs->empty()) return;
 
-    const int32_t inputSize = (*inputs)[0] == nullptr ? 0 : (*inputs)[0]->GetSize();
+    // Pruned captures may leave the first root (or every primary root) empty.
+    const auto *enclosingPaths = context->GetLambdaCaptureInputPaths();
+    const auto *enclosingVectors = context->GetLambdaCaptureInputPathVectors();
+    int32_t inputSize = 0;
+    for (auto *input : *inputs) {
+        if (input != nullptr) {
+            inputSize = input->GetSize();
+            break;
+        }
+    }
+    if (inputSize == 0 && enclosingVectors != nullptr) {
+        for (const auto &root : *enclosingVectors) {
+            for (auto *input : root) {
+                if (input != nullptr) {
+                    inputSize = input->GetSize();
+                    break;
+                }
+            }
+            if (inputSize != 0) break;
+        }
+    }
     const auto &selectedRows = context->GetLambdaCaptureSelectedRows(inputSize);
     auto &positions = context->GetLambdaCapturePositionsCache(array, elementCount);
     if (positions.empty() && elementCount > 0) {
         positions.reserve(elementCount);
         for (int32_t row = 0; row < array->GetSize(); ++row) {
-            const int32_t sourceRow = context->hasFilter ? selectedRows[row] : row;
+            const int32_t sourceRow = context->hasFilter && inputSize != 0 ? selectedRows[row] : row;
             const auto begin = array->GetOffset(row);
             const auto end = array->GetOffset(row + 1);
             positions.insert(positions.end(), static_cast<size_t>(end - begin), sourceRow);
@@ -277,8 +297,6 @@ inline void BuildLambdaCapturedVectors(op::ExecutionContext *context, const vec:
     // An enclosing lambda may already hold pruned per-path captures for these roots; a hit
     // reuses that vector as the expansion source directly, because parent nulls were
     // already applied when the enclosing capture was built.
-    const auto *enclosingPaths = context->GetLambdaCaptureInputPaths();
-    const auto *enclosingVectors = context->GetLambdaCaptureInputPathVectors();
     owned.reserve(inputs->size());
     raw.reserve(inputs->size());
     for (int32_t index = 0; index < static_cast<int32_t>(inputs->size()); ++index) {

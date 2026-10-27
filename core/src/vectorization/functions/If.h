@@ -138,7 +138,7 @@ public:
         }
     }
 
-private:
+    // Merge compact branch results in output order, owning all copied values.
     using SelectedValue = std::pair<BaseVector *, int32_t>;
 
     static BaseVector *CopySelectedValues(const std::vector<SelectedValue> &selected,
@@ -209,6 +209,7 @@ private:
         return result.release();
     }
 
+private:
     static bool CanCopyIntArrays(BaseVector *trueVec, BaseVector *falseVec)
     {
         auto trueElements = static_cast<ArrayVector *>(trueVec)->GetElementVector();
