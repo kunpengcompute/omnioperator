@@ -4,6 +4,7 @@
  */
 
 #pragma once
+#include <memory>
 #include "expression/expr_visitor.h"
 #include "memory/allocator.h"
 
@@ -62,6 +63,9 @@ public:
     std::unordered_map<std::string, int32_t> paramNameToIdxMap;
 
 private:
+    std::unique_ptr<vec::BaseVector> EvaluateSelected(const expressions::Expr &expr,
+        const std::vector<int32_t> &rows);
+    std::vector<int32_t> SelectedInputRows() const;
     void VisitArrayAggregate(const expressions::FuncExpr &e);
     std::vector<type::DataTypeId> typeIds;
     op::ExecutionContext *context;

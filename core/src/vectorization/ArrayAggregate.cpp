@@ -70,7 +70,7 @@ void ExprEval::VisitArrayAggregate(const FuncExpr &e)
         }
         std::vector<std::unique_ptr<BaseVector>> captured;
         for (auto *param : lambdaParams_) {
-            captured.emplace_back(VectorHelper::SliceVector(param, row, 1));
+            captured.emplace_back(VectorHelper::SliceVector(param, sourceRow, 1));
         }
         auto evaluate = [&](const LambdaExpr &lambda, const std::vector<BaseVector *> &params) {
             lambdaContext.SetResultRowSize(1);

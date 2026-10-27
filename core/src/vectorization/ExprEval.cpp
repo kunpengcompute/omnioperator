@@ -186,7 +186,13 @@ ExprEval::ExprEval(VectorBatch *vectorBatch, ExecutionContext *context): context
 }
 
 ExprEval::ExprEval(ExecutionContext *context): context(context)
-{}
+{
+    // Lambda evaluation path: inherit the flattened row count set by the enclosing
+    // higher-order function (transform/filter/...) before it calls Accept(). Reading
+    // an uninitialized value here propagates garbage into ConstVector allocations.
+    rowSize = context->GetResultRowSize();
+    inputRowSize = rowSize;
+}
 
 void ExprEval::Visit(const LiteralExpr &e)
 {
