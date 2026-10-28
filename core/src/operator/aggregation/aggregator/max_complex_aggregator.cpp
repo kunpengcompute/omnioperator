@@ -4,32 +4,15 @@
  */
 
 #include "max_complex_aggregator.h"
+#include "vector/vector_copy.h"
 #include "vector/vector_helper.h"
 #include "type/data_type.h"
 #include "util/debug.h"
-
-#include <cstdlib>
 
 namespace omniruntime {
 namespace op {
 
 using namespace vec;
-
-namespace {
-
-bool IsEnvEnabled(const char *name)
-{
-    const char *value = std::getenv(name);
-    return value != nullptr && value[0] == '1' && value[1] == '\0';
-}
-
-bool BatchRowReserveEnabled()
-{
-    static const bool enabled = IsEnvEnabled("OMNI_MAX_COMPLEX_BATCH_RESERVE");
-    return enabled;
-}
-
-} // namespace
 
 MaxComplexAggregator::~MaxComplexAggregator() = default;
 
@@ -45,8 +28,8 @@ MaxComplexAggregator::MaxComplexAggregator(const DataTypes &inputTypes, const Da
 void MaxComplexAggregator::InitState(AggregateState *state)
 {
     auto *complexState = ComplexState::CastState(state + aggStateOffset);
-    complexState->isEmpty = true;
-    complexState->currentValue = nullptr;
+    complexState->page = nullptr;
+    complexState->row = 0;
 }
 
 void MaxComplexAggregator::InitStates(std::vector<AggregateState *> &groupStates)
@@ -58,11 +41,53 @@ void MaxComplexAggregator::InitStates(std::vector<AggregateState *> &groupStates
 
 void MaxComplexAggregator::DestroyState(AggregateState *state)
 {
-    auto *complexState = ComplexState::CastState(state + aggStateOffset);
-    if (complexState->currentValue != nullptr) {
-        ownedValues_.Release(complexState->currentValue);
-        complexState->currentValue = nullptr;
+    ReleaseValue(*ComplexState::CastState(state + aggStateOffset));
+}
+
+void MaxComplexAggregator::ReleaseValue(ComplexState &state)
+{
+    auto *page = state.page;
+    state.page = nullptr;
+    if (page != nullptr && --page->references == 0) {
+        if (appendPage_ == page) {
+            appendPage_ = nullptr;
+        }
+        valuePages_.erase(page);
     }
+}
+
+void MaxComplexAggregator::SaveWinner(ComplexState &state, BaseVector *source, int32_t row, bool sharePage)
+{
+    // Only first winners in sorted groups share a page. Updates and hash/unspill
+    // winners use individual pages so replaced variable-width data is reclaimed.
+    constexpr int32_t PAGE_ROWS = 128;
+    sharePage = sharePage && state.page == nullptr;
+    ValuePage *page = sharePage ? appendPage_ : nullptr;
+    std::unique_ptr<ValuePage> newPage;
+    if (page == nullptr || page->rows == PAGE_ROWS) {
+        newPage = std::make_unique<ValuePage>();
+        newPage->values.reset(VectorHelper::CreateComplexVector(targetColDataType_.get(), 0));
+        page = newPage.get();
+    }
+    const int32_t position = page->rows;
+    if (!copy::TryAppendRange(source, row, 1, page->values.get(), position)) {
+        // Keep support for layouts outside the shared copier without keeping a
+        // second state representation (ARRAY copies here contain bare elements).
+        ComplexSliceHolder value(CopyComplexRowAt(source, row, targetColTypeId_, targetColDataType_.get()));
+        page->values->Expand(position + 1);
+        SetComplexColValue(page->values.get(), targetColTypeId_, position, value.get());
+    }
+    if (newPage != nullptr) {
+        valuePages_.emplace(page, std::move(newPage));
+    }
+    ++page->rows;
+    ++page->references;
+    if (sharePage) {
+        appendPage_ = page;
+    }
+    ReleaseValue(state);
+    state.page = page;
+    state.row = position;
 }
 
 std::vector<DataTypePtr> MaxComplexAggregator::GetSpillType()
@@ -79,171 +104,96 @@ void MaxComplexAggregator::ProcessSortedGroup(std::vector<AggregateState *> &row
         Aggregator::ProcessSortedGroup(rowStates, vectorBatch, rowOffset, rowCount, aggIdx, filterOffset);
         return;
     }
-    ProcessSingleInternal(rowStates[0] + aggStateOffset, vectorBatch->Get(channels[0]), rowOffset, rowCount, nullptr);
+    ProcessRows(*ComplexState::CastState(rowStates[0] + aggStateOffset), vectorBatch->Get(channels[0]),
+        rowOffset, rowCount, nullptr, true);
 }
 
 void MaxComplexAggregator::ProcessSingleInternal(AggregateState *state, BaseVector *vector,
     const int32_t rowOffset, const int32_t rowCount, const std::shared_ptr<NullsHelper> nullMap)
 {
-    auto *complexState = ComplexState::CastState(state);
+    ProcessRows(*ComplexState::CastState(state), vector, rowOffset, rowCount, nullMap, false);
+}
+
+void MaxComplexAggregator::ProcessRows(ComplexState &state, BaseVector *source, int32_t rowOffset,
+    int32_t rowCount, const std::shared_ptr<NullsHelper> &nullMap, bool sharePage)
+{
     int32_t winner = -1;
     for (int32_t i = 0; i < rowCount; ++i) {
         const int32_t row = rowOffset + i;
-        if ((nullMap != nullptr && (*nullMap)[i]) || vector->IsNull(row)) {
+        if ((nullMap != nullptr && (*nullMap)[i]) || source->IsNull(row)) {
             continue;
         }
-        // Preserve the original left-to-right comparisons, including NaN/ties:
-        // until an input wins, compare against the previous owned state.
+        // Preserve left-to-right comparison order, including ties and NaNs.
         const bool wins = winner < 0 ?
-            (complexState->isEmpty || CompareComplexRowAt(vector, row, complexState->currentValue,
+            (state.page == nullptr || CompareComplexRowsAt(source, row, state.page->values.get(), state.row,
                 targetColTypeId_, targetColDataType_.get()) > 0) :
-            CompareComplexRowsAt(vector, row, vector, winner, targetColTypeId_, targetColDataType_.get()) > 0;
+            CompareComplexRowsAt(source, row, source, winner, targetColTypeId_, targetColDataType_.get()) > 0;
         if (wins) {
             winner = row;
         }
     }
-    if (winner < 0) {
-        return;
+    if (winner >= 0) {
+        SaveWinner(state, source, winner, sharePage);
     }
-    // Only the final winner is materialized. Publish the new owned value before
-    // releasing the previous one; no reference to this input survives the call.
-    BaseVector *value = ownedValues_.CopyRowAt(vector, winner, targetColTypeId_,
-        targetColDataType_.get(), &copyPositionsScratch_);
-    ownedValues_.Release(complexState->currentValue);
-    complexState->currentValue = value;
-    complexState->isEmpty = false;
 }
 
 void MaxComplexAggregator::ProcessGroupInternal(std::vector<AggregateState *> &rowStates,
     BaseVector *vector, const int32_t rowOffset, const std::shared_ptr<NullsHelper> nullMap)
 {
-    (void)nullMap;
     (void)vector;
-    BaseVector *colVector = curVectorBatch->Get(channels[0]);
-    const size_t rowCount = rowStates.size();
-    for (size_t i = 0; i < rowCount; i++) {
-        int32_t rowIdx = static_cast<int32_t>(rowOffset + i);
-        // Same null-skip equivalence as ProcessSingleInternal.
-        if (colVector->IsNull(rowIdx)) {
-
-            continue;
-        }
-        auto *complexState = ComplexState::CastState(rowStates[i] + aggStateOffset);
-        if (complexState->isEmpty) {
-            complexState->isEmpty = false;
-            if (complexState->currentValue != nullptr) {
-                ownedValues_.Release(complexState->currentValue);
-            }
-            complexState->currentValue = ownedValues_.CopyRowAt(colVector, rowIdx, targetColTypeId_,
-                targetColDataType_.get(), &copyPositionsScratch_);
-
-        } else {
-            int cmp = CompareComplexRowAt(colVector, rowIdx, complexState->currentValue,
-                targetColTypeId_, targetColDataType_.get());
-
-            if (cmp > 0) {
-                ownedValues_.Release(complexState->currentValue);
-                complexState->currentValue = ownedValues_.CopyRowAt(colVector, rowIdx, targetColTypeId_,
-                    targetColDataType_.get(), &copyPositionsScratch_);
-
-            }
-        }
+    (void)nullMap;
+    auto *source = curVectorBatch->Get(channels[0]);
+    for (size_t i = 0; i < rowStates.size(); ++i) {
+        ProcessRows(*ComplexState::CastState(rowStates[i] + aggStateOffset), source,
+            rowOffset + static_cast<int32_t>(i), 1, nullptr, false);
     }
 }
 
 void MaxComplexAggregator::ExtractValues(const AggregateState *state,
     std::vector<BaseVector *> &vectors, int32_t rowIndex)
 {
-    const auto *complexState = ComplexState::ConstCastState(state + aggStateOffset);
-    if (complexState->isEmpty) {
-        VectorHelper::SetNull(vectors[0], rowIndex);
-        return;
+    const auto *value = ComplexState::ConstCastState(state + aggStateOffset);
+    if (value->page == nullptr) {
+        SetComplexColValue(vectors[0], targetColTypeId_, rowIndex, nullptr);
+    } else if (!copy::TryAppendRange(value->page->values.get(), value->row, 1, vectors[0], rowIndex)) {
+        ComplexSliceHolder slice(GetComplexColSlice(value->page->values.get(), targetColTypeId_, value->row));
+        SetComplexColValue(vectors[0], targetColTypeId_, rowIndex, slice.get());
     }
-    if (complexState->currentValue == nullptr) {
-        VectorHelper::SetNull(vectors[0], rowIndex);
-        return;
-    }
-    SetComplexColValue(vectors[0], targetColTypeId_, rowIndex, complexState->currentValue);
 }
 
 void MaxComplexAggregator::ExtractValuesBatch(std::vector<AggregateState *> &groupStates,
     std::vector<BaseVector *> &vectors, int32_t rowOffset, int32_t rowCount)
 {
     (void)rowOffset;
-    const bool reserveRowOutput = targetColTypeId_ == type::OMNI_ROW &&
-        BatchRowReserveEnabled();
-    auto *rowOutput = reserveRowOutput ? static_cast<RowVector *>(vectors[0]) : nullptr;
-    if (rowOutput != nullptr && rowCount > 0) {
-        rowOutput->Expand(rowCount);
-
+    std::vector<copy::VectorRow> rows;
+    rows.reserve(rowCount);
+    for (int32_t row = 0; row < rowCount; ++row) {
+        const auto *value = ComplexState::ConstCastState(groupStates[row] + aggStateOffset);
+        rows.push_back({value->page == nullptr ? nullptr : value->page->values.get(), value->row});
     }
-
-    for (int32_t i = 0; i < rowCount; i++) {
-        const auto *complexState = ComplexState::ConstCastState(groupStates[i] + aggStateOffset);
-        if (complexState->isEmpty) {
-
-            VectorHelper::SetNull(vectors[0], i);
-            continue;
+    if (!copy::TryAppendRows(rows, vectors[0])) {
+        for (int32_t row = 0; row < rowCount; ++row) {
+            ExtractValues(groupStates[row], vectors, row);
         }
-        if (complexState->currentValue == nullptr) {
-
-            VectorHelper::SetNull(vectors[0], i);
-            continue;
-        }
-
-        SetComplexColValue(vectors[0], targetColTypeId_, i, complexState->currentValue);
     }
 }
 
 void MaxComplexAggregator::ExtractValuesForSpill(std::vector<AggregateState *> &groupStates,
     std::vector<BaseVector *> &vectors)
 {
-    int32_t rowCount = static_cast<int32_t>(groupStates.size());
-    for (int32_t rowIndex = 0; rowIndex < rowCount; rowIndex++) {
-        auto *complexState = ComplexState::CastState(groupStates[rowIndex] + aggStateOffset);
-        if (complexState->isEmpty) {
-            VectorHelper::SetNull(vectors[0], rowIndex);
-            continue;
-        }
-        if (complexState->currentValue == nullptr) {
-            VectorHelper::SetNull(vectors[0], rowIndex);
-        } else {
-            SetComplexColValue(vectors[0], targetColTypeId_, rowIndex, complexState->currentValue);
-            // Spilled states are discarded (arena reset) after extraction.
-            ownedValues_.Release(complexState->currentValue);
-            complexState->currentValue = nullptr;
-        }
+    ExtractValuesBatch(groupStates, vectors, 0, static_cast<int32_t>(groupStates.size()));
+    for (auto *state : groupStates) {
+        DestroyState(state);
     }
 }
 
 void MaxComplexAggregator::ProcessGroupUnspill(std::vector<UnspillRowInfo> &unspillRows,
     int32_t rowCount, int32_t &vectorIndex)
 {
-    int32_t valueVecIdx = vectorIndex++;
-    for (int32_t rowIdx = 0; rowIdx < rowCount; rowIdx++) {
-        auto &row = unspillRows[rowIdx];
-        VectorBatch *batch = row.batch;
-        int32_t index = row.rowIdx;
-        BaseVector *valueVector = batch->Get(valueVecIdx);
-        auto *complexState = ComplexState::CastState(row.state + aggStateOffset);
-        ComplexSliceHolder sliceHolder(GetComplexColSlice(valueVector, targetColTypeId_, index));
-        vec::BaseVector *slice = sliceHolder.get();
-        if (IsComplexSliceNull(slice, targetColTypeId_)) {
-            continue;
-        }
-        if (complexState->isEmpty) {
-            complexState->isEmpty = false;
-            if (complexState->currentValue != nullptr) {
-                ownedValues_.Release(complexState->currentValue);
-            }
-            complexState->currentValue = ownedValues_.Copy(slice, targetColTypeId_, targetColDataType_.get());
-        } else {
-            int cmp = CompareComplexSlice(slice, complexState->currentValue, targetColTypeId_, targetColDataType_.get());
-            if (cmp > 0) {
-                ownedValues_.Release(complexState->currentValue);
-                complexState->currentValue = ownedValues_.Copy(slice, targetColTypeId_, targetColDataType_.get());
-            }
-        }
+    const int32_t valueVecIdx = vectorIndex++;
+    for (int32_t row = 0; row < rowCount; ++row) {
+        auto &input = unspillRows[row];
+        ProcessSingleInternal(input.state + aggStateOffset, input.batch->Get(valueVecIdx), input.rowIdx, 1, nullptr);
     }
 }
 
