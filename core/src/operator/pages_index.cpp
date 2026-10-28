@@ -2010,7 +2010,7 @@ struct RowSelection {
         for (int32_t row = 0; row < length; ++row) {
             const uint32_t page = DecodeSliceIndex(addresses[row]);
             if (page >= sourceCount) {
-                throw OmniException("OPERATOR_RUNTIME_ERROR", "Struct source page is out of range");
+                throw OmniException("OPERATOR_RUNTIME_ERROR", "Complex source page is out of range");
             }
             auto inserted = slots.try_emplace(page, static_cast<uint32_t>(pages.size()));
             if (inserted.second) {
@@ -2096,11 +2096,7 @@ void PagesIndex::GetOutputImpl(int32_t *outputCols, int32_t outputColsCount, Vec
                     outputIndex);
                 break;
             }
-            case OMNI_ARRAY: {
-                ConstructVector<OMNI_ARRAY>(vaStart, length, inputVecBatch, hasNull, hasDictionary, outputVector,
-                    outputIndex);
-                break;
-            }
+            case OMNI_ARRAY:
             case OMNI_ROW: {
                 if (structCopyOutput) {
                     if (selection.rows.empty()) {
@@ -2115,8 +2111,13 @@ void PagesIndex::GetOutputImpl(int32_t *outputCols, int32_t outputColsCount, Vec
                         break;
                     }
                 }
-                ConstructVector<OMNI_ROW>(vaStart, length, inputVecBatch, hasNull, hasDictionary, outputVector,
-                    outputIndex);
+                if (colTypeId == OMNI_ARRAY) {
+                    ConstructVector<OMNI_ARRAY>(vaStart, length, inputVecBatch, hasNull, hasDictionary, outputVector,
+                        outputIndex);
+                } else {
+                    ConstructVector<OMNI_ROW>(vaStart, length, inputVecBatch, hasNull, hasDictionary, outputVector,
+                        outputIndex);
+                }
                 break;
             }
             case OMNI_MAP: {
