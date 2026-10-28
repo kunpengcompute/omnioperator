@@ -2,12 +2,58 @@
 #include <gtest/gtest.h>
 #include <limits>
 #include "operator/aggregation/aggregator/max_complex_aggregator.h"
+#include "operator/aggregation/sort_aggregation.h"
 #include "vector/vector_helper.h"
 #include "util/type_util.h"
 
 namespace omniruntime::op {
 using namespace vec;
 using namespace type;
+
+TEST(MaxComplexAggregatorTest, BatchedSortedGroupsTransferCarryAcrossInputBoundaries)
+{
+    DataTypes keyTypes(std::vector<DataTypePtr>{IntType()});
+    DataTypes valueTypes(std::vector<DataTypePtr>{std::make_shared<ArrayType>(IntType())});
+    std::vector<uint32_t> keys{0}, functions{OMNI_AGGREGATION_TYPE_MAX}, masks;
+    std::vector<std::vector<uint32_t>> columns{{1}};
+    std::vector<DataTypes> inputs{valueTypes}, outputs{valueTypes};
+    OperatorConfig config;
+    SortAggregationOperatorFactory factory(keys, keyTypes, columns, inputs, outputs, functions, masks,
+        {true}, {false}, {0}, config, AggregationNode::Step::K_SINGLE);
+    factory.Init();
+    std::unique_ptr<Operator> op(factory.CreateOperator());
+    auto batch = [](std::initializer_list<int32_t> groupKeys, std::initializer_list<int32_t> values) {
+        auto *result = new VectorBatch(static_cast<int32_t>(values.size()));
+        auto *key = new Vector<int32_t>(values.size());
+        auto elements = std::make_shared<Vector<int32_t>>(values.size());
+        auto *arrays = new ArrayVector(values.size(), elements);
+        for (size_t row = 0; row < values.size(); ++row) {
+            key->SetValue(row, groupKeys.begin()[row]);
+            elements->SetValue(row, values.begin()[row]);
+            arrays->SetSize(row, 1);
+        }
+        result->Append(key);
+        result->Append(arrays);
+        return result;
+    };
+    op->AddInput(batch({1, 1, 2}, {1, 7, 3}));
+    op->AddInput(batch({2, 3}, {9, 4}));
+    op->AddInput(batch({4}, {5})); // Previous group ends before this batch's first row.
+    op->setNoMoreInput(true);
+    VectorBatch *output = nullptr;
+    ASSERT_EQ(op->GetOutput(&output), 4);
+    ASSERT_NE(output, nullptr);
+    auto *arrays = static_cast<ArrayVector *>(output->Get(1));
+    auto *values = static_cast<Vector<int32_t> *>(arrays->GetElementVector().get());
+    const int32_t expected[] = {7, 9, 4, 5};
+    for (int32_t row = 0; row < 4; ++row) {
+        EXPECT_EQ(static_cast<Vector<int32_t> *>(output->Get(0))->GetValue(row), row + 1);
+        EXPECT_EQ(arrays->GetSize(row), 1);
+        EXPECT_EQ(values->GetValue(arrays->GetOffset(row)), expected[row]);
+    }
+    VectorHelper::FreeVecBatch(output);
+    op->Close();
+}
 
 TEST(MaxComplexAggregatorTest, SortedRunOwnsWinnerAcrossBatches)
 {

@@ -259,21 +259,6 @@ void SortAggregationOperator::ReleaseStateSlot(AggregateState *slot)
     }
 }
 
-void SortAggregationOperator::ProcessGroupRows(VectorBatch *vecBatch, int32_t rowOffset, int32_t rowCount,
-    std::vector<AggregateState *> &rowStates)
-{
-    if (rowCount == 0 || totalAggStatesSize == 0) {
-        return;
-    }
-    rowStates[0] = currentGroupState;
-    int32_t filterOffset = vecBatch->GetVectorCount() - aggFiltersCount;
-    for (size_t aggIdx = 0; aggIdx < aggregators.size(); ++aggIdx) {
-        const bool filtered = aggIdx < hasAggFilters.size() && hasAggFilters[aggIdx] == 1;
-        aggregators[aggIdx]->ProcessSortedGroup(rowStates, vecBatch, rowOffset, rowCount,
-            aggIdx, filtered ? filterOffset++ : -1);
-    }
-}
-
 int32_t SortAggregationOperator::AddInput(VectorBatch *vecBatch)
 {
     setInputedData(true);
@@ -285,14 +270,18 @@ int32_t SortAggregationOperator::AddInput(VectorBatch *vecBatch)
     }
 
     UpdateAddInputInfo(rowCount);
-    std::vector<AggregateState *> rowStates(1);
+    std::vector<SortedGroupRange> groups;
     int32_t groupStart = 0;
 
     for (int32_t rowIdx = 0; rowIdx < rowCount; ++rowIdx) {
         if (hasGroupStarted && !CompareGroupKey(vecBatch, rowIdx)) {
-            ProcessGroupRows(vecBatch, groupStart, rowIdx - groupStart, rowStates);
-            groupStart = rowIdx;
+            // Transfer the carry to a stable slot before resetting the current
+            // state. Its rows in this batch are processed below, by column.
             FinalizeCurrentGroup();
+            if (rowIdx > groupStart) {
+                groups.push_back({pendingOutputGroups.back().state, groupStart, rowIdx - groupStart});
+            }
+            groupStart = rowIdx;
             ResetAggStates();
             CacheGroupKey(vecBatch, rowIdx);
         }
@@ -302,7 +291,12 @@ int32_t SortAggregationOperator::AddInput(VectorBatch *vecBatch)
             CacheGroupKey(vecBatch, rowIdx);
         }
     }
-    ProcessGroupRows(vecBatch, groupStart, rowCount - groupStart, rowStates);
+    groups.push_back({currentGroupState, groupStart, rowCount - groupStart});
+    int32_t filterOffset = vecBatch->GetVectorCount() - aggFiltersCount;
+    for (size_t aggIdx = 0; aggIdx < aggregators.size(); ++aggIdx) {
+        const bool filtered = aggIdx < hasAggFilters.size() && hasAggFilters[aggIdx] == 1;
+        aggregators[aggIdx]->ProcessSortedGroups(groups, vecBatch, aggIdx, filtered ? filterOffset++ : -1);
+    }
 
     VectorHelper::FreeVecBatch(vecBatch);
     ResetInputVecBatch();

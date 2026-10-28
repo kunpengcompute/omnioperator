@@ -32,6 +32,13 @@ struct ColumnIndex {
 
 using AggregateState = uint8_t;
 
+// State addresses remain stable while a batch's sorted groups are processed.
+struct SortedGroupRange {
+    AggregateState *state;
+    int32_t rowOffset;
+    int32_t rowCount;
+};
+
 struct DecimalAverageState {
     int64_t count;
     int64_t overflow;
@@ -214,6 +221,16 @@ public:
             } else {
                 ProcessGroup(rowStates, vectorBatch, row);
             }
+        }
+    }
+
+    virtual void ProcessSortedGroups(const std::vector<SortedGroupRange> &groups, VectorBatch *vectorBatch,
+        size_t aggIdx, int32_t filterOffset)
+    {
+        std::vector<AggregateState *> rowStates(1);
+        for (const auto &group : groups) {
+            rowStates[0] = group.state;
+            ProcessSortedGroup(rowStates, vectorBatch, group.rowOffset, group.rowCount, aggIdx, filterOffset);
         }
     }
 
