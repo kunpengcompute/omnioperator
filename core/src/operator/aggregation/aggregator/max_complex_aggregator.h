@@ -45,6 +45,9 @@ public:
     void ProcessSortedGroup(std::vector<AggregateState *> &rowStates, VectorBatch *vectorBatch,
         int32_t rowOffset, int32_t rowCount, size_t aggIdx, int32_t filterOffset) override;
 
+    void ProcessSortedGroups(const std::vector<SortedGroupRange> &groups, VectorBatch *vectorBatch,
+        size_t aggIdx, int32_t filterOffset) override;
+
     void ExtractValues(const AggregateState *state, std::vector<BaseVector *> &vectors, int32_t rowIndex) override;
     void ExtractValuesBatch(std::vector<AggregateState *> &groupStates, std::vector<BaseVector *> &vectors,
         int32_t rowOffset, int32_t rowCount) override;
@@ -80,6 +83,8 @@ private:
     void SaveWinner(ComplexState &state, BaseVector *source, int32_t row, bool sharePage);
     void ProcessRows(ComplexState &state, BaseVector *source, int32_t rowOffset, int32_t rowCount,
         const std::shared_ptr<NullsHelper> &nullMap, bool sharePage);
+    int32_t FindWinner(const ComplexState &state, BaseVector *source, int32_t rowOffset, int32_t rowCount,
+        const std::shared_ptr<NullsHelper> &nullMap) const;
 
     type::DataTypeId targetColTypeId_;
     type::DataTypePtr targetColDataType_;

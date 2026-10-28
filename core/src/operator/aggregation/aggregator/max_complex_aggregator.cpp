@@ -108,6 +108,63 @@ void MaxComplexAggregator::ProcessSortedGroup(std::vector<AggregateState *> &row
         rowOffset, rowCount, nullptr, true);
 }
 
+void MaxComplexAggregator::ProcessSortedGroups(const std::vector<SortedGroupRange> &groups,
+    VectorBatch *vectorBatch, size_t aggIdx, int32_t filterOffset)
+{
+    if (filterOffset >= 0) {
+        Aggregator::ProcessSortedGroups(groups, vectorBatch, aggIdx, filterOffset);
+        return;
+    }
+    constexpr size_t PAGE_ROWS = 128;
+    auto *source = vectorBatch->Get(channels[0]);
+    std::vector<ComplexState *> states;
+    std::vector<copy::RowReference> winners;
+    states.reserve(PAGE_ROWS);
+    winners.reserve(PAGE_ROWS);
+    auto flush = [&]() {
+        if (winners.empty()) {
+            return;
+        }
+        auto page = std::make_unique<ValuePage>();
+        page->values.reset(VectorHelper::CreateComplexVector(targetColDataType_.get(), 0));
+        if (copy::TryAppendRows({source}, winners, page->values.get())) {
+            page->rows = static_cast<int32_t>(winners.size());
+            page->references = page->rows;
+            auto *saved = page.get();
+            valuePages_.emplace(saved, std::move(page));
+            for (size_t row = 0; row < states.size(); ++row) {
+                states[row]->page = saved;
+                states[row]->row = static_cast<int32_t>(row);
+            }
+        } else {
+            for (size_t row = 0; row < states.size(); ++row) {
+                SaveWinner(*states[row], source, winners[row].position, true);
+            }
+        }
+        states.clear();
+        winners.clear();
+    };
+    for (const auto &group : groups) {
+        auto *state = ComplexState::CastState(group.state + aggStateOffset);
+        const int32_t winner = FindWinner(*state, source, group.rowOffset, group.rowCount, nullptr);
+        if (winner < 0) {
+            continue;
+        }
+        if (state->page != nullptr) {
+            // Only a carried group has an existing winner. Replace it independently
+            // so superseded variable-width payload is not retained by a new page.
+            SaveWinner(*state, source, winner, false);
+        } else {
+            states.push_back(state);
+            winners.push_back({0, winner});
+            if (winners.size() == PAGE_ROWS) {
+                flush();
+            }
+        }
+    }
+    flush(); // No reference to the input batch survives this call.
+}
+
 void MaxComplexAggregator::ProcessSingleInternal(AggregateState *state, BaseVector *vector,
     const int32_t rowOffset, const int32_t rowCount, const std::shared_ptr<NullsHelper> nullMap)
 {
@@ -116,6 +173,15 @@ void MaxComplexAggregator::ProcessSingleInternal(AggregateState *state, BaseVect
 
 void MaxComplexAggregator::ProcessRows(ComplexState &state, BaseVector *source, int32_t rowOffset,
     int32_t rowCount, const std::shared_ptr<NullsHelper> &nullMap, bool sharePage)
+{
+    const int32_t winner = FindWinner(state, source, rowOffset, rowCount, nullMap);
+    if (winner >= 0) {
+        SaveWinner(state, source, winner, sharePage);
+    }
+}
+
+int32_t MaxComplexAggregator::FindWinner(const ComplexState &state, BaseVector *source,
+    int32_t rowOffset, int32_t rowCount, const std::shared_ptr<NullsHelper> &nullMap) const
 {
     int32_t winner = -1;
     for (int32_t i = 0; i < rowCount; ++i) {
@@ -132,9 +198,7 @@ void MaxComplexAggregator::ProcessRows(ComplexState &state, BaseVector *source, 
             winner = row;
         }
     }
-    if (winner >= 0) {
-        SaveWinner(state, source, winner, sharePage);
-    }
+    return winner;
 }
 
 void MaxComplexAggregator::ProcessGroupInternal(std::vector<AggregateState *> &rowStates,

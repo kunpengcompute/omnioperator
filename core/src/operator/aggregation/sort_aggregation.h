@@ -67,9 +67,6 @@ private:
 
     void CacheGroupKey(VectorBatch *vecBatch, int32_t rowIdx);
 
-    void ProcessGroupRows(VectorBatch *vecBatch, int32_t rowOffset, int32_t rowCount,
-        std::vector<AggregateState *> &rowStates);
-
     void FinalizeCurrentGroup();
 
     void ResetAggStates();
