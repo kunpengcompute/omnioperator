@@ -70,7 +70,7 @@ void MaxComplexAggregator::SaveWinner(ComplexState &state, BaseVector *source, i
         page = newPage.get();
     }
     const int32_t position = page->rows;
-    if (!copy::TryAppendRange(source, row, 1, page->values.get(), position)) {
+    if (!winnerCopier_.TryAppend(source, row, 1, page->values.get(), position)) {
         // Keep support for layouts outside the shared copier without keeping a
         // second state representation (ARRAY copies here contain bare elements).
         ComplexSliceHolder value(CopyComplexRowAt(source, row, targetColTypeId_, targetColDataType_.get()));

@@ -7,6 +7,7 @@
 
 #include "typed_aggregator.h"
 #include "complex_aggregator_util.h"
+#include "vector/vector_copy.h"
 #include "operator/aggregation/vector_getter.h"
 
 #include <cstdint>
@@ -86,6 +87,7 @@ private:
     // objects across a page; other paths and winner updates use individual pages.
     std::unordered_map<ValuePage *, std::unique_ptr<ValuePage>> valuePages_;
     ValuePage *appendPage_ = nullptr;
+    vec::copy::RangeCopier winnerCopier_;
 };
 
 } // namespace op
