@@ -60,6 +60,9 @@ struct CopyPlan {
     std::vector<RowRange> elementRanges;
     std::vector<int32_t> offsets;
     std::vector<std::unique_ptr<CopyPlan>> children;
+    size_t activeChildren = 0;
+    std::vector<BaseVector *> childSources;
+    std::vector<BaseVector *> mapValues;
     void (*write)(CopyPlan &) = nullptr;
 };
 
@@ -140,8 +143,11 @@ void MaskNullRows(CopyPlan &plan)
         }
         if (isNull && ref.source != NULL_SOURCE) {
             if (plan.nullMask.empty()) {
-                plan.nullMask = plan.selection.nullMask == nullptr ? std::vector<uint8_t>(plan.selection.size, 0)
-                    : *plan.selection.nullMask;
+                if (plan.selection.nullMask == nullptr) {
+                    plan.nullMask.assign(plan.selection.size, 0);
+                } else {
+                    plan.nullMask.assign(plan.selection.nullMask->begin(), plan.selection.nullMask->end());
+                }
             }
             plan.nullMask[row] = 1;
         }
@@ -276,8 +282,21 @@ void CopyCollection(CopyPlan &plan)
     }
 }
 
-std::unique_ptr<CopyPlan> Prepare(const std::vector<BaseVector *> &sources, RowSelection rows,
+bool Prepare(CopyPlan &plan, const std::vector<BaseVector *> &sources, RowSelection rows,
     BaseVector *target, int32_t targetOffset);
+
+bool PrepareChild(CopyPlan &plan, const std::vector<BaseVector *> &sources, RowSelection rows,
+    BaseVector *target, int32_t targetOffset)
+{
+    if (plan.activeChildren == plan.children.size()) {
+        plan.children.push_back(std::make_unique<CopyPlan>());
+    }
+    if (!Prepare(*plan.children[plan.activeChildren], sources, rows, target, targetOffset)) {
+        return false;
+    }
+    ++plan.activeChildren;
+    return true;
+}
 
 bool PrepareStruct(CopyPlan &plan)
 {
@@ -294,16 +313,15 @@ bool PrepareStruct(CopyPlan &plan)
     }
     MaskNullRows(plan);
     for (int32_t field = 0; field < target->ChildSize(); ++field) {
-        std::vector<BaseVector *> fields;
+        auto &fields = plan.childSources;
+        fields.clear();
         fields.reserve(plan.sources.size());
         for (auto *source : plan.sources) {
             fields.push_back(source == nullptr ? nullptr : static_cast<RowVector *>(source)->ChildAt(field).get());
         }
-        auto child = Prepare(fields, plan.selection, target->ChildAt(field).get(), plan.targetOffset);
-        if (child == nullptr) {
+        if (!PrepareChild(plan, fields, plan.selection, target->ChildAt(field).get(), plan.targetOffset)) {
             return false;
         }
-        plan.children.push_back(std::move(child));
     }
     plan.write = CopyStruct;
     return true;
@@ -317,8 +335,8 @@ bool PrepareCollection(CopyPlan &plan)
     if (target == nullptr || target->GetEncoding() != encoding) {
         return false;
     }
-    std::vector<BaseVector *> elements;
-    std::vector<BaseVector *> values;
+    auto &elements = plan.childSources;
+    auto &values = plan.mapValues;
     for (auto *source : plan.sources) {
         auto *collection = dynamic_cast<Collection *>(source);
         if (source != nullptr && (collection == nullptr || source->GetEncoding() != encoding)) {
@@ -371,68 +389,67 @@ bool PrepareCollection(CopyPlan &plan)
     } else {
         targetElements = target->GetKeyVector().get();
     }
-    auto child = Prepare(elements, selection, targetElements, plan.offsets[0]);
-    if (child == nullptr) {
+    if (!PrepareChild(plan, elements, selection, targetElements, plan.offsets[0])) {
         return false;
     }
-    plan.children.push_back(std::move(child));
     if constexpr (std::is_same_v<Collection, MapVector>) {
-        child = Prepare(values, selection, target->GetValueVector().get(), plan.offsets[0]);
-        if (child == nullptr) {
+        if (!PrepareChild(plan, values, selection, target->GetValueVector().get(), plan.offsets[0])) {
             return false;
         }
-        plan.children.push_back(std::move(child));
     }
     plan.write = CopyCollection<Collection>;
     return true;
 }
 
-std::unique_ptr<CopyPlan> Prepare(const std::vector<BaseVector *> &sources, RowSelection rows,
+bool Prepare(CopyPlan &plan, const std::vector<BaseVector *> &sources, RowSelection rows,
     BaseVector *target, int32_t targetOffset)
 {
     CheckRange(targetOffset, rows.size, std::numeric_limits<int32_t>::max());
     if (target == nullptr || target->IsSliced() || target->GetOffset() != 0 || targetOffset > target->GetSize()) {
-        return nullptr;
+        return false;
     }
     for (auto *source : sources) {
         if (source != nullptr && (source == target || !SameType(source, target))) {
-            return nullptr;
+            return false;
         }
     }
-    auto plan = std::make_unique<CopyPlan>();
-    plan->target = target;
-    plan->targetOffset = targetOffset;
-    plan->sources = sources;
-    plan->selection = rows;
-    PrepareRows(*plan);
+    plan.target = target;
+    plan.targetOffset = targetOffset;
+    plan.sources = sources;
+    plan.selection = rows;
+    plan.nullMask.clear();
+    plan.elementRanges.clear();
+    plan.offsets.clear();
+    plan.childSources.clear();
+    plan.mapValues.clear();
+    plan.activeChildren = 0;
+    plan.write = nullptr;
+    PrepareRows(plan);
     bool supported;
     switch (target->GetTypeId()) {
-        case OMNI_BOOLEAN: supported = PrepareField<bool>(*plan); break;
-        case OMNI_BYTE: supported = PrepareField<int8_t>(*plan); break;
-        case OMNI_SHORT: supported = PrepareField<int16_t>(*plan); break;
+        case OMNI_BOOLEAN: supported = PrepareField<bool>(plan); break;
+        case OMNI_BYTE: supported = PrepareField<int8_t>(plan); break;
+        case OMNI_SHORT: supported = PrepareField<int16_t>(plan); break;
         case OMNI_INT:
         case OMNI_DATE32:
-        case OMNI_TIME32: supported = PrepareField<int32_t>(*plan); break;
+        case OMNI_TIME32: supported = PrepareField<int32_t>(plan); break;
         case OMNI_LONG:
         case OMNI_DATE64:
         case OMNI_TIME64:
         case OMNI_TIMESTAMP:
-        case OMNI_DECIMAL64: supported = PrepareField<int64_t>(*plan); break;
-        case OMNI_DECIMAL128: supported = PrepareField<Decimal128>(*plan); break;
-        case OMNI_FLOAT: supported = PrepareField<float>(*plan); break;
-        case OMNI_DOUBLE: supported = PrepareField<double>(*plan); break;
+        case OMNI_DECIMAL64: supported = PrepareField<int64_t>(plan); break;
+        case OMNI_DECIMAL128: supported = PrepareField<Decimal128>(plan); break;
+        case OMNI_FLOAT: supported = PrepareField<float>(plan); break;
+        case OMNI_DOUBLE: supported = PrepareField<double>(plan); break;
         case OMNI_CHAR:
         case OMNI_VARCHAR:
-        case OMNI_VARBINARY: supported = PrepareField<std::string_view>(*plan); break;
-        case OMNI_ROW: supported = PrepareStruct(*plan); break;
-        case OMNI_ARRAY: supported = PrepareCollection<ArrayVector>(*plan); break;
-        case OMNI_MAP: supported = PrepareCollection<MapVector>(*plan); break;
+        case OMNI_VARBINARY: supported = PrepareField<std::string_view>(plan); break;
+        case OMNI_ROW: supported = PrepareStruct(plan); break;
+        case OMNI_ARRAY: supported = PrepareCollection<ArrayVector>(plan); break;
+        case OMNI_MAP: supported = PrepareCollection<MapVector>(plan); break;
         default: supported = false; break;
     }
-    if (!supported) {
-        return nullptr;
-    }
-    return plan;
+    return supported;
 }
 
 void Execute(CopyPlan &plan)
@@ -441,8 +458,8 @@ void Execute(CopyPlan &plan)
     if (plan.selection.size != 0) {
         plan.write(plan);
     }
-    for (auto &child : plan.children) {
-        Execute(*child);
+    for (size_t child = 0; child < plan.activeChildren; ++child) {
+        Execute(*plan.children[child]);
     }
 }
 
@@ -451,14 +468,37 @@ bool Append(const std::vector<BaseVector *> &sources, RowSelection rows, BaseVec
     if (rows.size == 0) {
         return true;
     }
-    auto plan = Prepare(sources, rows, target, targetOffset);
-    if (plan == nullptr) {
+    CopyPlan plan;
+    if (!Prepare(plan, sources, rows, target, targetOffset)) {
         return false;
     }
-    Execute(*plan);
+    Execute(plan);
     return true;
 }
 } // namespace
+
+struct RangeCopier::Impl {
+    CopyPlan plan;
+    std::vector<BaseVector *> source{nullptr};
+};
+
+RangeCopier::RangeCopier() : impl_(std::make_unique<Impl>()) {}
+RangeCopier::~RangeCopier() = default;
+
+bool RangeCopier::TryAppend(BaseVector *source, int32_t sourceOffset, int32_t length,
+    BaseVector *target, int32_t targetOffset)
+{
+    CheckRange(sourceOffset, length, std::numeric_limits<int32_t>::max());
+    if (length == 0) {
+        return true;
+    }
+    impl_->source[0] = source;
+    if (!Prepare(impl_->plan, impl_->source, {nullptr, length, sourceOffset}, target, targetOffset)) {
+        return false;
+    }
+    Execute(impl_->plan);
+    return true;
+}
 
 bool TryAppendRows(const std::vector<BaseVector *> &sources, const std::vector<RowReference> &rows,
     BaseVector *target, int32_t targetOffset)

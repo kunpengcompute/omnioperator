@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <limits>
+#include <memory>
 #include <vector>
 
 namespace omniruntime::vec {
@@ -40,6 +41,23 @@ bool TryAppendRows(const std::vector<VectorRow> &rows, BaseVector *target, int32
 // Continuous source ranges do not allocate a per-row address array.
 bool TryAppendRange(BaseVector *source, int32_t sourceOffset, int32_t length,
     BaseVector *target, int32_t targetOffset = 0);
+
+// Reuses preparation storage across range copies. Every call rebinds and validates
+// its vectors; no input buffers are retained. Same copy/fallback contract as above.
+class RangeCopier {
+public:
+    RangeCopier();
+    ~RangeCopier();
+    RangeCopier(const RangeCopier &) = delete;
+    RangeCopier &operator=(const RangeCopier &) = delete;
+
+    bool TryAppend(BaseVector *source, int32_t sourceOffset, int32_t length,
+        BaseVector *target, int32_t targetOffset = 0);
+
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
 } // namespace copy
 } // namespace omniruntime::vec
 

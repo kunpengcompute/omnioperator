@@ -194,6 +194,44 @@ TEST(VectorCopyTest, NestedCollectionsPreserveOffsetsNullsAndOwnership)
     EXPECT_EQ(values->GetValue(2), 10);
 }
 
+TEST(VectorCopyTest, RangeCopierRebindsAfterNullsAndUnsupportedLayouts)
+{
+    ArrayType type(IntType());
+    std::unique_ptr<BaseVector> source(VectorHelper::CreateComplexVector(&type, 3));
+    std::unique_ptr<BaseVector> output(VectorHelper::CreateComplexVector(&type, 3));
+    auto *array = static_cast<ArrayVector *>(source.get());
+    auto *elements = static_cast<Vector<int32_t> *>(array->GetElementVector().get());
+    elements->Expand(2);
+    elements->SetValue(0, 7);
+    elements->SetValue(1, 8);
+    array->SetSize(0, 0);
+    array->SetSize(1, 0);
+    array->SetSize(2, 2);
+    array->SetNull(0);
+    copy::RangeCopier copier;
+    ASSERT_TRUE(copier.TryAppend(source.get(), 0, 1, output.get()));
+    Vector<int32_t> scalar(1), scalarOutput(1);
+    scalar.SetValue(0, 42);
+    ASSERT_FALSE(copier.TryAppend(&scalar, 0, 1, output.get(), 1));
+    ASSERT_TRUE(copier.TryAppend(&scalar, 0, 1, &scalarOutput));
+    EXPECT_EQ(scalarOutput.GetValue(0), 42);
+    ASSERT_TRUE(copier.TryAppend(source.get(), 1, 1, output.get(), 1));
+    ASSERT_TRUE(copier.TryAppend(source.get(), 2, 1, output.get(), 2));
+    source.reset();
+    ConstVector<int32_t> replacement(9, OMNI_INT, 1);
+    ASSERT_TRUE(copier.TryAppend(&replacement, 0, 1, &scalarOutput));
+    EXPECT_EQ(scalarOutput.GetValue(0), 9);
+    auto *result = static_cast<ArrayVector *>(output.get());
+    EXPECT_TRUE(result->IsNull(0));
+    EXPECT_FALSE(result->IsNull(1));
+    EXPECT_EQ(result->GetSize(1), 0);
+    EXPECT_EQ(result->GetOffset(2), 0);
+    EXPECT_EQ(result->GetSize(2), 2);
+    auto *values = static_cast<Vector<int32_t> *>(result->GetElementVector().get());
+    EXPECT_EQ(values->GetValue(0), 7);
+    EXPECT_EQ(values->GetValue(1), 8);
+}
+
 TEST(VectorCopyTest, SelectedVectorRowsPreserveOrderAndNulls)
 {
     Vector<int32_t> first(2), second(1), output(6);
