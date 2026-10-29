@@ -8,7 +8,6 @@
 #include "util/debug.h"
 #include "vector/map_vector.h"
 #include "vector/row_vector.h"
-#include "memory/thread_memory_manager.h"
 
 namespace omniruntime {
 namespace op {
@@ -34,11 +33,7 @@ CollectListComplexAggregator::~CollectListComplexAggregator()
     for (int64_t addr : allocatedListAddrs_) {
         ComplexListType *list = reinterpret_cast<ComplexListType *>(addr);
         if (list != nullptr) {
-            for (BaseVector *p : *list) {
-                if (p != nullptr) {
-                    ReleaseComplexSliceCopy(p, targetColTypeId_);
-                }
-            }
+            for (auto &range : *list) values_.Release(range);
             delete list;
         }
     }
@@ -67,6 +62,7 @@ CollectListComplexAggregator::CollectListComplexAggregator(const DataTypes &inpu
         inputRaw, outputPartial, isOverflowAsNull)
     , targetColTypeId_(targetColTypeId)
     , targetColDataType_(std::move(targetColDataType))
+    , values_(targetColDataType_)
 {
 }
 
@@ -92,11 +88,7 @@ void CollectListComplexAggregator::DestroyState(AggregateState *state)
         return;
     }
     ComplexListType *list = reinterpret_cast<ComplexListType *>(addr);
-    for (BaseVector *p : *list) {
-        if (p != nullptr) {
-            ReleaseComplexSliceCopy(p, targetColTypeId_);
-        }
-    }
+    for (auto &range : *list) values_.Release(range);
     delete list;
     listState->listAddr = 0;
     auto it = std::find(allocatedListAddrs_.begin(), allocatedListAddrs_.end(), addr);
@@ -105,186 +97,131 @@ void CollectListComplexAggregator::DestroyState(AggregateState *state)
     }
 }
 
-// Append one complex slice (from input row) to the group's list.
-static void AppendComplexSliceToList(ComplexListType *list, BaseVector *slice, type::DataTypeId colTypeId,
-    type::DataType *colDataType)
-{
-    if (IsComplexSliceNull(slice, colTypeId)) {
-        return;
+namespace {
+// Coalesce rows across groups before copying. Lists retain only their own ranges;
+// the temporary input vectors never escape this appender's explicit Flush().
+class ListAppender {
+public:
+    ListAppender(ComplexValueStore &values, DataTypeId type, size_t expectedRows = ComplexValueStore::kPageRows)
+        : values_(values), type_(type)
+    {
+        const auto capacity = std::min(expectedRows, static_cast<size_t>(ComplexValueStore::kPageRows));
+        rows_.reserve(capacity);
+        lists_.reserve(capacity);
     }
-    BaseVector *owned = CopyComplexSliceToOwned(slice, colTypeId, colDataType);
-    if (owned != nullptr) {
-        list->push_back(owned);
-    }
-}
 
-// Iterate over elements of an array-of-complex row (final merge): for each element get slice and append to list.
-static void MergeArrayRowIntoList(ComplexListType *list, BaseVector *rowSlice, type::DataTypeId colTypeId,
-    type::DataType *colDataType)
+    void AppendInput(BaseVector *input, int32_t row, ComplexListType *list, bool raw)
+    {
+        if (list == nullptr || input->IsNull(row)) return;
+        if (raw) {
+            Append(input, row, list);
+            return;
+        }
+        auto *array = static_cast<ArrayVector *>(input);
+        auto *elements = array->GetElementVector().get();
+        const int32_t begin = static_cast<int32_t>(array->GetOffset(row));
+        const int32_t end = begin + static_cast<int32_t>(array->GetSize(row));
+        // Preserve the existing partial-merge rule: a ROW/MAP list beginning
+        // with NULL is ignored as a whole, rather than changing semantics here.
+        if (type_ != OMNI_ARRAY && begin < end && elements->IsNull(begin)) return;
+        for (int32_t position = begin; position < end; ++position) {
+            if (type_ == OMNI_ARRAY && elements->IsNull(position)) {
+                // Legacy ARRAY merge reads the element offsets even for NULL,
+                // then stores those contents as a non-null array (possibly empty).
+                Flush();
+                auto *arrays = static_cast<ArrayVector *>(elements);
+                ArrayVector wrapped(1, std::shared_ptr<BaseVector>(arrays->GetValue(position)));
+                wrapped.SetSize(0, static_cast<int32_t>(arrays->GetSize(position)));
+                wrapped.SetNotNull(0);
+                list->push_back(values_.CopyRow(&wrapped, 0));
+            } else if (!elements->IsNull(position)) {
+                Append(elements, position, list);
+            }
+        }
+    }
+
+    void Flush()
+    {
+        if (rows_.empty()) return;
+        auto copied = values_.CopyRows(source_, rows_);
+        size_t begin = 0;
+        while (begin < lists_.size()) {
+            size_t end = begin + 1;
+            while (end < lists_.size() && lists_[end] == lists_[begin]) ++end;
+            lists_[begin]->push_back(values_.Share(copied, static_cast<int32_t>(begin),
+                static_cast<int32_t>(end - begin)));
+            begin = end;
+        }
+        values_.Release(copied);
+        rows_.clear();
+        lists_.clear();
+        source_ = nullptr;
+    }
+
+private:
+    void Append(BaseVector *source, int32_t row, ComplexListType *list)
+    {
+        if (source_ != nullptr && source_ != source) Flush();
+        source_ = source;
+        rows_.push_back({0, row});
+        lists_.push_back(list);
+        if (rows_.size() == ComplexValueStore::kPageRows) Flush();
+    }
+
+    ComplexValueStore &values_;
+    DataTypeId type_;
+    BaseVector *source_ = nullptr;
+    std::vector<copy::RowReference> rows_;
+    std::vector<ComplexListType *> lists_;
+};
+
+ComplexListType *GetList(AggregateState *state)
 {
-    if (rowSlice == nullptr || IsComplexSliceNull(rowSlice, colTypeId)) {
-        return;
-    }
-    int32_t n = 0;
-    switch (colTypeId) {
-        case OMNI_ARRAY: {
-            auto *arr = static_cast<ArrayVector *>(rowSlice);
-            n = static_cast<int32_t>(arr->GetSize());
-            for (int32_t j = 0; j < n; j++) {
-                BaseVector *elem = arr->GetValue(j);
-                AppendComplexSliceToList(list, elem, colTypeId, colDataType);
-                delete elem;
-            }
-            break;
-        }
-        case OMNI_MAP: {
-            auto *mapVec = static_cast<MapVector *>(rowSlice);
-            n = static_cast<int32_t>(mapVec->GetSize());
-            for (int32_t j = 0; j < n; j++) {
-                BaseVector *elem = mapVec->Slice(j, 1);
-                AppendComplexSliceToList(list, elem, colTypeId, colDataType);
-                delete elem;
-            }
-            break;
-        }
-        case OMNI_ROW: {
-            auto *rowVec = static_cast<RowVector *>(rowSlice);
-            n = rowVec->GetSize();
-            for (int32_t j = 0; j < n; j++) {
-                BaseVector *elem = rowVec->Slice(j, 1);
-                AppendComplexSliceToList(list, elem, colTypeId, colDataType);
-                delete elem;
-            }
-            break;
-        }
-        default:
-            break;
-    }
+    return reinterpret_cast<ComplexListType *>(ComplexListState::CastState(state)->listAddr);
 }
+} // namespace
 
 void CollectListComplexAggregator::ProcessSingleInternal(AggregateState *state, BaseVector *vector,
-    const int32_t rowOffset, const int32_t rowCount, const std::shared_ptr<NullsHelper> nullMap)
+    int32_t rowOffset, int32_t rowCount, const std::shared_ptr<NullsHelper> nullMap)
 {
-    if (vector == nullptr || rowCount <= 0) {
-        return;
+    if (vector == nullptr || rowCount <= 0) return;
+    ListAppender appender(values_, targetColTypeId_, rowCount);
+    auto *list = GetList(state);
+    for (int32_t row = 0; row < rowCount; ++row) {
+        if (nullMap == nullptr || !(*nullMap)[row])
+            appender.AppendInput(vector, rowOffset + row, list, IsInputRaw());
     }
-    ComplexListState *listState = ComplexListState::CastState(state);
-    ComplexListType *list = reinterpret_cast<ComplexListType *>(listState->listAddr);
-    if (list == nullptr) {
-        return;
-    }
-    BaseVector *colVector = vector;
-    type::DataType *colDataType = targetColDataType_.get();
-
-    if (IsInputRaw()) {
-        for (int32_t i = 0; i < rowCount; i++) {
-            int32_t rowIndex = rowOffset + i;
-            if (nullMap != nullptr && (*nullMap)[i]) {
-                continue;
-            }
-            // Equivalent to AppendComplexSliceToList(GetComplexColSlice(colVector, T, rowIndex)):
-            // GetComplexColSlice returns nullptr exactly when the row is null, and the one-row view
-            // of a non-null row is never IsNull(0), so only non-null rows append a copy.
-            if (colVector == nullptr || colVector->IsNull(rowIndex)) {
-                continue;
-            }
-            BaseVector *owned = CopyComplexRowAt(colVector, rowIndex, targetColTypeId_, colDataType,
-                &copyPositionsScratch_);
-            if (owned != nullptr) {
-                list->push_back(owned);
-
-            }
-        }
-    } else {
-        auto *arrayVector = static_cast<ArrayVector *>(colVector);
-        for (int32_t i = 0; i < rowCount; i++) {
-            int32_t rowIndex = rowOffset + i;
-            if (nullMap != nullptr && (*nullMap)[i]) {
-                continue;
-            }
-            if (arrayVector->IsNull(rowIndex)) {
-                continue;
-            }
-            std::shared_ptr<BaseVector> rowSlice = arrayVector->GetArrayAt(rowIndex, false);
-            if (rowSlice != nullptr) {
-                MergeArrayRowIntoList(list, rowSlice.get(), targetColTypeId_, colDataType);
-            }
-        }
-    }
+    appender.Flush();
 }
 
 void CollectListComplexAggregator::ProcessGroupInternal(std::vector<AggregateState *> &rowStates,
-    BaseVector *vector, const int32_t rowOffset, const std::shared_ptr<NullsHelper> nullMap)
+    BaseVector *vector, int32_t rowOffset, const std::shared_ptr<NullsHelper> nullMap)
 {
-    if (vector == nullptr || rowStates.empty()) {
-        return;
+    if (vector == nullptr || rowStates.empty()) return;
+    ListAppender appender(values_, targetColTypeId_, rowStates.size());
+    for (size_t row = 0; row < rowStates.size(); ++row) {
+        if (nullMap == nullptr || !(*nullMap)[row])
+            appender.AppendInput(vector, rowOffset + static_cast<int32_t>(row),
+                GetList(rowStates[row] + aggStateOffset), IsInputRaw());
     }
-    BaseVector *colVector = vector;
-    type::DataType *colDataType = targetColDataType_.get();
-    const size_t rowCount = rowStates.size();
-
-    if (IsInputRaw()) {
-        for (size_t i = 0; i < rowCount; i++) {
-            int32_t rowIdx = static_cast<int32_t>(rowOffset + i);
-            if (nullMap != nullptr && (*nullMap)[i]) {
-                continue;
-            }
-            ComplexListState *listState = ComplexListState::CastState(rowStates[i] + aggStateOffset);
-            ComplexListType *list = reinterpret_cast<ComplexListType *>(listState->listAddr);
-            if (list == nullptr) {
-                continue;
-            }
-            // Same null-skip equivalence as ProcessSingleInternal.
-            if (colVector == nullptr || colVector->IsNull(rowIdx)) {
-                continue;
-            }
-            BaseVector *owned = CopyComplexRowAt(colVector, rowIdx, targetColTypeId_, colDataType,
-                &copyPositionsScratch_);
-            if (owned != nullptr) {
-                list->push_back(owned);
-
-            }
-        }
-    } else {
-        auto *arrayVector = static_cast<ArrayVector *>(colVector);
-        for (size_t i = 0; i < rowCount; i++) {
-            int32_t rowIdx = static_cast<int32_t>(rowOffset + i);
-            if (nullMap != nullptr && (*nullMap)[i]) {
-                continue;
-            }
-            if (arrayVector->IsNull(rowIdx)) {
-                continue;
-            }
-            ComplexListState *listState = ComplexListState::CastState(rowStates[i] + aggStateOffset);
-            ComplexListType *list = reinterpret_cast<ComplexListType *>(listState->listAddr);
-            if (list == nullptr) {
-                continue;
-            }
-            std::shared_ptr<BaseVector> rowSlice = arrayVector->GetArrayAt(rowIdx, false);
-            if (rowSlice != nullptr) {
-                MergeArrayRowIntoList(list, rowSlice.get(), targetColTypeId_, colDataType);
-            }
-        }
-    }
+    appender.Flush();
 }
 
-// Append directly into the final output elements. Keep the legacy append for
-// layouts not supported by the shared independent-copy interface.
-static int32_t AppendListValues(const ComplexListType &list, BaseVector *target, int32_t offset)
+void CollectListComplexAggregator::ProcessSortedGroups(const std::vector<SortedGroupRange> &groups,
+    VectorBatch *vectorBatch, size_t aggIdx, int32_t filterOffset)
 {
-    int32_t end = offset;
-    for (auto *source : list) {
-        end += static_cast<int32_t>(source->GetSize());
+    if (filterOffset >= 0) {
+        Aggregator::ProcessSortedGroups(groups, vectorBatch, aggIdx, filterOffset);
+        return;
     }
-    target->Expand(end);
-    for (auto *source : list) {
-        const int32_t size = static_cast<int32_t>(source->GetSize());
-        if (size > 0 && !copy::TryAppendRange(source, 0, size, target, offset)) {
-            VectorHelper::AppendVector(target, offset, source, size);
-        }
-        offset += size;
+    ListAppender appender(values_, targetColTypeId_);
+    auto *source = vectorBatch->Get(channels[0]);
+    for (const auto &group : groups) {
+        auto *list = GetList(group.state + aggStateOffset);
+        for (int32_t row = group.rowOffset; row < group.rowOffset + group.rowCount; ++row)
+            appender.AppendInput(source, row, list, IsInputRaw());
     }
-    return offset;
+    appender.Flush();
 }
 
 void CollectListComplexAggregator::ExtractValues(const AggregateState *state, std::vector<BaseVector *> &vectors,
@@ -304,24 +241,13 @@ void CollectListComplexAggregator::ExtractValues(const AggregateState *state, st
     }
 
     const int32_t outputOffset = static_cast<int32_t>(output->GetOffset(rowIndex));
-    if (targetColTypeId_ == OMNI_ARRAY) {
-        // Each state entry holds the bare elements of one input array, including
-        // empty arrays. Preserve these boundaries directly in the final offsets.
-        auto *arrays = static_cast<ArrayVector *>(output->GetElementVector().get());
-        arrays->Expand(outputOffset + static_cast<int32_t>(list->size()));
-        const int32_t elementOffset = static_cast<int32_t>(arrays->GetOffset(outputOffset));
-        AppendListValues(*list, arrays->GetElementVector().get(), elementOffset);
-        for (size_t i = 0; i < list->size(); ++i) {
-            const int32_t row = outputOffset + static_cast<int32_t>(i);
-            arrays->SetSize(row, static_cast<int32_t>((*list)[i]->GetSize()));
-            arrays->SetNotNull(row);
-        }
-        output->SetSize(rowIndex, static_cast<int32_t>(list->size()));
-    } else {
-        // ROW/MAP states already contain complete element rows.
-        const int32_t end = AppendListValues(*list, output->GetElementVector().get(), outputOffset);
-        output->SetSize(rowIndex, end - outputOffset);
+    int32_t offset = outputOffset;
+    auto *elements = output->GetElementVector().get();
+    for (const auto &range : *list) {
+        values_.AppendTo(range, elements, offset);
+        offset += range.count;
     }
+    output->SetSize(rowIndex, offset - outputOffset);
 }
 
 void CollectListComplexAggregator::ExtractValuesBatch(std::vector<AggregateState *> &groupStates,
@@ -349,28 +275,15 @@ void CollectListComplexAggregator::ProcessGroupUnspill(std::vector<UnspillRowInf
     int32_t rowCount, int32_t &vectorIndex)
 {
     int32_t arrayVecIdx = vectorIndex++;
-    type::DataType *colDataType = targetColDataType_.get();
+    ListAppender appender(values_, targetColTypeId_);
     for (int32_t rowIdx = 0; rowIdx < rowCount; rowIdx++) {
         UnspillRowInfo &row = unspillRows[rowIdx];
-        if (row.batch == nullptr || arrayVecIdx >= row.batch->GetVectorCount()) {
-            continue;
-        }
+        if (row.batch == nullptr || arrayVecIdx >= row.batch->GetVectorCount()) continue;
         BaseVector *arrayVec = row.batch->Get(arrayVecIdx);
-        if (arrayVec == nullptr || arrayVec->IsNull(row.rowIdx)) {
-            continue;
-        }
-        ArrayVector *arrVec = static_cast<ArrayVector *>(arrayVec);
-        std::shared_ptr<BaseVector> rowSlice = arrVec->GetArrayAt(row.rowIdx, false);
-        if (rowSlice == nullptr) {
-            continue;
-        }
-        ComplexListState *listState = ComplexListState::CastState(row.state + aggStateOffset);
-        ComplexListType *list = reinterpret_cast<ComplexListType *>(listState->listAddr);
-        if (list == nullptr) {
-            continue;
-        }
-        MergeArrayRowIntoList(list, rowSlice.get(), targetColTypeId_, colDataType);
+        if (arrayVec != nullptr)
+            appender.AppendInput(arrayVec, row.rowIdx, GetList(row.state + aggStateOffset), false);
     }
+    appender.Flush();
 }
 
 void CollectListComplexAggregator::ProcessAlignAggSchema(VectorBatch *result, BaseVector *originVector,
