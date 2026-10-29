@@ -152,7 +152,7 @@
 **新增特性<a name="section9559165534817"></a>**
 
 - 新增适配Spark的Gluten 1.3版本适配层。
-- SparkExtension新增支持`concat_ws`、regexp、`regexp_replace`、trim和floor表达式。
+- SparkExtension新增支持`concat_ws`、`regexp`、`regexp_replace`、`trim`和`floor`表达式
 
 **修改特性<a name="section299616132492"></a>**
 
