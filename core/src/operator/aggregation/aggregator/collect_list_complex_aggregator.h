@@ -7,13 +7,14 @@
 
 #include "typed_aggregator.h"
 #include "complex_aggregator_util.h"
+#include "complex_value_store.h"
 #include "vector/array_vector.h"
 #include "vector/vector_helper.h"
 
 namespace omniruntime {
 namespace op {
 
-// State: listAddr points to std::vector<BaseVector*> (owned complex slices); order preserved.
+// State owns an ordered list of ranges in independent complex-value pages.
 #pragma pack(push, 1)
 struct ComplexListState {
     int64_t listAddr = 0;
@@ -27,11 +28,14 @@ struct ComplexListState {
 };
 #pragma pack(pop)
 
-using ComplexListType = std::vector<vec::BaseVector *>;
+using ComplexListType = std::vector<ComplexValueStore::Range>;
 
 class CollectListComplexAggregator : public TypedAggregator {
 public:
     ~CollectListComplexAggregator() override;
+
+    void ProcessSortedGroups(const std::vector<SortedGroupRange> &groups, VectorBatch *vectorBatch,
+        size_t aggIdx, int32_t filterOffset) override;
 
     void ExtractValues(const AggregateState *state, std::vector<BaseVector *> &vectors, int32_t rowIndex) override;
     void ExtractValuesBatch(std::vector<AggregateState *> &groupStates, std::vector<BaseVector *> &vectors,
@@ -64,7 +68,7 @@ private:
     type::DataTypeId targetColTypeId_;
     type::DataTypePtr targetColDataType_;
     std::vector<int64_t> allocatedListAddrs_;
-    std::vector<int> copyPositionsScratch_;
+    ComplexValueStore values_;
 };
 
 }  // namespace op
