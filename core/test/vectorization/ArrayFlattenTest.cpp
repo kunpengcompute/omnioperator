@@ -78,6 +78,8 @@ TEST(ArrayFlattenTest, StructElementsWithNullsAndNonzeroSourceOffsets)
     EXPECT_TRUE(outNames->IsNull(2));
     EXPECT_EQ(outIds->GetValue(3), 14);
     EXPECT_EQ(outNames->GetValue(3), "neighbor");
+    outIds->SetValue(0, -1);
+    EXPECT_EQ(ids->GetValue(1), 11); // Result buffers remain independent of the input.
 }
 
 TEST(ArrayFlattenTest, StructWithNestedArrayField)
@@ -105,23 +107,30 @@ TEST(ArrayFlattenTest, StructWithNestedArrayField)
 
 TEST(ArrayFlattenTest, NullInnerArrayNullsWholeRowAndDoesNotConsumeOutput)
 {
-    auto values = std::make_shared<Vector<int32_t>>(3);
+    auto values = std::make_shared<Vector<int32_t>>(4);
     values->SetValue(0, 1);
     values->SetValue(1, 2);
     values->SetValue(2, 3);
-    auto middle = MakeArray(values, {0, 1, 1, 2, 3});
-    middle->SetNull(1);
-    auto result = Flatten(middle, {0, 3, 4, 4, 4}, std::make_shared<IntDataType>(), {2});
-    EXPECT_TRUE(result->IsNull(0));
-    EXPECT_EQ(result->GetSize(0), 0);
-    EXPECT_FALSE(result->IsNull(1));
-    EXPECT_EQ(result->GetSize(1), 1);
-    EXPECT_TRUE(result->IsNull(2));
-    EXPECT_FALSE(result->IsNull(3));
+    values->SetValue(3, 4);
+    auto middle = MakeArray(values, {0, 1, 2, 2, 3, 4});
+    middle->SetNull(2);
+    // A valid prefix, a discarded positive-length interval, then a valid suffix.
+    auto result = Flatten(middle, {0, 1, 3, 5, 5, 5}, std::make_shared<IntDataType>(), {3});
+    EXPECT_FALSE(result->IsNull(0));
+    EXPECT_EQ(result->GetSize(0), 1);
+    EXPECT_TRUE(result->IsNull(1));
+    EXPECT_EQ(result->GetSize(1), 0);
+    EXPECT_FALSE(result->IsNull(2));
+    EXPECT_EQ(result->GetSize(2), 2);
+    EXPECT_TRUE(result->IsNull(3));
     EXPECT_EQ(result->GetSize(3), 0);
+    EXPECT_FALSE(result->IsNull(4));
+    EXPECT_EQ(result->GetSize(4), 0);
     auto *out = static_cast<Vector<int32_t> *>(result->GetElementVector().get());
-    EXPECT_EQ(out->GetSize(), 1);
-    EXPECT_EQ(out->GetValue(0), 3);
+    EXPECT_EQ(out->GetSize(), 3);
+    EXPECT_EQ(out->GetValue(0), 1);
+    EXPECT_EQ(out->GetValue(1), 3);
+    EXPECT_EQ(out->GetValue(2), 4);
 }
 
 TEST(ArrayFlattenTest, EmptyStructArraysRetainChildren)
