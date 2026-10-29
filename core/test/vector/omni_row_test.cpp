@@ -499,20 +499,68 @@ TEST(omni_row, fill_buffer_and_deserial_to_map_vector)
         rows.emplace_back(rowBuffer.TakeRowBuffer(), len, true);
     }
 
-    auto parser = std::make_unique<RowParser>(types);
     BaseVector *vecs[types.size()];
     for (int32_t i = 0; i < static_cast<int32_t>(types.size()); ++i) {
         vecs[i] = result->Get(i);
     }
 
+    RowParser parser(vecs, static_cast<int32_t>(types.size()));
     for (int32_t i = 0; i < vecBatch->GetRowCount(); ++i) {
-        parser->ParseOneRow(rows[i].row, vecs, i);
+        parser.ParseOneRow(rows[i].row, i);
     }
 
     // after parse, result should be the same as vecbatch
     EXPECT_TRUE(VecBatchMatch(result, vecBatch));
     VectorHelper::FreeVecBatch(vecBatch);
     VectorHelper::FreeVecBatch(result);
+}
+
+TEST(omni_row, bound_parser_nested_nulls_and_growth)
+{
+    auto values = std::make_shared<Vector<int32_t>>(3);
+    values->SetValue(0, -7);
+    values->SetValue(1, 11);
+    values->SetValue(2, 23);
+    auto arrays = std::make_shared<ArrayVector>(4, values);
+    const int32_t offsets[] = {0, 2, 2, 2, 3};
+    for (int32_t i = 0; i < 5; ++i) arrays->SetOffset(i, offsets[i]);
+    arrays->SetNull(1);
+    auto structs = std::make_shared<RowVector>(4, std::vector<std::shared_ptr<BaseVector>>{arrays});
+    structs->SetNull(2);
+    auto *outer = new ArrayVector(3, structs);
+    outer->SetOffset(0, 0);
+    outer->SetOffset(1, 2);
+    outer->SetOffset(2, 2);
+    outer->SetOffset(3, 4);
+    outer->SetNull(1);
+    auto *input = new VectorBatch(3);
+    input->Append(outer);
+
+    std::vector<DataTypePtr> fields{std::make_shared<OmniArrayType>(IntType())};
+    std::vector<DataTypePtr> types{std::make_shared<OmniArrayType>(std::make_shared<type::RowType>(fields))};
+    auto *result = new VectorBatch(3);
+    auto *legacy = new VectorBatch(3);
+    result->Append(VectorHelper::CreateComplexVector(types[0].get(), 3));
+    legacy->Append(VectorHelper::CreateComplexVector(types[0].get(), 3));
+    BaseVector *targets[] = {result->Get(0)};
+    BaseVector *legacyTargets[] = {legacy->Get(0)};
+    RowParser bound(targets, 1);
+    RowParser unbound(types);
+    std::vector<DataTypeId> typeIds{OMNI_ARRAY};
+    std::vector<Encoding> encodings{OMNI_ENCODING_ARRAY};
+    RowBuffer writer(typeIds, encodings);
+    for (int32_t row = 0; row < 3; ++row) {
+        writer.TransValueFromVectorBatch(input, row);
+        const auto length = writer.FillBuffer();
+        RowInfo encoded(writer.TakeRowBuffer(), length, true);
+        bound.ParseOneRow(encoded.row, row);
+        unbound.ParseOneRow(encoded.row, legacyTargets, row);
+    }
+    EXPECT_TRUE(VecBatchMatch(result, input));
+    EXPECT_TRUE(VecBatchMatch(result, legacy));
+    VectorHelper::FreeVecBatch(input);
+    VectorHelper::FreeVecBatch(result);
+    VectorHelper::FreeVecBatch(legacy);
 }
 
 TEST(omni_row, array_byte_compact_length_not_uint8_truncated)
