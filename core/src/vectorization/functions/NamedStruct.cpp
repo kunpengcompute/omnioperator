@@ -94,7 +94,7 @@ void CopyIntegralField(BaseVector &source, BaseVector &target, int32_t size)
 }
 } // namespace
 
-void NamedStructFunction::Apply(std::stack<BaseVector *> &args, const DataTypePtr &outputType,
+void NamedStructFunction::ApplyBorrowed(std::stack<BaseVector *> &args, const DataTypePtr &outputType,
                                BaseVector *&result, ExecutionContext *context) const {
     size_t argCount = inputDataTypes_.size();
     std::vector<BaseVector *> allArgs;
@@ -214,16 +214,6 @@ void NamedStructFunction::Apply(std::stack<BaseVector *> &args, const DataTypePt
     }
     for (size_t i = 0; i + consumedCount < allArgs.size(); ++i) {
         args.push(allArgs[i]);
-    }
-    for (auto *vec : argVectors) {
-        if (vec != nullptr && !vec->GetIsField()) {
-            delete vec;
-        }
-    }
-    for (auto *vec : nameVectors) {
-        if (vec != nullptr && !vec->GetIsField()) {
-            delete vec;
-        }
     }
     result = ownedResult.release();
 }

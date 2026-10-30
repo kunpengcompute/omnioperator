@@ -142,11 +142,11 @@ inline BaseVector *ProjectArrayElements(int32_t *positions, int32_t size, BaseVe
 /// - allowOutOfBound: if allowed, returns NULL for out of bound accesses; if
 ///   false, throws an exception.
 /// - indexStartsAtOne: whether indices start at zero or one.
-class SubscriptImpl : public VectorFunction {
+class SubscriptImpl : public ReadOnlyVectorFunction {
 public:
-    explicit SubscriptImpl() {}
+    explicit SubscriptImpl() : ReadOnlyVectorFunction(2) {}
 
-    void Apply(std::stack<BaseVector *> &args, const DataTypePtr &outputType, BaseVector *&result,
+    void ApplyBorrowed(std::stack<BaseVector *> &args, const DataTypePtr &outputType, BaseVector *&result,
         ExecutionContext *context) const override
     {
         std::vector<BaseVector *> inputs;
@@ -167,11 +167,6 @@ public:
                 result = applyMap(rows, inputs, context);
                 break;
             default: OMNI_THROW("SubscriptImpl error:", "Not support type!");
-        }
-        for (auto input : inputs) {
-            if (input != nullptr) {
-                delete input;
-            }
         }
     }
 
@@ -230,11 +225,11 @@ public:
     }
 };
 
-class GetArrayItemFunction : public VectorFunction {
+class GetArrayItemFunction : public ReadOnlyVectorFunction {
 public:
-    explicit GetArrayItemFunction() {}
+    explicit GetArrayItemFunction() : ReadOnlyVectorFunction(2) {}
 
-    void Apply(std::stack<BaseVector *> &args, const DataTypePtr &outputType, BaseVector *&result,
+    void ApplyBorrowed(std::stack<BaseVector *> &args, const DataTypePtr &outputType, BaseVector *&result,
         ExecutionContext *context) const override
     {
         std::vector<BaseVector *> inputs;
@@ -249,11 +244,6 @@ public:
         rows.setFromBitsNegate(nullBits, size);
 
         result = applyArray(rows, inputs, context, outputType);
-        for (auto input : inputs) {
-            if (input != nullptr) {
-                delete input;
-            }
-        }
     }
 
     BaseVector *applyArray(const SelectivityVector &rows, std::vector<BaseVector *> &args,

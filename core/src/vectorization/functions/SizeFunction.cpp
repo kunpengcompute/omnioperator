@@ -16,7 +16,7 @@ using namespace omniruntime::type;
 using namespace omniruntime::vec;
 using namespace omniruntime::op;
 
-void SizeFunction::Apply(std::stack<BaseVector *> &args, const DataTypePtr &outputType, BaseVector *&result,
+void SizeFunction::ApplyBorrowed(std::stack<BaseVector *> &args, const DataTypePtr &outputType, BaseVector *&result,
     ExecutionContext *context) const
 {
     if (args.empty()) {
@@ -75,17 +75,9 @@ void SizeFunction::Apply(std::stack<BaseVector *> &args, const DataTypePtr &outp
     } else if (inputTypeId == OMNI_MAP) {
         ProcessMapSize(inputArg, resultVec, rowSize, legacySizeOfNull);
     } else {
-        delete inputArg;
-        if (boolArg != nullptr) {
-            delete boolArg;
-        }
         OMNI_THROW("SizeFunction Error:", "Unsupported input type: " + std::to_string(inputTypeId));
     }
 
-    delete inputArg;
-    if (boolArg != nullptr) {
-        delete boolArg;
-    }
 }
 
 void SizeFunction::ProcessArraySize(BaseVector *arrayArg, Vector<int32_t> *resultVec, int32_t rowSize,

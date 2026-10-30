@@ -21,11 +21,11 @@ using namespace omniruntime::op;
 /// - If input is NULL and legacySizeOfNull=true: returns -1
 /// - If input is NULL and legacySizeOfNull=false: returns NULL
 /// - If input is empty array [] or empty map {}: returns 0
-class SizeFunction : public VectorFunction {
+class SizeFunction : public ReadOnlyVectorFunction {
 public:
-    explicit SizeFunction() {}
+    explicit SizeFunction() : ReadOnlyVectorFunction(2) {}
 
-    void Apply(std::stack<BaseVector *> &args, const DataTypePtr &outputType, BaseVector *&result,
+    void ApplyBorrowed(std::stack<BaseVector *> &args, const DataTypePtr &outputType, BaseVector *&result,
         ExecutionContext *context) const override;
 
 private:

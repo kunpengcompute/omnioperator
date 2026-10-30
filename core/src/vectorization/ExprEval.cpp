@@ -4,6 +4,7 @@
  */
 
 #include "ExprEval.h"
+#include "VectorFunction.h"
 #include "vectorization/LambdaCapture.h"
 #include "vectorization/functions/If.h"
 #include "vector/vector_copy.h"
@@ -620,27 +621,117 @@ void ExprEval::Visit(const FieldExpr &e)
     }
 }
 
+ExprEval::FunctionInputs::FunctionInputs(ExprEval &evaluator, const VectorFunction *function)
+    : evaluator_(evaluator), function_(function == nullptr || evaluator.vecBatch_.empty() ||
+        !evaluator.lambdaParams_.empty() || !evaluator.capturedParams_.empty() ||
+        !evaluator.capturedRootPaths_.empty() ? nullptr : function->AsReadOnly())
+{
+    // Lambda parameters/captures retain their existing ownership and row mapping.
+}
+
+void ExprEval::FunctionInputs::Add(const Expr &expression)
+{
+    if (function_ != nullptr && expression.GetType() == ExprType::FIELD_E) {
+        if (auto *input = evaluator_.BorrowField(static_cast<const FieldExpr &>(expression))) {
+            evaluator_.inputValues_.push(input);
+            return;
+        }
+    }
+    expression.Accept(evaluator_);
+    if (function_ != nullptr) temporaries_.emplace_back(evaluator_.inputValues_.top());
+}
+
+void ExprEval::FunctionInputs::Apply(const VectorFunction &function, const DataTypePtr &type, BaseVector *&result)
+{
+    if (function_ != nullptr) {
+        function_->ApplyBorrowed(evaluator_.inputValues_, type, result, evaluator_.context);
+    } else {
+        function.Apply(evaluator_.inputValues_, type, result, evaluator_.context);
+    }
+}
+
+BaseVector *ExprEval::BorrowField(const FieldExpr &field)
+{
+    const auto type = field.GetReturnTypeId();
+    if ((type != OMNI_ARRAY && type != OMNI_MAP && type != OMNI_ROW) ||
+        vecBatch_.empty() || !capturedRootPaths_.empty()) {
+        return nullptr;
+    }
+    if (field.input == nullptr && !context->hasFilter && field.colVal >= 0 &&
+        field.colVal < static_cast<int32_t>(vecBatch_.size())) {
+        auto *input = vecBatch_[field.colVal];
+        if (input != nullptr && input->GetSize() == rowSize) return input;
+    }
+    // Match the normal field projection's colVal path. Lambda capture remapping
+    // and non-field parents keep their existing evaluation path.
+    std::vector<int32_t> path;
+    const auto *step = &field;
+    while (step != nullptr) {
+        path.push_back(step->colVal);
+        if (step->input == nullptr) break;
+        step = dynamic_cast<const FieldExpr *>(step->input);
+        if (step == nullptr) return nullptr;
+    }
+    std::reverse(path.begin(), path.end());
+    if (path[0] < 0 || path[0] >= static_cast<int32_t>(vecBatch_.size())) return nullptr;
+    auto *column = vecBatch_[path[0]];
+    if (column == nullptr || column->GetSize() < rowSize) return nullptr;
+    const auto inputRows = column->GetSize();
+    bool parentNulls = false;
+    for (size_t depth = 1; depth < path.size(); ++depth) {
+        auto *parent = dynamic_cast<RowVector *>(column);
+        if (parent == nullptr || path[depth] < 0 || path[depth] >= parent->ChildSize()) return nullptr;
+        parentNulls |= parent->HasNull();
+        column = parent->ChildAt(path[depth]).get();
+        if (column == nullptr || column->GetSize() < inputRows) return nullptr;
+    }
+    if (column == nullptr) return nullptr;
+    if (!context->hasFilter && !parentNulls && column->GetSize() == rowSize) return column;
+
+    // Compare actual source positions, not selection-buffer addresses: IF branch
+    // scopes may reuse a buffer for a different set of selected rows.
+    auto rows = context->hasFilter ? SelectedInputRows() : std::vector<int32_t>{};
+    for (const auto &cached : borrowedFields_) {
+        if (cached.path == path && cached.rows == rows && *cached.type == *field.GetReturnType()) {
+            return cached.value.get();
+        }
+    }
+    std::unique_ptr<BaseVector> value;
+    if (field.input != nullptr) {
+        value.reset(ProjectStructField(field, vecBatch_, context->hasFilter ? rows.data() : nullptr, rowSize));
+    } else if (context->hasFilter) {
+        value.reset(VectorHelper::CopyPositionsVector(column, rows.data(), 0, static_cast<int32_t>(rows.size())));
+    } else {
+        value.reset(VectorHelper::SliceVector(column, 0, rowSize));
+    }
+    auto *result = value.get();
+    borrowedFields_.push_back({std::move(path), std::move(rows), field.GetReturnType(), std::move(value)});
+    return result;
+}
+
 void ExprEval::Visit(const UnaryExpr &e)
 {
-    e.exp->Accept(*this);
+    FunctionInputs inputs(*this, e.vectorFunction.get());
+    inputs.Add(*e.exp);
     if (e.vectorFunction == nullptr) {
         OMNI_THROW("Vectorization Error:", "Vector function not found for unary expression");
     }
     BaseVector *result = nullptr;
-    e.vectorFunction->Apply(inputValues_, e.dataType, result, context);
+    inputs.Apply(*e.vectorFunction, e.dataType, result);
     inputValues_.push(result);
 }
 
 void ExprEval::Visit(const BinaryExpr &e)
 {
-    e.left->Accept(*this);
-    e.right->Accept(*this);
+    FunctionInputs inputs(*this, e.vectorFunction.get());
+    inputs.Add(*e.left);
+    inputs.Add(*e.right);
     if (e.vectorFunction == nullptr) {
         OMNI_THROW("Vectorization Error:", "Vector function not found for binary expression");
     }
 
     BaseVector *result = nullptr;
-    e.vectorFunction->Apply(inputValues_, e.dataType, result, context);
+    inputs.Apply(*e.vectorFunction, e.dataType, result);
     inputValues_.push(result);
 }
 
@@ -778,12 +869,13 @@ void ExprEval::Visit(const CoalesceExpr &e)
 
 void ExprEval::Visit(const IsNullExpr &e)
 {
-    e.value->Accept(*this);
+    FunctionInputs inputs(*this, e.vectorFunction.get());
+    inputs.Add(*e.value);
     if (e.vectorFunction == nullptr) {
         OMNI_THROW("Vectorization Error:", "Vector function not found for isnull expression");
     }
     auto result = VectorHelper::CreateFlatVector(e.dataType->GetId(), rowSize);
-    e.vectorFunction->Apply(inputValues_, e.dataType, result, context);
+    inputs.Apply(*e.vectorFunction, e.dataType, result);
     inputValues_.push(result);
 }
 
@@ -793,15 +885,16 @@ void ExprEval::Visit(const FuncExpr &e)
         VisitArrayAggregate(e);
         return;
     }
+    const bool needQueryConfig = (e.funcName == "spark_partition_id" || e.funcName == "uuid" || e.funcName == "rand");
+    FunctionInputs inputs(*this, needQueryConfig ? nullptr : e.vectorFunction.get());
     for (auto arg : e.arguments) {
-        arg->Accept(*this);
+        inputs.Add(*arg);
     }
     if (e.funcName == "array") {
         context->setInputParamsNUms(e.arguments.size());
     }
     BaseVector *result = nullptr;
     auto resolved = e.vectorFunction;
-    bool needQueryConfig = (e.funcName == "spark_partition_id" || e.funcName == "uuid" || e.funcName == "rand");
     if (resolved == nullptr || needQueryConfig) {
         std::vector<DataTypeId> argTypes(e.arguments.size());
         std::transform(e.arguments.begin(), e.arguments.end(), argTypes.begin(),
@@ -827,7 +920,7 @@ void ExprEval::Visit(const FuncExpr &e)
         context->SetToJsonInputType(e.arguments[0]->dataType.get());
     }
 
-    resolved->Apply(inputValues_, e.dataType, result, context);
+    inputs.Apply(*resolved, e.dataType, result);
     inputValues_.push(result);
 }
 
@@ -854,6 +947,7 @@ void ExprEval::Visit(const LambdaExpr &e) {
 
 void ExprEval::VisitExpr(const Expr &e)
 {
+    borrowedFields_.clear();
     e.Accept(*this);
 }
 
