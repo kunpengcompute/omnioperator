@@ -465,6 +465,21 @@ void ExprVerifier::Visit(const FuncExpr &funcExpr)
         }
         return;
     }
+
+    // CAST(array/map/row AS STRING) has a CastFunction object, so vectorization looks supported,
+    // then CastToString throws. Reject it here so the operator falls back to Spark.
+    if (funcExpr.funcName == "CAST" && !funcExpr.arguments.empty()) {
+        const auto fromId = funcExpr.arguments[0]->GetReturnTypeId();
+        const auto toId = funcExpr.GetReturnTypeId();
+        if ((toId == OMNI_VARCHAR || toId == OMNI_CHAR) &&
+            (fromId == OMNI_ARRAY || fromId == OMNI_MAP || fromId == OMNI_ROW)) {
+            this->isSupportCodegen_ = false;
+            this->isSupportVectorization_ = false;
+            this->unSupportedReason = "CAST from array, map or row to string is not supported";
+            return;
+        }
+    }
+
     if (funcExpr.vectorFunction == nullptr) {
         this->BlockVectorization(funcExpr, "no vectorFunction");
     }
