@@ -59,7 +59,7 @@ std::string_view ArrayConstructorFunction::GetStringValue(BaseVector *vec, int32
     return std::string_view();
 }
 
-void ArrayConstructorFunction::Apply(std::stack<BaseVector *> &args, const DataTypePtr &outputType,
+void ArrayConstructorFunction::ApplyBorrowed(std::stack<BaseVector *> &args, const DataTypePtr &outputType,
     BaseVector *&result, ExecutionContext *context) const
 {
     std::vector<BaseVector *> argVectors;
@@ -122,16 +122,10 @@ void ArrayConstructorFunction::Apply(std::stack<BaseVector *> &args, const DataT
             ConstructArrayStruct(argVectors, result, rowSize);
             break;
         default:
-            for (auto *vec : argVectors) {
-                delete vec;
-            }
             OMNI_THROW("ArrayConstructorFunction Error:",
                 "Unsupported element type: " + std::to_string(elementTypeId));
     }
 
-    for (auto *vec : argVectors) {
-        delete vec;
-    }
 }
 
 template <typename T>

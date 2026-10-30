@@ -15,12 +15,13 @@ using namespace omniruntime::type;
 using namespace omniruntime::vec;
 using namespace omniruntime::op;
 
-class NamedStructFunction : public VectorFunction {
+class NamedStructFunction : public ReadOnlyVectorFunction {
 public:
-    explicit NamedStructFunction() {}
-    explicit NamedStructFunction(const std::vector<DataTypePtr> &inputDataTypes) : inputDataTypes_(inputDataTypes) {}
+    explicit NamedStructFunction() : ReadOnlyVectorFunction(0, true) {}
+    explicit NamedStructFunction(const std::vector<DataTypePtr> &inputDataTypes)
+        : ReadOnlyVectorFunction(inputDataTypes.size(), true), inputDataTypes_(inputDataTypes) {}
 
-    void Apply(std::stack<BaseVector *> &args, const DataTypePtr &outputType, BaseVector *&result,
+    void ApplyBorrowed(std::stack<BaseVector *> &args, const DataTypePtr &outputType, BaseVector *&result,
                ExecutionContext *context) const override;
 
 private:

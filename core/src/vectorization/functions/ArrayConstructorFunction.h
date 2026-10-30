@@ -27,14 +27,19 @@ using namespace omniruntime::op;
 /// Takes any number of arguments of the same type and constructs an array.
 /// NULL arguments are preserved as NULL elements within the resulting array.
 /// An empty argument list produces an empty array.
-class ArrayConstructorFunction : public VectorFunction {
+class ArrayConstructorFunction : public ReadOnlyVectorFunction {
 public:
     explicit ArrayConstructorFunction() {}
 
-    void Apply(std::stack<BaseVector *> &args, const DataTypePtr &outputType, BaseVector *&result,
+    void ApplyBorrowed(std::stack<BaseVector *> &args, const DataTypePtr &outputType, BaseVector *&result,
         ExecutionContext *context) const override;
 
 private:
+    size_t InputCount(size_t available, ExecutionContext *context) const override
+    {
+        return std::min(available, static_cast<size_t>(context->getInputParamsNUms()));
+    }
+
     template <typename T>
     void ConstructArray(const std::vector<BaseVector *> &argVectors, BaseVector *&result,
         int32_t rowSize, DataTypeId elementTypeId) const;

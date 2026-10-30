@@ -16,17 +16,17 @@ namespace omniruntime::vectorization {
     using namespace omniruntime::vec;
     using namespace omniruntime::op;
 
-    class ArrayFlattenFunction : public VectorFunction {
+    class ArrayFlattenFunction : public ReadOnlyVectorFunction {
     public:
         explicit ArrayFlattenFunction () {}
 
-        void Apply(std::stack<BaseVector *> &args, const DataTypePtr &outputType, BaseVector *&result,
+        void ApplyBorrowed(std::stack<BaseVector *> &args, const DataTypePtr &outputType, BaseVector *&result,
             ExecutionContext *context) const override
         {
-            std::unique_ptr<BaseVector> inputVec(args.top());
+            auto *inputVec = args.top();
             args.pop();
 
-            auto *outerArray = dynamic_cast<ArrayVector *>(inputVec.get());
+            auto *outerArray = dynamic_cast<ArrayVector *>(inputVec);
             if (!outerArray) {
                 OMNI_THROW("ArrayFlattenFunction Error:", "Expected ArrayVector input");
             }

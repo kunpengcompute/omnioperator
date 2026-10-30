@@ -9,6 +9,8 @@
 #include "memory/allocator.h"
 
 namespace omniruntime::vectorization {
+class VectorFunction;
+class ReadOnlyVectorFunction;
 // Returns an owned projection of a nested field. Parent Struct nulls are applied
 // without changing the input's shared child vectors.
 vec::BaseVector *ProjectStructField(const expressions::FieldExpr &field,
@@ -63,6 +65,29 @@ public:
     std::unordered_map<std::string, int32_t> paramNameToIdxMap;
 
 private:
+    class FunctionInputs {
+    public:
+        FunctionInputs(ExprEval &evaluator, const VectorFunction *function);
+        void Add(const expressions::Expr &expression);
+        void Apply(const VectorFunction &function, const type::DataTypePtr &type, vec::BaseVector *&result);
+
+    private:
+        ExprEval &evaluator_;
+        const ReadOnlyVectorFunction *function_;
+        std::vector<std::unique_ptr<vec::BaseVector>> temporaries_;
+    };
+
+    struct BorrowedField {
+        std::vector<int32_t> path;
+        std::vector<int32_t> rows;
+        type::DataTypePtr type;
+        std::unique_ptr<vec::BaseVector> value;
+    };
+    vec::BaseVector *BorrowField(const expressions::FieldExpr &field);
+    // Selection-specific copies live only for this evaluator. Function outputs
+    // never borrow these objects; the source input batch must remain unchanged.
+    std::vector<BorrowedField> borrowedFields_;
+
     std::unique_ptr<vec::BaseVector> EvaluateSelected(const expressions::Expr &expr,
         const std::vector<int32_t> &rows);
     std::vector<int32_t> SelectedInputRows() const;

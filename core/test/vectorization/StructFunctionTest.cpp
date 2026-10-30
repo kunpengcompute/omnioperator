@@ -653,3 +653,114 @@ TEST(StructFunctionTest, EmptyIntegralStructDoesNotReadConst)
     EXPECT_EQ(result->ChildAt(0)->GetSize(), 0);
     EXPECT_EQ(result->ChildAt(1)->GetSize(), 0);
 }
+
+namespace {
+class ObservingStruct : public NamedStructFunction {
+public:
+    explicit ObservingStruct(const std::vector<DataTypePtr> &types) : NamedStructFunction(types) {}
+    void ApplyBorrowed(std::stack<BaseVector *> &args, const DataTypePtr &type,
+        BaseVector *&result, ExecutionContext *context) const override
+    {
+        auto inputs = args;
+        second = inputs.top();
+        inputs.pop();
+        first = inputs.top();
+        NamedStructFunction::ApplyBorrowed(args, type, result, context);
+    }
+    mutable BaseVector *first = nullptr;
+    mutable BaseVector *second = nullptr;
+};
+
+class LegacyStruct : public VectorFunction {
+public:
+    explicit LegacyStruct(std::shared_ptr<ObservingStruct> function) : function_(std::move(function)) {}
+    void Apply(std::stack<BaseVector *> &args, const DataTypePtr &type,
+        BaseVector *&result, ExecutionContext *context) const override
+    {
+        function_->Apply(args, type, result, context);
+    }
+private:
+    std::shared_ptr<ObservingStruct> function_;
+};
+} // namespace
+
+TEST(StructFunctionTest, ComplexArgumentsBorrowOnlyForReadOnlyConsumers)
+{
+    RegisterOnce();
+    // Full input, selected nested field with a NULL parent, and a legacy consumer.
+    for (int mode = 0; mode < 3; ++mode) {
+        auto arrayType = std::make_shared<omniruntime::type::ArrayType>(IntType());
+        std::vector<DataTypePtr> parentFields{arrayType};
+        auto parentType = std::make_shared<RowType>(parentFields);
+        std::vector<DataTypePtr> outputFields{arrayType, arrayType};
+        auto outputType = std::make_shared<RowType>(outputFields);
+        auto values = std::make_shared<Vector<int32_t>>(9);
+        for (int row = 0; row < 9; ++row) values->SetValue(row, row);
+        auto arrays = std::make_shared<ArrayVector>(4, values);
+        for (int row = 0; row <= 4; ++row) arrays->SetOffset(row, 1 + row * 2);
+        auto *parent = new RowVector(4, std::vector<std::shared_ptr<BaseVector>>{arrays});
+        // Parent NULL must mask a child whose own bitmap is non-null.
+        if (mode == 1) static_cast<BaseVector *>(parent)->SetNull(2);
+        auto batch = std::make_unique<VectorBatch>(4);
+        batch->Append(parent);
+        auto field = [&]() { return new FieldExpr(0, arrayType, 0, new FieldExpr(0, parentType)); };
+        FuncExpr expression("named_struct", {field(), field()}, outputType);
+        auto function = std::make_shared<ObservingStruct>(outputFields);
+        if (mode == 2) expression.vectorFunction = std::make_shared<LegacyStruct>(function);
+        else expression.vectorFunction = function;
+        ExecutionContext context;
+        bool selected[] = {true, false, true, true};
+        context.hasFilter = mode == 1;
+        context.SetIsSelectRow(selected);
+        context.SetResultRowSize(mode == 1 ? 3 : 4);
+        std::unique_ptr<BaseVector> output;
+        {
+            ExprEval evaluator(batch.get(), &context);
+            evaluator.VisitExpr(expression);
+            output.reset(evaluator.GetResult());
+            if (mode == 0) EXPECT_EQ(function->first, arrays.get());
+            else EXPECT_NE(function->first, arrays.get());
+            if (mode == 2) EXPECT_NE(function->first, function->second);
+            else EXPECT_EQ(function->first, function->second);
+        }
+        auto *result = static_cast<ArrayVector *>(static_cast<RowVector *>(output.get())->ChildAt(0).get());
+        EXPECT_EQ(result->GetSize(), mode == 1 ? 3 : 4);
+        EXPECT_EQ(result->IsNull(1), mode == 1);
+        auto *data = static_cast<Vector<int32_t> *>(result->GetElementVector().get());
+        EXPECT_EQ(data->GetValue(0), 1);
+        data->SetValue(0, -1);
+        result->SetNull(0);
+        EXPECT_EQ(values->GetValue(1), 1);
+        EXPECT_FALSE(arrays->IsNull(0));
+        EXPECT_FALSE(arrays->IsNull(2));
+        batch.reset();
+        arrays.reset();
+        values.reset();
+        EXPECT_EQ(data->GetValue(1), 2);
+    }
+}
+
+TEST(StructFunctionTest, LegacyReadOnlyCallPreservesRestoredPrefix)
+{
+    Vector<int32_t> first(1), second(1), third(1);
+    first.SetValue(0, 7);
+    second.SetValue(0, 8);
+    third.SetValue(0, 9);
+    std::stack<BaseVector *> args;
+    for (auto *prefix : {&first, &second, &third}) args.push(prefix);
+    for (int value : {11, 22}) {
+        auto *input = new Vector<int32_t>(1);
+        input->SetValue(0, value);
+        args.push(input);
+    }
+    NamedStructFunction function(std::vector<DataTypePtr>(5, IntType()));
+    std::vector<DataTypePtr> fields{IntType(), IntType()};
+    ExecutionContext context;
+    BaseVector *result = nullptr;
+    function.Apply(args, std::make_shared<RowType>(fields), result, &context);
+    std::unique_ptr<BaseVector> output(result);
+    EXPECT_EQ(args.size(), 3);
+    EXPECT_EQ(args.top(), &third);
+    EXPECT_EQ(first.GetValue(0), 7);
+    EXPECT_EQ(static_cast<Vector<int32_t> *>(static_cast<RowVector *>(result)->ChildAt(1).get())->GetValue(0), 22);
+}
