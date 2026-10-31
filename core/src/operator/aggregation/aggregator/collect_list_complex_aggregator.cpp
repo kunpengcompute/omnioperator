@@ -102,8 +102,8 @@ namespace {
 // the temporary input vectors never escape this appender's explicit Flush().
 class ListAppender {
 public:
-    ListAppender(ComplexValueStore &values, DataTypeId type, size_t expectedRows = ComplexValueStore::kPageRows)
-        : values_(values), type_(type)
+    ListAppender(ComplexValueStore &values, size_t expectedRows = ComplexValueStore::kPageRows)
+        : values_(values)
     {
         const auto capacity = std::min(expectedRows, static_cast<size_t>(ComplexValueStore::kPageRows));
         rows_.reserve(capacity);
@@ -121,20 +121,10 @@ public:
         auto *elements = array->GetElementVector().get();
         const int32_t begin = static_cast<int32_t>(array->GetOffset(row));
         const int32_t end = begin + static_cast<int32_t>(array->GetSize(row));
-        // Preserve the existing partial-merge rule: a ROW/MAP list beginning
-        // with NULL is ignored as a whole, rather than changing semantics here.
-        if (type_ != OMNI_ARRAY && begin < end && elements->IsNull(begin)) return;
+        // Drop NULL values individually, as on raw input. A valid complex value
+        // may still contain NULL fields/elements; those are copied unchanged.
         for (int32_t position = begin; position < end; ++position) {
-            if (type_ == OMNI_ARRAY && elements->IsNull(position)) {
-                // Legacy ARRAY merge reads the element offsets even for NULL,
-                // then stores those contents as a non-null array (possibly empty).
-                Flush();
-                auto *arrays = static_cast<ArrayVector *>(elements);
-                ArrayVector wrapped(1, std::shared_ptr<BaseVector>(arrays->GetValue(position)));
-                wrapped.SetSize(0, static_cast<int32_t>(arrays->GetSize(position)));
-                wrapped.SetNotNull(0);
-                list->push_back(values_.CopyRow(&wrapped, 0));
-            } else if (!elements->IsNull(position)) {
+            if (!elements->IsNull(position)) {
                 Append(elements, position, list);
             }
         }
@@ -169,7 +159,6 @@ private:
     }
 
     ComplexValueStore &values_;
-    DataTypeId type_;
     BaseVector *source_ = nullptr;
     std::vector<copy::RowReference> rows_;
     std::vector<ComplexListType *> lists_;
@@ -185,7 +174,7 @@ void CollectListComplexAggregator::ProcessSingleInternal(AggregateState *state, 
     int32_t rowOffset, int32_t rowCount, const std::shared_ptr<NullsHelper> nullMap)
 {
     if (vector == nullptr || rowCount <= 0) return;
-    ListAppender appender(values_, targetColTypeId_, rowCount);
+    ListAppender appender(values_, rowCount);
     auto *list = GetList(state);
     for (int32_t row = 0; row < rowCount; ++row) {
         if (nullMap == nullptr || !(*nullMap)[row])
@@ -198,7 +187,7 @@ void CollectListComplexAggregator::ProcessGroupInternal(std::vector<AggregateSta
     BaseVector *vector, int32_t rowOffset, const std::shared_ptr<NullsHelper> nullMap)
 {
     if (vector == nullptr || rowStates.empty()) return;
-    ListAppender appender(values_, targetColTypeId_, rowStates.size());
+    ListAppender appender(values_, rowStates.size());
     for (size_t row = 0; row < rowStates.size(); ++row) {
         if (nullMap == nullptr || !(*nullMap)[row])
             appender.AppendInput(vector, rowOffset + static_cast<int32_t>(row),
@@ -214,7 +203,7 @@ void CollectListComplexAggregator::ProcessSortedGroups(const std::vector<SortedG
         Aggregator::ProcessSortedGroups(groups, vectorBatch, aggIdx, filterOffset);
         return;
     }
-    ListAppender appender(values_, targetColTypeId_);
+    ListAppender appender(values_);
     auto *source = vectorBatch->Get(channels[0]);
     for (const auto &group : groups) {
         auto *list = GetList(group.state + aggStateOffset);
@@ -275,7 +264,7 @@ void CollectListComplexAggregator::ProcessGroupUnspill(std::vector<UnspillRowInf
     int32_t rowCount, int32_t &vectorIndex)
 {
     int32_t arrayVecIdx = vectorIndex++;
-    ListAppender appender(values_, targetColTypeId_);
+    ListAppender appender(values_);
     for (int32_t rowIdx = 0; rowIdx < rowCount; rowIdx++) {
         UnspillRowInfo &row = unspillRows[rowIdx];
         if (row.batch == nullptr || arrayVecIdx >= row.batch->GetVectorCount()) continue;
