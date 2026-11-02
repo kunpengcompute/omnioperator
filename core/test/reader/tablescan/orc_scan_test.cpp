@@ -18,6 +18,7 @@
  */
 
 #include <gtest/gtest.h>
+#include <algorithm>
 #include <orc/sargs/SearchArgument.hh>
 #include "scan_test.h"
 #include <vector/vector_common.h>
@@ -26,10 +27,163 @@
 #include "reader/common/UriInfo.h"
 #include "reader/orc/OrcFileOverride.hh"
 #include "reader/ReaderOptions.h"
+#include "reader/orc/OmniWriter.hh"
+#include "util/type_util.h"
 
 using omniruntime::reader::GetLiteral;
 using omniruntime::reader::BuildLeaves;
 using omniruntime::reader::PredicateOperatorType;
+
+TEST(OrcSchemaMappingTest, ResolvesNormalizedScanNames)
+{
+    using namespace omniruntime::type;
+    using namespace omniruntime::vec;
+    using namespace omniruntime::reader;
+    const std::string path = "/tmp/omni_test/orc_normalized_scan_names.orc";
+    UriInfo uri("file", path, "", "-1");
+    {
+        auto stream = writeFileOverride(uri);
+        auto schema = ::orc::createPrimitiveType(::orc::TypeKind::STRUCT);
+        schema->addStructField("logHead.neId", ::orc::createPrimitiveType(::orc::TypeKind::LONG));
+        schema->addStructField("logHead.cellId", ::orc::createPrimitiveType(::orc::TypeKind::INT));
+        ::orc::WriterOptions writerOptions;
+        auto writer = omniruntime::writer::createOmniWriter(*schema, stream.get(), writerOptions);
+        auto neId = std::make_shared<Vector<int64_t>>(1);
+        auto cellId = std::make_shared<Vector<int32_t>>(1);
+        neId->SetValue(0, 944538);
+        cellId->SetValue(0, 7);
+        neId->SetNotNull(0);
+        cellId->SetNotNull(0);
+        std::vector<std::shared_ptr<BaseVector>> children = {neId, cellId};
+        RowVector row(1, children);
+        row.SetNotNull(0);
+        writer->add(&row, 0, 1);
+        writer->close();
+    }
+    auto options = std::make_shared<ReaderOptions>();
+    options->ParseEnhanceJson("{}");
+    options->SetUri(std::make_shared<UriInfo>("file", path, "", "-1"));
+    options->SetOrcReaderOptions(std::make_shared<::orc::ReaderOptions>());
+    auto rowOptions = std::make_shared<::orc::RowReaderOptions>();
+    options->SetOrcRowReaderOptions(rowOptions);
+    options->GetAllColumnsList() = {"logHead.neId", "logHead.cellId"};
+    options->SetIncludedColumnsList({"logHead.cellId", "logHead.neId"});
+    // Same normalization as ConverterUtils.collectAttributeNamesWithoutExprId.
+    auto querySchema = ROW({"loghead.cellid", "loghead.neid"}, {IntType(), LongType()});
+    options->SetRowType(querySchema);
+    options->SetFileRowType(querySchema);
+    auto reader = GetReaderFactory(omniruntime::codegen::FileFormat::ORC)->CreateReader(options);
+    rowOptions->include(options->GetIncludedColumnsList());
+    auto rowReader = reader->CreateRowReader();
+    std::vector<BaseVector *> *batch = nullptr;
+    const auto rowCount = rowReader->Next(&batch, nullptr, 4096);
+    std::vector<std::unique_ptr<BaseVector>> columns;
+    for (auto *column : *batch) columns.emplace_back(column);
+    delete batch;
+    remove(path.c_str());
+    ASSERT_EQ(rowCount, 1);
+    ASSERT_EQ(columns.size(), 2);
+    ASSERT_FALSE(columns[0]->IsNull(0));
+    ASSERT_FALSE(columns[1]->IsNull(0));
+    EXPECT_EQ(VectorHelper::GetFlatValue<OMNI_INT>(columns[0].get(), 0), 7);
+    EXPECT_EQ(VectorHelper::GetFlatValue<OMNI_LONG>(columns[1].get(), 0), 944538);
+}
+
+TEST(OrcSchemaMappingTest, ReordersDecodedColumnsByName)
+{
+    using namespace omniruntime::type;
+    using namespace omniruntime::vec;
+    using namespace omniruntime::reader;
+    const std::vector<std::string> names = {"c1", "c2", "c4", "c13"};
+    const std::vector<DataTypePtr> types = {IntType(), VarcharType(), LongType(), Date32Type()};
+    auto read = [&](const std::vector<int> &fields, bool filter = false) {
+        auto options = std::make_shared<ReaderOptions>();
+        nlohmann::json enhancement;
+        if (filter) {
+            const auto index = std::find(fields.begin(), fields.end(), 2) - fields.begin();
+            nlohmann::json predicate = {{"op", common::GREATER_THAN}, {"index", index},
+                {"dataType", OMNI_LONG}, {"value", "20000"}};
+            enhancement["vecPredicateCondition"] = predicate.dump();
+        }
+        options->ParseEnhanceJson(enhancement.is_null() ? "{}" : enhancement.dump());
+        options->SetBatchLen(4096);
+        options->SetUri(std::make_shared<UriInfo>(
+            "file", std::string(PROJECT_PATH) + "/../resources/orc_data_all_type", "", "-1"));
+        options->SetOrcReaderOptions(std::make_shared<::orc::ReaderOptions>());
+        auto rowOptions = std::make_shared<::orc::RowReaderOptions>();
+        std::list<std::string> included;
+        std::vector<std::string> outputNames;
+        std::vector<DataTypePtr> outputTypes;
+        for (int field : fields) {
+            outputNames.push_back(field < 0 ? "missing" : names[field]);
+            outputTypes.push_back(field < 0 ? IntType() : types[field]);
+            included.push_back(outputNames.back());
+        }
+        rowOptions->include(included);
+        options->SetIncludedColumnsList(included);
+        options->GetAllColumnsList().assign(names.begin(), names.end());
+        options->SetOrcRowReaderOptions(rowOptions);
+        auto schema = ROW(std::move(outputNames), std::move(outputTypes));
+        options->SetRowType(schema);
+        options->SetFileRowType(schema);
+        auto reader = GetReaderFactory(omniruntime::codegen::FileFormat::ORC)->CreateReader(options);
+        rowOptions->include(options->GetIncludedColumnsList());
+        auto rows = reader->CreateRowReader();
+        std::vector<BaseVector *> *batch = nullptr;
+        rows->Next(&batch, nullptr, 4096);
+        std::vector<std::unique_ptr<BaseVector>> result;
+        for (auto *column : *batch) result.emplace_back(column);
+        delete batch;
+        return result;
+    };
+    auto expected = read({0, 1, 2, 3});
+    ASSERT_EQ(expected.size(), names.size());
+    const std::vector<std::vector<int>> projections = {{2, 1, 3, 0}, {3, 0}, {-1, 2, 0}};
+    for (const auto &fields : projections) {
+        auto actual = read(fields);
+        ASSERT_EQ(actual.size(), fields.size());
+        for (size_t column = 0; column < fields.size(); ++column) {
+            const int source = fields[column];
+            ASSERT_EQ(actual[column]->GetSize(), expected[0]->GetSize());
+            for (int row = 0; row < actual[column]->GetSize(); ++row) {
+                if (source < 0) {
+                    EXPECT_TRUE(actual[column]->IsNull(row));
+                    continue;
+                }
+                ASSERT_EQ(actual[column]->GetTypeId(), expected[source]->GetTypeId());
+                ASSERT_EQ(actual[column]->IsNull(row), expected[source]->IsNull(row));
+                if (actual[column]->IsNull(row)) continue;
+                if (source == 1) {
+                    EXPECT_EQ(VectorHelper::GetFlatValue<OMNI_VARCHAR>(actual[column].get(), row),
+                        VectorHelper::GetFlatValue<OMNI_VARCHAR>(expected[source].get(), row));
+                } else if (source == 2) {
+                    EXPECT_EQ(VectorHelper::GetFlatValue<OMNI_LONG>(actual[column].get(), row),
+                        VectorHelper::GetFlatValue<OMNI_LONG>(expected[source].get(), row));
+                } else {
+                    EXPECT_EQ(VectorHelper::GetFlatValue<OMNI_INT>(actual[column].get(), row),
+                        VectorHelper::GetFlatValue<OMNI_INT>(expected[source].get(), row));
+                }
+            }
+        }
+    }
+    for (bool missingFirst : {false, true}) {
+        auto filtered = read(missingFirst ? std::vector<int>{-1, 2, 0} : std::vector<int>{2, 0}, true);
+        const int valueColumn = missingFirst ? 1 : 0;
+        ASSERT_EQ(filtered.size(), valueColumn + 2);
+        int selected = 0;
+        for (int row = 0; row < expected[0]->GetSize(); ++row) {
+            if (expected[2]->IsNull(row) || VectorHelper::GetFlatValue<OMNI_LONG>(expected[2].get(), row) <= 20000) continue;
+            ASSERT_LT(selected, filtered[valueColumn]->GetSize());
+            EXPECT_EQ(VectorHelper::GetFlatValue<OMNI_LONG>(filtered[valueColumn].get(), selected),
+                VectorHelper::GetFlatValue<OMNI_LONG>(expected[2].get(), row));
+            EXPECT_EQ(VectorHelper::GetFlatValue<OMNI_INT>(filtered[valueColumn + 1].get(), selected),
+                VectorHelper::GetFlatValue<OMNI_INT>(expected[0].get(), row));
+            if (missingFirst) EXPECT_TRUE(filtered[0]->IsNull(selected));
+            ++selected;
+        }
+        EXPECT_EQ(selected, filtered[valueColumn]->GetSize());
+    }
+}
 
 /* 
  * CREATE TABLE `orc_test` ( `c1` int, `c2` varChar(60), `c3` string, `c4` bigint,
