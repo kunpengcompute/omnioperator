@@ -4,6 +4,7 @@
 #include <stdint-gcc.h>
 #include <type/data_type.h>
 #include <vector>
+#include <unordered_map>
 #include "reader/BufferInput.h"
 #include "codegen/Options.h"
 #include "reader/Reader.h"
@@ -26,7 +27,9 @@ public:
 
     ~OrcRowReader() override = default;
 
-    OrcRowReader(std::shared_ptr<FileContents> contents, const std::shared_ptr<ReaderOptions> &options);
+    OrcRowReader(std::shared_ptr<FileContents> contents, const std::shared_ptr<ReaderOptions> &options,
+        const std::unordered_map<std::string, std::string> &columnNames = {},
+        const std::vector<std::string> &predicateColumns = {});
 
 
     /**
@@ -50,6 +53,13 @@ public:
     void StartNextStripe();
 
 private:
+    void ProjectColumns(std::vector<BaseVector *> &columns, uint64_t rowCount);
+
+    // ORC emits selected columns in file order; callers expect query order.
+    std::vector<int> fileTypeIds_;
+    std::vector<int32_t> outputColumnIndices_;
+    std::vector<BaseVector *> projectedColumns_;
+    bool needsColumnProjection_ = false;
     std::shared_ptr <FileContents> contents_;
     std::vector<BaseVector *> *batch;
     int *omniTypeId;
@@ -71,11 +81,22 @@ public:
 
     std::unique_ptr<RowReader> CreateRowReader() override
     {
-        auto rowReader = std::make_unique<OrcRowReader>(contents_, options_);
+        auto rowReader = std::make_unique<OrcRowReader>(contents_, options_, columnNames_, predicateColumns_);
         return std::move(rowReader);
     }
 
+    void LogDiagnostics(const std::string& path);
+
+    void SetColumnNames(std::unordered_map<std::string, std::string> names,
+        std::vector<std::string> predicateColumns)
+    {
+        columnNames_ = std::move(names);
+        predicateColumns_ = std::move(predicateColumns);
+    }
+
 private:
+    std::unordered_map<std::string, std::string> columnNames_;
+    std::vector<std::string> predicateColumns_;
     std::shared_ptr<FileContents> contents_;
 };
 

@@ -189,7 +189,10 @@ public:
 
     void ParseEnhanceJson(const std::string &enhancementJson, FileFormat format);
 
-    void ParsePredicate(const std::vector<std::string> &batchColumnNames);
+    void ParseOrcMetadata();
+
+    void ParsePredicate(const std::vector<std::string> &batchColumnNames,
+        const std::vector<std::string> &predicateColumns = {});
 
     void ParseParquetPredicate();
 
