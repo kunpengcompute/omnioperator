@@ -14,6 +14,26 @@ using namespace omniruntime::vec;
 using namespace omniruntime::op;
 
 namespace {
+void CopyCompactElement(BaseVector *source, int32_t sourceIndex, BaseVector *target, int32_t targetIndex)
+{
+    const auto nullIndex = source->GetEncoding() == OMNI_ENCODING_CONST ? 0 : sourceIndex;
+    if (source->IsNull(nullIndex)) {
+        VectorHelper::SetNull(target, targetIndex);
+        return;
+    }
+    if (source->GetTypeId() != OMNI_ROW) {
+        VectorHelper::CopyValue(source, sourceIndex, target, targetIndex);
+        return;
+    }
+
+    auto *sourceRow = static_cast<RowVector *>(source);
+    auto *targetRow = static_cast<RowVector *>(target);
+    for (int32_t field = 0; field < sourceRow->ChildSize(); ++field) {
+        CopyCompactElement(sourceRow->ChildAt(field).get(), sourceIndex,
+            targetRow->ChildAt(field).get(), targetIndex);
+    }
+}
+
 type::DataTypePtr ResolveArrayElementDataType(const type::DataTypePtr &outputType, const ArrayVector *arrayVec,
     const std::shared_ptr<BaseVector> &inputElementVector)
 {
@@ -80,7 +100,6 @@ void ArrayCompactFunction::Apply(std::stack<BaseVector *> &args, const DataTypeP
         return;
     }
 
-    int64_t totalElements = inputElementVector->GetSize();
     DataTypeId elementTypeId = inputElementVector->GetTypeId();
 
     // First pass: count non-null elements to determine output size
@@ -134,8 +153,13 @@ void ArrayCompactFunction::Apply(std::stack<BaseVector *> &args, const DataTypeP
         for (int64_t i = startOffset; i < endOffset; ++i) {
             if (!inputElementVector->IsNull(static_cast<int32_t>(i))) {
                 newElementVector->SetNotNull(newElementIndex);
-                VectorHelper::CopyValue(inputElementVector.get(),
-                    static_cast<int32_t>(i), newElementVector, newElementIndex);
+                if (elementTypeId == OMNI_ROW) {
+                    CopyCompactElement(inputElementVector.get(), static_cast<int32_t>(i), newElementVector,
+                        newElementIndex);
+                } else {
+                    VectorHelper::CopyValue(inputElementVector.get(), static_cast<int32_t>(i), newElementVector,
+                        newElementIndex);
+                }
                 newElementIndex++;
             }
         }

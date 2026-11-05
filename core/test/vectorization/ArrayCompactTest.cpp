@@ -408,6 +408,56 @@ TEST_F(ArrayCompactTest, BooleanArrayWithNulls)
     delete result;
 }
 
+TEST_F(ArrayCompactTest, PreservesNullFieldsInRetainedStructs)
+{
+    using omniruntime::type::ArrayType;
+    using omniruntime::type::IntType;
+    using omniruntime::type::RowType;
+
+    auto nullableField = std::make_shared<Vector<int32_t>>(3);
+    nullableField->SetValue(0, 123);
+    nullableField->SetNull(0);
+    nullableField->SetValue(2, 9);
+    auto retainedField = std::make_shared<Vector<int32_t>>(3);
+    retainedField->SetValue(0, 7);
+    retainedField->SetValue(2, 8);
+    auto elements = std::make_shared<RowVector>(3);
+    elements->AddChild(nullableField);
+    elements->AddChild(retainedField);
+    elements->SetNull(1);
+
+    auto *array = new ArrayVector(1, elements);
+    array->SetOffset(1, 3);
+    auto input = std::make_unique<VectorBatch>(1);
+    input->Append(array);
+
+    std::vector<omniruntime::type::DataTypePtr> fields{IntType(), IntType()};
+    auto arrayType = std::make_shared<ArrayType>(std::make_shared<RowType>(fields));
+    auto expr = FuncExpr("array_compact", {new FieldExpr(0, arrayType)}, arrayType);
+    ExecutionContext context;
+    context.SetResultRowSize(1);
+    ExprEval eval(input.get(), &context);
+    eval.VisitExpr(expr);
+    std::unique_ptr<BaseVector> result(eval.GetResult());
+
+    auto *resultArray = dynamic_cast<ArrayVector *>(result.get());
+    ASSERT_NE(resultArray, nullptr);
+    ASSERT_EQ(resultArray->GetSize(0), 2);
+    auto *resultRows = dynamic_cast<RowVector *>(resultArray->GetElementVector().get());
+    ASSERT_NE(resultRows, nullptr);
+    EXPECT_FALSE(resultRows->IsNull(0));
+    EXPECT_FALSE(resultRows->IsNull(1));
+    auto *first = static_cast<Vector<int32_t> *>(resultRows->ChildAt(0).get());
+    auto *second = static_cast<Vector<int32_t> *>(resultRows->ChildAt(1).get());
+    EXPECT_TRUE(first->IsNull(0));
+    EXPECT_FALSE(first->IsNull(1));
+    EXPECT_EQ(first->GetValue(1), 9);
+    EXPECT_FALSE(second->IsNull(0));
+    EXPECT_FALSE(second->IsNull(1));
+    EXPECT_EQ(second->GetValue(0), 7);
+    EXPECT_EQ(second->GetValue(1), 8);
+}
+
 /// array_compact on array<array<int>> removes only null outer elements (Velox/Spark semantics).
 TEST_F(ArrayCompactTest, NestedArrayOfIntRemovesNullOuterElements)
 {
