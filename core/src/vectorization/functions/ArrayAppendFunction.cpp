@@ -29,10 +29,10 @@ static void ReleaseInput(BaseVector *input)
 template <typename T>
 static T GetElementValue(BaseVector *vec, int32_t row)
 {
-    if (vec->GetEncoding() == OMNI_ENCODING_CONST) {
-        return static_cast<ConstVector<T> *>(vec)->GetConstValue();
-    }
-    return static_cast<Vector<T> *>(vec)->GetValue(row);
+    // Probe columns produced by a hash join are dictionary-encoded. A dictionary vector
+    // derives from Vector<T> but its raw values buffer is null, so reading it through
+    // Vector<T>::GetValue segfaults; resolve the value by encoding instead.
+    return VectorHelper::GetValueFromVector<T>(vec, row);
 }
 
 void ArrayAppendFunction::Apply(std::stack<BaseVector *> &args, const DataTypePtr &outputType, BaseVector *&result,
@@ -309,18 +309,9 @@ void ArrayAppendFunction::ProcessAppendVarchar(ArrayVector *arrayVec, BaseVector
         if (IsElementNull(elementVec, row)) {
             typedResultElementVec->SetNull(static_cast<int32_t>(outputOffset));
         } else {
-            std::string_view appendValue;
-            if (elementVec->GetEncoding() == OMNI_ENCODING_CONST) {
-                auto *constVec = dynamic_cast<ConstVector<std::string_view> *>(elementVec);
-                if (constVec != nullptr) {
-                    appendValue = constVec->GetConstValue();
-                }
-            } else {
-                auto *varcharVec = dynamic_cast<VarcharVector *>(elementVec);
-                if (varcharVec != nullptr) {
-                    appendValue = varcharVec->GetValue(row);
-                }
-            }
+            // Same encoding caveat as GetElementValue: dictionary-encoded append values
+            // are not reachable through Vector<LargeStringContainer<...>>.
+            auto appendValue = VectorHelper::GetStringValueFromVector(elementVec, row);
             typedResultElementVec->SetValue(static_cast<int32_t>(outputOffset), appendValue);
         }
         outputOffset++;
