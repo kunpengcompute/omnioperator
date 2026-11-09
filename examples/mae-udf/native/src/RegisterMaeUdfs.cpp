@@ -1,0 +1,108 @@
+#include "udf/MaeUdfRegistry.h"
+#include "udf/Udf.h"
+
+#include <mutex>
+#include <stdexcept>
+
+namespace mae::udf {
+using namespace omniruntime::type;
+using namespace omniruntime::vectorization;
+
+const char *TypeName(DataTypeId type)
+{
+    switch (type) {
+        case OMNI_INT: return "int";
+        case OMNI_LONG: return "bigint";
+        case OMNI_VARBINARY: return "binary";
+        case OMNI_VARCHAR: return "varchar";
+        default: throw std::invalid_argument("MAE UDF: unsupported scalar signature");
+    }
+}
+
+std::vector<Signature> &Signatures()
+{
+    static std::vector<Signature> signatures = [] {
+        std::vector<Signature> s;
+        auto add = [&](const char *name, ScalarId id, DataTypeId output, std::vector<DataTypeId> inputs) {
+            Signature value{name, id, output, std::move(inputs), {}};
+            for (auto type : value.inputs) {
+                value.inputNames.push_back(TypeName(type));
+            }
+            s.push_back(std::move(value));
+        };
+#define BENCH "com.huawei.mae.rdts.cbb.bench.hiveudf."
+#define MODEL "com.huawei.mae.rdts.sql.modelengine.hiveudf."
+#define ADD(P, N, O, ...) add(P "UDF" #N, ScalarId::N, O, {__VA_ARGS__})
+        ADD(BENCH, CalcImeisvType, OMNI_INT, OMNI_VARBINARY);
+        ADD(MODEL, ExtractGNodeBSigUTCTime, OMNI_LONG, OMNI_LONG, OMNI_INT, OMNI_INT);
+        ADD(BENCH, ExtractTacFromIMEISV, OMNI_INT, OMNI_VARBINARY, OMNI_INT, OMNI_INT, OMNI_INT);
+        ADD(MODEL, GenCGIStr, OMNI_VARCHAR, OMNI_LONG);
+        ADD(MODEL, GenCgi, OMNI_LONG, OMNI_LONG, OMNI_LONG, OMNI_INT);
+        ADD(MODEL, GenNeId, OMNI_LONG, OMNI_INT);
+        ADD(BENCH, GenNrCellKey, OMNI_LONG, OMNI_INT, OMNI_INT);
+        ADD(BENCH, GenNrCellKey, OMNI_LONG, OMNI_LONG, OMNI_INT);
+        ADD(BENCH, GenNrCellKey, OMNI_LONG, OMNI_INT, OMNI_LONG);
+        ADD(BENCH, GenNrCellKey, OMNI_LONG, OMNI_LONG, OMNI_LONG);
+        ADD(BENCH, GetChangeAbnormalMrCnt, OMNI_INT, OMNI_INT, OMNI_INT);
+        ADD(BENCH, GetChangeMrCnt, OMNI_INT, OMNI_INT);
+        ADD(BENCH, GetModifyAbnormalMrCnt, OMNI_INT, OMNI_INT, OMNI_INT, OMNI_LONG, OMNI_INT, OMNI_INT, OMNI_INT);
+        ADD(BENCH, GetModifyMrCnt, OMNI_INT, OMNI_INT, OMNI_LONG, OMNI_INT, OMNI_INT, OMNI_INT);
+        ADD(BENCH, ShardByLonLat, OMNI_VARCHAR, OMNI_LONG, OMNI_LONG);
+        ADD(MODEL, TranferDRsrp, OMNI_INT, OMNI_INT);
+        ADD(MODEL, TranferDRsrq, OMNI_INT, OMNI_INT);
+        ADD(MODEL, TranferDSinr, OMNI_INT, OMNI_INT);
+#undef ADD
+#undef BENCH
+#undef MODEL
+        return s;
+    }();
+    return signatures;
+}
+
+// Use the existing simple-factory lookup slot with our nullable batch adapter.
+// Both VectorFunction::Find overloads can resolve it. SimpleFunction's automatic
+// NULL intersection is deliberately not used; no engine source change is needed.
+class MaeAdapterFactory final : public SimpleFunctionAdapterFactory {
+public:
+    explicit MaeAdapterFactory(Signature signature) : signature_(std::move(signature)) {}
+
+    std::unique_ptr<VectorFunction> createVectorFunction(const std::vector<DataTypeId> &,
+        const omniruntime::config::QueryConfig &, const std::vector<omniruntime::vec::BaseVector *> &) const override
+    {
+        return MakeScalarFunction(signature_);
+    }
+
+private:
+    Signature signature_;
+};
+} // namespace mae::udf
+
+DEFINE_GET_NUM_UDF
+{
+    return static_cast<int>(mae::udf::Signatures().size());
+}
+
+DEFINE_GET_UDF_ENTRIES
+{
+    auto &signatures = mae::udf::Signatures();
+    for (size_t i = 0; i < signatures.size(); ++i) {
+        auto &s = signatures[i];
+        udfEntries[i] = {s.name, mae::udf::TypeName(s.output), static_cast<int>(s.inputs.size()),
+            s.inputNames.data(), false, false};
+    }
+}
+
+DEFINE_REGISTER_UDF
+{
+    static std::once_flag once;
+    std::call_once(once, [] {
+        using namespace omniruntime::vectorization;
+        for (const auto &signature : mae::udf::Signatures()) {
+            const auto key = std::make_shared<omniruntime::codegen::FunctionSignature>(
+                signature.name, signature.inputs, signature.output);
+            VectorFunction::simpleFunctionFactoryMap_.emplace(key, [signature]() {
+                return std::make_unique<mae::udf::MaeAdapterFactory>(signature);
+            });
+        }
+    });
+}
