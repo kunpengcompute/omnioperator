@@ -47,9 +47,13 @@ cmake --build native/build -j
 
 原有 MAE Java UDF jar、classpath 和 Omni 插件配置继续保留。尚未加载原 jar 时，使用 `--jars /实际路径/原MAE-UDF.jar` 分发；Driver/Executor 均须能加载对应 Java 类。配置应在 Spark 启动时传入。
 
+首次使用本分支的 Scala UDF 接入功能，须重新编译并部署本次同步后的 `Gluten_zx` bundle（包含 JVM 和 `cpp-omni` Native 库），然后重启 Spark 应用。只替换 `libmae_udf.so` 不会更新 Gluten 的表达式转换逻辑。已有 Executor 路径修复保留，每个进程各自解析上述 `file://` 路径。
+
+ARM 环境请使用包含 `string_ref.h` NEON 指针修复的 Omni SDK 头文件；编译 UDF 默认优先读取 `OMNI_HOME/lib/include`，仅更新仓库源码不会更新已安装头文件。
+
 ## 3. SQL 调用
 
-已注册的原 SQL 函数可继续调用。新会话需要注册时，例如：
+以下为 Hive UDF 的注册方式，插件按 Java 完整类名匹配。新会话例如：
 
 ```sql
 CREATE TEMPORARY FUNCTION calc_imeisv_type
@@ -64,6 +68,14 @@ SQL 函数别名可以自定；Java 类名、参数和返回类型必须与插�
 | --- | --- |
 | `com.huawei.mae.rdts.cbb.bench.hiveudf` | `UDFCalcImeisvType`、`UDFExtractTacFromIMEISV`、`UDFGenNrCellKey`、`UDFGetChangeAbnormalMrCnt`、`UDFGetChangeMrCnt`、`UDFGetModifyAbnormalMrCnt`、`UDFGetModifyMrCnt`、`UDFShardByLonLat` |
 | `com.huawei.mae.rdts.sql.modelengine.hiveudf` | `UDFExtractGNodeBSigUTCTime`、`UDFGenCGIStr`、`UDFGenCgi`、`UDFGenNeId`、`UDFTranferDRsrp`、`UDFTranferDRsrq`、`UDFTranferDSinr` |
+
+### Spark Java / Scala 注册入口
+
+通过 Spark API 注册后生成 `ScalaUDF` 的函数，也可使用本次同步的接入功能。Gluten 依次尝试匹配捕获的 Spark Java `UDF0`～`UDF22` 实现类全名、SQL 注册名；其中一个必须等于 `.so` 元数据中的注册名。当前 MAE 插件注册的是上表 Java 完整类名，普通 Scala lambda 的短 SQL 名不会自动匹配到这些类。沿用 Hive 类时优先使用上面的 `CREATE TEMPORARY FUNCTION`；不能仅凭 SQL 名相似就认定已下推。
+
+匹配后仍需参数个数、类型、顺序和返回类型一致。例如现场 `getModifyMrCnt(Cause, NrTargetCellInfo)` 为两个参数，而本插件 `UDFGetModifyMrCnt` 是五个参数，不能直接替代；须提供该两参数实现及 struct 类型后再适配。
+
+未注册 Native 的 UDF 在符合类型、确定性和配置等条件的 SELECT 中可使用 Omni PartialProject，UDF 部分仍在 JVM 执行；不满足条件时保留 Spark fallback。这不表示 WHERE 中任意 UDF 都可下推。
 
 `UDFGenNrCellKey` 包含 int/int、bigint/int、int/bigint、bigint/bigint 四个重载。插件精确匹配参数类型，不启用自动类型转换。`UDFExtractTacFromIMEISV` 要求 `0 <= start <= end <= 8`。
 
