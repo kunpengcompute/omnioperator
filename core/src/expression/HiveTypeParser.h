@@ -19,6 +19,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -140,5 +141,6 @@ private:
 private:
     std::vector<std::unique_ptr<TokenMetadata>> metadata_;
     folly::StringPiece remaining_;
+    std::mutex parseMutex_;
 };
 }
