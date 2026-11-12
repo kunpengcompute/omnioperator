@@ -1,6 +1,7 @@
 #include "udf/MaeUdfRegistry.h"
 #include "udf/Udf.h"
 
+#include <initializer_list>
 #include <mutex>
 #include <stdexcept>
 
@@ -23,34 +24,40 @@ std::vector<Signature> &Signatures()
 {
     static std::vector<Signature> signatures = [] {
         std::vector<Signature> s;
-        auto add = [&](const char *name, ScalarId id, DataTypeId output, std::vector<DataTypeId> inputs) {
+        auto add = [&](const char *name, ScalarId id, DataTypeId output, std::vector<DataTypeId> inputs,
+                       std::initializer_list<const char *> scalaNames) {
             Signature value{name, id, output, std::move(inputs), {}};
             for (auto type : value.inputs) {
                 value.inputNames.push_back(TypeName(type));
+            }
+            for (const auto *scalaName : scalaNames) {
+                s.emplace_back(value).name = scalaName;
             }
             s.push_back(std::move(value));
         };
 #define BENCH "com.huawei.mae.rdts.cbb.bench.hiveudf."
 #define MODEL "com.huawei.mae.rdts.sql.modelengine.hiveudf."
-#define ADD(P, N, O, ...) add(P "UDF" #N, ScalarId::N, O, {__VA_ARGS__})
-        ADD(BENCH, CalcImeisvType, OMNI_INT, OMNI_VARBINARY);
-        ADD(MODEL, ExtractGNodeBSigUTCTime, OMNI_LONG, OMNI_LONG, OMNI_INT, OMNI_INT);
-        ADD(BENCH, ExtractTacFromIMEISV, OMNI_INT, OMNI_VARBINARY, OMNI_INT, OMNI_INT, OMNI_INT);
-        ADD(MODEL, GenCGIStr, OMNI_VARCHAR, OMNI_LONG);
-        ADD(MODEL, GenCgi, OMNI_LONG, OMNI_LONG, OMNI_LONG, OMNI_INT);
-        ADD(MODEL, GenNeId, OMNI_LONG, OMNI_INT);
-        ADD(BENCH, GenNrCellKey, OMNI_LONG, OMNI_INT, OMNI_INT);
-        ADD(BENCH, GenNrCellKey, OMNI_LONG, OMNI_LONG, OMNI_INT);
-        ADD(BENCH, GenNrCellKey, OMNI_LONG, OMNI_INT, OMNI_LONG);
-        ADD(BENCH, GenNrCellKey, OMNI_LONG, OMNI_LONG, OMNI_LONG);
-        ADD(BENCH, GetChangeAbnormalMrCnt, OMNI_INT, OMNI_INT, OMNI_INT);
-        ADD(BENCH, GetChangeMrCnt, OMNI_INT, OMNI_INT);
-        ADD(BENCH, GetModifyAbnormalMrCnt, OMNI_INT, OMNI_INT, OMNI_INT, OMNI_LONG, OMNI_INT, OMNI_INT, OMNI_INT);
-        ADD(BENCH, GetModifyMrCnt, OMNI_INT, OMNI_INT, OMNI_LONG, OMNI_INT, OMNI_INT, OMNI_INT);
-        ADD(BENCH, ShardByLonLat, OMNI_VARCHAR, OMNI_LONG, OMNI_LONG);
-        ADD(MODEL, TranferDRsrp, OMNI_INT, OMNI_INT);
-        ADD(MODEL, TranferDRsrq, OMNI_INT, OMNI_INT);
-        ADD(MODEL, TranferDSinr, OMNI_INT, OMNI_INT);
+#define ADD(P, N, SQL_NAME, O, ...) add(P "UDF" #N, ScalarId::N, O, {__VA_ARGS__}, {SQL_NAME})
+        ADD(BENCH, CalcImeisvType, "calcImeisvType", OMNI_INT, OMNI_VARBINARY);
+        ADD(MODEL, ExtractGNodeBSigUTCTime, "extractGNodeBSigUTCTime", OMNI_LONG, OMNI_LONG, OMNI_INT, OMNI_INT);
+        ADD(BENCH, ExtractTacFromIMEISV, "extractTacFromIMEISV", OMNI_INT, OMNI_VARBINARY, OMNI_INT, OMNI_INT,
+            OMNI_INT);
+        ADD(MODEL, GenCGIStr, "genCgiStr", OMNI_VARCHAR, OMNI_LONG);
+        add(MODEL "UDFGenCgi", ScalarId::GenCgi, OMNI_LONG, {OMNI_LONG, OMNI_LONG, OMNI_INT}, {"genCgi", "genCGI"});
+        ADD(MODEL, GenNeId, "genNeId", OMNI_LONG, OMNI_INT);
+        ADD(BENCH, GenNrCellKey, "genNrCellKey", OMNI_LONG, OMNI_INT, OMNI_INT);
+        ADD(BENCH, GenNrCellKey, "genNrCellKey", OMNI_LONG, OMNI_LONG, OMNI_INT);
+        ADD(BENCH, GenNrCellKey, "genNrCellKey", OMNI_LONG, OMNI_INT, OMNI_LONG);
+        ADD(BENCH, GenNrCellKey, "genNrCellKey", OMNI_LONG, OMNI_LONG, OMNI_LONG);
+        ADD(BENCH, GetChangeAbnormalMrCnt, "getChangeAbnormalMrCnt", OMNI_INT, OMNI_INT, OMNI_INT);
+        ADD(BENCH, GetChangeMrCnt, "getChangeMrCnt", OMNI_INT, OMNI_INT);
+        ADD(BENCH, GetModifyAbnormalMrCnt, "getModifyAbnormalMrCnt", OMNI_INT, OMNI_INT, OMNI_INT, OMNI_LONG,
+            OMNI_INT, OMNI_INT, OMNI_INT);
+        ADD(BENCH, GetModifyMrCnt, "getModifyMrCnt", OMNI_INT, OMNI_INT, OMNI_LONG, OMNI_INT, OMNI_INT, OMNI_INT);
+        ADD(BENCH, ShardByLonLat, "shardByLonLat", OMNI_VARCHAR, OMNI_LONG, OMNI_LONG);
+        ADD(MODEL, TranferDRsrp, "tranferDRsrp", OMNI_INT, OMNI_INT);
+        ADD(MODEL, TranferDRsrq, "tranferDRsrq", OMNI_INT, OMNI_INT);
+        ADD(MODEL, TranferDSinr, "tranferDSinr", OMNI_INT, OMNI_INT);
 #undef ADD
 #undef BENCH
 #undef MODEL

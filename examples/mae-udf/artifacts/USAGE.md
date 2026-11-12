@@ -75,9 +75,27 @@ SQL 函数别名可以自定；Java 类名、参数和返回类型必须与插�
 
 ### Spark Java / Scala 注册入口
 
-通过 Spark API 注册后生成 `ScalaUDF` 的函数，也可使用本次同步的接入功能。Gluten 依次尝试匹配捕获的 Spark Java `UDF0`～`UDF22` 实现类全名、SQL 注册名；其中一个必须等于 `.so` 元数据中的注册名。当前 MAE 插件注册的是上表 Java 完整类名，普通 Scala lambda 的短 SQL 名不会自动匹配到这些类。沿用 Hive 类时优先使用上面的 `CREATE TEMPORARY FUNCTION`；不能仅凭 SQL 名相似就认定已下推。
+通过 Spark API 注册后生成 `ScalaUDF` 的函数，可以用 Spark 注册时保存的函数名匹配插件。MAE 插件同时登记上表的 Hive 类全名和以下 CBB／RCA Scala 函数名，共用对应的 C++ 实现和签名。
 
-匹配后仍需参数个数、类型、顺序和返回类型一致。例如现场 `getModifyMrCnt(Cause, NrTargetCellInfo)` 为两个参数，而本插件 `UDFGetModifyMrCnt` 是五个参数，不能直接替代；须提供该两参数实现及 struct 类型后再适配。
+| Scala 注册名 | 插件签名 |
+| --- | --- |
+| `calcImeisvType` | `(binary) → int` |
+| `extractGNodeBSigUTCTime` | `(bigint, int, int) → bigint` |
+| `extractTacFromIMEISV` | `(binary, int, int, int) → int` |
+| `genCgi`、`genCGI` | `(bigint, bigint, int) → bigint` |
+| `genCgiStr` | `(bigint) → varchar` |
+| `genNeId` | `(int) → bigint` |
+| `genNrCellKey` | `(int, int)`、`(bigint, int)`、`(int, bigint)`、`(bigint, bigint) → bigint` |
+| `getChangeMrCnt` | `(int) → int` |
+| `getChangeAbnormalMrCnt` | `(int, int) → int` |
+| `getModifyMrCnt` | `(int, bigint, int, int, int) → int` |
+| `getModifyAbnormalMrCnt` | `(int, int, bigint, int, int, int) → int` |
+| `shardByLonLat` | `(bigint, bigint) → varchar` |
+| `tranferDRsrp`、`tranferDRsrq`、`tranferDSinr` | `(int) → int` |
+
+重新编译并在 Driver 和 Executor 部署新版 `libmae_udf.so`，配套使用带严格 Scala UDF 签名校验的 Gluten。插件按 Spark 注册时保存的大小写匹配。`genCgi` 和 `genCGI` 指向同一个实现，用于匹配两种注册拼写。
+
+匹配还要求参数个数、类型、顺序和返回类型一致。CBB 的 `getModifyMrCnt` 和 `getModifyAbnormalMrCnt` 接收 STRUCT，插件里的 Hive 版本接收展开后的标量参数。两者需要核对 Scala 实现的 STRUCT 和 NULL 语义后再提供对应签名。
 
 未注册 Native 的 UDF 在符合类型、确定性和配置等条件的 SELECT 中可使用 Omni PartialProject，UDF 部分仍在 JVM 执行；不满足条件时保留 Spark fallback。这不表示 WHERE 中任意 UDF 都可下推。
 
