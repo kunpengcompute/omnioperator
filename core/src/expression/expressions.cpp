@@ -483,7 +483,7 @@ static std::shared_ptr<VectorFunction> CreateDecimalArithmeticFunction(Operator 
     DataTypeId resultId = resultType->GetId();
     if (op == Operator::MUL && TypeUtil::IsDecimalType(leftId) && TypeUtil::IsDecimalType(rightId) &&
         TypeUtil::IsDecimalType(resultId)) {
-        return std::make_shared<vectorization::DecimalMultiplyFunction>(leftType, rightType);
+        return std::make_shared<vectorization::DecimalMultiplyFunction>(leftType, rightType, resultType);
     }
     if (op == Operator::DIV && leftId == rightId && leftId == resultId &&
         (leftId == OMNI_DECIMAL64 || leftId == OMNI_DECIMAL128)) {
