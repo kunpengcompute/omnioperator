@@ -34,6 +34,20 @@ inline bool IsAbnormal(Int value)
     return value && (*value == 0 || *value == 1);
 }
 
+inline bool IsX2CauseAbnormal(int32_t cause)
+{
+    switch (cause) {
+        case 256:
+        case 257:
+        case 258:
+        case 260:
+        case 279:
+        case 299:
+        case 303: return true;
+        default: return false;
+    }
+}
+
 inline bool TargetEffective(Long node, Int cell, Int pci, Int frequency)
 {
     return node && cell && pci && frequency && *node >= 0 && *cell >= 0 &&

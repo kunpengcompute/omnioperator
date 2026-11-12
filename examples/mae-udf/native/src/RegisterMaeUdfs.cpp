@@ -12,6 +12,7 @@ using namespace omniruntime::vectorization;
 const char *TypeName(DataTypeId type)
 {
     switch (type) {
+        case OMNI_BOOLEAN: return "boolean";
         case OMNI_INT: return "int";
         case OMNI_LONG: return "bigint";
         case OMNI_VARBINARY: return "binary";
@@ -25,10 +26,12 @@ std::vector<Signature> &Signatures()
     static std::vector<Signature> signatures = [] {
         std::vector<Signature> s;
         auto add = [&](const char *name, ScalarId id, DataTypeId output, std::vector<DataTypeId> inputs,
-                       std::initializer_list<const char *> scalaNames) {
-            Signature value{name, id, output, std::move(inputs), {}};
-            for (auto type : value.inputs) {
-                value.inputNames.push_back(TypeName(type));
+                       std::initializer_list<const char *> scalaNames, std::vector<const char *> inputNames = {}) {
+            Signature value{name, id, output, std::move(inputs), std::move(inputNames)};
+            if (value.inputNames.empty()) {
+                for (auto type : value.inputs) {
+                    value.inputNames.push_back(TypeName(type));
+                }
             }
             for (const auto *scalaName : scalaNames) {
                 s.emplace_back(value).name = scalaName;
@@ -49,15 +52,29 @@ std::vector<Signature> &Signatures()
         ADD(BENCH, GenNrCellKey, "genNrCellKey", OMNI_LONG, OMNI_LONG, OMNI_INT);
         ADD(BENCH, GenNrCellKey, "genNrCellKey", OMNI_LONG, OMNI_INT, OMNI_LONG);
         ADD(BENCH, GenNrCellKey, "genNrCellKey", OMNI_LONG, OMNI_LONG, OMNI_LONG);
-        ADD(BENCH, GetChangeAbnormalMrCnt, "getChangeAbnormalMrCnt", OMNI_INT, OMNI_INT, OMNI_INT);
-        ADD(BENCH, GetChangeMrCnt, "getChangeMrCnt", OMNI_INT, OMNI_INT);
-        ADD(BENCH, GetModifyAbnormalMrCnt, "getModifyAbnormalMrCnt", OMNI_INT, OMNI_INT, OMNI_INT, OMNI_LONG,
-            OMNI_INT, OMNI_INT, OMNI_INT);
-        ADD(BENCH, GetModifyMrCnt, "getModifyMrCnt", OMNI_INT, OMNI_INT, OMNI_LONG, OMNI_INT, OMNI_INT, OMNI_INT);
+        add(BENCH "UDFGetChangeAbnormalMrCnt", ScalarId::GetChangeAbnormalMrCnt, OMNI_INT, {OMNI_INT, OMNI_INT}, {});
+        add(BENCH "UDFGetChangeMrCnt", ScalarId::GetChangeMrCnt, OMNI_INT, {OMNI_INT}, {});
+        add(BENCH "UDFGetModifyAbnormalMrCnt", ScalarId::GetModifyAbnormalMrCnt, OMNI_INT,
+            {OMNI_INT, OMNI_INT, OMNI_LONG, OMNI_INT, OMNI_INT, OMNI_INT}, {});
+        add(BENCH "UDFGetModifyMrCnt", ScalarId::GetModifyMrCnt, OMNI_INT,
+            {OMNI_INT, OMNI_LONG, OMNI_INT, OMNI_INT, OMNI_INT}, {});
+        add("getChangeAbnormalMrCnt", ScalarId::ScalaGetChangeAbnormalMrCnt, OMNI_INT, {OMNI_INT, OMNI_INT}, {});
+        add("getChangeMrCnt", ScalarId::ScalaGetChangeMrCnt, OMNI_INT, {OMNI_INT}, {});
+        for (const auto *target : {
+            "struct<TargetgNodeBID:int,TargetCellID:int,TargetPCI:int,TargetDLCarrierFreq:int>",
+            "struct<TargetgNodeBID:bigint,TargetCellID:int,TargetPCI:int,TargetDLCarrierFreq:int>"}) {
+            add("getModifyAbnormalMrCnt", ScalarId::ScalaGetModifyAbnormalMrCnt, OMNI_INT,
+                {OMNI_INT, OMNI_INT, OMNI_ROW}, {}, {"int", "int", target});
+            add("getModifyMrCnt", ScalarId::ScalaGetModifyMrCnt, OMNI_INT,
+                {OMNI_INT, OMNI_ROW}, {}, {"int", target});
+        }
         ADD(BENCH, ShardByLonLat, "shardByLonLat", OMNI_VARCHAR, OMNI_LONG, OMNI_LONG);
         ADD(MODEL, TranferDRsrp, "tranferDRsrp", OMNI_INT, OMNI_INT);
         ADD(MODEL, TranferDRsrq, "tranferDRsrq", OMNI_INT, OMNI_INT);
         ADD(MODEL, TranferDSinr, "tranferDSinr", OMNI_INT, OMNI_INT);
+        constexpr const char *sitePosition = "struct<longitude:double,latitude:double>";
+        add(MODEL "UDFExistsSameFreqCellInEllipse", ScalarId::ExistsSameFreqCellInEllipse, OMNI_BOOLEAN,
+            {OMNI_ROW, OMNI_ROW}, {"existsSameFreqCellInEllipse"}, {sitePosition, sitePosition});
 #undef ADD
 #undef BENCH
 #undef MODEL

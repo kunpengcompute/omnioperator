@@ -9,7 +9,8 @@ enum class ScalarId {
     CalcImeisvType, ExtractGNodeBSigUTCTime, ExtractTacFromIMEISV, GenCGIStr,
     GenCgi, GenNeId, GenNrCellKey, GetChangeAbnormalMrCnt, GetChangeMrCnt,
     GetModifyAbnormalMrCnt, GetModifyMrCnt, ShardByLonLat, TranferDRsrp,
-    TranferDRsrq, TranferDSinr
+    TranferDRsrq, TranferDSinr, ExistsSameFreqCellInEllipse,
+    ScalaGetChangeMrCnt, ScalaGetChangeAbnormalMrCnt, ScalaGetModifyMrCnt, ScalaGetModifyAbnormalMrCnt
 };
 
 struct Signature {
