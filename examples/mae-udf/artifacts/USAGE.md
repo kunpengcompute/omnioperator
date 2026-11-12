@@ -75,25 +75,7 @@ SQL 函数别名可以自定；Java 类名、参数和返回类型必须与插�
 
 ### Spark Java / Scala 注册入口
 
-通过 Spark API 注册后生成 `ScalaUDF` 的函数，可以用 Spark 注册时保存的函数名匹配插件。MAE 插件同时登记上表的 Hive 类全名和以下 CBB／RCA Scala 函数名，共用对应的 C++ 实现和签名。
-
-| Scala 注册名 | 插件签名 |
-| --- | --- |
-| `calcImeisvType` | `(binary) → int` |
-| `extractGNodeBSigUTCTime` | `(bigint, int, int) → bigint` |
-| `extractTacFromIMEISV` | `(binary, int, int, int) → int` |
-| `genCgi`、`genCGI` | `(bigint, bigint, int) → bigint` |
-| `genCgiStr` | `(bigint) → varchar` |
-| `genNeId` | `(int) → bigint` |
-| `genNrCellKey` | `(int, int)`、`(bigint, int)`、`(int, bigint)`、`(bigint, bigint) → bigint` |
-| `getChangeMrCnt` | `(int) → int` |
-| `getChangeAbnormalMrCnt` | `(int, int) → int` |
-| `getModifyMrCnt` | `(int, bigint, int, int, int) → int` |
-| `getModifyAbnormalMrCnt` | `(int, int, bigint, int, int, int) → int` |
-| `shardByLonLat` | `(bigint, bigint) → varchar` |
-| `tranferDRsrp`、`tranferDRsrq`、`tranferDSinr` | `(int) → int` |
-
-重新编译并在 Driver 和 Executor 部署新版 `libmae_udf.so`，配套使用带严格 Scala UDF 签名校验的 Gluten。插件按 Spark 注册时保存的大小写匹配。`genCgi` 和 `genCGI` 指向同一个实现，用于匹配两种注册拼写。
+MAE 插件同时登记 Hive 类全名和 Scala 注册短名。Scala 短名按 Spark 注册时保存的拼写精确匹配，具体名称见 `native/src/RegisterMaeUdfs.cpp`。在 Driver 和 Executor 部署新版 `libmae_udf.so` 时，配套使用带严格 Scala UDF 签名校验的 Gluten。
 
 匹配还要求参数个数、类型、顺序和返回类型一致。CBB 的 `getModifyMrCnt` 和 `getModifyAbnormalMrCnt` 接收 STRUCT，插件里的 Hive 版本接收展开后的标量参数。两者需要核对 Scala 实现的 STRUCT 和 NULL 语义后再提供对应签名。
 
