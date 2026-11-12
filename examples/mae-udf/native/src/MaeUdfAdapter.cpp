@@ -159,6 +159,8 @@ public:
                     // The supplied Java and Scala UDFs both return true, including for NULL inputs.
                     Write(output.get(), row, std::optional<bool>{true});
                     break;
+                case ScalarId::SortNbMrList:
+                    throw std::logic_error("sortNbMrList requires the array adapter");
             }
         }
         result = output.release();

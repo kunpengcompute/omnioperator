@@ -26,8 +26,9 @@ std::vector<Signature> &Signatures()
     static std::vector<Signature> signatures = [] {
         std::vector<Signature> s;
         auto add = [&](const char *name, ScalarId id, DataTypeId output, std::vector<DataTypeId> inputs,
-                       std::initializer_list<const char *> scalaNames, std::vector<const char *> inputNames = {}) {
-            Signature value{name, id, output, std::move(inputs), std::move(inputNames)};
+                       std::initializer_list<const char *> scalaNames, std::vector<const char *> inputNames = {},
+                       const char *outputName = nullptr) {
+            Signature value{name, id, output, std::move(inputs), std::move(inputNames), outputName};
             if (value.inputNames.empty()) {
                 for (auto type : value.inputs) {
                     value.inputNames.push_back(TypeName(type));
@@ -47,6 +48,7 @@ std::vector<Signature> &Signatures()
             OMNI_INT);
         ADD(MODEL, GenCGIStr, "genCgiStr", OMNI_VARCHAR, OMNI_LONG);
         add(MODEL "UDFGenCgi", ScalarId::GenCgi, OMNI_LONG, {OMNI_LONG, OMNI_LONG, OMNI_INT}, {"genCgi", "genCGI"});
+        add(MODEL "UDFGenCgi", ScalarId::GenCgi, OMNI_LONG, {OMNI_INT, OMNI_LONG, OMNI_INT}, {});
         ADD(MODEL, GenNeId, "genNeId", OMNI_LONG, OMNI_INT);
         ADD(BENCH, GenNrCellKey, "genNrCellKey", OMNI_LONG, OMNI_INT, OMNI_INT);
         ADD(BENCH, GenNrCellKey, "genNrCellKey", OMNI_LONG, OMNI_LONG, OMNI_INT);
@@ -75,6 +77,8 @@ std::vector<Signature> &Signatures()
         constexpr const char *sitePosition = "struct<longitude:double,latitude:double>";
         add(MODEL "UDFExistsSameFreqCellInEllipse", ScalarId::ExistsSameFreqCellInEllipse, OMNI_BOOLEAN,
             {OMNI_ROW, OMNI_ROW}, {"existsSameFreqCellInEllipse"}, {sitePosition, sitePosition});
+        constexpr const char *nbMr = "array<struct<plmnId:int,neId:bigint,cellId:int,rsrp:int,rsrq:int,carrierFreq:int>>";
+        add(MODEL "UDFSortNbMrList", ScalarId::SortNbMrList, OMNI_ARRAY, {OMNI_ARRAY}, {}, {nbMr}, nbMr);
 #undef ADD
 #undef BENCH
 #undef MODEL
@@ -93,7 +97,7 @@ public:
     std::unique_ptr<VectorFunction> createVectorFunction(const std::vector<DataTypeId> &,
         const omniruntime::config::QueryConfig &, const std::vector<omniruntime::vec::BaseVector *> &) const override
     {
-        return MakeScalarFunction(signature_);
+        return signature_.id == ScalarId::SortNbMrList ? MakeSortNbMrList() : MakeScalarFunction(signature_);
     }
 
 private:
@@ -111,7 +115,8 @@ DEFINE_GET_UDF_ENTRIES
     auto &signatures = mae::udf::Signatures();
     for (size_t i = 0; i < signatures.size(); ++i) {
         auto &s = signatures[i];
-        udfEntries[i] = {s.name, mae::udf::TypeName(s.output), static_cast<int>(s.inputs.size()),
+        udfEntries[i] = {s.name, s.outputName ? s.outputName : mae::udf::TypeName(s.output),
+            static_cast<int>(s.inputs.size()),
             s.inputNames.data(), false, false};
     }
 }

@@ -42,6 +42,7 @@ add_library(mae_udf SHARED
     src/UDFGetModifyMrCnt.cpp
     src/UDFGetModifyAbnormalMrCnt.cpp
     src/UDFShardByLonLat.cpp
+    src/UDFSortNbMrList.cpp
     src/UDFTranferDRsrp.cpp
     src/UDFTranferDRsrq.cpp
     src/UDFTranferDSinr.cpp
