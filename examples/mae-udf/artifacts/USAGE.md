@@ -6,43 +6,26 @@
 
 ## 1. 编译
 
-以下命令在 Linux 上执行。准备已支持动态 UDF 的、版本匹配的 Omni/Gluten 及 Omni 头文件和库。从拉取的 OmniOperator 仓库根目录进入本工程：
+在 Linux 容器里，从 OmniOperator 仓库根目录执行。将 `OMNI_HOME` 设置为与运行环境配套的 Omni SDK 安装目录。
 
 ```bash
-cd examples/mae-udf
-cmake -S native -B native/build \
-  -DCMAKE_BUILD_TYPE=Release \
-  -DOMNI_HOME=/opt/omni-operator
-cmake --build native/build -j
+OMNI_HOME=/home/y00951726/PerformanceDemo/omni-operator-spark32 \
+  bash examples/mae-udf/native/build.sh
 ```
 
-- `native`：CMake 工程目录，对应 `native/CMakeLists.txt`。`-S` 指定该文件所在的目录。
-- `native/src`：实际的 C++ 源码目录。`native/CMakeLists.txt` 中的 `src/UDF*.cpp` 等路径相对于该 CMake 文件，因此指向这里。
-- `native/include/udf`：接口及公共头文件目录。
-- `native/build`：CMake 创建的构建目录，产物为 `native/build/libmae_udf.so`。
-- `/opt/omni-operator`：已有 Omni 的安装目录，按实际环境替换；不是本 UDF 的源码目录。
+脚本单独编译插件，在 `/tmp/mae-udf-build` 保存构建缓存，检查通过后将产物放到 `$OMNI_HOME/udf/libmae_udf.so`。默认使用 Release 和 `nproc` 并行编译。可追加 `--debug`、`--clean`（清理旧编译产物再重编）或 `-j 8`。也可从其他目录用脚本的绝对路径运行。
 
-本工程单独编译 UDF 插件，不需要重编整个 Omni。
-
-如果安装目录只有带版本号的库名，在第一次命令中追加以下参数，替换为实际文件，三者必须与部署版本一致：
-
-```bash
--DOMNI_VECTOR_LIBRARY=/实际路径/libboostkit-omniop-vector-版本.so \
--DOMNI_CODEGEN_LIBRARY=/实际路径/libboostkit-omniop-codegen-版本.so \
--DOMNI_OPERATOR_LIBRARY=/实际路径/libboostkit-omniop-operator-版本.so
-```
-
-头文件默认优先使用安装目录的 `lib/include`，其次使用本仓库 `core/src`。额外依赖头文件可通过 `-DOMNI_DEPENDENCY_INCLUDE_DIRS='/path/one;/path/two'` 指定。
+CMake 从 `$OMNI_HOME/lib` 找到 vector、codegen 和 operator 库，并核对文件名版本和 ELF 架构。SDK 头文件来自 `$OMNI_HOME/lib/include`。旧 ARM SDK 如果含有已知的 NEON 指针类型问题，CMake 仅在构建目录准备兼容头文件副本，安装目录保持原样。
 
 ## 2. 部署和启动
 
-将编译得到的 `native/build/libmae_udf.so` 复制到 Driver 和各 Executor 节点的 `/opt/mae-udf/libmae_udf.so`（也可选择其他统一路径）。这是部署目录，与上述构建目录用途不同。确保各节点可以加载相同版本的 Omni 依赖库。
+将编译得到的 `$OMNI_HOME/udf/libmae_udf.so` 分发到 Driver 和各 Executor 节点的同一绝对路径。确保各节点可以加载相同版本的 Omni 依赖库。
 
 在已有可运行的 Spark+Gluten+Omni 启动命令中增加：
 
 ```bash
---conf spark.gluten.sql.columnar.backend.omni.udfLibraryPaths=file:///opt/mae-udf/libmae_udf.so \
---conf spark.gluten.sql.columnar.backend.omni.driver.udfLibraryPaths=file:///opt/mae-udf/libmae_udf.so
+--conf "spark.gluten.sql.columnar.backend.omni.udfLibraryPaths=file://${OMNI_HOME}/udf/libmae_udf.so" \
+--conf "spark.gluten.sql.columnar.backend.omni.driver.udfLibraryPaths=file://${OMNI_HOME}/udf/libmae_udf.so"
 ```
 
 原有 MAE Java UDF jar、classpath 和 Omni 插件配置继续保留。尚未加载原 jar 时，使用 `--jars /实际路径/原MAE-UDF.jar` 分发；Driver/Executor 均须能加载对应 Java 类。配置应在 Spark 启动时传入。
@@ -52,8 +35,6 @@ cmake --build native/build -j
 本分支也同步了配套动态 UDAF 引擎。首次升级这套 UDF/UDAF 框架时，应同时重新构建部署 `OmniOperator_zx` 与 `Gluten_zx`，使用同一套新头文件和运行库，再构建外部插件；不能让新版 Gluten 搭配缺少 UDAF 注册接口的旧 Omni 库。后续仅修改 MAE 标量插件业务逻辑时，仍可按第 1 节单独编译插件。
 
 UDAF 的接口、示例和构建配置位于 Gluten 仓库的 `cpp-omni/src/udf/Udaf.h` 与 `cpp-omni/src/udf/examples/`；示例 `MyUDAF.cpp`、`MyExtraUDAF.cpp` 随框架迁移保留，构建开关为 `BUILD_CPP_UDAF_EXAMPLES`（默认关闭）。MAE 的这 17 个函数均为标量 UDF，`libmae_udf.so` 不因此新增业务聚合函数。
-
-ARM 环境请使用包含 `string_ref.h` NEON 指针修复的 Omni SDK 头文件；编译 UDF 默认优先读取 `OMNI_HOME/lib/include`，仅更新仓库源码不会更新已安装头文件。
 
 ## 3. SQL 调用
 
