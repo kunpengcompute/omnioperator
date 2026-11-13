@@ -337,6 +337,13 @@ template <typename T> extern DLLEXPORT T Round(T num, int32_t decimals)
     if (std::isnan(num) || std::isinf(num)) {
         return num;
     }
+    // Match Spark's BigDecimal-based rounding: a magnitude large enough to overflow
+    // `num * factor` must round to itself instead of +/-Infinity. At magnitudes
+    // >= 2^(mantissa bits) there is no representable fractional part.
+    const T largeThreshold = static_cast<T>(std::ldexp(1.0, std::is_same_v<T, float> ? 24 : 53));
+    if (std::fabs(num) >= largeThreshold) {
+        return num;
+    }
     int32_t tenthPower = 10;
     double factor = std::pow(tenthPower, decimals);
     if (num < 0) {

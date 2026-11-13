@@ -165,9 +165,15 @@ extern DLLEXPORT void BatchRound(T *num, int32_t *decimals, bool *isAnyNull, T *
 {
     int32_t tenthPower = 10;
     double factor = std::pow(tenthPower, decimals[0]);
+    const T largeThreshold = static_cast<T>(std::ldexp(1.0, std::is_same_v<T, float> ? 24 : 53));
 
     for (int i = 0; i < rowCnt; ++i) {
         if (std::isnan(num[i]) || std::isinf(num[i])) {
+            output[i] = num[i];
+            continue;
+        }
+
+        if (std::fabs(num[i]) >= largeThreshold) {
             output[i] = num[i];
             continue;
         }
