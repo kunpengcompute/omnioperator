@@ -66,7 +66,7 @@ MAE 插件同时登记 Hive 类全名和 Scala 注册短名。Scala 短名按 Sp
 
 `existsSameFreqCellInEllipse` 接收两个 `struct<longitude:double,latitude:double>` 参数。和原 Java、Scala 实现一致，输入为 NULL 时也返回 `true`。使用这些 STRUCT 签名需要配套的 Gluten bundle。
 
-Hive `UDFGenCgi` 支持 INT 和 BIGINT 类型的 `plmnId`。Hive `UDFSortNbMrList` 支持 RCA 使用的 `array<struct<plmnId:int,neId:bigint,cellId:int,rsrp:int,rsrq:int,carrierFreq:int>>`，按 RSRP 降序稳定排序，NULL 数组返回空数组。RCA 调用要求邻区元素及其 RSRP 非 NULL，违反时 Native 会报错。请配套使用支持 Hive GenericUDF 复杂类型签名校验的 Gluten。
+Hive `UDFGenCgi` 支持 INT 和 BIGINT 类型的 `plmnId`。RCA 通过 Hive `UDFSortNbMrList` 注册 `array<struct<plmnId:int,neId:bigint,cellId:int,rsrp:int,rsrq:int,carrierFreq:int>>`。排序遵循客户 Scala `UdfUtils.sortNbMrList`，按 RSRP 降序，同值保持输入顺序，NULL 数组返回空数组。RCA 调用要求邻区元素及其 RSRP 非 NULL，违反时 Native 会报错。请配套使用支持 Hive GenericUDF 复杂类型签名校验的 Gluten。
 
 `UDFTransBinary2Long` 继续使用原 Java 执行路径。
 
