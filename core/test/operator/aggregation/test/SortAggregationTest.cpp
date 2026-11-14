@@ -381,6 +381,53 @@ TEST_F(SortAggregationTest, CountColumn_SkipsNullValues_MultiRowBatch) {
     delete factory;
 }
 
+TEST_F(SortAggregationTest, CountColumn_FilterNullIsFalse) {
+    std::vector<uint32_t> groupByCols{0};
+    DataTypes groupTypes{IntType()};
+    std::vector<std::vector<uint32_t>> aggCols{{1}};
+    std::vector<DataTypes> aggInputTypes{{LongType()}};
+    std::vector<DataTypes> aggOutputTypes{{LongType()}};
+    std::vector<uint32_t> aggFuncTypes{OMNI_AGGREGATION_TYPE_COUNT_COLUMN};
+    std::vector<uint32_t> maskCols{};
+    std::vector<bool> inputRaws{false};
+    std::vector<bool> outputPartials{false};
+    std::vector<int8_t> hasAggFilters(1, 1);
+    OperatorConfig config;
+    auto *factory = new SortAggregationOperatorFactory(
+        groupByCols, groupTypes, aggCols, aggInputTypes, aggOutputTypes,
+        aggFuncTypes, maskCols, inputRaws, outputPartials, hasAggFilters,
+        config, AggregationNode::Step::K_SINGLE);
+    factory->Init();
+    auto *op = factory->CreateOperator();
+
+    constexpr int32_t rowCount = 4;
+    auto *batch = MakeIntBatch({1, 1, 1, 1}, {10, 20, 30, 40});
+    auto *filter = new Vector<bool>(rowCount);
+    // Set the null row's payload to true deliberately: only IsNull() can
+    // distinguish SQL NULL from a true filter value.
+    filter->SetValue(0, true);
+    filter->SetValue(1, false);
+    filter->SetValue(2, true);
+    filter->SetValue(3, true);
+    filter->SetNull(2);
+    batch->Append(filter);
+
+    op->AddInput(batch);
+    op->SetNoMoreInput();
+    VectorBatch *output = nullptr;
+    op->GetOutput(&output);
+    ASSERT_NE(output, nullptr);
+    ASSERT_EQ(output->GetRowCount(), 1);
+    auto *countCol = dynamic_cast<FlatVector *>(output->Get(1));
+    ASSERT_NE(countCol, nullptr);
+    // true rows 0 and 3 count; false and NULL rows are both filtered out.
+    EXPECT_EQ(countCol->Get<int64_t>(0), 2);
+
+    op->Close();
+    delete op;
+    delete factory;
+}
+
 TEST_F(SortAggregationTest, MultipleAggFunctions) {
     std::vector<uint32_t> groupByCols{0};
     DataTypes groupTypes{IntType()};
