@@ -347,6 +347,38 @@ TEST(MinByAggregatorTest, ProcessGroupExtractValuesIntVarchar)
     delete outVec;
 }
 
+// Sort aggregation calls ProcessGroup(state, batch, rowIndex) one row at a time (rowIndex may be > 0).
+TEST(MinByAggregatorTest, ProcessGroupVarcharVarchar_SingleRowAtNonZeroIndex)
+{
+    MinByAggregatorFactory factory;
+    std::vector<int32_t> channels = {0, 1};
+    DataTypes inputTypes(std::vector<DataTypePtr>{VarcharType(10), VarcharType(10)});
+    DataTypes outputTypes(std::vector<DataTypePtr>{VarcharType(10)});
+    auto agg = factory.CreateAggregator(inputTypes, outputTypes, channels, true, false, false);
+    ASSERT_NE(agg, nullptr);
+
+    auto executionContext = std::make_unique<ExecutionContext>();
+    agg->SetExecutionContext(executionContext.get());
+
+    std::string targetCol[] = {"za", "zb", "winner"};
+    std::string keyCol[] = {"z", "y", "a"};
+    VectorBatch *vecBatch = CreateVectorBatch(
+        DataTypes(std::vector<DataTypePtr>{VarcharType(10), VarcharType(10)}), 3, targetCol, keyCol);
+    auto state = NewAndInitState(agg.get());
+    agg->ProcessGroup(state.get(), vecBatch, 2);
+
+    using VarcharVec = Vector<LargeStringContainer<std::string_view>>;
+    VarcharVec *outVec = new VarcharVec(1);
+    std::vector<BaseVector *> extractVectors = {outVec};
+    agg->ExtractValues(state.get(), extractVectors, 0);
+
+    EXPECT_FALSE(outVec->IsNull(0));
+    EXPECT_EQ(std::string(outVec->GetValue(0)), "winner");
+
+    VectorHelper::FreeVecBatch(vecBatch);
+    delete outVec;
+}
+
 // Varchar+Varchar: min_by by string key (lex order). Keys "a","b","c" -> min "a" -> target "aa".
 TEST(MinByAggregatorTest, ProcessGroupExtractValuesVarcharVarchar)
 {

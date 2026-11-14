@@ -158,20 +158,21 @@ void MinByAggregator<COL1_ID, COL2_ID>::ProcessSingleInternal(AggregateState *st
         throw omniruntime::exception::OmniException("Error in MinByAggregator::ProcessSingleInternal(): ", omniExceptionInfo);
     }
 
-    for (int i = 0; i < col2Size; i++) {
-        if (nullMap != nullptr && (*nullMap)[i]) {
+    for (int32_t idx = 0; idx < rowCount; ++idx) {
+        const int32_t rowIdx = rowOffset + idx;
+        if (nullMap != nullptr && (*nullMap)[idx]) {
             continue;
         }
-        if (col2Vector->IsNull(rowOffset + i)) {
+        if (col2Vector->IsNull(rowIdx)) {
             continue;  // Spark: NULL values are ignored from processing by aggregate functions
         }
-        sortKeyType key = VectorHelper::GetFlatValue<COL2_ID>(col2Vector, rowOffset + i);
+        sortKeyType key = VectorHelper::GetFlatValue<COL2_ID>(col2Vector, rowIdx);
         if (key <= minByState->sortKey) {
             minByState->isEmpty = false;
             minByState->sortKey = key;
-            minByState->targetIsNull = col1Vector->IsNull(rowOffset + i);
+            minByState->targetIsNull = col1Vector->IsNull(rowIdx);
             if (!minByState->targetIsNull) {
-                auto targetVal = VectorHelper::GetFlatValue<COL1_ID>(col1Vector, rowOffset + i);
+                auto targetVal = VectorHelper::GetFlatValue<COL1_ID>(col1Vector, rowIdx);
                 if constexpr (IsSupportedStringMinByType(COL1_ID)) {
                     if (this->arenaAllocator != nullptr) {
                         char *copy = reinterpret_cast<char *>(this->arenaAllocator->Allocate(targetVal.size()));
