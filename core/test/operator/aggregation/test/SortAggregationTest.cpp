@@ -344,6 +344,43 @@ TEST_F(SortAggregationTest, LargeGroupSize) {
     delete factory;
 }
 
+TEST_F(SortAggregationTest, CountColumn_SkipsNullValues_MultiRowBatch) {
+    std::vector<uint32_t> groupByCols{0};
+    DataTypes groupTypes{IntType()};
+    std::vector<std::vector<uint32_t>> aggCols{{1}};
+    std::vector<DataTypes> aggInputTypes{{LongType()}};
+    std::vector<DataTypes> aggOutputTypes{{LongType()}};
+    std::vector<uint32_t> aggFuncTypes{OMNI_AGGREGATION_TYPE_COUNT_COLUMN};
+    std::vector<uint32_t> maskCols{};
+    std::vector<bool> inputRaws{false};
+    std::vector<bool> outputPartials{false};
+    std::vector<int8_t> hasAggFilters(1, 0);
+    OperatorConfig config;
+    auto *factory = new SortAggregationOperatorFactory(
+        groupByCols, groupTypes, aggCols, aggInputTypes, aggOutputTypes,
+        aggFuncTypes, maskCols, inputRaws, outputPartials, hasAggFilters,
+        config, AggregationNode::Step::K_SINGLE);
+    factory->Init();
+    auto *op = factory->CreateOperator();
+    // Group 1: one non-null + one null value -> count(expr)=1; group 2: all null -> 0.
+    auto *batch = MakeIntBatchWithNulls(
+        {1, 1, 2, 2, 2}, {false, false, false, false, false},
+        {0, 0, 0, 0, 0}, {false, true, true, true, true});
+    op->AddInput(batch);
+    op->SetNoMoreInput();
+    VectorBatch *output = nullptr;
+    op->GetOutput(&output);
+    ASSERT_NE(output, nullptr);
+    ASSERT_EQ(output->GetRowCount(), 2);
+    auto *countCol = dynamic_cast<FlatVector *>(output->Get(1));
+    ASSERT_NE(countCol, nullptr);
+    EXPECT_EQ(countCol->Get<int64_t>(0), 1);
+    EXPECT_EQ(countCol->Get<int64_t>(1), 0);
+    op->Close();
+    delete op;
+    delete factory;
+}
+
 TEST_F(SortAggregationTest, MultipleAggFunctions) {
     std::vector<uint32_t> groupByCols{0};
     DataTypes groupTypes{IntType()};
