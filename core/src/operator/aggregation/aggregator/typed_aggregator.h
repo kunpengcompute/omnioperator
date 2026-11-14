@@ -130,6 +130,21 @@ class TypedAggregator : public Aggregator {
 public:
     ~TypedAggregator() override = default;
 
+    void ProcessSortedGroup(std::vector<AggregateState *> &rowStates, VectorBatch *vectorBatch,
+        int32_t rowOffset, int32_t rowCount, size_t aggIdx, int32_t filterOffset) override
+    {
+        auto *state = rowStates[0];
+        auto *filterVector = filterOffset >= 0
+            ? static_cast<Vector<bool> *>(vectorBatch->Get(filterOffset))
+            : nullptr;
+        for (int32_t row = rowOffset; row < rowOffset + rowCount; ++row) {
+            if (filterVector == nullptr ||
+                (!filterVector->IsNull(row) && filterVector->GetValue(row))) {
+                ProcessGroup(state, vectorBatch, row);
+            }
+        }
+    }
+
     // Sort aggregation processes one row at a time. Keep this path aligned with
     // the existing no-group and hash-aggregation implementations so every
     // typed aggregator can be used by both aggregation operators.
