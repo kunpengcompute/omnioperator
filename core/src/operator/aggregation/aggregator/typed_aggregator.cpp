@@ -59,21 +59,18 @@ BaseVector* TypedAggregator::GetVector(VectorBatch *vectorBatch, const int32_t r
         for (auto channel : channels) {
             vectors.emplace_back(vectorBatch->Get(channel));
         }
-        for (size_t i = rowOffset; i < rowCount; ++i) {
-            bool isNull = std::any_of(vectors.begin(), vectors.end(), [i](BaseVector* baseVector) {
-                return baseVector->IsNull(i);
+        for (int32_t idx = 0; idx < rowCount; ++idx) {
+            const int32_t rowIdx = rowOffset + idx;
+            bool isNull = std::any_of(vectors.begin(), vectors.end(), [rowIdx](BaseVector *baseVector) {
+                return baseVector->IsNull(rowIdx);
             });
-            nullsBuffer->SetNull(i, isNull);
+            nullsBuffer->SetNull(idx, isNull);
         }
 
         auto channel = channels[0];
         auto vector = vectorBatch->Get(channel);
 
-        auto nullsHelper = nullsBuffer->HasNull() ? std::make_shared<NullsHelper>(nullsBuffer) : nullptr;
-        if (nullsHelper != nullptr) {
-            *nullsHelper += rowOffset;
-        }
-        *nullMap = nullsHelper;
+        *nullMap = nullsBuffer->HasNull() ? std::make_shared<NullsHelper>(nullsBuffer) : nullptr;
         return vector;
     }
 }
