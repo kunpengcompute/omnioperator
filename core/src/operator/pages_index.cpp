@@ -1289,7 +1289,18 @@ void SortNullAndGetValue(BaseVector **sortColumn, int64_t *values, std::vector<u
         uint32_t vecBatchIdx = DecodeSliceIndex(encodedIndex);
         uint32_t rowIdx = DecodePosition(encodedIndex);
         auto column = sortColumn[vecBatchIdx];
-        // Handle ConstVector first: const value is never null, avoid IsNull on ConstVector's small NullsBuffer
+        if constexpr (hasNull) {
+            const auto nullIndex = column->GetEncoding() == OMNI_ENCODING_CONST ? 0 : rowIdx;
+            if (UNLIKELY(column->IsNull(nullIndex))) {
+                // first, put all nulls at the first or at the last according sortNullFirst
+                if constexpr (sortNullFirst) {
+                    Swap(values, addresses, i++, nonNullFrom++); // [0, nonNullFrom)
+                } else { // swap the last nonNull element back to i--,need to CHECK the new i-th element again!
+                    Swap(values, addresses, i, --nonNullTo); // [i, nonNullTo)
+                }
+                continue;
+            }
+        }
         if (UNLIKELY(column->GetEncoding() == OMNI_ENCODING_CONST)) {
             if constexpr (std::is_same_v<RawType, Decimal128>) {
                 values[i] = reinterpret_cast<int64_t>(
@@ -1306,17 +1317,6 @@ void SortNullAndGetValue(BaseVector **sortColumn, int64_t *values, std::vector<u
             }
             ++i;
             continue;
-        }
-        if constexpr (hasNull) {
-            if (UNLIKELY(column->IsNull(rowIdx))) {
-                // first, put all nulls at the first or at the last according sortNullFirst
-                if constexpr (sortNullFirst) {
-                    Swap(values, addresses, i++, nonNullFrom++); // [0, nonNullFrom)
-                } else { // swap the last nonNull element back to i--,need to CHECK the new i-th element again!
-                    Swap(values, addresses, i, --nonNullTo); // [i, nonNullTo)
-                }
-                continue;
-            }
         }
 
         if constexpr (hasDictionary) {
@@ -1387,16 +1387,9 @@ void SortNullAndGetVarcharValue(BaseVector **sortColumn, int64_t *values, std::v
         uint32_t vecBatchIdx = DecodeSliceIndex(encodedIndex);
         uint32_t rowIdx = DecodePosition(encodedIndex);
         auto column = sortColumn[vecBatchIdx];
-        // Handle ConstVector first: const value is never null, avoid IsNull on ConstVector's small NullsBuffer
-        if (UNLIKELY(column->GetEncoding() == OMNI_ENCODING_CONST)) {
-            std::string_view value = static_cast<ConstVector<std::string_view> *>(column)->GetConstValue();
-            values[i] = reinterpret_cast<int64_t>(const_cast<char *>(value.data()));
-            varcharLength[i] = value.length();
-            ++i;
-            continue;
-        }
         if constexpr (hasNull) {
-            if (UNLIKELY(column->IsNull(rowIdx))) {
+            const auto nullIndex = column->GetEncoding() == OMNI_ENCODING_CONST ? 0 : rowIdx;
+            if (UNLIKELY(column->IsNull(nullIndex))) {
                 // first, put all nulls at the first or at the last according sortNullFirst
                 if constexpr (sortNullFirst) {
                     SwapVarchar(values, varcharLength, addresses, i++, nonNullFrom++); // [0, nonNullFrom)
@@ -1405,6 +1398,13 @@ void SortNullAndGetVarcharValue(BaseVector **sortColumn, int64_t *values, std::v
                 }
                 continue;
             }
+        }
+        if (UNLIKELY(column->GetEncoding() == OMNI_ENCODING_CONST)) {
+            std::string_view value = static_cast<ConstVector<std::string_view> *>(column)->GetConstValue();
+            values[i] = reinterpret_cast<int64_t>(const_cast<char *>(value.data()));
+            varcharLength[i] = value.length();
+            ++i;
+            continue;
         }
 
         std::string_view value;
@@ -2296,8 +2296,9 @@ static ALWAYS_INLINE void SetValueNonRow(BaseVector *inputVector, int32_t inputI
     int32_t outputIndex)
 {
     if constexpr (hasNull) {
-        // ConstVector is never null, skip null check for it to avoid NullsBuffer out-of-bounds access
-        if (UNLIKELY(inputVector->GetEncoding() != OMNI_ENCODING_CONST && inputVector->IsNull(inputIndex))) {
+        // A constant vector may only have one null bit, shared by all rows.
+        const auto nullIndex = inputVector->GetEncoding() == OMNI_ENCODING_CONST ? 0 : inputIndex;
+        if (UNLIKELY(inputVector->IsNull(nullIndex))) {
             if constexpr (dataTypeId == OMNI_VARCHAR) {
                 static_cast<VarcharVector *>(outputVector)->SetNull(outputIndex);
             } else if constexpr (dataTypeId == OMNI_ARRAY) {
