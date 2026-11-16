@@ -3,11 +3,14 @@
  */
 #include <gtest/gtest.h>
 #include "vector/vector_helper.h"
+#include "vectorization/ExprEval.h"
 #include "vectorization/functions/SubscriptUtil.h"
 #include "vectorization/functions/If.h"
+#include "vectorization/registration/Register.h"
 
 using namespace omniruntime::type;
 using namespace omniruntime::vec;
+using namespace omniruntime::expressions;
 using namespace omniruntime::vectorization;
 using namespace omniruntime::op;
 
@@ -148,6 +151,76 @@ TEST_P(ComplexArrayItemTest, NestedIfSelectsBranchesAndPreservesNulls)
     EXPECT_TRUE(result->IsNull(3));
     EXPECT_TRUE(result->IsNull(4));
     CheckValue(result.get(), 5, 7);
+}
+
+TEST(ArrayStructFieldTest, DirectFieldProjectionPreservesNullsAndOwnsResult)
+{
+    RegisterFunctions::RegisterAllFunctions("");
+    auto fieldType = std::make_shared<ArrayType>(IntType());
+    auto rowType = std::make_shared<RowType>(std::vector<DataTypePtr>{IntType(), fieldType},
+        std::vector<std::string>{"unused", "items"});
+    auto arrayType = std::make_shared<ArrayType>(rowType);
+
+    constexpr int32_t rowCount = 8;
+    for (bool oneBased : {false, true}) {
+        auto child = MakeElements(fieldType, 6);
+        child->BaseVector::SetNull(2);
+        auto structs = std::make_shared<RowVector>(6,
+            std::vector<std::shared_ptr<BaseVector>>{MakeElements(IntType(), 6, 19), child});
+        // A NULL Struct may still have valid child data.
+        structs->BaseVector::SetNull(1);
+        auto *array = new ArrayVector(rowCount, structs);
+        const int32_t offsets[] = {0, 1, 2, 3, 4, 5, 5, 5, 6};
+        for (int32_t i = 0; i <= rowCount; ++i) {
+            array->SetOffset(i, offsets[i]);
+        }
+        array->BaseVector::SetNull(3);
+        auto *indices = new Vector<int32_t>(rowCount);
+        const int32_t indexValues[] = {oneBased ? -1 : 0, oneBased ? 1 : 0, oneBased ? 1 : 0,
+            0, oneBased ? 1 : 0, oneBased ? 1 : 0, oneBased ? -2 : -1, oneBased ? 1 : 0};
+        for (int32_t i = 0; i < rowCount; ++i) {
+            indices->SetValue(i, indexValues[i]);
+        }
+        indices->SetNull(4);
+        auto batch = std::make_unique<VectorBatch>(rowCount);
+        batch->Append(array);
+        batch->Append(indices);
+
+        ExecutionContext context;
+        context.SetResultRowSize(rowCount);
+        ExprEval eval(batch.get(), &context);
+        std::unique_ptr<BaseVector> results[2];
+        for (int32_t ordinal = 0; ordinal < 2; ++ordinal) {
+            auto *item = new FuncExpr(oneBased ? "element_at" : "get_array_item",
+                {new FieldExpr(0, arrayType), new FieldExpr(1, IntType())}, rowType);
+            FuncExpr field("get_struct_field", {item, new LiteralExpr(ordinal, IntType())}, rowType->Type(ordinal));
+            ASSERT_NE(item->vectorFunction, nullptr);
+            ASSERT_NE(field.vectorFunction, nullptr);
+            eval.VisitExpr(field);
+            results[ordinal].reset(eval.GetResult());
+            if (oneBased && ordinal == 1) {
+                indices->SetValue(5, 0);
+                EXPECT_THROW(eval.VisitExpr(field), omniruntime::exception::OmniException);
+            }
+        }
+
+        batch.reset();
+        structs.reset();
+        child.reset();
+        ASSERT_EQ(results[0]->GetTypeId(), OMNI_INT);
+        ASSERT_EQ(results[1]->GetTypeId(), OMNI_ARRAY);
+        for (auto row : {0, 2, rowCount - 1}) {
+            CheckValue(results[0].get(), row, 19);
+        }
+        for (auto row : {0, rowCount - 1}) {
+            CheckValue(results[1].get(), row);
+        }
+        for (auto row : {1, 3, 4, 5, 6}) {
+            EXPECT_TRUE(results[0]->IsNull(row)) << row;
+            EXPECT_TRUE(results[1]->IsNull(row)) << row;
+        }
+        EXPECT_TRUE(results[1]->IsNull(2));
+    }
 }
 
 INSTANTIATE_TEST_SUITE_P(ComplexTypes, ComplexArrayItemTest, testing::Values(

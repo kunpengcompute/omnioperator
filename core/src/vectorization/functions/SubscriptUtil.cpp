@@ -4,11 +4,98 @@
  */
 
 #include "SubscriptUtil.h"
+#include "vector/vector_copy.h"
 
 namespace omniruntime::vectorization {
 using namespace omniruntime::type;
 using namespace omniruntime::vec;
 using namespace omniruntime::op;
+
+namespace {
+BaseVector *ProjectArrayStructField(BaseVector *elements, const DataTypePtr &fieldType, int32_t fieldOrdinal,
+    int32_t rowCount, int32_t *positions)
+{
+    auto *structs = dynamic_cast<RowVector *>(elements);
+    OMNI_CHECK(structs != nullptr, "get_struct_field expects a row vector");
+    OMNI_CHECK(fieldOrdinal < structs->ChildSize(), "get_struct_field ordinal out of range");
+    auto *child = structs->ChildAt(fieldOrdinal).get();
+
+    const bool batchCopy = child->GetEncoding() != OMNI_ENCODING_CONST;
+    std::vector<copy::RowReference> selected(batchCopy ? rowCount : 0);
+    for (int32_t row = 0; row < rowCount; ++row) {
+        auto &position = positions[row];
+        if (position >= 0 && structs->IsNull(position)) {
+            position = -1;
+        }
+        if (batchCopy) {
+            selected[row] = position < 0 ? copy::RowReference{copy::NULL_SOURCE, 0}
+                                         : copy::RowReference{0, position};
+        }
+    }
+    if (batchCopy) {
+        auto result = std::unique_ptr<BaseVector>(VectorHelper::CreateComplexVector(fieldType.get(), rowCount));
+        if (copy::TryAppendRows({child}, selected, result.get())) {
+            return result.release();
+        }
+    }
+    // Unsupported layouts still materialize only the requested field.
+    return ProjectArrayElements(positions, rowCount, child, fieldType, true);
+}
+
+template <bool oneBased, typename Index>
+BaseVector *ProjectArraySubscript(ArrayVector *array, BaseVector *indices, const DataTypePtr &outputType,
+    int32_t fieldOrdinal)
+{
+    const auto rowCount = array->GetSize();
+    const auto &resultType = fieldOrdinal < 0 ? outputType :
+        static_cast<const RowType &>(*outputType).childAt(fieldOrdinal);
+    if (rowCount == 0) {
+        return VectorHelper::CreateComplexVector(resultType.get(), 0);
+    }
+    int32_t positions[rowCount];
+    memset(positions, -1, sizeof(positions));
+    SelectivityVector rows(rowCount);
+    rows.setFromBitsNegate(reinterpret_cast<uint64_t *>(unsafe::UnsafeBaseVector::GetNulls(array)), rowCount);
+    const auto *offsets = array->GetOffsets();
+    rows.applyToSelected([&](int32_t row) {
+        if (indices->IsNull(row)) {
+            return;
+        }
+        int64_t index = VectorHelper::GetValueFromVector<Index>(indices, row);
+        auto length = offsets[row + 1] - offsets[row];
+        if constexpr (oneBased) {
+            if (index == 0) {
+                OMNI_THROW("Runtime Error:",
+                    "The index 0 is invalid!. An index shall be either < 0 or > 0 (the first element has index 1)");
+            }
+            index = index > 0 ? index - 1 : length + index;
+        }
+        if (index >= 0 && index < length) {
+            positions[row] = offsets[row] + index;
+        }
+    });
+
+    auto elements = array->GetElementVector();
+    if (fieldOrdinal >= 0) {
+        return ProjectArrayStructField(elements.get(), resultType, fieldOrdinal, rowCount, positions);
+    }
+    return ProjectArrayElements(positions, rowCount, elements.get(), outputType);
+}
+} // namespace
+
+BaseVector *ApplyArraySubscript(BaseVector *array, BaseVector *indices, const DataTypePtr &outputType,
+    bool oneBased, int32_t fieldOrdinal)
+{
+    auto *arrays = static_cast<ArrayVector *>(array);
+    if (indices->GetTypeId() == OMNI_INT) {
+        return oneBased ? ProjectArraySubscript<true, int32_t>(arrays, indices, outputType, fieldOrdinal)
+                        : ProjectArraySubscript<false, int32_t>(arrays, indices, outputType, fieldOrdinal);
+    }
+    if (oneBased && indices->GetTypeId() == OMNI_LONG) {
+        return ProjectArraySubscript<true, int64_t>(arrays, indices, outputType, fieldOrdinal);
+    }
+    OMNI_THROW("Unsupported type for element_at index {}", std::to_string(indices->GetTypeId()));
+}
 
 /// Decode arguments and transform result into a dictionaryVector where the
 /// dictionary maintains a mapping from a given row to the index of the input

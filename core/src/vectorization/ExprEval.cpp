@@ -6,7 +6,9 @@
 #include "ExprEval.h"
 #include "VectorFunction.h"
 #include "vectorization/LambdaCapture.h"
+#include "vectorization/functions/GetStructField.h"
 #include "vectorization/functions/If.h"
+#include "vectorization/functions/SubscriptUtil.h"
 #include "vector/vector_copy.h"
 #include <memory>
 #include <string>
@@ -50,6 +52,26 @@ private:
     bool *selection_;
     int32_t size_;
     const LambdaExpr *lambda_;
+};
+
+class ArrayStructFieldProjection final : public ReadOnlyVectorFunction {
+public:
+    ArrayStructFieldProjection(bool oneBased, int32_t ordinal)
+        : ReadOnlyVectorFunction(2), oneBased_(oneBased), ordinal_(ordinal) {}
+
+    void ApplyBorrowed(std::stack<BaseVector *> &args, const DataTypePtr &outputType, BaseVector *&result,
+        ExecutionContext *) const override
+    {
+        auto *index = args.top();
+        args.pop();
+        auto *array = args.top();
+        args.pop();
+        result = ApplyArraySubscript(array, index, outputType, oneBased_, ordinal_);
+    }
+
+private:
+    bool oneBased_;
+    int32_t ordinal_;
 };
 } // namespace
 
@@ -892,13 +914,49 @@ void ExprEval::Visit(const IsNullExpr &e)
     inputValues_.push(result);
 }
 
+bool ExprEval::TryProjectArrayStructField(const FuncExpr &e)
+{
+    if (e.arguments.size() != 2 ||
+        dynamic_cast<const GetStructFieldFunction *>(e.vectorFunction.get()) == nullptr) {
+        return false;
+    }
+    const auto *item = dynamic_cast<const FuncExpr *>(e.arguments[0]);
+    const auto *ordinal = dynamic_cast<const LiteralExpr *>(e.arguments[1]);
+    if (item == nullptr || item->arguments.size() != 2 || item->arguments[0]->GetReturnTypeId() != OMNI_ARRAY ||
+        ordinal == nullptr || ordinal->GetReturnTypeId() != OMNI_INT ||
+        ordinal->isRoot || ordinal->isNull || ordinal->intVal < 0) {
+        return false;
+    }
+    const auto *row = dynamic_cast<const RowType *>(item->dataType.get());
+    if (row == nullptr || static_cast<size_t>(ordinal->intVal) >= row->Size()) {
+        return false;
+    }
+    const bool oneBased = dynamic_cast<const SubscriptImpl *>(item->vectorFunction.get()) != nullptr;
+    if (!oneBased && dynamic_cast<const GetArrayItemFunction *>(item->vectorFunction.get()) == nullptr) {
+        return false;
+    }
+
+    // The subscript still evaluates its two inputs in order and keeps the same
+    // NULL and index rules. Only the requested field needs to be materialized.
+    ArrayStructFieldProjection projection(oneBased, ordinal->intVal);
+    FunctionInputs inputs(*this, &projection);
+    inputs.Add(*item->arguments[0]);
+    inputs.Add(*item->arguments[1]);
+    BaseVector *result = nullptr;
+    inputs.Apply(projection, item->dataType, result);
+    inputValues_.push(result);
+    return true;
+}
+
 void ExprEval::Visit(const FuncExpr &e)
 {
     if (e.funcName == "aggregate") {
         VisitArrayAggregate(e);
         return;
     }
-
+    if (e.funcName == "get_struct_field" && TryProjectArrayStructField(e)) {
+        return;
+    }
     const bool needQueryConfig = (e.funcName == "spark_partition_id" || e.funcName == "uuid" || e.funcName == "rand");
     FunctionInputs inputs(*this, needQueryConfig ? nullptr : e.vectorFunction.get());
     for (auto arg : e.arguments) {
