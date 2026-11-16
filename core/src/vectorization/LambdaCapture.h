@@ -244,15 +244,20 @@ inline vec::BaseVector *LookupLambdaCaptureTable(
     return nullptr;
 }
 
-inline void BuildLambdaCapturedVectors(op::ExecutionContext *context, const vec::ArrayVector *array,
+inline void BuildLambdaCapturedVectors(op::ExecutionContext *context, vec::ArrayVector *array,
     int32_t elementCount, std::vector<std::unique_ptr<vec::BaseVector>> &owned,
-    std::vector<vec::BaseVector *> &raw, const expressions::Expr *lambdaBody = nullptr,
-    std::vector<std::vector<std::vector<int32_t>>> *capturedRootPaths = nullptr,
-    std::vector<std::vector<vec::BaseVector *>> *capturedRootVectors = nullptr)
+    std::vector<vec::BaseVector *> &raw, const expressions::Expr *lambdaBody,
+    std::vector<std::vector<std::vector<int32_t>>> &capturedRootPaths,
+    std::vector<std::vector<vec::BaseVector *>> &capturedRootVectors)
 {
     const auto *inputs = context->GetLambdaCaptureInputs();
     if (inputs == nullptr) inputs = context->GetInputVectors();
     if (inputs == nullptr || inputs->empty()) return;
+
+    const auto plan = BuildLambdaCapturePlan(lambdaBody, static_cast<int32_t>(inputs->size()));
+    if (std::none_of(plan.begin(), plan.end(), [](const auto &capture) { return capture.root >= 0; })) {
+        return;
+    }
 
     // Pruned captures may leave the first root (or every primary root) empty.
     const auto *enclosingPaths = context->GetLambdaCaptureInputPaths();
@@ -277,23 +282,46 @@ inline void BuildLambdaCapturedVectors(op::ExecutionContext *context, const vec:
     }
     const auto &selectedRows = context->GetLambdaCaptureSelectedRows(inputSize);
     auto &positions = context->GetLambdaCapturePositionsCache(array, elementCount);
-    if (positions.empty() && elementCount > 0) {
-        positions.reserve(elementCount);
-        for (int32_t row = 0; row < array->GetSize(); ++row) {
-            const int32_t sourceRow = context->hasFilter && inputSize != 0 ? selectedRows[row] : row;
-            const auto begin = array->GetOffset(row);
-            const auto end = array->GetOffset(row + 1);
-            positions.insert(positions.end(), static_cast<size_t>(end - begin), sourceRow);
-        }
+    // Reuse the buffer. A new input array can have the same address as a released one.
+    positions.clear();
+
+    const auto *offsets = array->GetOffsets();
+    bool identity = elementCount == inputSize && array->GetSize() == inputSize &&
+        (!context->hasFilter || selectedRows.size() == static_cast<size_t>(inputSize));
+    for (int32_t row = 0; identity && row < inputSize; ++row) {
+        identity = offsets[row + 1] - offsets[row] == 1;
     }
 
-    const auto plan = BuildLambdaCapturePlan(lambdaBody, static_cast<int32_t>(inputs->size()));
-    if (capturedRootPaths != nullptr) {
-        capturedRootPaths->assign(plan.size(), {});
-    }
-    if (capturedRootVectors != nullptr) {
-        capturedRootVectors->assign(plan.size(), {});
-    }
+    auto expand = [&](vec::BaseVector *source, const std::vector<vec::RowVector *> &parents) -> vec::BaseVector * {
+        if (identity && parents.empty() && source->GetSize() == elementCount) {
+            // The enclosing evaluation owns the source throughout the lambda call.
+            return source;
+        }
+        if (positions.empty()) {
+            positions.reserve(elementCount);
+            for (int32_t row = 0; row < array->GetSize(); ++row) {
+                const int32_t sourceRow = context->hasFilter && inputSize != 0 ? selectedRows[row] : row;
+                positions.insert(positions.end(), static_cast<size_t>(offsets[row + 1] - offsets[row]), sourceRow);
+            }
+        }
+        owned.emplace_back(ExpandCapture(source, positions));
+        auto *captured = owned.back().get();
+        if (captured == nullptr || parents.empty()) {
+            return captured;
+        }
+        for (size_t output = 0; output < positions.size(); ++output) {
+            for (auto *parent : parents) {
+                if (parent->IsNull(positions[output])) {
+                    captured->SetNull(static_cast<int32_t>(output));
+                    break;
+                }
+            }
+        }
+        return captured;
+    };
+
+    capturedRootPaths.resize(plan.size());
+    capturedRootVectors.resize(plan.size());
     // An enclosing lambda may already hold pruned per-path captures for these roots; a hit
     // reuses that vector as the expansion source directly, because parent nulls were
     // already applied when the enclosing capture was built.
@@ -301,8 +329,7 @@ inline void BuildLambdaCapturedVectors(op::ExecutionContext *context, const vec:
     raw.reserve(inputs->size());
     for (int32_t index = 0; index < static_cast<int32_t>(inputs->size()); ++index) {
         auto *input = (*inputs)[index];
-        if (positions.empty() || plan[index].root < 0) {
-            owned.emplace_back();
+        if (plan[index].root < 0) {
             raw.push_back(nullptr);
             continue;
         }
@@ -310,14 +337,7 @@ inline void BuildLambdaCapturedVectors(op::ExecutionContext *context, const vec:
         if (paths.empty()) {
             // Full-column mode: a bare reference consumes the whole column, and pruning
             // fallbacks land here as well.
-            if (input == nullptr) {
-                owned.emplace_back();
-                raw.push_back(nullptr);
-                continue;
-            }
-            owned.emplace_back(ExpandCapture(input, positions));
-            raw.push_back(owned.back().get());
-
+            raw.push_back(input == nullptr ? nullptr : expand(input, {}));
             continue;
         }
         // Pruned mode: resolve every distinct path first so that a failure reverts the whole
@@ -338,43 +358,19 @@ inline void BuildLambdaCapturedVectors(op::ExecutionContext *context, const vec:
             sources[slot] = source;
         }
         if (!allResolved) {
-            if (input == nullptr) {
-                owned.emplace_back();
-                raw.push_back(nullptr);
-                continue;
-            }
-            owned.emplace_back(ExpandCapture(input, positions));
-            raw.push_back(owned.back().get());
-
+            raw.push_back(input == nullptr ? nullptr : expand(input, {}));
             continue;
         }
         std::vector<vec::BaseVector *> slotVectors(paths.size(), nullptr);
         for (size_t slot = 0; slot < paths.size(); ++slot) {
-            owned.emplace_back(ExpandCapture(sources[slot], positions));
-            auto *captured = owned.back().get();
-            if (captured == nullptr) {
-                continue;
-            }
-            const auto &parents = nullableParents[slot];
-            for (size_t output = 0; output < positions.size(); ++output) {
-                for (auto *parent : parents) {
-                    if (parent->IsNull(positions[output])) {
-                        captured->SetNull(static_cast<int32_t>(output));
-                        break;
-                    }
-                }
-            }
-            slotVectors[slot] = captured;
+            slotVectors[slot] = expand(sources[slot], nullableParents[slot]);
         }
         // Single-path roots keep the pruned vector in the primary slot so availableVectors
         // semantics stay unchanged; multi-path roots have no single walkable root, so the
         // primary slot stays null and field references go through the per-path table.
         raw.push_back(paths.size() == 1 ? slotVectors[0] : nullptr);
-        if (capturedRootPaths != nullptr && capturedRootVectors != nullptr) {
-            (*capturedRootPaths)[index] = paths;
-            (*capturedRootVectors)[index] = slotVectors;
-        }
-
+        capturedRootPaths[index] = paths;
+        capturedRootVectors[index] = std::move(slotVectors);
     }
 }
 

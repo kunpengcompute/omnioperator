@@ -83,17 +83,15 @@ namespace omniruntime::vectorization {
             }
             flatElementVec->SetIsField(true);
             int32_t elemSize = flatElementVec->GetSize();
-            std::unique_ptr<BaseVector> lambdaInputHolder(flatElementVec->Slice(0, elemSize));
-            BaseVector *lambdaInputVec = lambdaInputHolder.get();
 
             context->SetResultRowSize(elemSize);
-            ExprEval lambdaEval(context);
+            ExprEval lambdaEval(context, true);
             lambdaEval.paramNameToIdxMap = lambdaExpr->paramNameToIdxMap_;
-            lambdaEval.lambdaParams_.push_back(lambdaInputVec);
+            lambdaEval.lambdaParams_.push_back(flatElementVec);
             std::vector<std::unique_ptr<BaseVector>> capturedOwned;
             BuildLambdaCapturedVectors(
                 context, srcArrVec, elemSize, capturedOwned, lambdaEval.capturedParams_, lambdaBody,
-                &lambdaEval.capturedRootPaths_, &lambdaEval.capturedRootVectors_);
+                lambdaEval.capturedRootPaths_, lambdaEval.capturedRootVectors_);
 
             const bool hadFilter = context->hasFilter;
             const auto *hadCaptureInputs = context->GetLambdaCaptureInputs();

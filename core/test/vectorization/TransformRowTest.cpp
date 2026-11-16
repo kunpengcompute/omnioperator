@@ -81,17 +81,20 @@ TEST(TransformRowTest, StructInputToStructOutput)
     auto arrayType = std::make_shared<ArrayType>(rowType);
     auto values = std::make_shared<Vector<int32_t>>(2);
     values->SetValue(0, 21);
-    values->SetNull(1);
+    values->SetValue(1, 17);
     auto rows = std::make_shared<RowVector>(2, std::vector<std::shared_ptr<BaseVector>>{values});
+    rows->BaseVector::SetNull(1);
     auto *arrays = new ArrayVector(1, rows);
     arrays->SetOffset(0, 0);
     arrays->SetOffset(1, 2);
     auto batch = std::make_unique<VectorBatch>(1);
     batch->Append(arrays);
-    auto *field = new FuncExpr("get_struct_field",
-        {new ParamRefExpr("x", rowType), new LiteralExpr(int32_t(0), IntType())}, IntType());
-    auto *body = new FuncExpr("named_struct", {new BinaryExpr(omniruntime::expressions::Operator::MUL,
-        field, new LiteralExpr(int32_t(2), IntType()), IntType())}, rowType);
+    auto field = [&]() {
+        return new FuncExpr("get_struct_field",
+            {new ParamRefExpr("x", rowType), new LiteralExpr(int32_t(0), IntType())}, IntType());
+    };
+    auto *body = new FuncExpr("named_struct", {new BinaryExpr(omniruntime::expressions::Operator::ADD,
+        field(), field(), IntType())}, rowType);
     FuncExpr expr("transform", {new FieldExpr(0, arrayType),
         new LambdaExpr(body, {rowType}, {{"x", 0}}, rowType)}, arrayType);
     ExprVerifier verifier;
@@ -102,6 +105,9 @@ TEST(TransformRowTest, StructInputToStructOutput)
     ExprEval eval(batch.get(), &context);
     eval.Visit(expr);
     std::unique_ptr<BaseVector> result(eval.GetResult());
+    batch.reset();
+    rows.reset();
+    values.reset();
     auto *out = dynamic_cast<ArrayVector *>(result.get());
     ASSERT_NE(out, nullptr);
     auto *outRows = dynamic_cast<RowVector *>(out->GetElementVector().get());

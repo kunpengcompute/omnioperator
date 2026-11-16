@@ -244,7 +244,12 @@ ExprEval::ExprEval(VectorBatch *vectorBatch, ExecutionContext *context): context
     context->SetInputVectors(&vecBatch_);
 }
 
-ExprEval::ExprEval(ExecutionContext *context): context(context)
+ExprEval::ExprEval(ExecutionContext *context) : ExprEval(context, false)
+{
+}
+
+ExprEval::ExprEval(ExecutionContext *context, bool borrowLambdaInputs)
+    : context(context), borrowLambdaInputs_(borrowLambdaInputs)
 {
     // Lambda evaluation path: inherit the flattened row count set by the enclosing
     // higher-order function (transform/filter/...) before it calls Accept(). Reading
@@ -670,17 +675,23 @@ void ExprEval::Visit(const FieldExpr &e)
 }
 
 ExprEval::FunctionInputs::FunctionInputs(ExprEval &evaluator, const VectorFunction *function)
-    : evaluator_(evaluator), function_(function == nullptr || evaluator.vecBatch_.empty() ||
-        !evaluator.lambdaParams_.empty() || !evaluator.capturedParams_.empty() ||
-        !evaluator.capturedRootPaths_.empty() ? nullptr : function->AsReadOnly())
+    : evaluator_(evaluator), function_(function != nullptr && (evaluator.borrowLambdaInputs_ ||
+        (!evaluator.vecBatch_.empty() && evaluator.lambdaParams_.empty() && evaluator.capturedParams_.empty() &&
+            evaluator.capturedRootPaths_.empty())) ? function->AsReadOnly() : nullptr)
 {
-    // Lambda parameters/captures retain their existing ownership and row mapping.
 }
 
 void ExprEval::FunctionInputs::Add(const Expr &expression)
 {
-    if (function_ != nullptr && expression.GetType() == ExprType::FIELD_E) {
-        if (auto *input = evaluator_.BorrowField(static_cast<const FieldExpr &>(expression))) {
+    if (function_ != nullptr) {
+        BaseVector *input = nullptr;
+        if (expression.GetType() == ExprType::FIELD_E) {
+            input = evaluator_.BorrowField(static_cast<const FieldExpr &>(expression));
+        } else if (evaluator_.borrowLambdaInputs_ && expression.GetType() == ExprType::PARAM_REF_E) {
+            auto *parameter = evaluator_.LambdaParameter(static_cast<const ParamRefExpr &>(expression));
+            input = evaluator_.BorrowProjection(parameter, {}, expression.GetReturnType());
+        }
+        if (input != nullptr) {
             evaluator_.inputValues_.push(input);
             return;
         }
@@ -718,16 +729,21 @@ void ExprEval::FunctionInputs::Apply(const VectorFunction &function, const DataT
 BaseVector *ExprEval::BorrowField(const FieldExpr &field)
 {
     const auto type = field.GetReturnType();
-    if (field.input == nullptr && type->GetId() != OMNI_ARRAY &&
+    if (borrowLambdaInputs_) {
+        if (auto *captured = FindLambdaCapture(field)) {
+            return BorrowProjection(captured, {}, type);
+        }
+    } else if (field.input == nullptr && type->GetId() != OMNI_ARRAY &&
         type->GetId() != OMNI_MAP && type->GetId() != OMNI_ROW) {
         return nullptr;
     }
 
-    if (field.input == nullptr && field.colVal >= 0 && field.colVal < static_cast<int32_t>(vecBatch_.size())) {
-        return BorrowProjection(vecBatch_[field.colVal], {}, type);
+    const auto &available = vecBatch_.empty() ? capturedParams_ : vecBatch_;
+    if (field.input == nullptr && field.colVal >= 0 && field.colVal < static_cast<int32_t>(available.size())) {
+        return BorrowProjection(available[field.colVal], {}, type);
     }
     std::vector<RowVector *> nullableParents;
-    auto *column = ResolveStructField(vecBatch_, StructFieldPath(field), nullableParents);
+    auto *column = ResolveStructField(available, StructFieldPath(field), nullableParents);
     return BorrowProjection(column, nullableParents, type);
 }
 
@@ -883,7 +899,7 @@ std::unique_ptr<BaseVector> ExprEval::EvaluateSelected(const Expr &expr, const s
         selection[inputRows[row]] = true;
     }
     BranchSelection scope(context, selection.get(), static_cast<int32_t>(rows.size()));
-    ExprEval branch(context);
+    ExprEval branch(context, borrowLambdaInputs_);
     branch.inputRowSize = inputRowSize;
     branch.vecBatch_ = vecBatch_;
     branch.lambdaParams_ = lambdaParams_;
@@ -1005,19 +1021,31 @@ void ExprEval::Visit(const FuncExpr &e)
 
 void ExprEval::Visit(const SwitchExpr &e) {}
 
-void ExprEval::Visit(const ParamRefExpr &e) {
+BaseVector *ExprEval::LambdaParameter(const ParamRefExpr &e) const
+{
     auto it = paramNameToIdxMap.find(e.paramName_);
     if (it == paramNameToIdxMap.end() || it->second < 0 ||
         it->second >= static_cast<int32_t>(lambdaParams_.size())) {
         OMNI_THROW("VECTORIZATION_ERROR:", "Lambda parameter is unavailable: " + e.paramName_);
     }
-    vec::BaseVector *paramVec = lambdaParams_.at(it->second);
+    return lambdaParams_[it->second];
+}
+
+void ExprEval::Visit(const ParamRefExpr &e)
+{
+    auto *paramVec = LambdaParameter(e);
     if (context->hasFilter) {
         inputValues_.push(ExpandCapture(paramVec, SelectedInputRows()));
         return;
     }
-    vec::BaseVector *toPush = paramVec->Slice(0, paramVec->GetSize());
-    inputValues_.push(toPush != nullptr ? toPush : paramVec);
+    auto *result = paramVec->Slice(0, paramVec->GetSize());
+    if (result == nullptr && borrowLambdaInputs_) {
+        result = VectorHelper::SliceVector(paramVec, 0, paramVec->GetSize());
+        if (paramVec->GetEncoding() == OMNI_ENCODING_CONST) {
+            result->SetNulls(0, paramVec->GetNullsBuffer(), paramVec->GetSize());
+        }
+    }
+    inputValues_.push(result != nullptr ? result : paramVec);
 }
 
 void ExprEval::Visit(const LambdaExpr &e) {

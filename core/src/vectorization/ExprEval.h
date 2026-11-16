@@ -25,6 +25,7 @@ class ExprEval : public ExprVisitor {
 public:
     ExprEval(vec::VectorBatch *vectorBatch, op::ExecutionContext *context);
     ExprEval(op::ExecutionContext *context);
+    ExprEval(op::ExecutionContext *context, bool borrowLambdaInputs);
 
     ~ExprEval() override {}
 
@@ -95,6 +96,7 @@ private:
     vec::BaseVector *BorrowProjection(vec::BaseVector *source,
         const std::vector<vec::RowVector *> &nullableParents, const type::DataTypePtr &type);
     vec::BaseVector *FindLambdaCapture(const expressions::FieldExpr &field) const;
+    vec::BaseVector *LambdaParameter(const expressions::ParamRefExpr &param) const;
     // Selection-specific copies live only for this evaluator. Function outputs
     // never borrow these objects; the source input batch must remain unchanged.
     std::vector<BorrowedField> borrowedFields_;
@@ -113,6 +115,7 @@ private:
     // Row count of the input batch. Differs from rowSize when a filter is active, because
     // then the expression tree runs over the compacted (selected) rows only.
     int32_t inputRowSize = 0;
+    bool borrowLambdaInputs_ = false;
     mem::Allocator *allocator = mem::Allocator::GetAllocator();
 };
 }
