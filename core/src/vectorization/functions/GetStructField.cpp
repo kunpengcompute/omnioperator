@@ -5,14 +5,15 @@
 #include "GetStructField.h"
 
 #include "vector/row_vector.h"
+#include "vector/vector_copy.h"
 #include "vector/vector_helper.h"
 
 namespace omniruntime::vectorization {
 using namespace omniruntime::type;
 using namespace omniruntime::vec;
 
-void GetStructFieldFunction::Apply(std::stack<BaseVector *> &args, const DataTypePtr &, BaseVector *&result,
-    op::ExecutionContext *context) const
+void GetStructFieldFunction::ApplyBorrowed(std::stack<BaseVector *> &args, const DataTypePtr &, BaseVector *&result,
+    op::ExecutionContext *) const
 {
     OMNI_CHECK(args.size() >= 2, "get_struct_field expects a struct and an ordinal");
     BaseVector *ordinalArg = args.top();
@@ -32,20 +33,23 @@ void GetStructFieldFunction::Apply(std::stack<BaseVector *> &args, const DataTyp
     OMNI_CHECK(ordinal >= 0 && ordinal < rowVector->ChildSize(),
         "get_struct_field ordinal out of range");
 
-    const int32_t rowCount = structArg->GetSize();
-    // Transform releases its input array after evaluating the lambda. Build an
-    // independent result instead of returning a slice that borrows its buffer.
-    auto childType = VectorHelper::GetDataType(rowVector->ChildAt(ordinal).get());
-    result = VectorHelper::CreateComplexVector(childType.get(), rowCount);
+    auto *child = rowVector->ChildAt(ordinal).get();
+    auto outputType = VectorHelper::GetDataType(child);
+    const auto rowCount = rowVector->GetSize();
+    // The result can outlive the input array, including when evaluated inside a lambda.
+    auto projected = std::unique_ptr<BaseVector>(VectorHelper::CreateComplexVector(outputType.get(), rowCount));
+    if (!rowVector->HasNull() && child->GetEncoding() != OMNI_ENCODING_CONST &&
+        copy::TryAppendRange(child, 0, rowCount, projected.get())) {
+        result = projected.release();
+        return;
+    }
     for (int32_t row = 0; row < rowCount; ++row) {
-        if (rowVector->IsNull(row) || rowVector->ChildAt(ordinal)->IsNull(row)) {
-            VectorHelper::SetNull(result, row);
+        if (rowVector->IsNull(row) || child->IsNull(row)) {
+            VectorHelper::SetNull(projected.get(), row);
         } else {
-            VectorHelper::CopyValue(rowVector->ChildAt(ordinal).get(), row, result, row);
+            VectorHelper::CopyValue(child, row, projected.get(), row);
         }
     }
-
-    delete ordinalArg;
-    delete structArg;
+    result = projected.release();
 }
 }
