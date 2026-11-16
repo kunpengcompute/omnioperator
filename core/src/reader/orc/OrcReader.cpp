@@ -39,7 +39,7 @@ std::vector<BaseVector*> *recordBatch, uint64_t &batchRowSize, int *omniTypeId, 
     }
     predicateCondition->ClearSurvivingPositions();
     try {
-        uint8_t *bitMark = predicateCondition->compute(*recordBatch);
+        uint8_t *bitMark = predicateCondition->compute(*recordBatch).trueBits;
         int32_t vectorSize = (*recordBatch)[0]->GetSize();
         if (omniruntime::BitUtil::CountBits(reinterpret_cast<const uint64_t *>(bitMark), 0, vectorSize) == 0) {
             ClearRecordBatch(*recordBatch);
@@ -77,13 +77,6 @@ OrcRowReader::OrcRowReader(std::shared_ptr<FileContents> contents, const std::sh
     predicatePtr = options->GetPredicatePtr();
     rowType_ = options->GetRowType();
     fileRowType_ = options->GetFileRowType();
-    const auto& path = contents_->stream->getName();
-    if (::fs::ShouldLogHdfsFileRead(path)) {
-        std::string diagMsg = "GLUTEN_ORC_READ_DIAG event=NATIVE_ORC_SELECTED_SCHEMA "
-            "reader_impl=current-omnioperator reader_side=native path=" + path +
-            " schema=" + getSelectedType().toString();
-        LogWarn("%s", diagMsg.c_str());
-    }
 }
 
 

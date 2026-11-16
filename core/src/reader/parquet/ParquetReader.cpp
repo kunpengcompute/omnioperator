@@ -79,7 +79,7 @@ bool ReadAndFilterData(ParquetRowReader& rowReaderPtr,
     }
     predicateCondition->ClearSurvivingPositions();
     try {
-        uint8_t *bitMark = predicateCondition->compute(*recordBatch);
+        uint8_t *bitMark = predicateCondition->compute(*recordBatch).trueBits;
         int32_t vectorSize = (*recordBatch)[0]->GetSize();
         if (omniruntime::BitUtil::CountBits(reinterpret_cast<const uint64_t *>(bitMark), 0, vectorSize) == 0) {
             ClearRecordBatch(*recordBatch);

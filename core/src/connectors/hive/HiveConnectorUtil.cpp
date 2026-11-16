@@ -14,7 +14,6 @@
 #include "connectors/hive/TableHandle.h"
 #include <limits>
 #include <cstdint>
-#include <sstream>
 #include "reader/orc/OrcFileOverride.hh"
 #include "reader/filesystem/hdfs_file.h"
 #include "util/debug.h"
@@ -202,19 +201,6 @@ void configureRowReaderOptions(
 
             std::list<std::string> includedColumnsLenArray = baseReaderOpts->GetIncludedColumnsList();
             rowReaderOptions->include(includedColumnsLenArray);
-            if (::fs::ShouldLogHdfsFileRead(hiveSplit->getFilePath())) {
-                std::ostringstream includedColumns;
-                for (const auto& col : includedColumnsLenArray) {
-                    if (includedColumns.tellp() > 0) {
-                        includedColumns << ',';
-                    }
-                    includedColumns << col;
-                }
-                std::string diagMsg = "GLUTEN_ORC_READ_DIAG event=NATIVE_ORC_ROW_READER_INCLUDE "
-                    "reader_impl=current-omnioperator reader_side=native path=" + hiveSplit->getFilePath() +
-                    " included_columns=[" + includedColumns.str() + "]";
-                LogWarn("%s", diagMsg.c_str());
-            }
             rowReaderOptions->searchArgument(baseReaderOpts->releaseSearchArgument());
             baseReaderOpts->SetOrcRowReaderOptions(rowReaderOptions);
             baseReaderOpts->SetRowType(rowType);
