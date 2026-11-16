@@ -5,8 +5,13 @@
 
 #pragma once
 #include <memory>
+#include <optional>
 #include "expression/expr_visitor.h"
 #include "memory/allocator.h"
+
+namespace omniruntime::vec {
+class RowVector;
+}
 
 namespace omniruntime::vectorization {
 class VectorFunction;
@@ -81,19 +86,23 @@ private:
     };
 
     struct BorrowedField {
-        std::vector<int32_t> path;
-        std::vector<int32_t> rows;
+        const vec::BaseVector *source;
+        std::vector<vec::RowVector *> nullableParents;
         type::DataTypePtr type;
         std::unique_ptr<vec::BaseVector> value;
     };
     vec::BaseVector *BorrowField(const expressions::FieldExpr &field);
+    vec::BaseVector *BorrowProjection(vec::BaseVector *source,
+        const std::vector<vec::RowVector *> &nullableParents, const type::DataTypePtr &type);
+    vec::BaseVector *FindLambdaCapture(const expressions::FieldExpr &field) const;
     // Selection-specific copies live only for this evaluator. Function outputs
     // never borrow these objects; the source input batch must remain unchanged.
     std::vector<BorrowedField> borrowedFields_;
+    std::optional<std::vector<int32_t>> selectedInputRows_;
 
     std::unique_ptr<vec::BaseVector> EvaluateSelected(const expressions::Expr &expr,
         const std::vector<int32_t> &rows);
-    std::vector<int32_t> SelectedInputRows() const;
+    const std::vector<int32_t> &SelectedInputRows();
     void VisitArrayAggregate(const expressions::FuncExpr &e);
     bool TryProjectArrayStructField(const expressions::FuncExpr &e);
     std::vector<type::DataTypeId> typeIds;

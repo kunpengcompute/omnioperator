@@ -8,9 +8,11 @@
 #include "../VectorReaders.h"
 
 namespace omniruntime::vectorization {
-class GetStructFieldFunction final : public VectorFunction {
+class GetStructFieldFunction final : public ReadOnlyVectorFunction {
 public:
-    void Apply(std::stack<BaseVector *> &args, const DataTypePtr &outputType, BaseVector *&result,
+    GetStructFieldFunction() : ReadOnlyVectorFunction(2) {}
+
+    void ApplyBorrowed(std::stack<BaseVector *> &args, const DataTypePtr &outputType, BaseVector *&result,
         op::ExecutionContext *context) const override;
 };
 }
