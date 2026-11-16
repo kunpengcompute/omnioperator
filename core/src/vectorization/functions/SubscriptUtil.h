@@ -130,18 +130,9 @@ inline BaseVector *ProjectArrayElements(int32_t *positions, int32_t size, BaseVe
     return result;
 }
 
-/// Generic subscript/element_at implementation for both array and map data
-/// types.
-///
-/// Provides four template parameters to configure the behavior:
-/// - allowNegativeIndices: if allowed, negative indices accesses elements
-/// from
-///   last to the first; otherwise, throws.
-/// - nullOnNegativeIndices: returns NULL for negative indices instead of the
-///   behavior described above.
-/// - allowOutOfBound: if allowed, returns NULL for out of bound accesses; if
-///   false, throws an exception.
-/// - indexStartsAtOne: whether indices start at zero or one.
+BaseVector *ApplyArraySubscript(BaseVector *array, BaseVector *indices, const DataTypePtr &outputType,
+    bool oneBased, int32_t fieldOrdinal = -1);
+
 class SubscriptImpl : public ReadOnlyVectorFunction {
 public:
     explicit SubscriptImpl() : ReadOnlyVectorFunction(2) {}
@@ -149,80 +140,25 @@ public:
     void ApplyBorrowed(std::stack<BaseVector *> &args, const DataTypePtr &outputType, BaseVector *&result,
         ExecutionContext *context) const override
     {
-        std::vector<BaseVector *> inputs;
-        inputs.push_back(args.top());
+        auto *index = args.top();
         args.pop();
-        inputs.push_back(args.top());
+        auto *input = args.top();
         args.pop();
-
-        auto size = inputs[1]->GetSize();
-        auto nullBits = reinterpret_cast<uint64_t *>(unsafe::UnsafeBaseVector::GetNulls(inputs[1]));
-        auto rows = SelectivityVector(size);
-        rows.setFromBitsNegate(nullBits, size);
-        switch (inputs[1]->GetTypeId()) {
-            case OMNI_ARRAY:
-                result = applyArray(rows, inputs, context, outputType);
-                break;
-            case OMNI_MAP:
-                result = applyMap(rows, inputs, context);
-                break;
-            default: OMNI_THROW("SubscriptImpl error:", "Not support type!");
-        }
-    }
-
-    BaseVector *applyArray(const SelectivityVector &rows, std::vector<BaseVector *> &args,
-        ExecutionContext *context, const DataTypePtr &outputType) const
-    {
-        auto arrayArg = args[1];
-        auto indexArg = args[0];
-
-        switch (indexArg->GetTypeId()) {
-            case OMNI_INT:
-                return applyArrayTyped<int32_t>(rows, arrayArg, indexArg, context, outputType);
-            case OMNI_LONG:
-                return applyArrayTyped<int64_t>(rows, arrayArg, indexArg, context, outputType);
-            default: OMNI_THROW("Unsupported type for element_at index {}", std::to_string(indexArg->GetTypeId()));
+        if (input->GetTypeId() == OMNI_ARRAY) {
+            result = ApplyArraySubscript(input, index, outputType, true);
+        } else if (input->GetTypeId() == OMNI_MAP) {
+            std::vector<BaseVector *> inputs{index, input};
+            auto size = input->GetSize();
+            SelectivityVector rows(size);
+            rows.setFromBitsNegate(reinterpret_cast<uint64_t *>(unsafe::UnsafeBaseVector::GetNulls(input)), size);
+            result = applyMap(rows, inputs, context);
+        } else {
+            OMNI_THROW("SubscriptImpl error:", "Not support type!");
         }
     }
 
     BaseVector *applyMap(const SelectivityVector &rows, std::vector<BaseVector *> &args,
         ExecutionContext *context) const;
-
-    template <typename I>
-    BaseVector *applyArrayTyped(const SelectivityVector &rows, BaseVector *arrayArg, BaseVector *indexArg,
-        ExecutionContext *context, const DataTypePtr &outputType) const
-    {
-        auto rowSize = arrayArg->GetSize();
-        int32_t dicIndex[rowSize];
-        memset(dicIndex, -1, sizeof(dicIndex));
-        auto arrayVector = dynamic_cast<ArrayVector *>(arrayArg);
-
-        auto offset = arrayVector->GetOffsets();
-        rows.applyToSelected([&](auto row) {
-            if (indexArg->IsNull(row)) {
-                return;
-            }
-            I index = VectorHelper::GetValueFromVector<I>(indexArg, row);
-            if (index == 0) {
-                OMNI_THROW("Runtime Error:", "The index 0 is invalid!. An index shall be either < 0 or > 0 (the first element has index 1)");
-            }
-            auto rowArraySize = offset[row+1] - offset[row];
-            if (rowArraySize <= 0) {
-                dicIndex[row] = -1;
-            } else {
-                int64_t realIndex;
-                if (index > 0) {
-                    realIndex = index - 1;
-                } else if (index < 0) {
-                    realIndex = rowArraySize + index;
-                }
-                dicIndex[row] = realIndex < 0 || rowArraySize <= realIndex ? -1 : offset[row] + realIndex;
-            }
-        });
-
-        auto elementVector = arrayVector->GetElementVector();
-        return ProjectArrayElements(dicIndex, rowSize, elementVector.get(), outputType);
-    }
 };
 
 class GetArrayItemFunction : public ReadOnlyVectorFunction {
@@ -230,60 +166,13 @@ public:
     explicit GetArrayItemFunction() : ReadOnlyVectorFunction(2) {}
 
     void ApplyBorrowed(std::stack<BaseVector *> &args, const DataTypePtr &outputType, BaseVector *&result,
-        ExecutionContext *context) const override
+        ExecutionContext *) const override
     {
-        std::vector<BaseVector *> inputs;
-        inputs.push_back(args.top());
+        auto *index = args.top();
         args.pop();
-        inputs.push_back(args.top());
+        auto *array = args.top();
         args.pop();
-
-        auto size = inputs[1]->GetSize();
-        auto nullBits = reinterpret_cast<uint64_t *>(unsafe::UnsafeBaseVector::GetNulls(inputs[1]));
-        auto rows = SelectivityVector(size);
-        rows.setFromBitsNegate(nullBits, size);
-
-        result = applyArray(rows, inputs, context, outputType);
-    }
-
-    BaseVector *applyArray(const SelectivityVector &rows, std::vector<BaseVector *> &args,
-        ExecutionContext *context, const DataTypePtr &outputType) const
-    {
-        auto arrayArg = args[1];
-        auto indexArg = args[0];
-
-        switch (indexArg->GetTypeId()) {
-            case OMNI_INT:
-                return applyArrayTyped<int32_t>(rows, arrayArg, indexArg, context, outputType);
-            default: OMNI_THROW("Unsupported type for element_at index {}", std::to_string(indexArg->GetTypeId()));
-        }
-    }
-
-    template <typename I>
-    BaseVector *applyArrayTyped(const SelectivityVector &rows, BaseVector *arrayArg, BaseVector *indexArg,
-        ExecutionContext *context, const DataTypePtr &outputType) const
-    {
-        auto rowSize = arrayArg->GetSize();
-        int32_t dicIndex[rowSize];
-        memset(dicIndex, -1, sizeof(dicIndex));
-        auto arrayVector = dynamic_cast<ArrayVector *>(arrayArg);
-
-        auto offset = arrayVector->GetOffsets();
-        rows.applyToSelected([&](auto row) {
-            if (indexArg->IsNull(row)) {
-                return;
-            }
-            I index = VectorHelper::GetValueFromVector<I>(indexArg, row);
-            auto rowArraySize = offset[row+1] - offset[row];
-            if (rowArraySize <= 0 || index < 0) {
-                dicIndex[row] = -1;
-            } else {
-                dicIndex[row] = rowArraySize <= index ? -1 : offset[row] + index;
-            }
-        });
-
-        auto elementVector = arrayVector->GetElementVector();
-        return ProjectArrayElements(dicIndex, rowSize, elementVector.get(), outputType);
+        result = ApplyArraySubscript(array, index, outputType, false);
     }
 };
 }
