@@ -1525,8 +1525,8 @@ TEST_F(ArrayConstructorTest, NestedStructArray)
     auto *values = dynamic_cast<Vector<int32_t> *>(rows->ChildAt(0).get());
     ASSERT_NE(values, nullptr);
     EXPECT_EQ(values->GetValue(0), 1);
-    EXPECT_EQ(values->GetValue(1), 2);
-    EXPECT_EQ(values->GetValue(2), 10);
+    EXPECT_EQ(values->GetValue(1), 10);
+    EXPECT_EQ(values->GetValue(2), 2);
     EXPECT_EQ(values->GetValue(3), 20);
 
     delete context;

@@ -9,12 +9,15 @@
 #include "../functions/IsNull.h"
 #include "../functions/MathFunctions.h"
 #include "../functions/HexFunctions.h"
+#include "../functions/BinFunction.h"
 #include "../functions/ConvFunction.h"
 #include "RegistrationHelpers.h"
 
 namespace omniruntime::vectorization {
 void RegisterMathFunctions(const std::string &prefix)
 {
+    RegisterFunction<BinIntFunction, std::string, int32_t>(prefix + "bin", {OMNI_INT}, OMNI_VARCHAR);
+    RegisterFunction<BinBigintFunction, std::string, int64_t>(prefix + "bin", {OMNI_LONG}, OMNI_VARCHAR);
     RegisterIsNullFunction(prefix + "isnull");
     RegisterBinaryNumeric<PlusFunction>({prefix + "add"});
     VectorFunction::RegisterVectorFunction("and", {OMNI_BOOLEAN, OMNI_BOOLEAN}, OMNI_BOOLEAN, std::make_shared<AndFunction>());
@@ -42,20 +45,25 @@ void RegisterMathFunctions(const std::string &prefix)
     RegisterFunction<CosFunction, double, double>(prefix + "cos", {OMNI_DOUBLE}, OMNI_DOUBLE);
     RegisterFunction<CoshFunction, double, double>(prefix + "cosh", {OMNI_DOUBLE}, OMNI_DOUBLE);
     RegisterFunction<SinFunction, double, double>(prefix + "sin", {OMNI_DOUBLE}, OMNI_DOUBLE);
+	RegisterFunction<TanFunction, double, double>(prefix + "tan", {OMNI_DOUBLE}, OMNI_DOUBLE);
+	RegisterFunction<TanhFunction, double, double>(prefix + "tanh", {OMNI_DOUBLE}, OMNI_DOUBLE);
 	RegisterFunction<CbrtFunction, double, double>(prefix + "cbrt", {OMNI_DOUBLE}, OMNI_DOUBLE);
 	RegisterFunction<CeilFunction, int64_t, int64_t>(prefix + "ceil", {OMNI_LONG}, OMNI_LONG);
 	RegisterFunction<CeilFunction, int64_t, double>(prefix + "ceil", {OMNI_DOUBLE}, OMNI_LONG);
+	RegisterFunction<CeilFunction, double, double>(prefix + "ceil", {OMNI_DOUBLE}, OMNI_DOUBLE);
     RegisterFunction<SignFunction, double, double>(prefix + "sign", {OMNI_DOUBLE}, OMNI_DOUBLE);
     RegisterFunction<SinhFunction, double, double>(prefix + "sinh", {OMNI_DOUBLE}, OMNI_DOUBLE);
     RegisterFunction<HypotFunction, double, double, double>(prefix + "hypot", {OMNI_DOUBLE, OMNI_DOUBLE}, OMNI_DOUBLE);
     RegisterFunction<SqrtFunction, double, double>(prefix + "sqrt", {OMNI_DOUBLE}, OMNI_DOUBLE);
     RegisterFunction<DegreesFunction, double, double>(prefix + "degrees", {OMNI_DOUBLE}, OMNI_DOUBLE);
+	RegisterFunction<RadiansFunction, double, double>(prefix + "radians", {OMNI_DOUBLE}, OMNI_DOUBLE);
     RegisterFunction<ExpFunction, double, double>(prefix + "exp", {OMNI_DOUBLE}, OMNI_DOUBLE);
     RegisterFunction<SecFunction, double, double>(prefix + "sec", {OMNI_DOUBLE}, OMNI_DOUBLE);
     RegisterFunction<CscFunction, double, double>(prefix + "csc", {OMNI_DOUBLE}, OMNI_DOUBLE);
     RegisterFunction<Log1pFunction, double, double>(prefix + "log1p", {OMNI_DOUBLE}, OMNI_DOUBLE);
     RegisterFunction<Log10Function, double, double>(prefix + "log10", {OMNI_DOUBLE}, OMNI_DOUBLE);
     RegisterFunction<Log2Function, double, double>(prefix + "log2", {OMNI_DOUBLE}, OMNI_DOUBLE);
+	RegisterFunction<LnFunction, double, double>(prefix + "ln", {OMNI_DOUBLE}, OMNI_DOUBLE);
     RegisterFunction<LogarithmFunction, double, double, double>(prefix + "log", {OMNI_DOUBLE, OMNI_DOUBLE}, OMNI_DOUBLE);
     RegisterFunction<Expm1Function, double, double>(prefix + "expm1", {OMNI_DOUBLE}, OMNI_DOUBLE);
     RegisterBinaryIntegral<PModIntFunction>({prefix + "pmod"});
@@ -74,6 +82,18 @@ void RegisterMathFunctions(const std::string &prefix)
     RegisterUnaryIntegralNumeric<RoundFunction>(prefix + "round");
     RegisterUnaryFloatingPoint<RoundFunction>(prefix + "round");
     RegisterRoundNumericWithScale<RoundFunction>(prefix + "round");
+	RegisterFunction<TruncateFunction, int8_t, int8_t>(prefix + "truncate", {OMNI_BYTE}, OMNI_BYTE);
+	RegisterFunction<TruncateFunction, int16_t, int16_t>(prefix + "truncate", {OMNI_SHORT}, OMNI_SHORT);
+	RegisterFunction<TruncateFunction, int32_t, int32_t>(prefix + "truncate", {OMNI_INT}, OMNI_INT);
+	RegisterFunction<TruncateFunction, int64_t, int64_t>(prefix + "truncate", {OMNI_LONG}, OMNI_LONG);
+	RegisterFunction<TruncateFunction, float, float>(prefix + "truncate", {OMNI_FLOAT}, OMNI_FLOAT);
+	RegisterFunction<TruncateFunction, double, double>(prefix + "truncate", {OMNI_DOUBLE}, OMNI_DOUBLE);
+	RegisterFunction<TruncateFunction, int8_t, int8_t, int32_t>(prefix + "truncate", {OMNI_BYTE, OMNI_INT}, OMNI_BYTE);
+	RegisterFunction<TruncateFunction, int16_t, int16_t, int32_t>(prefix + "truncate", {OMNI_SHORT, OMNI_INT}, OMNI_SHORT);
+	RegisterFunction<TruncateFunction, int32_t, int32_t, int32_t>(prefix + "truncate", {OMNI_INT, OMNI_INT}, OMNI_INT);
+	RegisterFunction<TruncateFunction, int64_t, int64_t, int32_t>(prefix + "truncate", {OMNI_LONG, OMNI_INT}, OMNI_LONG);
+	RegisterFunction<TruncateFunction, float, float, int32_t>(prefix + "truncate", {OMNI_FLOAT, OMNI_INT}, OMNI_FLOAT);
+	RegisterFunction<TruncateFunction, double, double, int32_t>(prefix + "truncate", {OMNI_DOUBLE, OMNI_INT}, OMNI_DOUBLE);
 
     // hex function: converts integer/string/binary to hexadecimal string
     RegisterFunction<HexBigintFunction, std::string, int64_t>(prefix + "hex", {OMNI_LONG}, OMNI_VARCHAR);
@@ -85,6 +105,7 @@ void RegisterMathFunctions(const std::string &prefix)
     // In Spark, floor must return Long type
     RegisterFunction<FloorFunction, int64_t, int64_t>(prefix + "floor", {OMNI_LONG}, OMNI_LONG);
     RegisterFunction<FloorFunction, int64_t, double>(prefix + "floor", {OMNI_DOUBLE}, OMNI_LONG);
+    RegisterFunction<FloorFunction, double, double>(prefix + "floor", {OMNI_DOUBLE}, OMNI_DOUBLE);
 
     // Register factorial: factorial(int) -> bigint
     // Input: int32 (OMNI_INT), Output: int64 (OMNI_LONG)

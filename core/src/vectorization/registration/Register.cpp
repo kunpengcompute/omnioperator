@@ -22,6 +22,12 @@ extern void RegisterConversionFunctions(const std::string &prefix);
 
 extern void RegisterDatetimeFunctions(const std::string &prefix);
 
+extern void RegisterFlinkCompareFunctions(const std::string &prefix);
+
+extern void RegisterFlinkDatetimeFunctions(const std::string &prefix);
+
+extern void RegisterFlinkStringFunctions(const std::string &prefix);
+
 extern void RegisterJsonFunctions(const std::string &prefix);
 
 extern void RegisterMapFunctions(const std::string &prefix);
@@ -61,6 +67,9 @@ void RegisterFunctions::RegisterAllFunctions(const std::string &prefix)
     RegisterConditionalFunctions(prefix);
     RegisterConversionFunctions(prefix);
     RegisterDatetimeFunctions(prefix);
+    RegisterFlinkCompareFunctions(prefix);
+    RegisterFlinkDatetimeFunctions(prefix);
+    RegisterFlinkStringFunctions(prefix);
     RegisterJsonFunctions(prefix);
     RegisterMapFunctions(prefix);
     RegisterMathFunctions(prefix);

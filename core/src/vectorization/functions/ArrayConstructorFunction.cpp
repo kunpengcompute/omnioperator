@@ -224,8 +224,17 @@ void ArrayConstructorFunction::ConstructArrayNested(const std::vector<BaseVector
     OMNI_CHECK(rowSize >= 0 && totalMiddleElements <= std::numeric_limits<int32_t>::max(),
         "Array constructor result exceeds vector capacity");
     auto arrayType = std::dynamic_pointer_cast<ArrayType>(outputType);
-    OMNI_CHECK(arrayType && arrayType->ElementType()->GetId() == OMNI_ARRAY,
-        "Nested array constructor requires ARRAY<ARRAY<...>> output type");
+    // Some callers only carry the top-level ARRAY id. Infer the nested element
+    // type from the first input in that case; the vector itself is the source
+    // of truth for complex child types at this stage.
+    if (!arrayType || arrayType->ElementType()->GetId() != OMNI_ARRAY) {
+        auto *firstArray = dynamic_cast<ArrayVector *>(argVectors[0]);
+        OMNI_CHECK(firstArray && firstArray->GetElementVector(),
+            "Nested array constructor expects an array element vector");
+        auto innerElementType = std::make_shared<DataType>(firstArray->GetElementVector()->GetTypeId());
+        auto inferredNestedType = std::make_shared<ArrayType>(innerElementType);
+        arrayType = std::make_shared<ArrayType>(inferredNestedType);
+    }
     std::vector<SelectedComplexValue> selected;
     selected.reserve(totalMiddleElements);
     for (int32_t row = 0; row < rowSize; ++row) {

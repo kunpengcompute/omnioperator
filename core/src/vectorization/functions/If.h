@@ -57,7 +57,26 @@ public:
                     VectorHelper::GetValueFromVector<bool>(condVec, row) ? trueVec : falseVec;
                 selected.emplace_back(source, row);
             }
-            result = CopySelectedValues(selected, outputType);
+            auto selectedType = outputType;
+            if (typeId == OMNI_MAP && dynamic_cast<MapType *>(selectedType.get()) == nullptr) {
+                auto *map = static_cast<MapVector *>(trueVec);
+                selectedType = std::make_shared<MapType>(
+                    std::make_shared<DataType>(map->GetKeyVector()->GetTypeId()),
+                    std::make_shared<DataType>(map->GetValueVector()->GetTypeId()));
+            } else if (typeId == OMNI_ARRAY && dynamic_cast<ArrayType *>(selectedType.get()) == nullptr) {
+                auto *array = static_cast<ArrayVector *>(trueVec);
+                selectedType = std::make_shared<ArrayType>(
+                    std::make_shared<DataType>(array->GetElementVector()->GetTypeId()));
+            } else if (typeId == OMNI_ROW && dynamic_cast<RowType *>(selectedType.get()) == nullptr) {
+                auto *row = static_cast<RowVector *>(trueVec);
+                std::vector<std::shared_ptr<DataType>> childTypes;
+                childTypes.reserve(row->ChildSize());
+                for (int32_t child = 0; child < row->ChildSize(); ++child) {
+                    childTypes.emplace_back(std::make_shared<DataType>(row->ChildAt(child)->GetTypeId()));
+                }
+                selectedType = std::make_shared<RowType>(childTypes);
+            }
+            result = CopySelectedValues(selected, selectedType);
             return;
         }
         result = VectorHelper::CreateComplexVector(outputType.get(), size);
