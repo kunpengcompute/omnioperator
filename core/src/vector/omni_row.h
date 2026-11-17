@@ -18,6 +18,7 @@
 #include "omni_row_value.h"
 #include "memory/simple_arena_allocator.h"
 #include <algorithm>
+#include <array>
 #include <cstdint>
 
 namespace omniruntime {
@@ -87,8 +88,8 @@ template <type::DataTypeId id> uint8_t *RowToVec(uint8_t *row, BaseVector *vec, 
 // Helper macro to wrap template function call for code style compliance
 #define TMP_FUNC_CALL(FUNC, ...) (FUNC<__VA_ARGS__>)
 
-#define FUNC_CENTER_DEF(CENTER_NAME, FUNC_NAME, TMP_FUNC_PTR) \
-    static std::vector<FUNC_NAME> CENTER_NAME = { nullptr,    \
+#define ROW_FUNC_CENTER_ENTRIES(TMP_FUNC_PTR) \
+    { nullptr, \
         TMP_FUNC_PTR<type::OMNI_INT>,                         \
         TMP_FUNC_PTR<type::OMNI_LONG>,                        \
         TMP_FUNC_PTR<type::OMNI_DOUBLE>,                      \
@@ -222,10 +223,10 @@ using GenFuncPtr = std::unique_ptr<BaseSerialize> (*)();
 using RowToVecFuncPtr = uint8_t *(*)(uint8_t *row, BaseVector *vec, int32_t rowIndex);
 using PrintRowFuncPtr = uint8_t *(*)(uint8_t *row);
 
-FUNC_CENTER_DEF(Row2VecFuncCenter, RowToVecFuncPtr, RowToVec);
+inline const std::vector<RowToVecFuncPtr> Row2VecFuncCenter = ROW_FUNC_CENTER_ENTRIES(RowToVec);
 
 template <typename IntLikeType>
-static uint8_t *FixedRowSetVecValue(uint8_t *row, Vector<IntLikeType> *vec, int32_t rowIndex)
+inline uint8_t *FixedRowSetVecValue(uint8_t *row, Vector<IntLikeType> *vec, int32_t rowIndex)
 {
     IntLikeType value = 0;
     bool negValue = false;
@@ -265,7 +266,7 @@ template <typename IntLikeType> static uint8_t *FixedRowGetValue(uint8_t *row)
     return row + valueLen;
 }
 
-static uint8_t *DecimalRowSetVecValue(uint8_t *row, Vector<Decimal128> *vec, int32_t rowIndex)
+inline uint8_t *DecimalRowSetVecValue(uint8_t *row, Vector<Decimal128> *vec, int32_t rowIndex)
 {
     type::Decimal128 value;
     ++row;
@@ -279,7 +280,7 @@ static uint8_t *DecimalRowSetVecValue(uint8_t *row, Vector<Decimal128> *vec, int
     return row + BaseSerialize::BIT_16;
 }
 
-static uint8_t *DecimalRowGetValue(uint8_t *row)
+inline uint8_t *DecimalRowGetValue(uint8_t *row)
 {
     type::Decimal128 value;
     ++row;
@@ -292,14 +293,14 @@ static uint8_t *DecimalRowGetValue(uint8_t *row)
     return row + BaseSerialize::BIT_16;
 }
 
-static uint8_t *BoolRowSetVecValue(uint8_t *row, Vector<bool> *vec, int32_t rowIndex)
+inline uint8_t *BoolRowSetVecValue(uint8_t *row, Vector<bool> *vec, int32_t rowIndex)
 {
     bool value = (*row & 0x01);
     vec->SetValue(rowIndex, value);
     return row + BaseSerialize::BIT_1;
 }
 
-static uint8_t *DoubleRowSetVecValue(uint8_t *row, Vector<double> *vec, int32_t rowIndex)
+inline uint8_t *DoubleRowSetVecValue(uint8_t *row, Vector<double> *vec, int32_t rowIndex)
 {
     double value;
     ++row;
@@ -312,7 +313,7 @@ static uint8_t *DoubleRowSetVecValue(uint8_t *row, Vector<double> *vec, int32_t 
     return row + BaseSerialize::BIT_8;
 }
 
-static uint8_t *DoubleRowGetValue(uint8_t *row)
+inline uint8_t *DoubleRowGetValue(uint8_t *row)
 {
     double value;
     ++row;
@@ -324,7 +325,7 @@ static uint8_t *DoubleRowGetValue(uint8_t *row)
     return row + BaseSerialize::BIT_8;
 }
 
-static uint8_t *StringRowSetVecValue(uint8_t *row, Vector<LargeStringContainer<std::string_view>> *vec,
+inline uint8_t *StringRowSetVecValue(uint8_t *row, Vector<LargeStringContainer<std::string_view>> *vec,
     int32_t rowIndex)
 {
     auto valueLen = (*row) & ENCODING_META_SIZE;
@@ -346,7 +347,7 @@ static uint8_t *StringRowSetVecValue(uint8_t *row, Vector<LargeStringContainer<s
     return row + strLen;
 }
 
-static uint8_t *StringRowGetValue(uint8_t *row)
+inline uint8_t *StringRowGetValue(uint8_t *row)
 {
     auto valueLen = (*row) & ENCODING_META_SIZE;
     // point to strLen value
@@ -367,7 +368,7 @@ static uint8_t *StringRowGetValue(uint8_t *row)
 }
 
 template <typename DecodeChild>
-static uint8_t *ArrayRowSetVecValue(uint8_t *row, ArrayVector *vec, int32_t rowIndex, DecodeChild decode)
+inline uint8_t *ArrayRowSetVecValue(uint8_t *row, ArrayVector *vec, int32_t rowIndex, DecodeChild decode)
 {
     auto rowArraySize = (*row) & ENCODING_META_SIZE;
     ++row;
@@ -386,12 +387,12 @@ static uint8_t *ArrayRowSetVecValue(uint8_t *row, ArrayVector *vec, int32_t rowI
     return row;
 }
 
-static uint8_t *DecodeRowChild(int32_t, uint8_t *row, BaseVector *vec, int32_t rowIndex)
+inline uint8_t *DecodeRowChild(int32_t, uint8_t *row, BaseVector *vec, int32_t rowIndex)
 {
     return Row2VecFuncCenter[vec->GetTypeId()](row, vec, rowIndex);
 }
 
-static uint8_t *ArrayRowSetVecValue(uint8_t *row, ArrayVector *vec, int32_t rowIndex)
+inline uint8_t *ArrayRowSetVecValue(uint8_t *row, ArrayVector *vec, int32_t rowIndex)
 {
     const auto parse = Row2VecFuncCenter[vec->GetElementVector()->GetTypeId()];
     return ArrayRowSetVecValue(row, vec, rowIndex,
@@ -400,7 +401,7 @@ static uint8_t *ArrayRowSetVecValue(uint8_t *row, ArrayVector *vec, int32_t rowI
         });
 }
 
-static uint8_t *ArrayRowGetValue(uint8_t *row)
+inline uint8_t *ArrayRowGetValue(uint8_t *row)
 {
     auto rowArraySize = (*row) & ENCODING_META_SIZE;
     ++row;
@@ -411,7 +412,7 @@ static uint8_t *ArrayRowGetValue(uint8_t *row)
 }
 
 template <typename DecodeChild>
-static uint8_t *MapRowSetVecValue(uint8_t *row, MapVector *vec, int32_t rowIndex, DecodeChild decode)
+inline uint8_t *MapRowSetVecValue(uint8_t *row, MapVector *vec, int32_t rowIndex, DecodeChild decode)
 {
     auto rowMapSize = (*row) & ENCODING_META_SIZE;
     ++row;
@@ -450,17 +451,17 @@ static uint8_t *MapRowSetVecValue(uint8_t *row, MapVector *vec, int32_t rowIndex
     return row;
 }
 
-static uint8_t *MapRowSetVecValue(uint8_t *row, MapVector *vec, int32_t rowIndex)
+inline uint8_t *MapRowSetVecValue(uint8_t *row, MapVector *vec, int32_t rowIndex)
 {
-    const RowToVecFuncPtr parsers[] = {Row2VecFuncCenter[vec->GetKeyVector()->GetTypeId()],
+    const std::array<RowToVecFuncPtr, 2> parsers = {Row2VecFuncCenter[vec->GetKeyVector()->GetTypeId()],
         Row2VecFuncCenter[vec->GetValueVector()->GetTypeId()]};
     return MapRowSetVecValue(row, vec, rowIndex,
-        [&parsers](int32_t child, uint8_t *input, BaseVector *target, int32_t index) {
+        [parsers](int32_t child, uint8_t *input, BaseVector *target, int32_t index) {
             return parsers[child](input, target, index);
         });
 }
  
-static uint8_t *MapRowGetValue(uint8_t *row)
+inline uint8_t *MapRowGetValue(uint8_t *row)
 {
     auto rowMapSize = (*row) & ENCODING_META_SIZE;
     ++row;
@@ -471,7 +472,7 @@ static uint8_t *MapRowGetValue(uint8_t *row)
 }
 
 template <typename DecodeChild>
-static uint8_t *StructRowSetVecValue(uint8_t *row, RowVector *vec, int32_t rowIndex, DecodeChild decode)
+inline uint8_t *StructRowSetVecValue(uint8_t *row, RowVector *vec, int32_t rowIndex, DecodeChild decode)
 {
     auto rowStructSize = (*row) & ENCODING_META_SIZE;
     ++row;
@@ -494,12 +495,12 @@ static uint8_t *StructRowSetVecValue(uint8_t *row, RowVector *vec, int32_t rowIn
     return row;
 }
 
-static uint8_t *StructRowSetVecValue(uint8_t *row, RowVector *vec, int32_t rowIndex)
+inline uint8_t *StructRowSetVecValue(uint8_t *row, RowVector *vec, int32_t rowIndex)
 {
     return StructRowSetVecValue(row, vec, rowIndex, DecodeRowChild);
 }
 
-static uint8_t *StructRowGetValue(uint8_t *row)
+inline uint8_t *StructRowGetValue(uint8_t *row)
 {
     auto rowStructSize = (*row) & ENCODING_META_SIZE;
     ++row;
@@ -571,7 +572,7 @@ template <type::DataTypeId id> uint8_t *PrintRow(uint8_t *row)
     }
 }
 
-FUNC_CENTER_DEF(PrintRowFuncCenter, PrintRowFuncPtr, PrintRow);
+inline const std::vector<PrintRowFuncPtr> PrintRowFuncCenter = ROW_FUNC_CENTER_ENTRIES(PrintRow);
 FUNC_CENTER_FLAT_DEF(GenerateFlatValueFuncCenter, GenFuncPtr, GenerateSerValue);
 FUNC_CENTER_FLAT_DEF(TransFlatValueFuncCenter, TransFuncPtr, TransToValue);
 FUNC_CENTER_DICT_DEF(GenerateDictValueFuncCenter, GenFuncPtr, GenerateSerValue);
@@ -832,7 +833,7 @@ class RowParser {
 
         static const std::vector<Decode> &Decoders()
         {
-            FUNC_CENTER_DEF(decoders, Decode, DecodeColumn);
+            static const std::vector<Decode> decoders = ROW_FUNC_CENTER_ENTRIES(DecodeColumn);
             return decoders;
         }
 

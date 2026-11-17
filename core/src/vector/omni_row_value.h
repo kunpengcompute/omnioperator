@@ -15,6 +15,7 @@
 #include "type/data_types.h"
 #include "vector_batch.h"
 #include "util/debug.h"
+#include <array>
 #include <memory>
 #include <string>
 #include <type_traits>
@@ -798,82 +799,82 @@ uint8_t *WriteScalarAtRow(BaseVector *vec, int32_t rowIndex, uint8_t *writeBuffe
     return value.WriteBuffer(writeBuffer);
 }
 
-#define TMP_DIRECT_FUNC_CALL(FUNC, ...) (FUNC<__VA_ARGS__>)
+template <Encoding Enc>
+inline constexpr std::array<CompactAtRowFuncPtr, 28> CompactAtRowCenter = {
+    nullptr,
+    CompactScalarAtRow<type::OMNI_INT, Enc>,
+    CompactScalarAtRow<type::OMNI_LONG, Enc>,
+    CompactScalarAtRow<type::OMNI_DOUBLE, Enc>,
+    CompactScalarAtRow<type::OMNI_BOOLEAN, Enc>,
+    CompactScalarAtRow<type::OMNI_SHORT, Enc>,
+    CompactScalarAtRow<type::OMNI_LONG, Enc>,
+    CompactScalarAtRow<type::OMNI_DECIMAL128, Enc>,
+    CompactScalarAtRow<type::OMNI_INT, Enc>,
+    CompactScalarAtRow<type::OMNI_LONG, Enc>,
+    CompactScalarAtRow<type::OMNI_INT, Enc>,
+    CompactScalarAtRow<type::OMNI_LONG, Enc>,
+    CompactScalarAtRow<type::OMNI_LONG, Enc>,
+    nullptr,
+    nullptr,
+    CompactScalarAtRow<type::OMNI_VARCHAR, Enc>,
+    CompactScalarAtRow<type::OMNI_VARCHAR, Enc>,
+    nullptr,
+    CompactScalarAtRow<type::OMNI_BYTE, Enc>,
+    CompactScalarAtRow<type::OMNI_INT, Enc>,
+    CompactScalarAtRow<type::OMNI_VARBINARY, Enc>,
+    nullptr,
+    nullptr,
+    nullptr,
+    nullptr,
+    nullptr,
+    nullptr,
+    nullptr
+};
 
-#define DIRECT_ROW_CENTER_DEF(COMPACT_CENTER, WRITE_CENTER, ENCODING_VAL)                             \
-    static std::vector<CompactAtRowFuncPtr> COMPACT_CENTER = { nullptr,                               \
-        TMP_DIRECT_FUNC_CALL(CompactScalarAtRow, type::OMNI_INT, ENCODING_VAL),                       \
-        TMP_DIRECT_FUNC_CALL(CompactScalarAtRow, type::OMNI_LONG, ENCODING_VAL),                      \
-        TMP_DIRECT_FUNC_CALL(CompactScalarAtRow, type::OMNI_DOUBLE, ENCODING_VAL),                    \
-        TMP_DIRECT_FUNC_CALL(CompactScalarAtRow, type::OMNI_BOOLEAN, ENCODING_VAL),                   \
-        TMP_DIRECT_FUNC_CALL(CompactScalarAtRow, type::OMNI_SHORT, ENCODING_VAL),                     \
-        TMP_DIRECT_FUNC_CALL(CompactScalarAtRow, type::OMNI_LONG, ENCODING_VAL),                      \
-        TMP_DIRECT_FUNC_CALL(CompactScalarAtRow, type::OMNI_DECIMAL128, ENCODING_VAL),                \
-        TMP_DIRECT_FUNC_CALL(CompactScalarAtRow, type::OMNI_INT, ENCODING_VAL),                       \
-        TMP_DIRECT_FUNC_CALL(CompactScalarAtRow, type::OMNI_LONG, ENCODING_VAL),                      \
-        TMP_DIRECT_FUNC_CALL(CompactScalarAtRow, type::OMNI_INT, ENCODING_VAL),                       \
-        TMP_DIRECT_FUNC_CALL(CompactScalarAtRow, type::OMNI_LONG, ENCODING_VAL),                      \
-        TMP_DIRECT_FUNC_CALL(CompactScalarAtRow, type::OMNI_LONG, ENCODING_VAL),                      \
-        nullptr,                                                                                      \
-        nullptr,                                                                                      \
-        TMP_DIRECT_FUNC_CALL(CompactScalarAtRow, type::OMNI_VARCHAR, ENCODING_VAL),                   \
-        TMP_DIRECT_FUNC_CALL(CompactScalarAtRow, type::OMNI_VARCHAR, ENCODING_VAL),                   \
-        nullptr,                                                                                      \
-        TMP_DIRECT_FUNC_CALL(CompactScalarAtRow, type::OMNI_BYTE, ENCODING_VAL),                      \
-        TMP_DIRECT_FUNC_CALL(CompactScalarAtRow, type::OMNI_INT, ENCODING_VAL),                       \
-        TMP_DIRECT_FUNC_CALL(CompactScalarAtRow, type::OMNI_VARBINARY, ENCODING_VAL),                 \
-        nullptr,                                                                                      \
-        nullptr,                                                                                      \
-        nullptr,                                                                                      \
-        nullptr,                                                                                      \
-        nullptr,                                                                                      \
-        nullptr,                                                                                      \
-        nullptr };                                                                                    \
-    static std::vector<WriteAtRowFuncPtr> WRITE_CENTER = { nullptr,                                   \
-        TMP_DIRECT_FUNC_CALL(WriteScalarAtRow, type::OMNI_INT, ENCODING_VAL),                         \
-        TMP_DIRECT_FUNC_CALL(WriteScalarAtRow, type::OMNI_LONG, ENCODING_VAL),                        \
-        TMP_DIRECT_FUNC_CALL(WriteScalarAtRow, type::OMNI_DOUBLE, ENCODING_VAL),                      \
-        TMP_DIRECT_FUNC_CALL(WriteScalarAtRow, type::OMNI_BOOLEAN, ENCODING_VAL),                     \
-        TMP_DIRECT_FUNC_CALL(WriteScalarAtRow, type::OMNI_SHORT, ENCODING_VAL),                       \
-        TMP_DIRECT_FUNC_CALL(WriteScalarAtRow, type::OMNI_LONG, ENCODING_VAL),                        \
-        TMP_DIRECT_FUNC_CALL(WriteScalarAtRow, type::OMNI_DECIMAL128, ENCODING_VAL),                  \
-        TMP_DIRECT_FUNC_CALL(WriteScalarAtRow, type::OMNI_INT, ENCODING_VAL),                         \
-        TMP_DIRECT_FUNC_CALL(WriteScalarAtRow, type::OMNI_LONG, ENCODING_VAL),                        \
-        TMP_DIRECT_FUNC_CALL(WriteScalarAtRow, type::OMNI_INT, ENCODING_VAL),                         \
-        TMP_DIRECT_FUNC_CALL(WriteScalarAtRow, type::OMNI_LONG, ENCODING_VAL),                        \
-        TMP_DIRECT_FUNC_CALL(WriteScalarAtRow, type::OMNI_LONG, ENCODING_VAL),                        \
-        nullptr,                                                                                      \
-        nullptr,                                                                                      \
-        TMP_DIRECT_FUNC_CALL(WriteScalarAtRow, type::OMNI_VARCHAR, ENCODING_VAL),                     \
-        TMP_DIRECT_FUNC_CALL(WriteScalarAtRow, type::OMNI_VARCHAR, ENCODING_VAL),                     \
-        nullptr,                                                                                      \
-        TMP_DIRECT_FUNC_CALL(WriteScalarAtRow, type::OMNI_BYTE, ENCODING_VAL),                        \
-        TMP_DIRECT_FUNC_CALL(WriteScalarAtRow, type::OMNI_INT, ENCODING_VAL),                         \
-        TMP_DIRECT_FUNC_CALL(WriteScalarAtRow, type::OMNI_VARBINARY, ENCODING_VAL),                   \
-        nullptr,                                                                                      \
-        nullptr,                                                                                      \
-        nullptr,                                                                                      \
-        nullptr,                                                                                      \
-        nullptr,                                                                                      \
-        nullptr,                                                                                      \
-        nullptr };
-
-DIRECT_ROW_CENTER_DEF(CompactFlatAtRowCenter, WriteFlatAtRowCenter, OMNI_FLAT)
-DIRECT_ROW_CENTER_DEF(CompactDictAtRowCenter, WriteDictAtRowCenter, OMNI_DICTIONARY)
-DIRECT_ROW_CENTER_DEF(CompactConstAtRowCenter, WriteConstAtRowCenter, OMNI_ENCODING_CONST)
+template <Encoding Enc>
+inline constexpr std::array<WriteAtRowFuncPtr, 28> WriteAtRowCenter = {
+    nullptr,
+    WriteScalarAtRow<type::OMNI_INT, Enc>,
+    WriteScalarAtRow<type::OMNI_LONG, Enc>,
+    WriteScalarAtRow<type::OMNI_DOUBLE, Enc>,
+    WriteScalarAtRow<type::OMNI_BOOLEAN, Enc>,
+    WriteScalarAtRow<type::OMNI_SHORT, Enc>,
+    WriteScalarAtRow<type::OMNI_LONG, Enc>,
+    WriteScalarAtRow<type::OMNI_DECIMAL128, Enc>,
+    WriteScalarAtRow<type::OMNI_INT, Enc>,
+    WriteScalarAtRow<type::OMNI_LONG, Enc>,
+    WriteScalarAtRow<type::OMNI_INT, Enc>,
+    WriteScalarAtRow<type::OMNI_LONG, Enc>,
+    WriteScalarAtRow<type::OMNI_LONG, Enc>,
+    nullptr,
+    nullptr,
+    WriteScalarAtRow<type::OMNI_VARCHAR, Enc>,
+    WriteScalarAtRow<type::OMNI_VARCHAR, Enc>,
+    nullptr,
+    WriteScalarAtRow<type::OMNI_BYTE, Enc>,
+    WriteScalarAtRow<type::OMNI_INT, Enc>,
+    WriteScalarAtRow<type::OMNI_VARBINARY, Enc>,
+    nullptr,
+    nullptr,
+    nullptr,
+    nullptr,
+    nullptr,
+    nullptr,
+    nullptr
+};
 
 inline CompactAtRowFuncPtr LookupCompactFunc(Encoding enc, type::DataTypeId id)
 {
-    const std::vector<CompactAtRowFuncPtr> *table = nullptr;
+    const decltype(CompactAtRowCenter<OMNI_FLAT>) *table = nullptr;
     switch (enc) {
         case OMNI_FLAT:
-            table = &CompactFlatAtRowCenter;
+            table = &CompactAtRowCenter<OMNI_FLAT>;
             break;
         case OMNI_DICTIONARY:
-            table = &CompactDictAtRowCenter;
+            table = &CompactAtRowCenter<OMNI_DICTIONARY>;
             break;
         case OMNI_ENCODING_CONST:
-            table = &CompactConstAtRowCenter;
+            table = &CompactAtRowCenter<OMNI_ENCODING_CONST>;
             break;
         default:
             break;
@@ -888,16 +889,16 @@ inline CompactAtRowFuncPtr LookupCompactFunc(Encoding enc, type::DataTypeId id)
 
 inline WriteAtRowFuncPtr LookupWriteFunc(Encoding enc, type::DataTypeId id)
 {
-    const std::vector<WriteAtRowFuncPtr> *table = nullptr;
+    const decltype(WriteAtRowCenter<OMNI_FLAT>) *table = nullptr;
     switch (enc) {
         case OMNI_FLAT:
-            table = &WriteFlatAtRowCenter;
+            table = &WriteAtRowCenter<OMNI_FLAT>;
             break;
         case OMNI_DICTIONARY:
-            table = &WriteDictAtRowCenter;
+            table = &WriteAtRowCenter<OMNI_DICTIONARY>;
             break;
         case OMNI_ENCODING_CONST:
-            table = &WriteConstAtRowCenter;
+            table = &WriteAtRowCenter<OMNI_ENCODING_CONST>;
             break;
         default:
             break;
