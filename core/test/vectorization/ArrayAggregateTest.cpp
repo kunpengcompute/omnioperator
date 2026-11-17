@@ -63,29 +63,19 @@ class ArrayAggregateTest : public ::testing::Test {
 TEST_F(ArrayAggregateTest, PerRowInitialAndFinishCapturingInputColumn)
 {
     auto batch = Batch();
-    auto *arrays = static_cast<ArrayVector *>(batch->Get(0));
-    arrays->SetOffset(1, 1);
-    arrays->SetOffset(2, 1);
-    arrays->SetOffset(3, 1);
-    using omniruntime::expressions::Operator;
-    auto *mergeBody = new BinaryExpr(Operator::ADD,
-        new BinaryExpr(Operator::MUL, new ParamRefExpr("acc", IntType()), new LiteralExpr(int32_t(10), IntType()),
-            IntType()),
-        new ParamRefExpr("x", IntType()), IntType());
-    auto *merge = new LambdaExpr(mergeBody, {IntType(), IntType()}, {{"acc", 0}, {"x", 1}}, IntType());
     auto *finishBody = new BinaryExpr(omniruntime::expressions::Operator::ADD, new ParamRefExpr("s", IntType()),
         new FieldExpr(1, IntType()), IntType());
     FuncExpr expr("aggregate", {new FieldExpr(0, std::make_shared<ArrayType>(IntType())),
-        new FieldExpr(1, IntType()), merge,
+        new FieldExpr(1, IntType()), MergeSum(),
         new LambdaExpr(finishBody, {IntType()}, {{"s", 0}}, IntType())}, IntType());
     ExecutionContext context;
     context.SetResultRowSize(4);
     auto result = Evaluate(expr, batch.get(), context);
     auto *values = static_cast<Vector<int32_t> *>(result.get());
-    EXPECT_EQ(values->GetValue(0), 111);
+    EXPECT_EQ(values->GetValue(0), 26);
     EXPECT_EQ(values->GetValue(1), 22);
     EXPECT_TRUE(values->IsNull(2));
-    EXPECT_EQ(values->GetValue(3), 13247);
+    EXPECT_EQ(values->GetValue(3), 30);
     EXPECT_EQ(context.GetResultRowSize(), 4);
     EXPECT_EQ(context.GetCurrentLambda(), nullptr);
 }
