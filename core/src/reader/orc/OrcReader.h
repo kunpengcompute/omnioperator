@@ -85,8 +85,6 @@ public:
         return std::move(rowReader);
     }
 
-    void LogDiagnostics(const std::string& path);
-
     void SetColumnNames(std::unordered_map<std::string, std::string> names,
         std::vector<std::string> predicateColumns)
     {

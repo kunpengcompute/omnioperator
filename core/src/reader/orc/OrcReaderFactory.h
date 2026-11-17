@@ -8,9 +8,6 @@
 #include <algorithm>
 #include <cctype>
 #include <iterator>
-#include <sstream>
-
-#include "reader/filesystem/hdfs_file.h"
 #include "util/debug.h"
 
 
@@ -45,7 +42,6 @@ public:
 
         std::shared_ptr<FileContents> emptyFileContents;
         auto orcReader = Create(emptyFileContents, std::move(derivedStream), options);
-        orcReader->LogDiagnostics(uri->Path());
         std::vector<std::string> orcColumnNames = orcReader->getAllFiedsName();
 
         // Check if all ORC field names match _col\d+ pattern
@@ -133,53 +129,6 @@ public:
             } else {
                 predicateColumns.push_back(col);
             }
-        }
-
-        if (::fs::ShouldLogHdfsFileRead(uri->Path())) {
-            std::ostringstream originIncluded;
-            for (const auto& col : originIncludedColumnsList) {
-                if (originIncluded.tellp() > 0) {
-                    originIncluded << ',';
-                }
-                originIncluded << col;
-            }
-            std::ostringstream mappedIncluded;
-            for (const auto& col : updateIncludedColumnsList) {
-                if (mappedIncluded.tellp() > 0) {
-                    mappedIncluded << ',';
-                }
-                mappedIncluded << col;
-            }
-            std::ostringstream orcColumns;
-            for (const auto& col : orcColumnNames) {
-                if (orcColumns.tellp() > 0) {
-                    orcColumns << ',';
-                }
-                orcColumns << col;
-            }
-            std::ostringstream sparkColumns;
-            for (const auto& col : sparkColumnNames) {
-                if (sparkColumns.tellp() > 0) {
-                    sparkColumns << ',';
-                }
-                sparkColumns << col;
-            }
-            std::ostringstream sparkOrcMap;
-            for (const auto& entry : sparkOrcColumnsMapping) {
-                if (sparkOrcMap.tellp() > 0) {
-                    sparkOrcMap << ',';
-                }
-                sparkOrcMap << entry.first << "->" << entry.second;
-            }
-            std::string diagMsg = "GLUTEN_ORC_READ_DIAG event=NATIVE_ORC_INCLUDE_COLUMNS "
-                "reader_impl=current-omnioperator reader_side=native path=" + uri->Path() +
-                " isMissMetadata=" + (isMissMetadata ? "true" : "false") +
-                " spark_columns=[" + sparkColumns.str() + "]"
-                " orc_columns=[" + orcColumns.str() + "]"
-                " origin_included=[" + originIncluded.str() + "]"
-                " mapped_included=[" + mappedIncluded.str() + "]"
-                " spark_orc_mapping=[" + sparkOrcMap.str() + "]";
-            LogWarn("%s", diagMsg.c_str());
         }
 
         orcReader->SetColumnNames(std::move(sparkOrcColumnsMapping), std::move(predicateColumns));

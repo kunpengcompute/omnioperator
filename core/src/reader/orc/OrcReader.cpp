@@ -1,133 +1,10 @@
 #include "OrcReader.h"
 #include "OmniColReader.hh"
-#include "reader/filesystem/hdfs_file.h"
 #include "util/debug.h"
 #include <algorithm>
-#include <iomanip>
 #include <sstream>
 
-
-namespace {
-
-std::string ProtoHex(const std::string& value, size_t maxBytes = 512) {
-    const size_t n = std::min(value.size(), maxBytes);
-    std::ostringstream out;
-    out << std::hex << std::setfill('0');
-    for (size_t i = 0; i < n; ++i) {
-        out << std::setw(2) << static_cast<unsigned int>(static_cast<unsigned char>(value[i]));
-    }
-    if (value.size() > maxBytes) {
-        out << "...";
-    }
-    return out.str();
-}
-
-}
-
 namespace omniruntime::reader {
-
-void OrcReader::LogDiagnostics(const std::string& path)
-{
-    if (!fs::ShouldLogHdfsFileRead(path)) {
-        return;
-    }
-
-    const auto footerBytes = footer->SerializeAsString();
-    const auto postscriptBytes = contents_->postscript ? contents_->postscript->SerializeAsString() : "";
-    LogWarn(
-        "GLUTEN_ORC_READ_DIAG event=NATIVE_ORC_POSTSCRIPT "
-        "reader_impl=current-omnioperator reader_side=native path=%s length=%llu "
-        "footer_length=%llu compression=%d compression_block_size=%llu version_count=%d "
-        "raw_hex=%s",
-        path.c_str(), static_cast<unsigned long long>(postscriptBytes.size()),
-        static_cast<unsigned long long>(contents_->postscript ? contents_->postscript->footerlength() : 0),
-        contents_->postscript ? static_cast<int>(contents_->postscript->compression()) : -1,
-        static_cast<unsigned long long>(contents_->postscript ? contents_->postscript->compressionblocksize() : 0),
-        contents_->postscript ? contents_->postscript->version_size() : 0,
-        ProtoHex(postscriptBytes).c_str());
-    LogWarn(
-        "GLUTEN_ORC_READ_DIAG event=NATIVE_ORC_FOOTER_PROTO "
-        "reader_impl=current-omnioperator reader_side=native path=%s length=%llu raw_hex=%s",
-        path.c_str(), static_cast<unsigned long long>(footerBytes.size()), ProtoHex(footerBytes).c_str());
-
-    LogWarn(
-        "GLUTEN_ORC_READ_DIAG event=NATIVE_ORC_FILE_FOOTER "
-        "reader_impl=current-omnioperator reader_side=native path=%s rows=%llu "
-        "content_length=%llu stripe_count=%d type_count=%d",
-        path.c_str(),
-        static_cast<unsigned long long>(footer->numberofrows()),
-        static_cast<unsigned long long>(footer->contentlength()),
-        footer->stripes_size(),
-        footer->types_size());
-    LogWarn(
-        "GLUTEN_ORC_READ_DIAG event=NATIVE_ORC_SCHEMA "
-        "reader_impl=current-omnioperator reader_side=native path=%s schema=%s",
-        path.c_str(),
-        getType().toString().c_str());
-    for (int typeId = 0; typeId < footer->types_size(); ++typeId) {
-        LogWarn(
-            "GLUTEN_ORC_READ_DIAG event=NATIVE_ORC_TYPE "
-            "reader_impl=current-omnioperator reader_side=native path=%s type_id=%d details=%s",
-            path.c_str(), typeId, footer->types(typeId).ShortDebugString().c_str());
-    }
-
-    for (int stripeId = 0; stripeId < footer->stripes_size(); ++stripeId) {
-        const auto& stripe = footer->stripes(stripeId);
-        LogWarn(
-            "GLUTEN_ORC_READ_DIAG event=NATIVE_ORC_STRIPE "
-            "reader_impl=current-omnioperator reader_side=native path=%s stripe_id=%d "
-            "offset=%llu index_length=%llu data_length=%llu footer_length=%llu rows=%llu",
-            path.c_str(),
-            stripeId,
-            static_cast<unsigned long long>(stripe.offset()),
-            static_cast<unsigned long long>(stripe.indexlength()),
-            static_cast<unsigned long long>(stripe.datalength()),
-            static_cast<unsigned long long>(stripe.footerlength()),
-            static_cast<unsigned long long>(stripe.numberofrows()));
-
-        try {
-            const auto stripeFooter = getStripeFooter(stripe, *contents_.get());
-            LogWarn(
-                "GLUTEN_ORC_READ_DIAG event=NATIVE_ORC_STRIPE_FOOTER "
-                "reader_impl=current-omnioperator reader_side=native path=%s stripe_id=%d "
-                "stream_count=%d encoding_count=%d raw_hex=%s",
-                path.c_str(), stripeId, stripeFooter.streams_size(), stripeFooter.columns_size(),
-                ProtoHex(stripeFooter.SerializeAsString()).c_str());
-            uint64_t streamOffset = stripe.offset();
-            const uint64_t indexEnd = stripe.offset() + stripe.indexlength();
-            const uint64_t dataEnd = indexEnd + stripe.datalength();
-            for (int streamId = 0; streamId < stripeFooter.streams_size(); ++streamId) {
-                const auto& stream = stripeFooter.streams(streamId);
-                const char* region = streamOffset < indexEnd ? "index" :
-                    (streamOffset < dataEnd ? "data" : "unexpected");
-                LogWarn(
-                    "GLUTEN_ORC_READ_DIAG event=NATIVE_ORC_STREAM "
-                    "reader_impl=current-omnioperator reader_side=native path=%s stripe_id=%d "
-                    "stream_id=%d kind=%d column=%d offset=%llu length=%llu region=%s "
-                    "compression_block_size=%llu",
-                    path.c_str(), stripeId, streamId, static_cast<int>(stream.kind()),
-                    stream.has_column() ? stream.column() : -1,
-                    static_cast<unsigned long long>(streamOffset),
-                    static_cast<unsigned long long>(stream.length()), region,
-                    static_cast<unsigned long long>(contents_->postscript->compressionblocksize()));
-                streamOffset += stream.length();
-            }
-            for (int columnId = 0; columnId < stripeFooter.columns_size(); ++columnId) {
-                const auto& encoding = stripeFooter.columns(columnId);
-                LogWarn(
-                    "GLUTEN_ORC_READ_DIAG event=NATIVE_ORC_COLUMN_ENCODING "
-                    "reader_impl=current-omnioperator reader_side=native path=%s stripe_id=%d "
-                    "column_id=%d kind=%d dictionary_size=%llu",
-                    path.c_str(), stripeId, columnId, static_cast<int>(encoding.kind()),
-                    static_cast<unsigned long long>(encoding.has_dictionarysize() ? encoding.dictionarysize() : 0));
-            }
-        } catch (const std::exception& e) {
-            LogWarn("GLUTEN_ORC_READ_DIAG event=NATIVE_ORC_STRIPE_FOOTER_FAILED "
-                    "reader_impl=current-omnioperator reader_side=native path=%s stripe_id=%d error=%s",
-                    path.c_str(), stripeId, e.what());
-        }
-    }
-}
 
 namespace
 {
@@ -235,13 +112,6 @@ OrcRowReader::OrcRowReader(std::shared_ptr<FileContents> contents, const std::sh
             needsColumnProjection_ |= outputColumnIndices_[column] != static_cast<int32_t>(column);
         }
     }
-    const auto& path = contents_->stream->getName();
-    if (::fs::ShouldLogHdfsFileRead(path)) {
-        std::string diagMsg = "GLUTEN_ORC_READ_DIAG event=NATIVE_ORC_SELECTED_SCHEMA "
-            "reader_impl=current-omnioperator reader_side=native path=" + path +
-            " schema=" + getSelectedType().toString();
-        LogWarn("%s", diagMsg.c_str());
-    }
 }
 
 void OrcRowReader::ProjectColumns(std::vector<BaseVector *> &columns, uint64_t rowCount)
@@ -287,17 +157,6 @@ void OrcRowReader::StartNextStripe()
         if (sargsApplier) {
             // read row group statistics and bloom filters of current stripe
             loadStripeIndex();
-            if (fs::ShouldLogHdfsFileRead(contents_->stream->getName())) {
-                LogWarn(
-                    "GLUTEN_ORC_READ_DIAG event=NATIVE_ORC_ROW_INDEX "
-                    "reader_impl=current-omnioperator reader_side=native path=%s stripe_id=%llu "
-                    "row_index_entries=%llu bloom_filter_entries=%llu row_index_stride=%llu",
-                    contents_->stream->getName().c_str(),
-                    static_cast<unsigned long long>(currentStripe),
-                    static_cast<unsigned long long>(rowIndexes.size()),
-                    static_cast<unsigned long long>(bloomFilterIndex.size()),
-                    static_cast<unsigned long long>(footer->rowindexstride()));
-            }
             // select row groups to read in the current stripe
             sargsApplier->pickRowGroups(rowsInCurrentStripe, rowIndexes, bloomFilterIndex);
             if (sargsApplier->hasSelectedFrom(currentRowInStripe)) {
