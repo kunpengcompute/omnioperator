@@ -105,8 +105,10 @@ private:
     std::unique_ptr<vec::BaseVector> EvaluateSelected(const expressions::Expr &expr,
         const std::vector<int32_t> &rows);
     const std::vector<int32_t> &SelectedInputRows();
+    void VisitLogicalBinary(const expressions::BinaryExpr &e);
     void VisitArrayAggregate(const expressions::FuncExpr &e);
     bool TryProjectArrayStructField(const expressions::FuncExpr &e);
+    bool TryCountArrayFilter(const expressions::FuncExpr &e);
     std::vector<type::DataTypeId> typeIds;
     op::ExecutionContext *context;
     std::vector<vec::BaseVector *> vecBatch_;

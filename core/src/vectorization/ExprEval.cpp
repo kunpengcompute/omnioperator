@@ -6,8 +6,10 @@
 #include "ExprEval.h"
 #include "VectorFunction.h"
 #include "vectorization/LambdaCapture.h"
+#include "vectorization/functions/ArrayFilter.h"
 #include "vectorization/functions/GetStructField.h"
 #include "vectorization/functions/If.h"
+#include "vectorization/functions/SizeFunction.h"
 #include "vectorization/functions/SubscriptUtil.h"
 #include "vector/vector_copy.h"
 #include <memory>
@@ -786,6 +788,10 @@ void ExprEval::Visit(const UnaryExpr &e)
 
 void ExprEval::Visit(const BinaryExpr &e)
 {
+    if (e.vectorFunction != nullptr && (e.op == Operator::AND || e.op == Operator::OR)) {
+        VisitLogicalBinary(e);
+        return;
+    }
     FunctionInputs inputs(*this, e.vectorFunction.get());
     inputs.Add(*e.left);
     inputs.Add(*e.right);
@@ -796,6 +802,71 @@ void ExprEval::Visit(const BinaryExpr &e)
     BaseVector *result = nullptr;
     inputs.Apply(*e.vectorFunction, e.dataType, result);
     inputValues_.push(result);
+}
+
+void ExprEval::VisitLogicalBinary(const BinaryExpr &e)
+{
+    e.left->Accept(*this);
+    std::unique_ptr<BaseVector> left(GetResult());
+    const bool decisive = e.op == Operator::OR;
+    const bool leftConstant = left->GetEncoding() == OMNI_ENCODING_CONST;
+    // SQL NULL still needs the right operand: NULL AND FALSE and NULL OR TRUE are decisive.
+    auto needsRight = [&](int32_t row) {
+        return left->IsNull(leftConstant ? 0 : row) ||
+            VectorHelper::GetValueFromVector<bool>(left.get(), row) != decisive;
+    };
+
+    int32_t firstDecided = 0;
+    if (leftConstant) {
+        if (rowSize != 0 && needsRight(0)) {
+            firstDecided = rowSize;
+        }
+    } else {
+        while (firstDecided < rowSize && needsRight(firstDecided)) {
+            ++firstDecided;
+        }
+    }
+    const bool allNeedRight = firstDecided == rowSize;
+    std::vector<int32_t> rightRows;
+    std::unique_ptr<BaseVector> right;
+    if (allNeedRight && rowSize != 0) {
+        e.right->Accept(*this);
+        right.reset(GetResult());
+        if (!left->HasNull() && right->GetEncoding() == OMNI_FLAT) {
+            inputValues_.push(right.release());
+            return;
+        }
+    } else if (!allNeedRight && !leftConstant) {
+        for (int32_t row = 0; row < firstDecided; ++row) {
+            rightRows.push_back(row);
+        }
+        for (int32_t row = firstDecided + 1; row < rowSize; ++row) {
+            if (needsRight(row)) {
+                rightRows.push_back(row);
+            }
+        }
+        right = EvaluateSelected(*e.right, rightRows);
+    }
+
+    auto result = std::make_unique<Vector<bool>>(rowSize);
+    const bool rightConstant = right && right->GetEncoding() == OMNI_ENCODING_CONST;
+    size_t nextRight = 0;
+    for (int32_t row = 0; row < rowSize; ++row) {
+        if (!allNeedRight && (nextRight == rightRows.size() || rightRows[nextRight] != row)) {
+            result->SetValue(row, decisive);
+            continue;
+        }
+        const auto rightRow = static_cast<int32_t>(nextRight++);
+        const bool rightNull = right->IsNull(rightConstant ? 0 : rightRow);
+        if (!rightNull && VectorHelper::GetValueFromVector<bool>(right.get(), rightRow) == decisive) {
+            result->SetValue(row, decisive);
+        } else if (rightNull || left->IsNull(leftConstant ? 0 : row)) {
+            result->SetNull(row);
+        } else {
+            result->SetValue(row, !decisive);
+        }
+    }
+    inputValues_.push(result.release());
 }
 
 void ExprEval::Visit(const InExpr &e)
@@ -971,6 +1042,36 @@ bool ExprEval::TryProjectArrayStructField(const FuncExpr &e)
     return true;
 }
 
+bool ExprEval::TryCountArrayFilter(const FuncExpr &e)
+{
+    if (e.arguments.empty() || e.arguments.size() > 2 ||
+        dynamic_cast<const SizeFunction *>(e.vectorFunction.get()) == nullptr) {
+        return false;
+    }
+    const auto *filter = dynamic_cast<const FuncExpr *>(e.arguments[0]);
+    if (filter == nullptr || filter->arguments.size() != 2 ||
+        filter->arguments[1]->GetType() != ExprType::LAMBDA_E) {
+        return false;
+    }
+    const auto *arrayFilter = dynamic_cast<const ArrayFilterVectorFunction *>(filter->vectorFunction.get());
+    if (arrayFilter == nullptr) {
+        return false;
+    }
+
+    bool legacySizeOfNull = false;
+    if (e.arguments.size() == 2) {
+        const auto *mode = dynamic_cast<const LiteralExpr *>(e.arguments[1]);
+        if (mode == nullptr || mode->isNull || mode->GetReturnTypeId() != OMNI_BOOLEAN) {
+            return false;
+        }
+        legacySizeOfNull = mode->boolVal;
+    }
+    filter->arguments[0]->Accept(*this);
+    filter->arguments[1]->Accept(*this);
+    inputValues_.push(arrayFilter->CountMatches(inputValues_, legacySizeOfNull, context));
+    return true;
+}
+
 void ExprEval::Visit(const FuncExpr &e)
 {
     if (e.funcName == "aggregate") {
@@ -978,6 +1079,9 @@ void ExprEval::Visit(const FuncExpr &e)
         return;
     }
     if (e.funcName == "get_struct_field" && TryProjectArrayStructField(e)) {
+        return;
+    }
+    if (e.funcName == "size" && TryCountArrayFilter(e)) {
         return;
     }
     const bool needQueryConfig = (e.funcName == "spark_partition_id" || e.funcName == "uuid" || e.funcName == "rand");
