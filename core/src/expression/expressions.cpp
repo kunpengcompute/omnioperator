@@ -12,6 +12,9 @@
 #include "vectorization/functions/NamedStruct.h"
 #include "vectorization/functions/MapFunction.h"
 #include "vectorization/functions/DecimalArithmetic.h"
+#include "vectorization/functions/MathDecimalFunctions.h"
+#include "vectorization/functions/JsonArray.h"
+#include "vectorization/functions/JsonObject.h"
 #include "type/data_type.h"
 #include "vector/vector.h"
 #include "codegen/func_registry.h"
@@ -1085,11 +1088,39 @@ FuncExpr::FuncExpr(const std::string &fnName, const std::vector<Expr *> &args, D
     if (vectorFunction == nullptr) {
         vectorFunction = VectorFunction::Find(signature, queryConfig);
     }
+    if (vectorFunction == nullptr) {
+        auto inputTypes = GetInputDataTypes();
+        vectorFunction = vectorization::TryCreateDecimalMathFunction(funcName, inputTypes);
+        if (vectorFunction == nullptr && TypeUtil::IsDecimalType(dataType->GetId())) {
+            vectorFunction = vectorization::TryCreateDecimalToDecimalFunction(funcName, inputTypes);
+        }
+    }
     if (funcName == "named_struct") {
         vectorFunction = std::make_shared<NamedStructFunction>(GetInputDataTypes());
     }
     if (funcName == "map") {
         vectorFunction = std::make_shared<MapFunction>(GetInputDataTypes());
+    }
+    if (funcName == "json_array") {
+        auto inputTypes = GetInputDataTypes();
+        std::vector<bool> valueIsRaw;
+        valueIsRaw.reserve(arguments.size() > 0 ? arguments.size() - 1 : 0);
+        for (size_t i = 1; i < arguments.size(); ++i) {
+            auto *nested = dynamic_cast<FuncExpr *>(arguments[i]);
+            valueIsRaw.push_back(nested != nullptr &&
+                (nested->funcName == "json_array" || nested->funcName == "json_object"));
+        }
+        vectorFunction = std::make_shared<vectorization::JsonArrayFunction>(inputTypes, valueIsRaw);
+    }
+    if (funcName == "json_object") {
+        auto inputTypes = GetInputDataTypes();
+        std::vector<bool> valueIsRaw;
+        for (size_t i = 2; i < arguments.size(); i += 2) {
+            auto *nested = dynamic_cast<FuncExpr *>(arguments[i]);
+            valueIsRaw.push_back(nested != nullptr &&
+                (nested->funcName == "json_array" || nested->funcName == "json_object"));
+        }
+        vectorFunction = std::make_shared<vectorization::JsonObjectFunction>(inputTypes, valueIsRaw);
     }
     if (funcName == "concat_ws") {
         vectorFunction = std::make_shared<ConcatWsFunction>(GetInputDataTypes());
@@ -1113,6 +1144,26 @@ FuncExpr::FuncExpr(const std::string &fnName, const std::vector<Expr *> &args, D
         this->function = FunctionRegistry::LookupFunction(signature.get());
     }
     vectorFunction = VectorFunction::Find(signature);
+    if (funcName == "json_array") {
+        auto inputTypes = GetInputDataTypes();
+        std::vector<bool> valueIsRaw;
+        for (size_t i = 1; i < arguments.size(); ++i) {
+            auto *nested = dynamic_cast<FuncExpr *>(arguments[i]);
+            valueIsRaw.push_back(nested != nullptr &&
+                (nested->funcName == "json_array" || nested->funcName == "json_object"));
+        }
+        vectorFunction = std::make_shared<vectorization::JsonArrayFunction>(inputTypes, valueIsRaw);
+    }
+    if (funcName == "json_object") {
+        auto inputTypes = GetInputDataTypes();
+        std::vector<bool> valueIsRaw;
+        for (size_t i = 2; i < arguments.size(); i += 2) {
+            auto *nested = dynamic_cast<FuncExpr *>(arguments[i]);
+            valueIsRaw.push_back(nested != nullptr &&
+                (nested->funcName == "json_array" || nested->funcName == "json_object"));
+        }
+        vectorFunction = std::make_shared<vectorization::JsonObjectFunction>(inputTypes, valueIsRaw);
+    }
     if (funcName == "named_struct") {
         vectorFunction = std::make_shared<NamedStructFunction>(GetInputDataTypes());
     }
