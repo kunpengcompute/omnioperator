@@ -139,7 +139,10 @@ TEST(PagesIndexStructCopyTest, FastPathIsOptInForFixedWidthLeaves)
             EXPECT_EQ(static_cast<Vector<int64_t> *>(row->ChildAt(1).get())->GetValue(1), 101);
         }
         index.GetOutput(columns, 1, &output, types.GetIds(), 0, 2);
-        EXPECT_EQ(source->slices, 2);
+        // Ordinary ROW output now batches contiguous rows from the same page
+        // into one Slice+Append operation. The explicit struct-copy path above
+        // remains the opt-in path for independently allocated output vectors.
+        EXPECT_EQ(source->slices, 1);
     }
 }
 } // namespace

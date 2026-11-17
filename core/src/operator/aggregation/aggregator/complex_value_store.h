@@ -54,11 +54,33 @@ public:
     {
         if (rows.empty()) return {};
         auto page = NewPage();
-        if (!vec::copy::TryAppendRows({source}, rows, page->values.get())) {
-            page->values->Expand(static_cast<int32_t>(rows.size()));
-            for (size_t row = 0; row < rows.size(); ++row) {
-                CopyOne(source, rows[row].position, page->values.get(), static_cast<int32_t>(row));
+        // Preserve complex offsets and nested NULLs while retaining bulk copies
+        // for the common contiguous ranges produced by ListAppender.
+        page->values->Expand(static_cast<int32_t>(rows.size()));
+        size_t row = 0;
+        int32_t targetOffset = 0;
+        while (row < rows.size()) {
+            size_t end = row + 1;
+            while (end < rows.size() && rows[end].source == rows[row].source &&
+                rows[end].position == rows[end - 1].position + 1) {
+                ++end;
             }
+            if (rows[row].source == vec::copy::NULL_SOURCE) {
+                for (size_t i = row; i < end; ++i) {
+                    page->values->SetNull(targetOffset++);
+                }
+            } else if (rows[row].source == 0) {
+                const auto length = static_cast<int32_t>(end - row);
+                std::unique_ptr<vec::BaseVector> sourceRange(
+                    source->Slice(rows[row].position, length, false));
+                vec::VectorHelper::AppendVector(page->values.get(), targetOffset, sourceRange.get(), length);
+                targetOffset += length;
+            } else {
+                for (size_t i = row; i < end; ++i) {
+                    CopyOne(source, rows[i].position, page->values.get(), targetOffset++);
+                }
+            }
+            row = end;
         }
         page->rows = static_cast<int32_t>(rows.size());
         return Save(std::move(page));
@@ -87,6 +109,14 @@ public:
     void AppendTo(const Range &range, vec::BaseVector *target, int32_t offset) const
     {
         auto *source = Values(range);
+        const auto typeId = type_->GetId();
+        if (typeId == type::OMNI_ARRAY || typeId == type::OMNI_MAP || typeId == type::OMNI_ROW) {
+            std::unique_ptr<vec::BaseVector> sourceRange(
+                source->Slice(range.offset, range.count, false));
+            target->Expand(offset + range.count);
+            vec::VectorHelper::AppendVector(target, offset, sourceRange.get(), range.count);
+            return;
+        }
         if (!vec::copy::TryAppendRange(source, range.offset, range.count, target, offset)) {
             target->Expand(offset + range.count);
             for (int32_t row = 0; row < range.count; ++row) {

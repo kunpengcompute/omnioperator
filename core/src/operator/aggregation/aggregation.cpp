@@ -3,6 +3,7 @@
  * Description: Aggregation Base Class
  */
 
+#include <algorithm>
 #include "aggregation.h"
 #include "aggregator/aggregator_factory.h"
 namespace omniruntime {
@@ -20,9 +21,15 @@ void AggregationCommonOperatorFactory::CreateAggregatorFactory(
 
 OmniStatus AggregationCommonOperatorFactory::CreateAggregatorFactories(
     std::vector<std::unique_ptr<AggregatorFactory>> &aggregatorFactories, const std::vector<uint32_t> &funcTypesContext,
-    const std::vector<int32_t> &maskCols, const std::vector<std::string> &udafNames)
+    const std::vector<int32_t> &maskColsInput, const std::vector<std::string> &udafNames)
 {
     OmniStatus ret = OMNI_STATUS_NORMAL;
+    // A missing mask column means that no aggregate filter is applied. Keep the
+    // factory API tolerant of callers that omit the optional mask vector.
+    std::vector<int32_t> maskCols(funcTypesContext.size(), Aggregator::INVALID_MASK_COL);
+    for (size_t i = 0; i < std::min(maskColsInput.size(), maskCols.size()); ++i) {
+        maskCols[i] = maskColsInput[i];
+    }
 
     for (uint32_t i = 0; i < funcTypesContext.size(); ++i) {
         switch (funcTypesContext[i]) {

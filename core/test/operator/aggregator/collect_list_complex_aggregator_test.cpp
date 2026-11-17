@@ -519,9 +519,13 @@ TEST(CollectListComplexAggregatorTest, SortedPagesSurviveGroupReleaseAndPartialR
     auto partial = factory.CreateAggregator(input, output, channels, true, true, false);
     auto first = NewAndInitState(partial.get());
     auto second = NewAndInitState(partial.get());
-    std::vector<int32_t> lengths(140, 1), data(139);
+    std::vector<int32_t> lengths(140, 1), data(138);
+    // Reserve no child elements for the NULL row so the following array stays empty.
+    lengths[0] = 0;
     lengths[1] = 0;
-    for (int32_t i = 0; i < 139; ++i) data[i] = i;
+    for (size_t i = 0; i < data.size(); ++i) {
+        data[i] = static_cast<int32_t>(i) + 1;
+    }
     auto *batch = new VectorBatch(140);
     auto *arrays = BuildArrayIntColumn(140, lengths, data);
     arrays->SetNull(0);

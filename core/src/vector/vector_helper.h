@@ -456,6 +456,10 @@ public:
             }
             return;
         }
+        if (srcVector->IsNull(srcIndex)) {
+            SetNull(dstVector, dstIndex);
+            return;
+        }
         return DYNAMIC_TYPE_DISPATCH(VectorCopyValue, typeId, srcVector, srcIndex, dstVector, dstIndex);
     }
 
