@@ -5,6 +5,7 @@
 #include <sstream>
 #include "expression/expr_printer.h"
 #include "expression/expr_verifier.h"
+#include "vectorization/ExprEval.h"
 #include "vectorization/registration/Register.h"
 
 using namespace omniruntime::type;
