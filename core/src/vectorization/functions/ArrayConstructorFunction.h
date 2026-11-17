@@ -35,7 +35,7 @@ public:
         ExecutionContext *context) const override;
 
 private:
-    size_t InputCount(size_t available, ExecutionContext *context) const override
+    size_t InputCount(size_t available, const DataTypePtr &, ExecutionContext *context) const override
     {
         return std::min(available, static_cast<size_t>(context->getInputParamsNUms()));
     }

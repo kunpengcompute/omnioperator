@@ -1823,6 +1823,16 @@ static ALWAYS_INLINE bool IsDictionaryVector(BaseVector *vector)
 
 void HashAggregationOperator::EmplaceFixedInt32SveAos(VectorBatch *vecBatch, BaseVector *groupVector)
 {
+    // The SVE AoS lookup path does not safely preserve row-to-state mapping for
+    // dictionary encoded group keys. Keep dictionary keys on the established
+    // fixedInt32 path until that mapping is implemented end to end.
+    if (groupVector->GetEncoding() == OMNI_DICTIONARY) {
+        FallbackSveAggToFixedInt32();
+        BaseVector *groupVectors[] = {groupVector};
+        Emplace(fixedInt32, vecBatch, groupVectors, 1);
+        return;
+    }
+
     const bool hasAgg = !aggregators.empty();
     const int32_t rowCount = vecBatch->GetRowCount();
 

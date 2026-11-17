@@ -677,8 +677,12 @@ public:
     void Apply(std::stack<BaseVector *> &args, const DataTypePtr &type,
         BaseVector *&result, ExecutionContext *context) const override
     {
+        called = true;
         function_->Apply(args, type, result, context);
     }
+
+    mutable bool called = false;
+
 private:
     std::shared_ptr<ObservingStruct> function_;
 };
@@ -693,7 +697,7 @@ TEST(StructFunctionTest, ComplexArgumentsBorrowOnlyForReadOnlyConsumers)
         std::vector<DataTypePtr> parentFields{arrayType};
         auto parentType = std::make_shared<RowType>(parentFields);
         std::vector<DataTypePtr> outputFields{arrayType, arrayType};
-        auto outputType = std::make_shared<RowType>(outputFields);
+        auto outputType = std::make_shared<RowType>(outputFields, std::vector<std::string>{});
         auto values = std::make_shared<Vector<int32_t>>(9);
         for (int row = 0; row < 9; ++row) values->SetValue(row, row);
         auto arrays = std::make_shared<ArrayVector>(4, values);
@@ -706,7 +710,8 @@ TEST(StructFunctionTest, ComplexArgumentsBorrowOnlyForReadOnlyConsumers)
         auto field = [&]() { return new FieldExpr(0, arrayType, 0, new FieldExpr(0, parentType)); };
         FuncExpr expression("named_struct", {field(), field()}, outputType);
         auto function = std::make_shared<ObservingStruct>(outputFields);
-        if (mode == 2) expression.vectorFunction = std::make_shared<LegacyStruct>(function);
+        auto legacy = mode == 2 ? std::make_shared<LegacyStruct>(function) : nullptr;
+        if (legacy) expression.vectorFunction = legacy;
         else expression.vectorFunction = function;
         ExecutionContext context;
         bool selected[] = {true, false, true, true};
@@ -720,8 +725,12 @@ TEST(StructFunctionTest, ComplexArgumentsBorrowOnlyForReadOnlyConsumers)
             output.reset(evaluator.GetResult());
             if (mode == 0) EXPECT_EQ(function->first, arrays.get());
             else EXPECT_NE(function->first, arrays.get());
-            if (mode == 2) EXPECT_NE(function->first, function->second);
-            else EXPECT_EQ(function->first, function->second);
+            if (legacy) {
+                EXPECT_TRUE(legacy->called);
+                EXPECT_NE(function->first, function->second);
+            } else {
+                EXPECT_EQ(function->first, function->second);
+            }
         }
         auto *result = static_cast<ArrayVector *>(static_cast<RowVector *>(output.get())->ChildAt(0).get());
         EXPECT_EQ(result->GetSize(), mode == 1 ? 3 : 4);
@@ -738,6 +747,38 @@ TEST(StructFunctionTest, ComplexArgumentsBorrowOnlyForReadOnlyConsumers)
         values.reset();
         EXPECT_EQ(data->GetValue(1), 2);
     }
+}
+
+TEST(StructFunctionTest, LegacyNamedStructWithoutInputMetadataReleasesArguments)
+{
+    class TrackedInput : public Vector<int32_t> {
+    public:
+        explicit TrackedInput(bool &destroyed) : Vector<int32_t>(1), destroyed_(destroyed) {}
+        ~TrackedInput() override { destroyed_ = true; }
+
+    private:
+        bool &destroyed_;
+    };
+
+    bool destroyed = false;
+    auto *input = new TrackedInput(destroyed);
+    input->SetValue(0, 42);
+    std::stack<BaseVector *> args;
+    args.push(input);
+    NamedStructFunction function;
+    std::vector<DataTypePtr> fields{IntType()};
+    ExecutionContext context;
+    BaseVector *result = nullptr;
+    function.Apply(args, std::make_shared<RowType>(fields), result, &context);
+    std::unique_ptr<BaseVector> output(result);
+    EXPECT_TRUE(args.empty());
+    EXPECT_TRUE(destroyed);
+    if (!destroyed) {
+        delete input;
+    }
+    ASSERT_NE(output, nullptr);
+    auto *row = static_cast<RowVector *>(output.get());
+    EXPECT_EQ(static_cast<Vector<int32_t> *>(row->ChildAt(0).get())->GetValue(0), 42);
 }
 
 TEST(StructFunctionTest, LegacyReadOnlyCallPreservesRestoredPrefix)

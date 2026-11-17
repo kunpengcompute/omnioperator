@@ -94,21 +94,37 @@ void CopyIntegralField(BaseVector &source, BaseVector &target, int32_t size)
 }
 } // namespace
 
+size_t NamedStructFunction::CandidateInputCount(const RowType &outputType) const
+{
+    return inputDataTypes_.empty() ? outputType.Size() : inputDataTypes_.size();
+}
+
+size_t NamedStructFunction::InputCount(size_t available, const DataTypePtr &outputType, ExecutionContext *) const
+{
+    const auto *rowType = dynamic_cast<const RowType *>(outputType.get());
+    return rowType == nullptr ? 0 : std::min(available, CandidateInputCount(*rowType));
+}
+
 void NamedStructFunction::ApplyBorrowed(std::stack<BaseVector *> &args, const DataTypePtr &outputType,
                                BaseVector *&result, ExecutionContext *context) const {
-    size_t argCount = inputDataTypes_.size();
-    std::vector<BaseVector *> allArgs;
-    for (int i = 0; i < argCount; ++i) {
-        allArgs.push_back(args.top());
-        args.pop();
-    }
-    std::reverse(allArgs.begin(), allArgs.end());
-
     auto *rowType = dynamic_cast<const RowType *>(outputType.get());
     if (rowType == nullptr) {
         OMNI_THROW("NamedStruct Error", "Output type must be RowType");
     }
     size_t fieldCount = static_cast<size_t>(rowType->Size());
+    // The generic/default function instance may not carry argument metadata;
+    // the ROW type still provides the canonical field arity.
+    const size_t argCount = CandidateInputCount(*rowType);
+    if (argCount > args.size()) {
+        OMNI_THROW("NamedStruct Error", "Not enough arguments on the stack");
+    }
+    std::vector<BaseVector *> allArgs;
+    for (size_t i = 0; i < argCount; ++i) {
+        allArgs.push_back(args.top());
+        args.pop();
+    }
+    std::reverse(allArgs.begin(), allArgs.end());
+
     size_t consumedCount = 0;
     std::vector<BaseVector *> argVectors;
     std::vector<BaseVector *> nameVectors;
