@@ -788,7 +788,7 @@ void ExprEval::Visit(const UnaryExpr &e)
 
 void ExprEval::Visit(const BinaryExpr &e)
 {
-    if (e.vectorFunction != nullptr && (e.op == Operator::AND || e.op == Operator::OR)) {
+    if (e.vectorFunction != nullptr && (e.op == expressions::Operator::AND || e.op == expressions::Operator::OR)) {
         VisitLogicalBinary(e);
         return;
     }
@@ -808,7 +808,7 @@ void ExprEval::VisitLogicalBinary(const BinaryExpr &e)
 {
     e.left->Accept(*this);
     std::unique_ptr<BaseVector> left(GetResult());
-    const bool decisive = e.op == Operator::OR;
+    const bool decisive = e.op == expressions::Operator::OR;
     const bool leftConstant = left->GetEncoding() == OMNI_ENCODING_CONST;
     // SQL NULL still needs the right operand: NULL AND FALSE and NULL OR TRUE are decisive.
     auto needsRight = [&](int32_t row) {
