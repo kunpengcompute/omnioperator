@@ -737,10 +737,6 @@ std::unique_ptr<Aggregator> SumSparkAggregatorFactory::CreateAggregator(const Da
             return std::make_unique<SumFlatIMAggregator<OMNI_INT, OMNI_LONG>>(inputTypes, outputTypes, channels,
                 inputRaw, outputPartial, isOverflowAsNull);
         }
-        case OMNI_DATE32: {
-            return std::make_unique<SumFlatIMAggregator<OMNI_DATE32, OMNI_DATE32>>(inputTypes, outputTypes, channels,
-                inputRaw, outputPartial, isOverflowAsNull);
-        }
         case OMNI_LONG: {
             return std::make_unique<SumFlatIMAggregator<OMNI_LONG, OMNI_LONG>>(inputTypes, outputTypes, channels,
                 inputRaw, outputPartial, isOverflowAsNull);
@@ -793,10 +789,6 @@ std::unique_ptr<Aggregator> TrySumSparkAggregatorFactory::CreateAggregator(const
         case OMNI_INT: {
             return std::make_unique<TrySumFlatIMAggregator<OMNI_INT, OMNI_LONG>>(inputTypes, outputTypes, channels,
                 inputRaw, outputPartial, isOverflowAsNull);
-        }
-        case OMNI_DATE32: {
-            return std::make_unique<TrySumFlatIMAggregator<OMNI_DATE32, OMNI_DATE32>>(inputTypes, outputTypes,
-                channels, inputRaw, outputPartial, isOverflowAsNull);
         }
         case OMNI_LONG: {
             return std::make_unique<TrySumFlatIMAggregator<OMNI_LONG, OMNI_LONG>>(inputTypes, outputTypes, channels,

@@ -5,7 +5,6 @@
 
 #include <string>
 #include "../functions/Misc.h"
-#include "../functions/FlinkRandomFunctions.h"
 #include "RegistrationHelpers.h"
 
 namespace omniruntime::vectorization {
@@ -22,16 +21,6 @@ void RegisterMiscFunctions(const std::string& prefix)
     // The random generator is initialized with (seed + partitionId) for partition-aware randomness
     // Each call within the same batch returns a different UUID string
     RegisterFunction<UuidFunction, std::string, int64_t>(prefix + "uuid", {OMNI_LONG}, OMNI_VARCHAR);
-    // Register uuid(): uuid() -> varchar (Flink UUID(), RFC 4122 v4, 0-arg overload)
-    // OmniAdaptor emits UUID() with zero arguments; this overload serves that path.
-    // Non-deterministic: each row gets a new random UUID.
-    RegisterFunction<UuidNoArgFunction, std::string>(prefix + "uuid", {}, OMNI_VARCHAR);
-
-    RegisterFunction<FlinkRandFunction, double>(prefix + "flink_rand", {}, OMNI_DOUBLE);
-    RegisterFunction<FlinkRandSeedFunction, double, int32_t>(prefix + "flink_rand", {OMNI_INT}, OMNI_DOUBLE);
-    RegisterFunction<FlinkRandIntegerFunction, int32_t, int32_t>(prefix + "rand_integer", {OMNI_INT}, OMNI_INT);
-    RegisterFunction<FlinkRandIntegerSeedFunction, int32_t, int32_t, int32_t>(
-        prefix + "rand_integer", {OMNI_INT, OMNI_INT}, OMNI_INT);
 }
 
 } // namespace omniruntime::vectorization

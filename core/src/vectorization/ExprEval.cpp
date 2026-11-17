@@ -7,7 +7,6 @@
 #include "VectorFunction.h"
 #include "vectorization/LambdaCapture.h"
 #include "vectorization/functions/If.h"
-#include "vectorization/functions/Md5ConcatWsFusion.h"
 #include "vector/vector_copy.h"
 #include <memory>
 #include <string>
@@ -898,32 +897,6 @@ void ExprEval::Visit(const FuncExpr &e)
     if (e.funcName == "aggregate") {
         VisitArrayAggregate(e);
         return;
-    }
-
-    // Keep the concat_ws input vectors out of the materialization path when the
-    // expression is exactly Md5(CAST(concat_ws(...))).  The fused function
-    // consumes the original concat_ws arguments and computes the digest while
-    // streaming them, so evaluating the nested functions here would both lose
-    // the optimization and allocate an unnecessary intermediate string vector.
-    if (auto fusion = Md5ConcatWsFusion::Match(e); fusion.has_value()) {
-        std::vector<DataTypeId> argTypes;
-        argTypes.reserve(fusion->concatWs->arguments.size());
-        for (const auto *arg : fusion->concatWs->arguments) {
-            argTypes.push_back(arg->GetReturnTypeId());
-        }
-        auto signature = std::make_shared<codegen::FunctionSignature>(
-            fusion->fusedFunctionName, argTypes, e.dataType->GetId());
-        auto fused = VectorFunction::Find(signature, context->queryConfigRef());
-        if (fused != nullptr) {
-            FunctionInputs inputs(*this, nullptr);
-            for (const auto *arg : fusion->concatWs->arguments) {
-                inputs.Add(*arg);
-            }
-            BaseVector *result = nullptr;
-            inputs.Apply(*fused, e.dataType, result);
-            inputValues_.push(result);
-            return;
-        }
     }
 
     const bool needQueryConfig = (e.funcName == "spark_partition_id" || e.funcName == "uuid" || e.funcName == "rand");

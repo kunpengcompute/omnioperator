@@ -26,11 +26,6 @@ void InExpr::Accept(ExprVisitor &visitor) const
     return visitor.Visit(*this);
 }
 
-void InSubqueryExpr::Accept(ExprVisitor &visitor) const
-{
-    return visitor.Visit(*this);
-}
-
 void BetweenExpr::Accept(ExprVisitor &visitor) const
 {
     return visitor.Visit(*this);

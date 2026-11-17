@@ -208,27 +208,7 @@ void HashAggregationOperatorFactory::ChooseGroupByType()
     // Currently, the serialization and singleFix method is used for column types that need to be grouped by.
     // The serialization method can be continuously evolved based on different types.
     // The singleFix method is used for OMNI_INT/OMNI_LONG which is only one column.
-    const auto groupBySize = groupByTypes.GetSize();
-    if (sveHashAggEnabled && !operatorConfig.GetSpillConfig()->IsSpillEnabled() &&
-        groupBySize >= 1 && groupBySize <= 2) {
-        bool all32Bit = true;
-        for (uint32_t i = 0; i < groupBySize; ++i) {
-            const auto &type = groupByTypes.GetIds()[i];
-            // The pair SVE path currently assumes integer key handling. Date32 is
-            // also four bytes wide, but must use the generic path until its
-            // nullable/state mapping is supported by the pair implementation.
-            all32Bit = all32Bit && (type == OMNI_INT);
-        }
-        if (all32Bit) {
-            if (groupBySize == 1) {
-                handleType = HandleType::fixedInt32SveAos;
-            } else {
-                handleType = HandleType::fixedInt32PairSveAos;
-            }
-            return;
-        }
-    }
-    if (groupBySize == 1) {
+    if (groupByTypes.GetSize() == 1) {
         auto &type = groupByTypes.GetIds()[0];
         if (type == OMNI_INT || type == OMNI_DATE32) {
             handleType = HandleType::fixedInt32;
