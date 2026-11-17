@@ -17,6 +17,17 @@ using VarcharVector = Vector<LargeStringContainer<std::string_view>>;
 static constexpr size_t NUMBER_OF_ELEMENTS = 1;
 using namespace omniSpark;
 
+template <bool IsAscending, bool IsNullsFirst>
+static int32_t CompareStructForSpill(vec::BaseVector *leftVector, int32_t leftPosition,
+    vec::BaseVector *rightVector, int32_t rightPosition)
+{
+    auto result = OperatorUtil::CompareStructValue(leftVector, leftPosition, rightVector, rightPosition, IsNullsFirst);
+    if constexpr (IsAscending) {
+        return result;
+    }
+    return -result;
+}
+
 void GetErrorMsg(int32_t errorCode, char *buffer, int32_t bufferLen)
 {
     if (buffer == nullptr || bufferLen <= 0) return;
@@ -613,6 +624,17 @@ void SpillMerger::SetCompareFunctions(const type::DataTypes &dataTypes, const st
                 break;
             case OMNI_BYTE:
                 SetCompareFunction<int8_t>(isAscending, isNullsFirst, sortCompareFuncs);
+                break;
+            case OMNI_ROW:
+                if (isAscending && isNullsFirst) {
+                    sortCompareFuncs.emplace_back(CompareStructForSpill<true, true>);
+                } else if (isAscending) {
+                    sortCompareFuncs.emplace_back(CompareStructForSpill<true, false>);
+                } else if (isNullsFirst) {
+                    sortCompareFuncs.emplace_back(CompareStructForSpill<false, true>);
+                } else {
+                    sortCompareFuncs.emplace_back(CompareStructForSpill<false, false>);
+                }
                 break;
             default:
                 std::string errStr = "Do not support the data type" + std::to_string(typeId) +

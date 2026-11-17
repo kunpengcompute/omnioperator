@@ -2219,54 +2219,19 @@ static ALWAYS_INLINE void SetValueRow(BaseVector *inputVector, int32_t inputInde
     delete slice;
 }
 
-/*
- * Segment-merging ROW builder for ConstructVector<OMNI_ROW>: consecutive output rows that read
- * from the same input page at contiguous positions are copied with one Slice+Append pair instead
- * of a per-row one-row RowVector tree. A run is extended only while the next row (a) decodes to
- * the same pageIndex, (b) decodes to position+runLength, and (c) is non-null; null rows keep the
- * single-row SetNull fast path from SetValueRow. A run of length 1 performs exactly the same
- * Slice(pos,1)+Append(idx,1)+delete sequence as SetValueRow, so scattered orders (quick sort
- * output) behave identically while sequential orders (window output) collapse to one segment per
- * page. RowVector::Append reads the source slice from logical row 0, hence the Slice(pos, n).
- */
+// Keep the regular GetOutput() ROW path row-oriented. The structure-copy fast path is handled
+// separately by GetOutputWithStructCopy(), where TryAppendRows can safely batch compatible pages.
 template <bool hasNull>
 static void ConstructVectorRows(const uint64_t *vaStart, int32_t length, BaseVector **inputVecBatch,
     BaseVector *outputVector, int32_t outputIndex)
 {
-
-    auto *outputRow = static_cast<RowVector *>(outputVector);
-    int32_t i = 0;
-    while (i < length) {
+    for (int32_t i = 0; i < length; ++i) {
         const uint64_t valueAddress = vaStart[i];
         const uint32_t pageIndex = DecodeSliceIndex(valueAddress);
         const uint32_t position = DecodePosition(valueAddress);
         auto *inputVector = inputVecBatch[pageIndex];
-        if constexpr (hasNull) {
-            if (UNLIKELY(inputVector->IsNull(static_cast<int32_t>(position)))) {
-                outputRow->SetNull(outputIndex + i);
-                ++i;
-                continue;
-            }
-        }
-        int32_t run = 1;
-        while (i + run < length) {
-            const uint64_t nextAddress = vaStart[i + run];
-            if (DecodeSliceIndex(nextAddress) != pageIndex || DecodePosition(nextAddress) != position + run) {
-                break;
-            }
-            if constexpr (hasNull) {
-                if (UNLIKELY(inputVector->IsNull(static_cast<int32_t>(position + run)))) {
-                    break;
-                }
-            }
-            ++run;
-        }
-        auto *slice = static_cast<RowVector *>(inputVector)->Slice(static_cast<int32_t>(position), run, false);
-        outputRow->Append(slice, outputIndex + i, run);
-        delete slice;
-        i += run;
+        SetValueRow<hasNull, false>(inputVector, static_cast<int32_t>(position), outputVector, outputIndex + i);
     }
-
 }
 
 template <bool hasNull, bool hasDictionary>
