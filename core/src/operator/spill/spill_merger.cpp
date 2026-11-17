@@ -15,6 +15,30 @@ using VarcharVector = Vector<LargeStringContainer<std::string_view>>;
 
 static constexpr size_t NUMBER_OF_ELEMENTS = 1;
 using namespace omniSpark;
+
+template <bool IsAscending, bool IsNullsFirst>
+static int32_t CompareRow(vec::BaseVector *leftVector, int32_t leftPosition, vec::BaseVector *rightVector,
+    int32_t rightPosition)
+{
+    const auto result = OperatorUtil::CompareStructValue(leftVector, leftPosition, rightVector, rightPosition,
+        IsNullsFirst);
+    return IsAscending ? result : -result;
+}
+
+static void SetRowCompareFunction(bool isAscending, bool isNullsFirst,
+    std::vector<OperatorUtil::CompareFunc> &sortCompareFuncs)
+{
+    if (isAscending && isNullsFirst) {
+        sortCompareFuncs.emplace_back(CompareRow<true, true>);
+    } else if (isAscending && !isNullsFirst) {
+        sortCompareFuncs.emplace_back(CompareRow<true, false>);
+    } else if (!isAscending && isNullsFirst) {
+        sortCompareFuncs.emplace_back(CompareRow<false, true>);
+    } else {
+        sortCompareFuncs.emplace_back(CompareRow<false, false>);
+    }
+}
+
 SpillReader::~SpillReader()
 {
     // the spill file can be deleted if there is exception
@@ -551,6 +575,9 @@ void SpillMerger::SetCompareFunctions(const type::DataTypes &dataTypes, const st
                 break;
             case OMNI_BYTE:
                 SetCompareFunction<int8_t>(isAscending, isNullsFirst, sortCompareFuncs);
+                break;
+            case OMNI_ROW:
+                SetRowCompareFunction(isAscending, isNullsFirst, sortCompareFuncs);
                 break;
             default:
                 std::string errStr = "Do not support the data type" + std::to_string(typeId) +

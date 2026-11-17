@@ -312,7 +312,10 @@ void HashAggregationOperatorFactory::ChooseGroupByType()
         bool all32Bit = true;
         for (uint32_t i = 0; i < groupBySize; ++i) {
             const auto &type = groupByTypes.GetIds()[i];
-            all32Bit = all32Bit && (type == OMNI_INT || type == OMNI_DATE32);
+            // The pair SVE path currently assumes integer key handling. Date32 is
+            // also four bytes wide, but must use the generic path until its
+            // nullable/state mapping is supported by the pair implementation.
+            all32Bit = all32Bit && (type == OMNI_INT);
         }
         if (all32Bit) {
             if (groupBySize == 1) {
