@@ -75,6 +75,9 @@ private:
         ExprEval &evaluator_;
         const ReadOnlyVectorFunction *function_;
         std::vector<std::unique_ptr<vec::BaseVector>> temporaries_;
+        // Evaluated arguments handed to a legacy Apply. They stay owned by this
+        // scope unless the function reports that it releases its inputs.
+        std::vector<vec::BaseVector *> evaluated_;
     };
 
     struct BorrowedField {

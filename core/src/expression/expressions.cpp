@@ -13,6 +13,7 @@
 #include "vectorization/functions/MapFunction.h"
 #include "vectorization/functions/DecimalArithmetic.h"
 #include "vectorization/functions/MathDecimalFunctions.h"
+#include "vectorization/functions/TryArithmetic.h"
 #include "vectorization/functions/JsonArray.h"
 #include "vectorization/functions/JsonObject.h"
 #include "type/data_type.h"
@@ -525,6 +526,10 @@ BinaryExpr::BinaryExpr(Operator bop, Expr *leftExpr, Expr *rightExpr, DataTypePt
     vectorFunction = VectorFunction::Find(signature);
     if (vectorFunction == nullptr) {
         vectorFunction = CreateDecimalArithmeticFunction(bop, left->dataType, right->dataType, dataType);
+    }
+    if (vectorFunction == nullptr && evalMode != ArithmeticEvalMode::LEGACY) {
+        vectorFunction = vectorization::CreateBinaryArithmeticFunction(
+            arithmeticOp, evalMode, left->dataType, right->dataType, dataType);
     }
 }
 

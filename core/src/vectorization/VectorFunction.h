@@ -88,6 +88,15 @@ public:
     virtual void Apply(std::stack<vec::BaseVector *> &args, const type::DataTypePtr &outputType,
         vec::BaseVector *&result, op::ExecutionContext *context) const = 0;
 
+    /// Legacy Apply entries pop their arguments from the stack. Returning true
+    /// (the default) means the implementation releases those arguments itself;
+    /// false means the caller (ExprEval) retains ownership and releases them
+    /// after Apply returns.
+    virtual bool ReleasesInputs() const
+    {
+        return true;
+    }
+
     // Only audited read-only implementations expose the borrowing interface.
     virtual const ReadOnlyVectorFunction *AsReadOnly() const { return nullptr; }
 
@@ -149,7 +158,7 @@ public:
         vec::BaseVector *&result, op::ExecutionContext *context) const final
     {
         const auto depth = args.size();
-        const auto count = InputCount(depth, context);
+        const auto count = InputCount(depth, outputType, context);
         // Unary/binary legacy and lambda calls must not copy an entire deque or
         // allocate an argument snapshot. Larger variadic calls own one pointer array.
         vec::BaseVector *local[4];
@@ -171,7 +180,10 @@ public:
                 // named_struct may restore an unrelated stack prefix.
                 for (size_t i = 0; i < count && remaining.size() + i < depth; ++i) {
                     auto *input = inputs[i];
-                    if (input != nullptr && (!preserveFields || !input->GetIsField())) delete input;
+                    // A caller-owned field can itself be a slice.
+                    if (input != nullptr && (!preserveFields || !input->GetIsField())) {
+                        delete input;
+                    }
                 }
             }
         } consumed{inputs, count, depth, args, preserveFieldInputs_};
@@ -184,7 +196,7 @@ public:
         vec::BaseVector *&result, op::ExecutionContext *context) const = 0;
 
 protected:
-    virtual size_t InputCount(size_t available, op::ExecutionContext *) const
+    virtual size_t InputCount(size_t available, const type::DataTypePtr &, op::ExecutionContext *) const
     {
         return std::min(inputCount_, available);
     }

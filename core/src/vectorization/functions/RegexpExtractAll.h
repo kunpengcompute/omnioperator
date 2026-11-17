@@ -26,6 +26,9 @@ public:
     void Apply(std::stack<BaseVector *> &args, const DataTypePtr &outputType, BaseVector *&result,
                ExecutionContext *context) const override;
 
+    // Popped arguments stay owned by the caller.
+    bool ReleasesInputs() const override { return false; }
+
 private:
     std::string_view GetStringValueFromVector(BaseVector *vec, int32_t row) const;
     int32_t GetIntValueFromVector(BaseVector *vec, int32_t row) const;

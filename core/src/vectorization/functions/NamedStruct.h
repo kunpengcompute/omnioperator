@@ -19,12 +19,15 @@ class NamedStructFunction : public ReadOnlyVectorFunction {
 public:
     explicit NamedStructFunction() : ReadOnlyVectorFunction(0, true) {}
     explicit NamedStructFunction(const std::vector<DataTypePtr> &inputDataTypes)
-        : ReadOnlyVectorFunction(inputDataTypes.size(), true), inputDataTypes_(inputDataTypes) {}
+        : ReadOnlyVectorFunction(0, true), inputDataTypes_(inputDataTypes) {}
 
     void ApplyBorrowed(std::stack<BaseVector *> &args, const DataTypePtr &outputType, BaseVector *&result,
                ExecutionContext *context) const override;
 
 private:
+    size_t InputCount(size_t available, const DataTypePtr &outputType, ExecutionContext *) const override;
+    size_t CandidateInputCount(const RowType &outputType) const;
+
     template <typename T>
     T GetValueFromVector(BaseVector *vec, int32_t row) const;
     std::string_view GetStringValueFromVector(BaseVector *vec, int32_t row) const;

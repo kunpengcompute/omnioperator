@@ -22,6 +22,7 @@
 #include <orc/sargs/SearchArgument.hh>
 #include "scan_test.h"
 #include <vector/vector_common.h>
+#include "vector/vector_copy.h"
 #include "reader/Reader.h"
 #include "reader/ReaderFactory.h"
 #include "reader/common/UriInfo.h"
@@ -96,7 +97,8 @@ TEST(OrcSchemaMappingTest, ReordersDecodedColumnsByName)
     using namespace omniruntime::reader;
     const std::vector<std::string> names = {"c1", "c2", "c4", "c13"};
     const std::vector<DataTypePtr> types = {IntType(), VarcharType(), LongType(), Date32Type()};
-    auto read = [&](const std::vector<int> &fields, bool filter = false) {
+    auto read = [&](const std::vector<int> &fields, bool filter = false)
+        -> std::vector<std::unique_ptr<BaseVector>> {
         auto options = std::make_shared<ReaderOptions>();
         nlohmann::json enhancement;
         if (filter) {
@@ -129,11 +131,36 @@ TEST(OrcSchemaMappingTest, ReordersDecodedColumnsByName)
         auto reader = GetReaderFactory(omniruntime::codegen::FileFormat::ORC)->CreateReader(options);
         rowOptions->include(options->GetIncludedColumnsList());
         auto rows = reader->CreateRowReader();
-        std::vector<BaseVector *> *batch = nullptr;
-        rows->Next(&batch, nullptr, 4096);
+        std::vector<std::vector<std::unique_ptr<BaseVector>>> batches;
+        int32_t totalRows = 0;
+        while (true) {
+            std::vector<BaseVector *> *batch = nullptr;
+            const auto rowCount = rows->Next(&batch, nullptr, 4096);
+            if (rowCount == 0) {
+                delete batch;
+                break;
+            }
+            std::vector<std::unique_ptr<BaseVector>> ownedBatch;
+            ownedBatch.reserve(batch->size());
+            for (auto *column : *batch) ownedBatch.emplace_back(column);
+            totalRows += static_cast<int32_t>(rowCount);
+            batches.emplace_back(std::move(ownedBatch));
+            delete batch;
+        }
+        if (batches.empty()) return {};
         std::vector<std::unique_ptr<BaseVector>> result;
-        for (auto *column : *batch) result.emplace_back(column);
-        delete batch;
+        result.reserve(batches.front().size());
+        for (size_t column = 0; column < batches.front().size(); ++column) {
+            auto merged = std::unique_ptr<BaseVector>(VectorHelper::CreateFlatVector(
+                batches.front()[column]->GetTypeId(), totalRows));
+            int32_t targetOffset = 0;
+            for (const auto &batch : batches) {
+                EXPECT_TRUE(copy::TryAppendRange(batch[column].get(), 0, batch[column]->GetSize(),
+                    merged.get(), targetOffset));
+                targetOffset += batch[column]->GetSize();
+            }
+            result.emplace_back(std::move(merged));
+        }
         return result;
     };
     auto expected = read({0, 1, 2, 3});

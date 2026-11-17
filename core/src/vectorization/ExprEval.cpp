@@ -7,6 +7,7 @@
 #include "VectorFunction.h"
 #include "vectorization/LambdaCapture.h"
 #include "vectorization/functions/If.h"
+#include "vectorization/functions/Md5ConcatWsFusion.h"
 #include "vector/vector_copy.h"
 #include <memory>
 #include <string>
@@ -404,6 +405,10 @@ BaseVector *ProjectStructField(const FieldExpr &field, const std::vector<BaseVec
         // than slicing/copying every child in its enclosing Struct.
         auto *result = VectorHelper::SliceVector(column, 0, rowCount);
         result->SetDataType(field.GetReturnType());
+        // The slice is a newly allocated vector object owned by this
+        // projection.  Do not inherit the caller-owned field marker from the
+        // source child, otherwise legacy consumers will skip releasing it.
+        result->SetIsField(false);
         return result;
     }
 
@@ -638,16 +643,33 @@ void ExprEval::FunctionInputs::Add(const Expr &expression)
         }
     }
     expression.Accept(evaluator_);
-    if (function_ != nullptr) temporaries_.emplace_back(evaluator_.inputValues_.top());
+    auto *temporary = evaluator_.inputValues_.top();
+    if (function_ != nullptr) {
+        temporaries_.emplace_back(temporary);
+    } else if (temporary != nullptr) {
+        evaluated_.push_back(temporary);
+    }
 }
 
 void ExprEval::FunctionInputs::Apply(const VectorFunction &function, const DataTypePtr &type, BaseVector *&result)
 {
     if (function_ != nullptr) {
         function_->ApplyBorrowed(evaluator_.inputValues_, type, result, evaluator_.context);
-    } else {
-        function.Apply(evaluator_.inputValues_, type, result, evaluator_.context);
+        return;
     }
+    // Legacy functions normally consume and release their arguments. Functions
+    // that leave them to the caller get an owner here; caller-owned fields stay
+    // untouched.
+    std::vector<std::unique_ptr<BaseVector>> owned;
+    if (!function.ReleasesInputs()) {
+        owned.reserve(evaluated_.size());
+        for (auto *input : evaluated_) {
+            if (input != nullptr && !input->GetIsField()) {
+                owned.emplace_back(input);
+            }
+        }
+    }
+    function.Apply(evaluator_.inputValues_, type, result, evaluator_.context);
 }
 
 BaseVector *ExprEval::BorrowField(const FieldExpr &field)
@@ -877,6 +899,33 @@ void ExprEval::Visit(const FuncExpr &e)
         VisitArrayAggregate(e);
         return;
     }
+
+    // Keep the concat_ws input vectors out of the materialization path when the
+    // expression is exactly Md5(CAST(concat_ws(...))).  The fused function
+    // consumes the original concat_ws arguments and computes the digest while
+    // streaming them, so evaluating the nested functions here would both lose
+    // the optimization and allocate an unnecessary intermediate string vector.
+    if (auto fusion = Md5ConcatWsFusion::Match(e); fusion.has_value()) {
+        std::vector<DataTypeId> argTypes;
+        argTypes.reserve(fusion->concatWs->arguments.size());
+        for (const auto *arg : fusion->concatWs->arguments) {
+            argTypes.push_back(arg->GetReturnTypeId());
+        }
+        auto signature = std::make_shared<codegen::FunctionSignature>(
+            fusion->fusedFunctionName, argTypes, e.dataType->GetId());
+        auto fused = VectorFunction::Find(signature, context->queryConfigRef());
+        if (fused != nullptr) {
+            FunctionInputs inputs(*this, nullptr);
+            for (const auto *arg : fusion->concatWs->arguments) {
+                inputs.Add(*arg);
+            }
+            BaseVector *result = nullptr;
+            inputs.Apply(*fused, e.dataType, result);
+            inputValues_.push(result);
+            return;
+        }
+    }
+
     const bool needQueryConfig = (e.funcName == "spark_partition_id" || e.funcName == "uuid" || e.funcName == "rand");
     FunctionInputs inputs(*this, needQueryConfig ? nullptr : e.vectorFunction.get());
     for (auto arg : e.arguments) {

@@ -19,6 +19,13 @@ static bool IsElementNull(BaseVector *vec, int32_t row)
     return vec->IsNull(row);
 }
 
+static void ReleaseInput(BaseVector *input)
+{
+    if (input != nullptr && !input->GetIsField()) {
+        delete input;
+    }
+}
+
 template <typename T>
 static T GetElementValue(BaseVector *vec, int32_t row)
 {
@@ -41,20 +48,20 @@ void ArrayAppendFunction::Apply(std::stack<BaseVector *> &args, const DataTypePt
     args.pop();
 
     if (arrayArg == nullptr) {
-        delete elementVec;
+        ReleaseInput(elementVec);
         OMNI_THROW("ArrayAppendFunction Error:", "Array vector is null");
     }
 
     if (arrayArg->GetTypeId() != OMNI_ARRAY) {
-        delete arrayArg;
-        delete elementVec;
+        ReleaseInput(arrayArg);
+        ReleaseInput(elementVec);
         OMNI_THROW("ArrayAppendFunction Error:", "First argument is not an array type");
     }
 
     auto *arrayVec = dynamic_cast<ArrayVector *>(arrayArg);
     if (!arrayVec) {
-        delete arrayArg;
-        delete elementVec;
+        ReleaseInput(arrayArg);
+        ReleaseInput(elementVec);
         OMNI_THROW("ArrayAppendFunction Error:", "Failed to cast to ArrayVector");
     }
 
@@ -159,19 +166,19 @@ void ArrayAppendFunction::Apply(std::stack<BaseVector *> &args, const DataTypePt
                 arrayResult->SetOffset(rowSize, 0);
             }
             result = arrayResult;
-            delete arrayArg;
-            delete elementVec;
+            ReleaseInput(arrayArg);
+            ReleaseInput(elementVec);
             return;
         }
         default:
-            delete arrayArg;
-            delete elementVec;
+            ReleaseInput(arrayArg);
+            ReleaseInput(elementVec);
             OMNI_THROW("ArrayAppendFunction Error:",
                 "Unsupported element type: " + std::to_string(elementTypeId));
     }
 
-    delete arrayArg;
-    delete elementVec;
+    ReleaseInput(arrayArg);
+    ReleaseInput(elementVec);
 }
 
 template <typename T>
