@@ -383,6 +383,25 @@ FieldExpr::FieldExpr(int32_t colIdx, DataTypePtr colType)
     colVal = colIdx;
 }
 
+InSubqueryExpr::InSubqueryExpr() = default;
+
+InSubqueryExpr::~InSubqueryExpr()
+{
+    delete value;
+    delete subqueryResult;
+}
+
+InSubqueryExpr::InSubqueryExpr(Expr *val, Expr *subResult, int32_t colIdx)
+    : value(val), subqueryResult(subResult), subqueryColIdx(colIdx)
+{
+    dataType = std::make_shared<DataType>(OMNI_BOOLEAN);
+}
+
+ExprType InSubqueryExpr::GetType() const
+{
+    return ExprType::IN_SUBQUERY_E;
+}
+
 omniruntime::vec::BaseVector *FieldExpr::GetFieldVector(omniruntime::vec::VectorBatch *vecBatch)
 {
     if (!input) {

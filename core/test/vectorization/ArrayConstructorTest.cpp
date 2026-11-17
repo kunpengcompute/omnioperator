@@ -1481,7 +1481,8 @@ TEST_F(ArrayConstructorTest, StructArrayBasic)
 TEST_F(ArrayConstructorTest, NestedStructArray)
 {
     int rowSize = 2;
-    auto structType = std::make_shared<RowType>(std::vector<DataTypePtr>{omniruntime::type::IntType()});
+    std::vector<DataTypePtr> rowFieldTypes{omniruntime::type::IntType()};
+    auto structType = std::make_shared<RowType>(rowFieldTypes);
     auto inputType = std::make_shared<ArrayType>(structType);
     auto outputType = std::make_shared<ArrayType>(inputType);
 

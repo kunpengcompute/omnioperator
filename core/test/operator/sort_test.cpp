@@ -3845,7 +3845,7 @@ TEST(NativeOmniSortTest, StructSpillAcrossReusedBuffersAndMergeBatches)
 {
     using namespace omniruntime::type;
     auto rowType = std::make_shared<RowType>(
-        std::vector<DataTypePtr>{VarcharType(), std::make_shared<ArrayType>(IntType())},
+        std::vector<DataTypePtr>{VarcharType(), std::make_shared<omniruntime::type::ArrayType>(IntType())},
         std::vector<std::string>{"text", "array"});
     DataTypes types(std::vector<DataTypePtr>{IntType(), rowType});
     int32_t outputCols[] = {0, 1}, sortCols[] = {0, 1}, ascending[] = {1, 1}, nullFirst[] = {1, 1};
