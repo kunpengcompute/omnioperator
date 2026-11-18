@@ -122,13 +122,15 @@ std::string GetSessionTimeZoneName(const config::QueryConfig &config)
 
 class FromUnixTimeFunction : public VectorFunction {
 public:
+    explicit FromUnixTimeFunction(int32_t argumentCount) : argumentCount_(argumentCount) {}
+
     void Apply(std::stack<BaseVector *> &args, const DataTypePtr &, BaseVector *&result,
         op::ExecutionContext *context) const override
     {
-        const size_t argCount = args.size();
-        if (argCount < 2) {
-            OMNI_THROW("FromUnixTime function Error", "Expected at least 2 arguments (unixtime, format)");
-        }
+        // The argument stack is shared with the enclosing expression, so its depth also
+        // contains values that are still pending for outer nodes (e.g. the other operand of
+        // an AND). The arity is fixed by the signature this instance was registered for.
+        const int32_t argCount = argumentCount_;
 
         BaseVector *policyArg = nullptr;
         BaseVector *timeZoneArg = nullptr;
@@ -372,23 +374,23 @@ public:
             delete policyArg;
         }
     }
+
+private:
+    const int32_t argumentCount_;
 };
 
 } // namespace
 
 void RegisterFromUnixTimeFunction(const std::string &name)
 {
-    auto function = std::make_shared<FromUnixTimeFunction>();
-    VectorFunction::RegisterVectorFunction(name, {OMNI_LONG, OMNI_VARCHAR}, OMNI_VARCHAR, function);
-    VectorFunction::RegisterVectorFunction(name, {OMNI_TIMESTAMP, OMNI_VARCHAR}, OMNI_VARCHAR, function);
-    VectorFunction::RegisterVectorFunction(
-        name, {OMNI_LONG, OMNI_VARCHAR, OMNI_VARCHAR}, OMNI_VARCHAR, function);
-    VectorFunction::RegisterVectorFunction(
-        name, {OMNI_TIMESTAMP, OMNI_VARCHAR, OMNI_VARCHAR}, OMNI_VARCHAR, function);
-    VectorFunction::RegisterVectorFunction(
-        name, {OMNI_LONG, OMNI_VARCHAR, OMNI_VARCHAR, OMNI_VARCHAR}, OMNI_VARCHAR, function);
-    VectorFunction::RegisterVectorFunction(
-        name, {OMNI_TIMESTAMP, OMNI_VARCHAR, OMNI_VARCHAR, OMNI_VARCHAR}, OMNI_VARCHAR, function);
+    for (int32_t argCount = 2; argCount <= 4; ++argCount) {
+        for (DataTypeId inputType : {OMNI_LONG, OMNI_TIMESTAMP}) {
+            std::vector<DataTypeId> params(argCount, OMNI_VARCHAR);
+            params[0] = inputType;
+            VectorFunction::RegisterVectorFunction(name, params, OMNI_VARCHAR,
+                std::make_shared<FromUnixTimeFunction>(argCount));
+        }
+    }
 }
 
 } // namespace omniruntime::vectorization
