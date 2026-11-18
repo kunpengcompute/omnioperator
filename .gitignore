@@ -61,4 +61,3 @@ dtframe_
 log
 test_report.json
 coverage_lcov*
-/examples/mae-udf/native/build/
