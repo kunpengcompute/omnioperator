@@ -781,6 +781,9 @@ inline uint8_t *WriteAtRow(BaseVector *vec, int32_t rowIndex, uint8_t *writeBuff
 using CompactAtRowFuncPtr = int32_t (*)(BaseVector *, int32_t);
 using WriteAtRowFuncPtr = uint8_t *(*)(BaseVector *, int32_t, uint8_t *);
 
+inline CompactAtRowFuncPtr ResolveCompactAtRow(BaseVector *vec);
+inline WriteAtRowFuncPtr ResolveWriteAtRow(BaseVector *vec);
+
 template <type::DataTypeId id, Encoding encoding = OMNI_FLAT>
 int32_t CompactScalarAtRow(BaseVector *vec, int32_t rowIndex)
 {
@@ -914,14 +917,19 @@ inline WriteAtRowFuncPtr LookupWriteFunc(Encoding enc, type::DataTypeId id)
 inline int32_t CompactArraySegmentAtRow(BaseVector *elements, int32_t offset, int32_t n)
 {
     int32_t len = BaseSerialize::PrefixLen + BaseSerialize::CompactNonNegLen(n);
+    if (n <= 0) {
+        return len;
+    }
+    const auto compactElement = ResolveCompactAtRow(elements);
     for (int32_t k = 0; k < n; ++k) {
-        len += CompactAtRow(elements, offset + k);
+        len += compactElement(elements, offset + k);
     }
     return len;
 }
 
-inline int32_t CompactArrayAtRow(ArrayVector *vec, int32_t rowIndex)
+inline int32_t CompactArrayAtRow(BaseVector *vector, int32_t rowIndex)
 {
+    auto *vec = static_cast<ArrayVector *>(vector);
     if (vec->IsNull(rowIndex)) {
         return BaseSerialize::PrefixLen;
     }
@@ -930,8 +938,9 @@ inline int32_t CompactArrayAtRow(ArrayVector *vec, int32_t rowIndex)
     return CompactArraySegmentAtRow(vec->GetElementVector().get(), static_cast<int32_t>(offset), n);
 }
 
-inline int32_t CompactMapAtRow(MapVector *vec, int32_t rowIndex)
+inline int32_t CompactMapAtRow(BaseVector *vector, int32_t rowIndex)
 {
+    auto *vec = static_cast<MapVector *>(vector);
     if (vec->IsNull(rowIndex)) {
         return BaseSerialize::PrefixLen;
     }
@@ -942,8 +951,9 @@ inline int32_t CompactMapAtRow(MapVector *vec, int32_t rowIndex)
         + CompactArraySegmentAtRow(vec->GetValueVector().get(), static_cast<int32_t>(offset), n);
 }
 
-inline int32_t CompactRowAtRow(RowVector *vec, int32_t rowIndex)
+inline int32_t CompactRowAtRow(BaseVector *vector, int32_t rowIndex)
 {
+    auto *vec = static_cast<RowVector *>(vector);
     if (vec->IsNull(rowIndex)) {
         return BaseSerialize::PrefixLen;
     }
@@ -964,14 +974,19 @@ inline uint8_t *WriteArraySegmentAtRow(BaseVector *elements, int32_t offset, int
     ++writeBuffer;
     std::copy(reinterpret_cast<const uint8_t *>(&n), reinterpret_cast<const uint8_t *>(&n) + metaSize, writeBuffer);
     writeBuffer += metaSize;
+    if (n <= 0) {
+        return writeBuffer;
+    }
+    const auto writeElement = ResolveWriteAtRow(elements);
     for (int32_t k = 0; k < n; ++k) {
-        writeBuffer = WriteAtRow(elements, offset + k, writeBuffer);
+        writeBuffer = writeElement(elements, offset + k, writeBuffer);
     }
     return writeBuffer;
 }
 
-inline uint8_t *WriteArrayAtRow(ArrayVector *vec, int32_t rowIndex, uint8_t *writeBuffer)
+inline uint8_t *WriteArrayAtRow(BaseVector *vector, int32_t rowIndex, uint8_t *writeBuffer)
 {
+    auto *vec = static_cast<ArrayVector *>(vector);
     if (vec->IsNull(rowIndex)) {
         *writeBuffer = (BaseSerialize::FIX_BIT | (0x1 << BaseSerialize::NULL_POS));
         return writeBuffer + BaseSerialize::PrefixLen;
@@ -981,8 +996,9 @@ inline uint8_t *WriteArrayAtRow(ArrayVector *vec, int32_t rowIndex, uint8_t *wri
     return WriteArraySegmentAtRow(vec->GetElementVector().get(), static_cast<int32_t>(offset), n, writeBuffer);
 }
 
-inline uint8_t *WriteMapAtRow(MapVector *vec, int32_t rowIndex, uint8_t *writeBuffer)
+inline uint8_t *WriteMapAtRow(BaseVector *vector, int32_t rowIndex, uint8_t *writeBuffer)
 {
+    auto *vec = static_cast<MapVector *>(vector);
     if (vec->IsNull(rowIndex)) {
         *writeBuffer = (BaseSerialize::FIX_BIT | (0x1 << BaseSerialize::NULL_POS));
         return writeBuffer + BaseSerialize::PrefixLen;
@@ -995,8 +1011,9 @@ inline uint8_t *WriteMapAtRow(MapVector *vec, int32_t rowIndex, uint8_t *writeBu
     return WriteArraySegmentAtRow(vec->GetValueVector().get(), static_cast<int32_t>(offset), n, writeBuffer);
 }
 
-inline uint8_t *WriteRowAtRow(RowVector *vec, int32_t rowIndex, uint8_t *writeBuffer)
+inline uint8_t *WriteRowAtRow(BaseVector *vector, int32_t rowIndex, uint8_t *writeBuffer)
 {
+    auto *vec = static_cast<RowVector *>(vector);
     if (vec->IsNull(rowIndex)) {
         *writeBuffer = (BaseSerialize::FIX_BIT | (0x1 << BaseSerialize::NULL_POS));
         return writeBuffer + BaseSerialize::PrefixLen;
@@ -1019,32 +1036,44 @@ inline uint8_t *WriteRowAtRow(RowVector *vec, int32_t rowIndex, uint8_t *writeBu
     return writeBuffer;
 }
 
+inline CompactAtRowFuncPtr ResolveCompactAtRow(BaseVector *vec)
+{
+    const auto typeId = vec->GetTypeId();
+    switch (typeId) {
+        case type::OMNI_ARRAY:
+            return CompactArrayAtRow;
+        case type::OMNI_MAP:
+            return CompactMapAtRow;
+        case type::OMNI_ROW:
+            return CompactRowAtRow;
+        default:
+            return LookupCompactFunc(vec->GetEncoding(), typeId);
+    }
+}
+
+inline WriteAtRowFuncPtr ResolveWriteAtRow(BaseVector *vec)
+{
+    const auto typeId = vec->GetTypeId();
+    switch (typeId) {
+        case type::OMNI_ARRAY:
+            return WriteArrayAtRow;
+        case type::OMNI_MAP:
+            return WriteMapAtRow;
+        case type::OMNI_ROW:
+            return WriteRowAtRow;
+        default:
+            return LookupWriteFunc(vec->GetEncoding(), typeId);
+    }
+}
+
 inline int32_t CompactAtRow(BaseVector *vec, int32_t rowIndex)
 {
-    switch (vec->GetTypeId()) {
-        case type::OMNI_ARRAY:
-            return CompactArrayAtRow(static_cast<ArrayVector *>(vec), rowIndex);
-        case type::OMNI_MAP:
-            return CompactMapAtRow(static_cast<MapVector *>(vec), rowIndex);
-        case type::OMNI_ROW:
-            return CompactRowAtRow(static_cast<RowVector *>(vec), rowIndex);
-        default:
-            return LookupCompactFunc(vec->GetEncoding(), vec->GetTypeId())(vec, rowIndex);
-    }
+    return ResolveCompactAtRow(vec)(vec, rowIndex);
 }
 
 inline uint8_t *WriteAtRow(BaseVector *vec, int32_t rowIndex, uint8_t *writeBuffer)
 {
-    switch (vec->GetTypeId()) {
-        case type::OMNI_ARRAY:
-            return WriteArrayAtRow(static_cast<ArrayVector *>(vec), rowIndex, writeBuffer);
-        case type::OMNI_MAP:
-            return WriteMapAtRow(static_cast<MapVector *>(vec), rowIndex, writeBuffer);
-        case type::OMNI_ROW:
-            return WriteRowAtRow(static_cast<RowVector *>(vec), rowIndex, writeBuffer);
-        default:
-            return LookupWriteFunc(vec->GetEncoding(), vec->GetTypeId())(vec, rowIndex, writeBuffer);
-    }
+    return ResolveWriteAtRow(vec)(vec, rowIndex, writeBuffer);
 }
 
 // Complex columns eligible for the direct path; unexpected encodings stay on the legacy path.
