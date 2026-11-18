@@ -219,6 +219,10 @@ std::vector<Function> StringFunctionRegistry::GetFunctions()
             INPUT_DATA),
         Function(reinterpret_cast<void *>(LikeChar), LikeFnStr(), {}, { OMNI_CHAR, OMNI_VARCHAR }, OMNI_BOOLEAN,
             INPUT_DATA),
+        Function(reinterpret_cast<void *>(LikeStrWithEscape), LikeFnStr(), {},
+            { OMNI_VARCHAR, OMNI_VARCHAR, OMNI_VARCHAR }, OMNI_BOOLEAN, INPUT_DATA),
+        Function(reinterpret_cast<void *>(LikeCharWithEscape), LikeFnStr(), {},
+            { OMNI_CHAR, OMNI_VARCHAR, OMNI_VARCHAR }, OMNI_BOOLEAN, INPUT_DATA),
 
         Function(reinterpret_cast<void *>(ToUpperStr), UpperFnStr(), {}, { OMNI_VARCHAR }, OMNI_VARCHAR, INPUT_DATA,
             true),

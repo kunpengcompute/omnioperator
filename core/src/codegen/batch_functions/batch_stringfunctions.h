@@ -156,6 +156,12 @@ extern "C" DLLEXPORT void BatchLikeStr(uint8_t **str, int32_t *strLen, uint8_t *
 extern "C" DLLEXPORT void BatchLikeChar(uint8_t **str, int32_t strWidth, int32_t *strLen, uint8_t **regexToMatch,
     int32_t *regexLen, bool *isAnyNull, bool *output, int32_t rowCnt);
 
+extern "C" DLLEXPORT void BatchLikeStrWithEscape(uint8_t **str, int32_t *strLen, uint8_t **pattern, int32_t *patternLen,
+    uint8_t **escape, int32_t *escapeLen, bool *isAnyNull, bool *output, int32_t rowCnt);
+
+extern "C" DLLEXPORT void BatchLikeCharWithEscape(uint8_t **str, int32_t strWidth, int32_t *strLen, uint8_t **pattern,
+    int32_t *patternLen, uint8_t **escape, int32_t *escapeLen, bool *isAnyNull, bool *output, int32_t rowCnt);
+
 extern "C" DLLEXPORT void BatchConcatStrStr(int64_t contextPtr, uint8_t **ap, int32_t *apLen, uint8_t **bp,
     int32_t *bpLen, bool *isAnyNull, uint8_t **output, int32_t *outLen, int32_t rowCnt);
 
