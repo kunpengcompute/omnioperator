@@ -379,13 +379,13 @@ void CollectSetAggregator<IN_ID, OUT_ID>::ProcessGroupInternal(std::vector<Aggre
         SetState<stateType> *setState = SetState<stateType>::CastState(rowStates[rowIndex] + aggStateOffset);
         if (IsInputRaw()) {
             BaseVector *sliced = vector->Slice(offset, 1);
-            auto rowNullMap = SliceNullMapForSingleRow(nullMap, offset);
+            auto rowNullMap = SliceNullMapForSingleRow(nullMap, static_cast<int32_t>(rowIndex));
             setState->UpdatePartialState(sliced, 1, rowNullMap, isDictionary, 0);
             delete sliced;
         } else {
             auto arrayVector = reinterpret_cast<ArrayVector *>(vector);
             BaseVector *sliced = arrayVector->Slice(offset, 1);
-            auto rowNullMap = SliceNullMapForSingleRow(nullMap, offset);
+            auto rowNullMap = SliceNullMapForSingleRow(nullMap, static_cast<int32_t>(rowIndex));
             setState->UpdateFinalState(static_cast<ArrayVector *>(sliced), 1, rowNullMap, isDictionary, 0);
             delete sliced;
         }
