@@ -157,6 +157,8 @@ public:
     /// User provided session timezone. Stores a string with the actual timezone
     /// name, e.g: "America/Los_Angeles".
     static constexpr const char *kSessionTimezone = "session_timezone";
+    static constexpr const char *kSparkJvmTimezone = "spark_jvm_timezone";
+    static constexpr const char *kSparkJvmRawOffsetSeconds = "spark_jvm_raw_offset_seconds";
 
     /// If true, timezone-less timestamp conversions (e.g. string to timestamp,
     /// when the string does not specify a timezone) will be adjusted to the user
@@ -462,6 +464,16 @@ public:
     std::string SessionTimezone() const
     {
         return get<std::string>(kSessionTimezone, "");
+    }
+
+    std::string SparkJvmTimezone() const
+    {
+        return get<std::string>(kSparkJvmTimezone, "");
+    }
+
+    int32_t SparkJvmRawOffsetSeconds() const
+    {
+        return get<int32_t>(kSparkJvmRawOffsetSeconds, 0);
     }
 
     bool AdjustTimestampToTimezone() const

@@ -5,10 +5,12 @@
 
 #include "datetime_functions.h"
 #include "codegen/context_helper.h"
+#include "type/Timestamp.h"
 #include "type/date32.h"
 #include "codegen/time_util.h"
 #include "util/TimeUtils.h"
 #include "type/tzdb/tzdb_list.h"
+#include "vectorization/functions/DateTimeZoneConversion.h"
 #include <algorithm>
 
 namespace omniruntime::codegen::function {
@@ -32,7 +34,8 @@ namespace {
     }
 } // anonymous namespace
 
-extern "C" DLLEXPORT int64_t UnixTimestampFromStr(const char *timeStr, int32_t timeLen, bool isNullTimeStr,
+extern "C" DLLEXPORT int64_t UnixTimestampFromStr(int64_t contextPtr,
+    const char *timeStr, int32_t timeLen, bool isNullTimeStr,
     const char *fmtStr, int32_t fmtLen, bool isNullFmtStr, const char *tzStr, int32_t tzLen, bool isNullTzStr,
     const char *policyStr, int32_t policyLen, bool isNullPolStr, bool *retIsNull)
 {
@@ -49,10 +52,19 @@ extern "C" DLLEXPORT int64_t UnixTimestampFromStr(const char *timeStr, int32_t t
         *retIsNull = true;
         return 0;
     }
-    setenv("TZ", TimeZoneUtil::GetTZ(tzStr), 1);
-    tzset();
     struct tm timeInfo = { 0 };
     strptime(timeStr1.c_str(), fmtOmniTimeStr.c_str(), &timeInfo);
+    if (contextPtr != 0 && timeInfo.tm_year <= 0 && !isNullTzStr && !isNullPolStr &&
+        std::string_view(policyStr, policyLen) == "LEGACY") {
+        const auto zone = vectorization::datetime::ResolveTimeZone(std::string_view(tzStr, tzLen), false);
+        const auto legacySeconds = vectorization::datetime::ConvertSparkLegacyHistoricalUnixTimestamp(
+            Timestamp::calendarUtcToEpoch(timeInfo), zone.timeZone, GetQueryConfig(contextPtr));
+        if (legacySeconds.has_value()) {
+            return *legacySeconds;
+        }
+    }
+    setenv("TZ", TimeZoneUtil::GetTZ(tzStr), 1);
+    tzset();
     time_t timeStamp = mktime(&timeInfo);
     if (TimeZoneUtil::JudgeDSTByUnixTimestampFromStr(tzStr, tzLen, &timeInfo, timeStr, timeLen, fmtStr, fmtLen)) {
         timeStamp -= type::SECOND_OF_HOUR;

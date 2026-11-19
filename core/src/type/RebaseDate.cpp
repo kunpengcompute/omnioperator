@@ -21,6 +21,9 @@
 #include <algorithm>
 
 namespace common {
+    static constexpr int32_t ONE_DAY_DAYS = 1;
+    static constexpr int32_t JULIAN_100YEAR_DAYS= 36500;
+
     const int32_t gregJulianDiffs[] = {-2, -1, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0};
 
     const int32_t gregJulianDiffSwitchDay[] = {
@@ -70,5 +73,46 @@ namespace common {
         } else {
             return rebaseDays(days);
         }
+    }
+
+    JulianGregorianRebaseDays::JulianGregorianRebaseDays()
+    {
+        switches = {
+            -719164, -682945, -646420, -609895, -536845, -500320, -463795,
+            -390745, -354220, -317695, -244645, -208120, -171595, -141427
+        };
+        diffs = {
+            2, 1, 0, -1, -2, -3, -4, -5, -6, -7, -8, -9, -10, 0
+        };
+        offset = diffs[0] - ONE_DAY_DAYS * 2;
+        lastSwitch = switches[switches.size() - 1];
+    }
+
+    int32_t JulianGregorianRebaseDays::RebaseJulianToGregorianDays(int32_t days)
+    {
+        if (days >= lastSwitch) {
+            return days;
+        }
+        if (days < switches[0]) {
+            return days + (ONE_DAY_DAYS * CalculateJulianDayOffset(days)) + offset;
+        }
+        uint32_t i = switches.size() - 1;
+        while (i > 0 && days < switches[i]) {
+            i -= 1;
+        }
+        return days + diffs[i];
+    }
+
+    int32_t JulianGregorianRebaseDays::CalculateJulianDayOffset(int32_t days)
+    {
+        int32_t dayOffset = 2;
+        int32_t switchDays = switches[1];
+        int32_t daysOffset = switchDays - days - JULIAN_100YEAR_DAYS;
+        if (daysOffset <= 0) {
+            return dayOffset;
+        }
+        int32_t step = daysOffset / JULIAN_100YEAR_DAYS - (daysOffset % JULIAN_100YEAR_DAYS == 0 ? 1 : 0);
+        dayOffset += step - (step / 4);
+        return dayOffset;
     }
 }

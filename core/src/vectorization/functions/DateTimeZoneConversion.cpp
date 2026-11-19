@@ -8,7 +8,9 @@
 #include <limits>
 #include <utility>
 
+#include "type/RebaseDate.h"
 #include "type/Timestamp.h"
+#include "util/config/QueryConfig.h"
 #include "util/omni_exception.h"
 
 namespace omniruntime::vectorization::datetime {
@@ -61,6 +63,56 @@ ResolvedTimeZone ResolveTimeZone(std::string_view timeZoneName, bool failOnError
         : std::string(timeZoneName);
     const tz::TimeZone *timeZone = tz::locateZone(normalizedId, failOnError);
     return {timeZone, std::move(normalizedId)};
+}
+
+std::optional<int64_t> ConvertSparkLegacyHistoricalUnixTimestamp(
+    int64_t localSeconds, const tz::TimeZone *sessionTimeZone, const config::QueryConfig &config)
+{
+    constexpr int64_t secondsPerDay = 86400;
+    constexpr int64_t javaZoneInfoStart = -2208988800LL; // 1900-01-01 00:00:00 UTC
+    if (localSeconds >= javaZoneInfoStart + secondsPerDay) {
+        return std::nullopt;
+    }
+
+    const auto jvmTimeZone = config.SparkJvmTimezone();
+    if (jvmTimeZone.empty()) {
+        return std::nullopt;
+    }
+    const auto firstOffset = sessionTimeZone == nullptr ? 0 :
+        sessionTimeZone->getInfo(std::chrono::seconds(javaZoneInfoStart), false).offset.count();
+    if (localSeconds >= javaZoneInfoStart + firstOffset) {
+        return std::nullopt;
+    }
+
+    // java.util.TimeZone uses the raw offset before its first transition.
+    // The supported region session zone (Asia/Shanghai) uses its raw offset at the Unix epoch.
+    const auto sessionRawOffset = sessionTimeZone == nullptr ? 0 :
+        sessionTimeZone->getInfo(std::chrono::seconds(0), false).offset.count();
+    const auto localDay = static_cast<int32_t>(
+        (localSeconds - (secondsPerDay - 1)) / secondsPerDay);
+    const auto hybridSeconds = localSeconds +
+        (common::rebaseGregorianToJulianDays(localDay) - localDay) * secondsPerDay;
+    const auto hybridUtc = hybridSeconds - sessionRawOffset;
+
+    // Spark rebases the parsed instant in the executor's default calendar and zone.
+    const auto jvmZone = ResolveTimeZone(jvmTimeZone, false).timeZone;
+    const auto jvmRawOffset = config.SparkJvmRawOffsetSeconds();
+    const auto jvmLegacyOffset = jvmZone != nullptr && hybridUtc >= javaZoneInfoStart ?
+        jvmZone->getInfo(std::chrono::seconds(hybridUtc), false).offset.count() : jvmRawOffset;
+    const auto jvmLocalHybrid = hybridUtc + jvmLegacyOffset;
+    const auto jvmHybridDay = static_cast<int32_t>(
+        (jvmLocalHybrid - (secondsPerDay - 1)) / secondsPerDay);
+    // The day-rebase API predates this use and does not mark its lookup method const.
+    thread_local common::JulianGregorianRebaseDays rebaseDays;
+    const auto gregorianLocal = std::chrono::seconds(jvmLocalHybrid +
+        (rebaseDays.RebaseJulianToGregorianDays(jvmHybridDay) - jvmHybridDay) * secondsPerDay);
+    if (jvmZone == nullptr) {
+        return gregorianLocal.count() - jvmRawOffset;
+    }
+
+    // Before 1900, the legacy zone has no transitions. Spark takes the later offset on overlap.
+    return jvmZone->to_sys(jvmZone->correct_nonexistent_time(gregorianLocal),
+        tz::TimeZone::TChoose::kLatest).count();
 }
 
 std::chrono::seconds ConvertLocalToUtc(
