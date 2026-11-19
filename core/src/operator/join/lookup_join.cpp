@@ -3210,27 +3210,6 @@ static NO_INLINE BaseVector *ConstructBuildVarcharColumn(
     return ret;
 }
 
-template <bool isInnerJoin>
-static BaseVector *TryConstructBuildComplexColumn(
-    const std::tuple<int32_t, BaseVector ***, uint32_t, uint32_t> *buildRows, uint32_t outputCol, int32_t numRows,
-    const DataTypePtr &type)
-{
-    std::vector<copy::VectorRow> rows;
-    rows.reserve(numRows);
-    for (int32_t i = 0; i < numRows; ++i) {
-        const auto &[probeRow, columns, batch, row] = buildRows[i];
-        if constexpr (!isInnerJoin) {
-            if (columns == nullptr) {
-                rows.push_back({nullptr, 0});
-                continue;
-            }
-        }
-        rows.push_back({columns[outputCol][batch], static_cast<int32_t>(row)});
-    }
-    std::unique_ptr<BaseVector> result(VectorHelper::CreateComplexVector(type.get(), numRows));
-    return copy::TryAppendRows(rows, result.get()) ? result.release() : nullptr;
-}
-
 template<bool isInnerJoin>
 static NO_INLINE BaseVector *ConstructBuildArrayColumn(
     BaseVector *** *arrays, uint64_t *refs, uint32_t outputCol, int32_t numRows, std::shared_ptr<DataType> elementType)
@@ -3284,6 +3263,23 @@ static NO_INLINE BaseVector *ConstructBuildStructColumn(
         // create an empty vector for each child type
         BaseVector *childVector = vec::VectorHelper::CreateComplexVector(childType, numRows);
         ret->AddChild(childVector);
+    }
+
+    std::vector<copy::VectorRow> rows;
+    rows.reserve(numRows);
+    for (int32_t i = 0; i < numRows; ++i) {
+        auto *array = std::get<1>(buildTemp[i]);
+        if constexpr (!isInnerJoin) {
+            if (array == nullptr) {
+                rows.push_back({nullptr, 0});
+                continue;
+            }
+        }
+        rows.push_back({array[outputCol][std::get<2>(buildTemp[i])],
+            static_cast<int32_t>(std::get<3>(buildTemp[i]))});
+    }
+    if (copy::TryAppendRows(rows, ret.get())) {
+        return ret.release();
     }
 
     for (int32_t i = 0; i < numRows; i++) {
@@ -3441,16 +3437,7 @@ void NO_INLINE LookupJoinOutputBuilder::ConstructBuildColumns(VectorBatch *vecto
     for (size_t j = 0; j < buildOutputCols.size(); j++) {
         uint32_t outputCol = buildOutputCols[j];
         BaseVector *buildColumn = nullptr;
-        const auto typeId = buildOutputTypes.GetIds()[j];
-        if (typeId == OMNI_ARRAY || typeId == OMNI_ROW || typeId == OMNI_MAP) {
-            buildColumn = TryConstructBuildComplexColumn<isInnerJoin>(buildTemp, outputCol, rowCount,
-                buildOutputTypes.GetType(j));
-            if (buildColumn != nullptr) {
-                vectorBatch->Append(buildColumn);
-                continue;
-            }
-        }
-        switch (typeId) {
+        switch (buildOutputTypes.GetIds()[j]) {
             case OMNI_LONG:
             case OMNI_TIMESTAMP:
             case OMNI_DECIMAL64:
