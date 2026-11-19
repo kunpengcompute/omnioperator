@@ -32,22 +32,8 @@ namespace omniruntime::vectorization {
             }
 
             const int32_t elementCount = elements ? elements->GetSize() : 0;
-            auto output = std::make_unique<ArrayVector>(source->GetSize());
             std::vector<int32_t> positions;
-            if (predicate && predicate->GetEncoding() != OMNI_ENCODING_CONST) {
-                positions.reserve(elementCount);
-            }
-            int32_t offset = 0;
-            VisitFilteredRows(*source, predicate.get(), elementCount,
-                [&](int32_t row, int64_t count) {
-                    if (count < 0) {
-                        output->SetNull(row);
-                    } else {
-                        offset += static_cast<int32_t>(count);
-                    }
-                    output->SetOffset(row + 1, offset);
-                },
-                [&](int32_t position) { positions.push_back(position); });
+            auto output = MakeFilteredArray(*source, predicate.get(), elementCount, positions);
 
             if (positions.empty()) {
                 auto arrayType = std::dynamic_pointer_cast<ArrayType>(outputType);
@@ -63,6 +49,22 @@ namespace omniruntime::vectorization {
                     elements->CopyPositions(positions.data(), 0, static_cast<int32_t>(positions.size())));
             }
             result = output.release();
+        }
+
+        template <typename Project>
+        std::unique_ptr<ArrayVector> ProjectMatches(std::stack<BaseVector *> &args, ExecutionContext *context,
+                                                    Project project) const
+        {
+            auto source = TakeArray(args);
+            auto elements = source->GetElementVector();
+            auto predicate = EvaluatePredicate(*source, elements.get(), context);
+            const int32_t elementCount = elements ? elements->GetSize() : 0;
+            std::vector<int32_t> positions;
+            auto output = MakeFilteredArray(*source, predicate.get(), elementCount, positions);
+            const auto count = IsConstantMatch(predicate.get()) ? elementCount : static_cast<int32_t>(positions.size());
+            const auto *selected = count == elementCount ? nullptr : positions.data();
+            output->SetElementVectorFromRaw(project(elements.get(), selected, count));
+            return output;
         }
 
         BaseVector *CountMatches(std::stack<BaseVector *> &args, bool legacySizeOfNull,
@@ -89,6 +91,36 @@ namespace omniruntime::vectorization {
         }
 
     private:
+        static std::unique_ptr<ArrayVector> MakeFilteredArray(ArrayVector &source, BaseVector *predicate,
+            int32_t elementCount, std::vector<int32_t> &positions)
+        {
+            auto output = std::make_unique<ArrayVector>(source.GetSize());
+            if (IsConstantMatch(predicate)) {
+                for (int32_t row = 0; row < source.GetSize(); ++row) {
+                    if (source.IsNull(row)) {
+                        output->SetNull(row);
+                    }
+                    output->SetOffset(row + 1, source.GetOffset(row + 1));
+                }
+                return output;
+            }
+            if (predicate && predicate->GetEncoding() != OMNI_ENCODING_CONST) {
+                positions.reserve(elementCount);
+            }
+            int32_t offset = 0;
+            VisitFilteredRows(source, predicate, elementCount,
+                [&](int32_t row, int64_t count) {
+                    if (count < 0) {
+                        output->SetNull(row);
+                    } else {
+                        offset += static_cast<int32_t>(count);
+                    }
+                    output->SetOffset(row + 1, offset);
+                },
+                [&](int32_t position) { positions.push_back(position); });
+            return output;
+        }
+
         static std::unique_ptr<ArrayVector> TakeArray(std::stack<BaseVector *> &args)
         {
             std::unique_ptr<BaseVector> input(args.top());

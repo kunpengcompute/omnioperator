@@ -12,6 +12,7 @@
 #include "vectorization/functions/Md5ConcatWsFusion.h"
 #include "vectorization/functions/SizeFunction.h"
 #include "vectorization/functions/SubscriptUtil.h"
+#include "vectorization/functions/TransForm.h"
 #include "vector/vector_copy.h"
 #include <memory>
 #include <string>
@@ -429,7 +430,7 @@ BaseVector *ResolveStructField(const std::vector<BaseVector *> &inputs, const st
 }
 
 BaseVector *ProjectField(BaseVector *column, const std::vector<RowVector *> &nullableParents,
-    const DataTypePtr &type, const int32_t *selectedRows, int32_t rowCount)
+    const DataTypePtr &type, const int32_t *selectedRows, int32_t rowCount, bool copyValues = false)
 {
     const auto inputRowCount = column->GetSize();
     if (rowCount < 0 || rowCount > inputRowCount) {
@@ -439,15 +440,19 @@ BaseVector *ProjectField(BaseVector *column, const std::vector<RowVector *> &nul
         return VectorHelper::CreateComplexVector(type.get(), 0);
     }
     if (selectedRows == nullptr && nullableParents.empty()) {
-        // Normal aggregation path: share the scalar child's value buffer rather
-        // than slicing/copying every child in its enclosing Struct.
-        auto *result = VectorHelper::SliceVector(column, 0, rowCount);
-        result->SetDataType(field.GetReturnType());
-        // The slice is a newly allocated vector object owned by this
-        // projection.  Do not inherit the caller-owned field marker from the
-        // source child, otherwise legacy consumers will skip releasing it.
-        result->SetIsField(false);
-        return result;
+        if (!copyValues) {
+            auto *result = VectorHelper::SliceVector(column, 0, rowCount);
+            result->SetDataType(field.GetReturnType());
+            // The slice is a newly allocated vector object owned by this
+            // projection.  Do not inherit the caller-owned field marker from the
+            // source child, otherwise legacy consumers will skip releasing it.
+            result->SetIsField(false);
+            return result;
+        }
+        std::unique_ptr<BaseVector> result(VectorHelper::CreateComplexVector(type.get(), rowCount));
+        if (copy::TryAppendRange(column, 0, rowCount, result.get())) {
+            return result.release();
+        }
     }
     const auto typeId = type->GetId();
     const bool complex = typeId == OMNI_ROW || typeId == OMNI_ARRAY || typeId == OMNI_MAP;
@@ -1081,6 +1086,54 @@ bool ExprEval::TryCountArrayFilter(const FuncExpr &e)
     return true;
 }
 
+bool ExprEval::TryProjectArrayFilter(const FuncExpr &e)
+{
+    if (e.arguments.size() != 2 ||
+        dynamic_cast<const TransformVectorFunction *>(e.vectorFunction.get()) == nullptr) {
+        return false;
+    }
+    const auto *filter = dynamic_cast<const FuncExpr *>(e.arguments[0]);
+    const auto *lambda = dynamic_cast<const LambdaExpr *>(e.arguments[1]);
+    if (filter == nullptr || filter->arguments.size() != 2 ||
+        filter->arguments[1]->GetType() != ExprType::LAMBDA_E || lambda == nullptr || lambda->GetParamNum() != 1) {
+        return false;
+    }
+    const auto *arrayFilter = dynamic_cast<const ArrayFilterVectorFunction *>(filter->vectorFunction.get());
+    const auto *field = dynamic_cast<const FuncExpr *>(lambda->GetBody());
+    if (arrayFilter == nullptr || field == nullptr || field->arguments.size() != 2 ||
+        dynamic_cast<const GetStructFieldFunction *>(field->vectorFunction.get()) == nullptr) {
+        return false;
+    }
+    const auto *parameter = dynamic_cast<const ParamRefExpr *>(field->arguments[0]);
+    const auto *ordinal = dynamic_cast<const LiteralExpr *>(field->arguments[1]);
+    const auto *rowType = dynamic_cast<const RowType *>(lambda->paramTypes_[0].get());
+    if (parameter == nullptr || ordinal == nullptr || ordinal->GetReturnTypeId() != OMNI_INT ||
+        ordinal->isRoot || ordinal->isNull || ordinal->intVal < 0 || rowType == nullptr ||
+        static_cast<size_t>(ordinal->intVal) >= rowType->Size()) {
+        return false;
+    }
+    const auto parameterIndex = lambda->paramNameToIdxMap_.find(parameter->paramName_);
+    if (parameterIndex == lambda->paramNameToIdxMap_.end() || parameterIndex->second != 0) {
+        return false;
+    }
+
+    filter->arguments[0]->Accept(*this);
+    filter->arguments[1]->Accept(*this);
+    auto result = arrayFilter->ProjectMatches(inputValues_, context,
+        [&](BaseVector *elements, const int32_t *selected, int32_t count) {
+            if (count == 0) {
+                return VectorHelper::CreateComplexVector(field->dataType.get(), 0);
+            }
+            std::vector<RowVector *> nullableParents;
+            auto *column = ResolveStructField({elements}, {0, ordinal->intVal}, nullableParents);
+            OMNI_CHECK(column != nullptr, "Invalid Struct field in array projection");
+            return ProjectField(column, nullableParents, field->dataType, selected, count, true);
+        });
+    lambda->Accept(*this);
+    inputValues_.push(result.release());
+    return true;
+}
+
 void ExprEval::Visit(const FuncExpr &e)
 {
     if (e.funcName == "aggregate") {
@@ -1118,6 +1171,9 @@ void ExprEval::Visit(const FuncExpr &e)
         return;
     }
     if (e.funcName == "size" && TryCountArrayFilter(e)) {
+        return;
+    }
+    if (e.funcName == "transform" && TryProjectArrayFilter(e)) {
         return;
     }
     const bool needQueryConfig = (e.funcName == "spark_partition_id" || e.funcName == "uuid" || e.funcName == "rand");
