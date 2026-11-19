@@ -911,46 +911,9 @@ inline WriteAtRowFuncPtr LookupWriteFunc(Encoding enc, type::DataTypeId id)
     return (*table)[id];
 }
 
-template <type::DataTypeId id, typename Consume>
-void EncodeFlatIntegerSegment(BaseVector *elements, int32_t offset, int32_t n, Consume consume)
-{
-    SerializedValue<typename NativeType<id>::type> value;
-    for (int32_t k = 0; k < n; ++k) {
-        value.TransValue(elements, offset + k);
-        consume(value);
-    }
-}
-
-// Select the integer codec once so the element loop can inline the same
-// scalar encoder used by CompactAtRow and WriteAtRow.
-template <typename Consume>
-inline bool TryEncodeFlatIntegerSegment(BaseVector *elements, int32_t offset, int32_t n, Consume consume)
-{
-    switch (elements->GetTypeId()) {
-        case type::OMNI_BYTE:
-            EncodeFlatIntegerSegment<type::OMNI_BYTE>(elements, offset, n, consume);
-            return true;
-        case type::OMNI_SHORT:
-            EncodeFlatIntegerSegment<type::OMNI_SHORT>(elements, offset, n, consume);
-            return true;
-        case type::OMNI_INT:
-            EncodeFlatIntegerSegment<type::OMNI_INT>(elements, offset, n, consume);
-            return true;
-        case type::OMNI_LONG:
-            EncodeFlatIntegerSegment<type::OMNI_LONG>(elements, offset, n, consume);
-            return true;
-        default:
-            return false;
-    }
-}
-
 inline int32_t CompactArraySegmentAtRow(BaseVector *elements, int32_t offset, int32_t n)
 {
     int32_t len = BaseSerialize::PrefixLen + BaseSerialize::CompactNonNegLen(n);
-    if (n > 0 && elements->GetEncoding() == OMNI_FLAT &&
-        TryEncodeFlatIntegerSegment(elements, offset, n, [&len](auto &value) { len += value.CompactLength(); })) {
-        return len;
-    }
     for (int32_t k = 0; k < n; ++k) {
         len += CompactAtRow(elements, offset + k);
     }
@@ -1001,12 +964,6 @@ inline uint8_t *WriteArraySegmentAtRow(BaseVector *elements, int32_t offset, int
     ++writeBuffer;
     std::copy(reinterpret_cast<const uint8_t *>(&n), reinterpret_cast<const uint8_t *>(&n) + metaSize, writeBuffer);
     writeBuffer += metaSize;
-    if (n > 0 && elements->GetEncoding() == OMNI_FLAT &&
-        TryEncodeFlatIntegerSegment(elements, offset, n, [&writeBuffer](auto &value) {
-            writeBuffer = value.WriteBuffer(writeBuffer);
-        })) {
-        return writeBuffer;
-    }
     for (int32_t k = 0; k < n; ++k) {
         writeBuffer = WriteAtRow(elements, offset + k, writeBuffer);
     }
