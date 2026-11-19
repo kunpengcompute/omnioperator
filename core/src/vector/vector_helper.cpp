@@ -1516,9 +1516,8 @@ void VectorHelper::CreateNullArrayVector(int32_t rowSize, const DataTypePtr& dat
     auto emptyElements = std::shared_ptr<BaseVector>(
             VectorHelper::CreateComplexVector(arrayTypePtr->ElementType().get(), 0));
     arrayVec->SetElementVector(emptyElements);
-    if (rowSize > 0) {
-        // Newly allocated array offsets are already zero.
-        arrayVec->SetNulls(0, true, rowSize);
+    for (int32_t i = 0; i < rowSize; ++i) {
+        arrayVec->SetNull(i);
     }
 }
 
@@ -1536,9 +1535,8 @@ void VectorHelper::CreateNullMapVector(int32_t rowSize, const DataTypePtr& dataT
             VectorHelper::CreateComplexVector(mapTypePtr->Value().get(), 0));
     mapVec->SetKeyVector(emptyKeyElements);
     mapVec->SetValueVector(emptyValueElements);
-    if (rowSize > 0) {
-        // Newly allocated map offsets are already zero.
-        mapVec->SetNulls(0, true, rowSize);
+    for (int32_t i = 0; i < rowSize; ++i) {
+        mapVec->SetNull(i);
     }
 }
 
@@ -1561,19 +1559,14 @@ void VectorHelper::CreateNullRowVector(int32_t rowSize, const DataTypePtr& dataT
             CreateNullMapVector(rowSize, childTypePtr, childRaw);
         } else {
             childRaw = VectorHelper::CreateFlatVector(static_cast<int32_t>(cid), rowSize);
-            if (rowSize > 0) {
-                childRaw->SetNulls(0, true, rowSize);
-                if (cid == OMNI_CHAR || cid == OMNI_VARCHAR || cid == OMNI_VARBINARY) {
-                    // Preserve the string container's last initialized offset.
-                    static_cast<Vector<LargeStringContainer<std::string_view>> *>(childRaw)->SetNull(rowSize - 1);
-                }
+            for (int32_t i = 0; i < rowSize; ++i) {
+                childRaw->SetNull(i);
             }
         }
         rowVector->AddChild(std::shared_ptr<BaseVector>(childRaw));
     }
-    if (rowSize > 0) {
-        // Children are initialized above, so only the parent bitmap remains.
-        rowVector->SetNulls(0, true, rowSize);
+    for (int32_t i = 0; i < rowSize; ++i) {
+        rowVector->SetNull(i);
     }
 }
 
