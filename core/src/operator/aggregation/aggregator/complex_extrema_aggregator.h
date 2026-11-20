@@ -15,7 +15,7 @@
 namespace omniruntime {
 namespace op {
 
-class ComplexExtremaAggregator : public TypedAggregator {
+class ComplexExtremaAggregator : public TypedAggregator, public IndexedSortedAggregator {
     using ComplexState = ComplexValueStore::Range;
     static ComplexState *State(AggregateState *state) { return reinterpret_cast<ComplexState *>(state); }
     static const ComplexState *State(const AggregateState *state)
@@ -29,6 +29,8 @@ public:
 
     void ProcessSortedGroups(const std::vector<SortedGroupRange> &groups, VectorBatch *vectorBatch,
         size_t aggIdx, int32_t filterOffset) override;
+    void ProcessIndexedSortedGroups(const std::vector<SortedGroupRange> &groups,
+        const IndexedSortColumn &column) override;
 
     void ExtractValues(const AggregateState *state, std::vector<BaseVector *> &vectors, int32_t rowIndex) override;
     void ExtractValuesBatch(std::vector<AggregateState *> &groupStates, std::vector<BaseVector *> &vectors,
@@ -61,7 +63,10 @@ private:
     void SaveWinner(ComplexState &state, BaseVector *source, int32_t row, bool sharePage);
     void ProcessRows(ComplexState &state, BaseVector *source, int32_t rowOffset, int32_t rowCount,
         const std::shared_ptr<NullsHelper> &nullMap, bool sharePage);
-    int32_t FindWinner(const ComplexState &state, BaseVector *source, int32_t rowOffset, int32_t rowCount,
+    template <typename Winner, typename RowAt, typename CopyWinners>
+    void ProcessSortedRows(const std::vector<SortedGroupRange> &groups, RowAt rowAt, CopyWinners copyWinners);
+    template <typename RowAt>
+    copy::VectorRow FindWinner(const ComplexState &state, RowAt rowAt, int32_t rowOffset, int32_t rowCount,
         const std::shared_ptr<NullsHelper> &nullMap) const;
 
     type::DataTypeId targetColTypeId_;

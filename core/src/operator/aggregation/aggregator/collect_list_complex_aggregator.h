@@ -30,12 +30,14 @@ struct ComplexListState {
 
 using ComplexListType = std::vector<ComplexValueStore::Range>;
 
-class CollectListComplexAggregator : public TypedAggregator {
+class CollectListComplexAggregator : public TypedAggregator, public IndexedSortedAggregator {
 public:
     ~CollectListComplexAggregator() override;
 
     void ProcessSortedGroups(const std::vector<SortedGroupRange> &groups, VectorBatch *vectorBatch,
         size_t aggIdx, int32_t filterOffset) override;
+    void ProcessIndexedSortedGroups(const std::vector<SortedGroupRange> &groups,
+        const IndexedSortColumn &column) override;
 
     void ExtractValues(const AggregateState *state, std::vector<BaseVector *> &vectors, int32_t rowIndex) override;
     void ExtractValuesBatch(std::vector<AggregateState *> &groupStates, std::vector<BaseVector *> &vectors,

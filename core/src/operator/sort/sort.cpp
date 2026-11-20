@@ -309,7 +309,7 @@ void SortOperator::PrepareSort()
     }
 }
 
-void SortOperator::GetOutputFromMemory(VectorBatch **outputVecBatch)
+int32_t SortOperator::PrepareMemoryOutput()
 {
     if (!hasSorted) {
         // first step prepare for sort
@@ -332,6 +332,47 @@ void SortOperator::GetOutputFromMemory(VectorBatch **outputVecBatch)
         rowCountToOutput = std::min(remaining, fallbackMaxRows);
     }
 
+    return rowCountToOutput;
+}
+
+bool SortOperator::GetIndexedOutput(const IndexedSortPlan &plan, IndexedSortBatch &batch)
+{
+    if (!noMoreInput_ || hasSpill || totalRowCount == rowCountOutputted) {
+        return false;
+    }
+    const int32_t rows = PrepareMemoryOutput();
+    if (canInplaceSort || canRadixSort) {
+        return false;
+    }
+
+    const size_t columnCount = plan.outputChannels.size();
+    std::vector<int32_t> columns;
+    columns.reserve(columnCount);
+    batch.indexed.resize(columnCount);
+    batch.materialized = std::make_unique<VectorBatch>(rows);
+    batch.outputColumnCount = static_cast<int32_t>(outputCols.size());
+    auto ***pages = pagesIndex->GetColumns();
+    const auto *addresses = pagesIndex->GetValueAddresses() + rowCountOutputted;
+    for (size_t channel = 0; channel < columnCount; ++channel) {
+        const auto source = outputCols[plan.outputChannels[channel]];
+        columns.push_back(source);
+        if (plan.indexed[channel]) {
+            batch.indexed[channel] = {pages[source], addresses};
+            batch.materialized->Append(nullptr);
+        } else {
+            batch.materialized->Append(VectorHelper::CreateComplexVector(sourceTypes.GetType(source).get(), rows));
+        }
+    }
+    pagesIndex->GetOutputWithStructCopy(columns.data(), static_cast<int32_t>(columnCount), batch.materialized.get(),
+        sourceTypes.GetIds(), rowCountOutputted, rows);
+    rowCountOutputted += rows;
+    // Leave the pages alive until the next GetOutput, after synchronous consumption.
+    return true;
+}
+
+void SortOperator::GetOutputFromMemory(VectorBatch **outputVecBatch)
+{
+    const int32_t rowCountToOutput = PrepareMemoryOutput();
     auto result = std::make_unique<VectorBatch>(rowCountToOutput);
     auto resultPtr = result.get();
     DataTypes outputDataTypes(outputTypes);

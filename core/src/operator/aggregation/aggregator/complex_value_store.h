@@ -50,40 +50,17 @@ public:
 
     // Each returned handle owns one reference. Callers splitting a copied batch
     // Share its subranges and then Release the original batch handle.
-    Range CopyRows(vec::BaseVector *source, const std::vector<vec::copy::RowReference> &rows)
+    Range CopyRows(const std::vector<vec::BaseVector *> &sources,
+        const std::vector<vec::copy::RowReference> &rows)
     {
-        if (rows.empty()) return {};
-        auto page = NewPage();
-        // Preserve complex offsets and nested NULLs while retaining bulk copies
-        // for the common contiguous ranges produced by ListAppender.
-        page->values->Expand(static_cast<int32_t>(rows.size()));
-        size_t row = 0;
-        int32_t targetOffset = 0;
-        while (row < rows.size()) {
-            size_t end = row + 1;
-            while (end < rows.size() && rows[end].source == rows[row].source &&
-                rows[end].position == rows[end - 1].position + 1) {
-                ++end;
-            }
-            if (rows[row].source == vec::copy::NULL_SOURCE) {
-                for (size_t i = row; i < end; ++i) {
-                    page->values->SetNull(targetOffset++);
-                }
-            } else if (rows[row].source == 0) {
-                const auto length = static_cast<int32_t>(end - row);
-                std::unique_ptr<vec::BaseVector> sourceRange(
-                    source->Slice(rows[row].position, length, false));
-                vec::VectorHelper::AppendVector(page->values.get(), targetOffset, sourceRange.get(), length);
-                targetOffset += length;
-            } else {
-                for (size_t i = row; i < end; ++i) {
-                    CopyOne(source, rows[i].position, page->values.get(), targetOffset++);
-                }
-            }
-            row = end;
-        }
-        page->rows = static_cast<int32_t>(rows.size());
-        return Save(std::move(page));
+        return CopyRows(rows, [&](auto *target) { return vec::copy::TryAppendRows(sources, rows, target); },
+            [&](const auto &row) { return vec::copy::VectorRow{sources[row.source], row.position}; });
+    }
+
+    Range CopyRows(const std::vector<vec::copy::VectorRow> &rows)
+    {
+        return CopyRows(rows, [&](auto *target) { return vec::copy::TryAppendRows(rows, target); },
+            [](const auto &row) { return row; });
     }
 
     Range CopyRow(vec::BaseVector *source, int32_t row, bool sharePage = false)
@@ -127,6 +104,22 @@ public:
     }
 
 private:
+    template <typename Rows, typename TryCopy, typename GetRow>
+    Range CopyRows(const Rows &rows, TryCopy tryCopy, GetRow getRow)
+    {
+        if (rows.empty()) return {};
+        auto page = NewPage();
+        if (!tryCopy(page->values.get())) {
+            page->values->Expand(static_cast<int32_t>(rows.size()));
+            for (size_t row = 0; row < rows.size(); ++row) {
+                const auto input = getRow(rows[row]);
+                CopyOne(input.vector, input.position, page->values.get(), static_cast<int32_t>(row));
+            }
+        }
+        page->rows = static_cast<int32_t>(rows.size());
+        return Save(std::move(page));
+    }
+
     std::unique_ptr<Page> NewPage() const
     {
         auto page = std::make_unique<Page>();

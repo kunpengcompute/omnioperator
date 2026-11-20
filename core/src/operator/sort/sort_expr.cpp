@@ -133,6 +133,16 @@ int32_t SortWithExprOperator::GetOutput(VectorBatch **outputVecBatch)
     return status;
 }
 
+bool SortWithExprOperator::GetIndexedOutput(const IndexedSortPlan &plan, IndexedSortBatch &batch)
+{
+    if (!sortOperator->GetIndexedOutput(plan, batch)) {
+        return false;
+    }
+    UpdateGetOutputInfo(batch.materialized->GetRowCount());
+    SetStatus(sortOperator->GetStatus());
+    return true;
+}
+
 OmniStatus SortWithExprOperator::Close()
 {
     sortOperator->Close();

@@ -15,6 +15,8 @@
  */
 
 #include "driver.h"
+#include "operator/aggregation/sort_aggregation_expr.h"
+#include "operator/sort/sort_expr.h"
 #include "codegen/time_util.h"
 #include "util/debug.h"
 #include "util/omni_exception.h"
@@ -149,6 +151,19 @@ CpuWallTiming OmniDriver::processLazyIoStats(op::Operator& op, const CpuWallTimi
     };
 }
 
+void OmniDriver::PrepareIndexedSortInputs()
+{
+    for (size_t i = 0; i + 1 < operators_.size(); ++i) {
+        if (dynamic_cast<op::SortWithExprOperator *>(operators_[i].get()) == nullptr) continue;
+        auto *aggregation = dynamic_cast<op::SortAggregationWithExprOperator *>(operators_[i + 1].get());
+        if (aggregation == nullptr) continue;
+        auto plan = aggregation->MakeIndexedSortPlan();
+        if (plan.outputChannels.empty()) continue;
+        indexedSortPlans_.resize(operators_.size());
+        indexedSortPlans_[i] = std::move(plan);
+    }
+}
+
 StopReason OmniDriver::RunInternal(
     std::shared_ptr<OmniDriver> &self,
     std::shared_ptr<BlockingState> &blockingState,
@@ -210,25 +225,43 @@ StopReason OmniDriver::RunInternal(
                     CALL_OPERATOR(needsInput = nextOp->needsInput(), nextOp, curOperatorId_ + 1, kOpMethodNeedsInput);
                     if (needsInput) {
                         uint64_t resultBytes = 0;
+                        int32_t resultColumns = 0;
+                        int32_t resultRows = 0;
                         vec::VectorBatch *intermediateResult = nullptr;
+                        op::IndexedSortBatch indexedBatch;
                         withDeltaCpuWallTimer(op, &OperatorStats::getOutputTime, [&]() {
+                            if (!indexedSortPlans_.empty() && !indexedSortPlans_[i].outputChannels.empty()) {
+                                auto *sort = static_cast<op::SortWithExprOperator *>(op);
+                                CALL_OPERATOR(sort->GetIndexedOutput(indexedSortPlans_[i], indexedBatch), op,
+                                    curOperatorId_, kOpMethodGetOutput);
+                            }
+                            if (indexedBatch.materialized) {
+                                resultColumns = indexedBatch.outputColumnCount;
+                                resultRows = indexedBatch.materialized->GetRowCount();
+                                // CalculateTotalSize sums vector lengths, including unmaterialized columns.
+                                resultBytes = static_cast<uint64_t>(resultRows) * resultColumns;
+                                op->stats().AddOutputVector(resultBytes, resultColumns, resultRows);
+                                return;
+                            }
                             CALL_OPERATOR(op->GetOutput(&intermediateResult), op, curOperatorId_, kOpMethodGetOutput);
                             if (intermediateResult) {
                                 resultBytes = intermediateResult->CalculateTotalSize();
-                                {
-                                    auto &lockedStats = op->stats();
-                                    lockedStats.AddOutputVector(resultBytes, intermediateResult->GetVectorCount(), intermediateResult->GetRowCount());
-                                }
+                                resultColumns = intermediateResult->GetVectorCount();
+                                resultRows = intermediateResult->GetRowCount();
+                                op->stats().AddOutputVector(resultBytes, resultColumns, resultRows);
                             }
                         });
-                        if (intermediateResult != nullptr) {
+                        if (intermediateResult != nullptr || indexedBatch.materialized) {
                             withDeltaCpuWallTimer(nextOp, &OperatorStats::addInputTime, [&]() {
-                                {
-                                    auto &lockedStats = nextOp->stats();
-                                    lockedStats.AddInputVector(resultBytes, intermediateResult->GetVectorCount(), intermediateResult->GetRowCount());
+                                nextOp->stats().AddInputVector(resultBytes, resultColumns, resultRows);
+                                if (indexedBatch.materialized) {
+                                    auto *aggregation = static_cast<op::SortAggregationWithExprOperator *>(nextOp);
+                                    CALL_OPERATOR(aggregation->AddIndexedInput(indexedBatch), nextOp, curOperatorId_ + 1,
+                                        kOpMethodAddInput);
+                                } else {
+                                    CALL_OPERATOR(nextOp->AddInput(intermediateResult), nextOp, curOperatorId_ + 1,
+                                        kOpMethodAddInput);
                                 }
-                                CALL_OPERATOR(nextOp->AddInput(intermediateResult), nextOp, curOperatorId_ + 1,
-                                              kOpMethodAddInput);
                             });
 
                             // The next iteration will see if operators_[i + 1] has

@@ -73,6 +73,14 @@ struct SortedGroupRange {
     int32_t rowCount;
 };
 
+struct IndexedSortColumn;
+class IndexedSortedAggregator {
+public:
+    virtual ~IndexedSortedAggregator() = default;
+    virtual void ProcessIndexedSortedGroups(const std::vector<SortedGroupRange> &groups,
+        const IndexedSortColumn &column) = 0;
+};
+
 struct DecimalAverageState {
     int64_t count;
     int64_t overflow;

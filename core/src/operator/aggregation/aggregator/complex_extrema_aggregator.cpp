@@ -4,6 +4,7 @@
  */
 
 #include "complex_extrema_aggregator.h"
+#include "operator/sort/indexed_sort_batch.h"
 #include "vector/vector_copy.h"
 #include "vector/vector_helper.h"
 #include "type/data_type.h"
@@ -83,17 +84,32 @@ void ComplexExtremaAggregator::ProcessSortedGroups(const std::vector<SortedGroup
         Aggregator::ProcessSortedGroups(groups, vectorBatch, aggIdx, filterOffset);
         return;
     }
-    constexpr size_t PAGE_ROWS = ComplexValueStore::kPageRows;
     auto *source = vectorBatch->Get(channels[0]);
+    ProcessSortedRows<copy::RowReference>(groups, [source](int32_t row) { return copy::VectorRow{source, row}; },
+        [this, source](const std::vector<copy::RowReference> &rows) { return values_.CopyRows({source}, rows); });
+}
+
+void ComplexExtremaAggregator::ProcessIndexedSortedGroups(const std::vector<SortedGroupRange> &groups,
+    const IndexedSortColumn &column)
+{
+    ProcessSortedRows<copy::VectorRow>(groups, [&column](int32_t row) { return column.Get(row); },
+        [this](const std::vector<copy::VectorRow> &rows) { return values_.CopyRows(rows); });
+}
+
+template <typename Winner, typename RowAt, typename CopyWinners>
+void ComplexExtremaAggregator::ProcessSortedRows(const std::vector<SortedGroupRange> &groups, RowAt rowAt,
+    CopyWinners copyWinners)
+{
+    constexpr size_t PAGE_ROWS = ComplexValueStore::kPageRows;
     std::vector<ComplexState *> states;
-    std::vector<copy::RowReference> winners;
+    std::vector<Winner> winners;
     states.reserve(PAGE_ROWS);
     winners.reserve(PAGE_ROWS);
     auto flush = [&]() {
         if (winners.empty()) {
             return;
         }
-        auto saved = values_.CopyRows(source, winners);
+        auto saved = copyWinners(winners);
         for (size_t row = 0; row < states.size(); ++row) {
             *states[row] = values_.Share(saved, static_cast<int32_t>(row), 1);
         }
@@ -103,17 +119,21 @@ void ComplexExtremaAggregator::ProcessSortedGroups(const std::vector<SortedGroup
     };
     for (const auto &group : groups) {
         auto *state = State(group.state + aggStateOffset);
-        const int32_t winner = FindWinner(*state, source, group.rowOffset, group.rowCount, nullptr);
-        if (winner < 0) {
+        const auto selected = FindWinner(*state, rowAt, group.rowOffset, group.rowCount, nullptr);
+        if (selected.vector == nullptr) {
             continue;
         }
         if (state->page != nullptr) {
             // Only a carried group has an existing winner. Replace it independently
             // so superseded variable-width payload is not retained by a new page.
-            SaveWinner(*state, source, winner, false);
+            SaveWinner(*state, selected.vector, selected.position, false);
         } else {
             states.push_back(state);
-            winners.push_back({0, winner});
+            if constexpr (std::is_same_v<Winner, copy::VectorRow>) {
+                winners.push_back(selected);
+            } else {
+                winners.push_back({0, selected.position});
+            }
             if (winners.size() == PAGE_ROWS) {
                 flush();
             }
@@ -132,33 +152,38 @@ void ComplexExtremaAggregator::ProcessSingleInternal(AggregateState *state, Base
 void ComplexExtremaAggregator::ProcessRows(ComplexState &state, BaseVector *source, int32_t rowOffset,
     int32_t rowCount, const std::shared_ptr<NullsHelper> &nullMap, bool sharePage)
 {
-    const int32_t winner = FindWinner(state, source, rowOffset, rowCount, nullMap);
-    if (winner >= 0) {
-        SaveWinner(state, source, winner, sharePage);
+    const auto winner = FindWinner(state, [source](int32_t row) { return copy::VectorRow{source, row}; },
+        rowOffset, rowCount, nullMap);
+    if (winner.vector != nullptr) {
+        SaveWinner(state, winner.vector, winner.position, sharePage);
     }
 }
 
-int32_t ComplexExtremaAggregator::FindWinner(const ComplexState &state, BaseVector *source,
+template <typename RowAt>
+copy::VectorRow ComplexExtremaAggregator::FindWinner(const ComplexState &state, RowAt rowAt,
     int32_t rowOffset, int32_t rowCount, const std::shared_ptr<NullsHelper> &nullMap) const
 {
-    int32_t winner = -1;
+    copy::VectorRow best{};
     for (int32_t i = 0; i < rowCount; ++i) {
         const int32_t row = rowOffset + i;
-        if ((nullMap != nullptr && (*nullMap)[i]) || source->IsNull(row)) {
+        const auto current = rowAt(row);
+        if ((nullMap != nullptr && (*nullMap)[i]) || current.vector->IsNull(current.position)) {
             continue;
         }
         // Preserve left-to-right comparison order, including ties and NaNs.
-        const bool empty = winner < 0 && state.page == nullptr;
-        const int comparison = empty ? 0 : winner < 0
-            ? CompareComplexRowsAt(source, row, ComplexValueStore::Values(state), state.offset,
-                targetColTypeId_, targetColDataType_.get())
-            : CompareComplexRowsAt(source, row, source, winner, targetColTypeId_, targetColDataType_.get());
-        const bool wins = empty || (minimum_ ? comparison < 0 : comparison > 0);
-        if (wins) {
-            winner = row;
+        if (best.vector == nullptr && state.page == nullptr) {
+            best = current;
+            continue;
+        }
+        const auto previous = best.vector != nullptr ? best
+            : copy::VectorRow{ComplexValueStore::Values(state), state.offset};
+        const int comparison = CompareComplexRowsAt(current.vector, current.position, previous.vector,
+            previous.position, targetColTypeId_, targetColDataType_.get());
+        if (minimum_ ? comparison < 0 : comparison > 0) {
+            best = current;
         }
     }
-    return winner;
+    return best;
 }
 
 void ComplexExtremaAggregator::ProcessGroupInternal(std::vector<AggregateState *> &rowStates,

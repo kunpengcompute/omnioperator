@@ -23,6 +23,7 @@
 #include <atomic>
  
 #include "operator/operator.h"
+#include "operator/sort/indexed_sort_batch.h"
 #include "operator/operator_factory.h"
 #include "vector/vector_batch.h"
 #include "compute/reason.h"
@@ -107,6 +108,8 @@ public:
         operators_.emplace_back(std::move(operatorPtr));
     }
 
+    void PrepareIndexedSortInputs();
+
     void close();
 
     std::vector<std::shared_ptr<omniruntime::op::Operator>>* operators()
@@ -171,6 +174,7 @@ private:
  
     std::vector<std::shared_ptr<omniruntime::op::Operator>> operators_;
     std::vector<OperatorFactory*> operatorFactories_;
+    std::vector<op::IndexedSortPlan> indexedSortPlans_;
  
     BlockingReason blockingReason_;
     size_t blockedOperatorId_;

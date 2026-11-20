@@ -12,6 +12,7 @@
 #include "operator/operator_factory.h"
 #include "operator/config/operator_config.h"
 #include "operator/pages_index.h"
+#include "indexed_sort_batch.h"
 #include "operator/spill/spiller.h"
 #include "operator/spill/spill_merger.h"
 #include "type/data_types.h"
@@ -101,6 +102,8 @@ public:
 
     int32_t GetOutput(omniruntime::vec::VectorBatch **outputVecBatch) override;
 
+    bool GetIndexedOutput(const IndexedSortPlan &plan, IndexedSortBatch &batch);
+
     OmniStatus Close() override;
 
     uint64_t GetSpilledBytes() override;
@@ -116,6 +119,7 @@ private:
     void Sort();
     bool CanUseRadixSort();
     bool CanUseRadixSortByRuntimeInfo();
+    int32_t PrepareMemoryOutput();
     void GetOutputFromMemory(VectorBatch **outputVecBatch);
     void GetOutputFromDisk(vec::VectorBatch **outputVecBatch);
     void SetSpillOutputVecBatch(vec::VectorBatch *outputVecBatch, int32_t &rowOffset, int32_t rowCount);

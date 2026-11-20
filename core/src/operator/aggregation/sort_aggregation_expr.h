@@ -14,6 +14,8 @@
 
 namespace omniruntime {
 namespace op {
+struct IndexedSortPlan;
+
 class SortAggregationWithExprOperatorFactory : public OperatorFactory {
 public:
     SortAggregationWithExprOperatorFactory(std::vector<omniruntime::expressions::Expr *> &groupByKeys,
@@ -52,6 +54,9 @@ public:
     ~SortAggregationWithExprOperator() override;
 
     int32_t AddInput(omniruntime::vec::VectorBatch *inputVecBatch) override;
+
+    IndexedSortPlan MakeIndexedSortPlan() const;
+    void AddIndexedInput(const IndexedSortBatch &batch);
 
     int32_t GetOutput(omniruntime::vec::VectorBatch **outputVecBatch) override;
 

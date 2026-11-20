@@ -2,6 +2,7 @@
 // Description: collect_list for complex types (ARRAY, MAP, ROW); spill and ProcessAlignAggSchema.
 
 #include "collect_list_complex_aggregator.h"
+#include "operator/sort/indexed_sort_batch.h"
 #include "vector/vector_copy.h"
 #include "operator/util/function_type.h"
 #include "type/data_type.h"
@@ -100,6 +101,7 @@ void CollectListComplexAggregator::DestroyState(AggregateState *state)
 namespace {
 // Coalesce rows across groups before copying. Lists retain only their own ranges;
 // the temporary input vectors never escape this appender's explicit Flush().
+template <bool Indexed = false>
 class ListAppender {
 public:
     ListAppender(ComplexValueStore &values, size_t expectedRows = ComplexValueStore::kPageRows)
@@ -133,7 +135,13 @@ public:
     void Flush()
     {
         if (rows_.empty()) return;
-        auto copied = values_.CopyRows(source_, rows_);
+        auto copied = [&]() {
+            if constexpr (Indexed) {
+                return values_.CopyRows(rows_);
+            } else {
+                return values_.CopyRows({source_}, rows_);
+            }
+        }();
         size_t begin = 0;
         while (begin < lists_.size()) {
             size_t end = begin + 1;
@@ -151,22 +159,41 @@ public:
 private:
     void Append(BaseVector *source, int32_t row, ComplexListType *list)
     {
-        if (source_ != nullptr && source_ != source) Flush();
-        source_ = source;
-        rows_.push_back({0, row});
+        if constexpr (Indexed) {
+            rows_.push_back({source, row});
+        } else {
+            if (source_ != nullptr && source_ != source) Flush();
+            source_ = source;
+            rows_.push_back({0, row});
+        }
         lists_.push_back(list);
         if (rows_.size() == ComplexValueStore::kPageRows) Flush();
     }
 
     ComplexValueStore &values_;
     BaseVector *source_ = nullptr;
-    std::vector<copy::RowReference> rows_;
+    std::vector<std::conditional_t<Indexed, copy::VectorRow, copy::RowReference>> rows_;
     std::vector<ComplexListType *> lists_;
 };
 
 ComplexListType *GetList(AggregateState *state)
 {
     return reinterpret_cast<ComplexListType *>(ComplexListState::CastState(state)->listAddr);
+}
+
+template <bool Indexed, typename RowAt>
+void AppendSortedGroups(ComplexValueStore &values, const std::vector<SortedGroupRange> &groups,
+    int32_t stateOffset, bool raw, RowAt rowAt)
+{
+    ListAppender<Indexed> appender(values);
+    for (const auto &group : groups) {
+        auto *list = GetList(group.state + stateOffset);
+        for (int32_t row = group.rowOffset; row < group.rowOffset + group.rowCount; ++row) {
+            const auto input = rowAt(row);
+            appender.AppendInput(input.vector, input.position, list, raw);
+        }
+    }
+    appender.Flush();
 }
 } // namespace
 
@@ -203,14 +230,16 @@ void CollectListComplexAggregator::ProcessSortedGroups(const std::vector<SortedG
         Aggregator::ProcessSortedGroups(groups, vectorBatch, aggIdx, filterOffset);
         return;
     }
-    ListAppender appender(values_);
     auto *source = vectorBatch->Get(channels[0]);
-    for (const auto &group : groups) {
-        auto *list = GetList(group.state + aggStateOffset);
-        for (int32_t row = group.rowOffset; row < group.rowOffset + group.rowCount; ++row)
-            appender.AppendInput(source, row, list, IsInputRaw());
-    }
-    appender.Flush();
+    AppendSortedGroups<false>(values_, groups, aggStateOffset, IsInputRaw(),
+        [source](int32_t row) { return copy::VectorRow{source, row}; });
+}
+
+void CollectListComplexAggregator::ProcessIndexedSortedGroups(const std::vector<SortedGroupRange> &groups,
+    const IndexedSortColumn &column)
+{
+    AppendSortedGroups<true>(values_, groups, aggStateOffset, IsInputRaw(),
+        [&column](int32_t row) { return column.Get(row); });
 }
 
 void CollectListComplexAggregator::ExtractValues(const AggregateState *state, std::vector<BaseVector *> &vectors,

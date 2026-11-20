@@ -3,6 +3,7 @@
  * Description: Sort Aggregation Source File
  */
 #include "sort_aggregation.h"
+#include "operator/sort/indexed_sort_batch.h"
 #include "vector/vector_helper.h"
 #include "operator/status.h"
 #include "operator/util/operator_util.h"
@@ -259,16 +260,52 @@ void SortAggregationOperator::ReleaseStateSlot(AggregateState *slot)
     }
 }
 
+std::vector<bool> SortAggregationOperator::GetIndexedChannels(const DataTypes &types) const
+{
+    std::vector<bool> indexed(types.GetSize(), false);
+    std::vector<bool> materialized(types.GetSize(), false);
+    for (const auto &agg : aggregators) {
+        const auto &channels = agg->GetInputChannels();
+        for (auto channel : channels) {
+            if (channel < 0) continue;
+            const auto type = types.GetType(channel)->GetId();
+            if (channels.size() == 1 && (type == OMNI_ROW || type == OMNI_ARRAY) &&
+                dynamic_cast<const IndexedSortedAggregator *>(agg.get()) != nullptr) {
+                indexed[channel] = true;
+            } else {
+                materialized[channel] = true;
+            }
+        }
+    }
+    for (const auto &key : groupByCols) {
+        materialized[key.idx] = true;
+    }
+    for (size_t channel = 0; channel < indexed.size(); ++channel) {
+        indexed[channel] = indexed[channel] && !materialized[channel];
+    }
+    return indexed;
+}
+
 int32_t SortAggregationOperator::AddInput(VectorBatch *vecBatch)
 {
+    std::unique_ptr<VectorBatch> input(vecBatch);
     setInputedData(true);
-    auto rowCount = vecBatch->GetRowCount();
-    if (rowCount <= 0) {
-        VectorHelper::FreeVecBatch(vecBatch);
-        ResetInputVecBatch();
-        return 0;
+    if (vecBatch->GetRowCount() > 0) {
+        ProcessInput(vecBatch, nullptr);
     }
+    ResetInputVecBatch();
+    return 0;
+}
 
+void SortAggregationOperator::AddIndexedInput(const IndexedSortBatch &batch)
+{
+    setInputedData(true);
+    ProcessInput(batch.materialized.get(), &batch);
+}
+
+void SortAggregationOperator::ProcessInput(VectorBatch *vecBatch, const IndexedSortBatch *indexedBatch)
+{
+    const auto rowCount = vecBatch->GetRowCount();
     UpdateAddInputInfo(rowCount);
     std::vector<SortedGroupRange> groups;
     int32_t groupStart = 0;
@@ -294,13 +331,18 @@ int32_t SortAggregationOperator::AddInput(VectorBatch *vecBatch)
     groups.push_back({currentGroupState, groupStart, rowCount - groupStart});
     int32_t filterOffset = vecBatch->GetVectorCount() - aggFiltersCount;
     for (size_t aggIdx = 0; aggIdx < aggregators.size(); ++aggIdx) {
+        auto *agg = aggregators[aggIdx].get();
+        if (indexedBatch != nullptr && agg->GetInputChannels().size() == 1) {
+            const auto channel = agg->GetInputChannels()[0];
+            if (channel >= 0 && indexedBatch->indexed[channel].pages != nullptr) {
+                dynamic_cast<IndexedSortedAggregator &>(*agg).ProcessIndexedSortedGroups(groups,
+                    indexedBatch->indexed[channel]);
+                continue;
+            }
+        }
         const bool filtered = aggIdx < hasAggFilters.size() && hasAggFilters[aggIdx] == 1;
-        aggregators[aggIdx]->ProcessSortedGroups(groups, vecBatch, aggIdx, filtered ? filterOffset++ : -1);
+        agg->ProcessSortedGroups(groups, vecBatch, aggIdx, filtered ? filterOffset++ : -1);
     }
-
-    VectorHelper::FreeVecBatch(vecBatch);
-    ResetInputVecBatch();
-    return 0;
 }
 
 int32_t SortAggregationOperator::GetOutput(VectorBatch **outputVecBatch)

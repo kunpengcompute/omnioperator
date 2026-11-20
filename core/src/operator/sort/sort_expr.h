@@ -56,6 +56,8 @@ public:
 
     int32_t GetOutput(omniruntime::vec::VectorBatch **outputVecBatch) override;
 
+    bool GetIndexedOutput(const IndexedSortPlan &plan, IndexedSortBatch &batch);
+
     OmniStatus Close() override;
 
     uint64_t GetSpilledBytes() override;

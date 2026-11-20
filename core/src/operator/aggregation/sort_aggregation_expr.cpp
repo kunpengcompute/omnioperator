@@ -4,6 +4,7 @@
  */
 
 #include "sort_aggregation_expr.h"
+#include "operator/sort/indexed_sort_batch.h"
 #include "agg_util.h"
 #include "operator/util/operator_util.h"
 #include "vector/vector_helper.h"
@@ -215,6 +216,27 @@ int32_t SortAggregationWithExprOperator::AddInput(VectorBatch *inputVecBatch)
     sortAggOperator->AddInput(newInputVecBatch);
 
     return 0;
+}
+
+IndexedSortPlan SortAggregationWithExprOperator::MakeIndexedSortPlan() const
+{
+    if (hasAggFilter) return {};
+    IndexedSortPlan plan;
+    plan.outputChannels.reserve(projections.size());
+    for (const auto &projection : projections) {
+        if (!projection->IsColumnProjection()) return {};
+        plan.outputChannels.push_back(projection->GetColumnProjectionIndex());
+    }
+    plan.indexed = sortAggOperator->GetIndexedChannels(sourceTypes);
+    if (std::none_of(plan.indexed.begin(), plan.indexed.end(), [](bool indexed) { return indexed; })) {
+        return {};
+    }
+    return plan;
+}
+
+void SortAggregationWithExprOperator::AddIndexedInput(const IndexedSortBatch &batch)
+{
+    sortAggOperator->AddIndexedInput(batch);
 }
 
 void SortAggregationWithExprOperator::ProcessRow(uintptr_t rowValues[], int32_t lens[])

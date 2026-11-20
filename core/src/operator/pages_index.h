@@ -13,6 +13,7 @@
 #include "vector/vector_helper.h"
 #include "util/operator_util.h"
 #include "operator/memory_builder.h"
+#include "operator/row_address.h"
 
 namespace omniruntime {
 namespace op {
@@ -223,23 +224,6 @@ private:
     omniruntime::vec::BaseVector ***columns = nullptr; // Vector* [columnIndex][tableIndex]
     omniruntime::vec::BaseVector *inplaceSortColumn = nullptr;
 };
-
-constexpr uint32_t SHIFT_SIZE_32 = 32;
-
-static ALWAYS_INLINE uint64_t EncodeSyntheticAddress(uint32_t sliceIndex, uint32_t sliceOffset)
-{
-    return (static_cast<uint64_t>(sliceIndex) << SHIFT_SIZE_32) | sliceOffset;
-}
-
-static ALWAYS_INLINE uint32_t DecodeSliceIndex(uint64_t sliceAddress)
-{
-    return static_cast<uint32_t>(sliceAddress >> SHIFT_SIZE_32);
-}
-
-static ALWAYS_INLINE uint32_t DecodePosition(uint64_t sliceAddress)
-{
-    return static_cast<uint32_t>(sliceAddress);
-}
 
 template <bool columnsNullFlag, int32_t sortAscendings>
 static int32_t ALWAYS_INLINE Compare(const int32_t sortNullFirsts, const uint64_t *valueAddresses,

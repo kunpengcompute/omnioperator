@@ -19,6 +19,7 @@ namespace omniruntime::op {
 using namespace vec;
 
 class SortAggregationOperatorFactory;
+struct IndexedSortBatch;
 
 class SortAggregationOperator : public AggregationCommonOperator {
 public:
@@ -49,6 +50,9 @@ public:
 
     int32_t AddInput(VectorBatch *data) override;
 
+    void AddIndexedInput(const IndexedSortBatch &batch);
+    std::vector<bool> GetIndexedChannels(const DataTypes &types) const;
+
     int32_t GetOutput(VectorBatch **outputVecBatch) override;
 
     OmniStatus Init() override;
@@ -63,6 +67,8 @@ public:
     friend class SortAggregationOperatorFactory;
 
 private:
+    void ProcessInput(VectorBatch *vecBatch, const IndexedSortBatch *indexedBatch);
+
     bool CompareGroupKey(VectorBatch *vecBatch, int32_t rowIdx);
 
     void CacheGroupKey(VectorBatch *vecBatch, int32_t rowIdx);

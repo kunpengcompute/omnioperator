@@ -317,7 +317,9 @@ void LocalPlanner::plan(
         queryConfig,
         splitsStore);
     (*drivers)[0]->outputDriver = true;
-
+    for (const auto &driver : *drivers) {
+        driver->PrepareIndexedSortInputs();
+    }
     buildOperatorStats(drivers);
 }
 } // namespace omniruntime::compute

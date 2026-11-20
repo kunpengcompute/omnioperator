@@ -2050,6 +2050,9 @@ void PagesIndex::GetOutputImpl(int32_t *outputCols, int32_t outputColsCount, Vec
         const bool hasDictionary = hasDictionaries[outputCol];
         const bool hasNull = hasNulls[outputCol];
         auto outputVector = outputVecBatch->Get(j);
+        if (outputVector == nullptr) {
+            continue; // The adjacent aggregation reads this column from the sorted addresses.
+        }
         switch (colTypeId) {
             case OMNI_BYTE:
                 ConstructVector<OMNI_BYTE>(vaStart, length, inputVecBatch, hasNull, hasDictionary, outputVector,
