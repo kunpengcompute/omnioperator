@@ -442,7 +442,7 @@ BaseVector *ProjectField(BaseVector *column, const std::vector<RowVector *> &nul
         // Normal aggregation path: share the scalar child's value buffer rather
         // than slicing/copying every child in its enclosing Struct.
         auto *result = VectorHelper::SliceVector(column, 0, rowCount);
-        result->SetDataType(field.GetReturnType());
+            result->SetDataType(type);
         // The slice is a newly allocated vector object owned by this
         // projection.  Do not inherit the caller-owned field marker from the
         // source child, otherwise legacy consumers will skip releasing it.
