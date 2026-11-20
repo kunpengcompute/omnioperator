@@ -3265,23 +3265,6 @@ static NO_INLINE BaseVector *ConstructBuildStructColumn(
         ret->AddChild(childVector);
     }
 
-    std::vector<copy::VectorRow> rows;
-    rows.reserve(numRows);
-    for (int32_t i = 0; i < numRows; ++i) {
-        auto *array = std::get<1>(buildTemp[i]);
-        if constexpr (!isInnerJoin) {
-            if (array == nullptr) {
-                rows.push_back({nullptr, 0});
-                continue;
-            }
-        }
-        rows.push_back({array[outputCol][std::get<2>(buildTemp[i])],
-            static_cast<int32_t>(std::get<3>(buildTemp[i]))});
-    }
-    if (copy::TryAppendRows(rows, ret.get())) {
-        return ret.release();
-    }
-
     for (int32_t i = 0; i < numRows; i++) {
         BaseVector ***array = arrays[i];
         if constexpr (!isInnerJoin) {
