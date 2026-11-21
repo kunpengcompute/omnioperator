@@ -17,12 +17,9 @@ void ToJsonFunction::Apply(std::stack<BaseVector *> &args, const DataTypePtr &ou
 {
     auto *inputArg = args.top();
     args.pop();
-    // appendToJson throws on unsupported types / encodings; the guard releases the input on that path too.
-    std::unique_ptr<BaseVector, void (*)(BaseVector *)> inputGuard(inputArg, [](BaseVector *v) {
-        if (!v->GetIsField()) {
-            delete v;
-        }
-    });
+    // ReleasesInputs() is false: FunctionInputs owns and releases evaluated
+    // temporary arguments. Do not delete inputArg here, or temporary slices
+    // will be freed twice after this function returns.
     // Input DataType carries struct field names (set by the evaluator); may be null if
     // unavailable, in which case we fall back to field0/field1/... key names.
     const DataType *inputType = (context != nullptr) ? context->GetToJsonInputType() : nullptr;
