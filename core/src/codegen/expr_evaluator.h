@@ -276,6 +276,9 @@ public:
     VectorBatch *Evaluate(VectorBatch *vecBatch, ExecutionContext *context,
         AlignedBuffer<int32_t> *selectedRowsBuffer = nullptr);
 
+    // The caller consumes the input batch after evaluation.
+    VectorBatch *EvaluateOwnedProjection(VectorBatch *vecBatch, ExecutionContext *context);
+
     bool IsSupportedExpr() const;
 
     void FilterFuncGeneration();
@@ -307,6 +310,7 @@ private:
     DataTypes inputTypes;
     std::vector<type::DataTypePtr> outputTypes;
     std::vector<std::vector<FieldExpr *>> fieldExprMap;
+    std::vector<int32_t> movableProjectionChannels;
 
     std::unique_ptr<Filter> filter;
     std::vector<std::unique_ptr<Projection>> projections;
@@ -318,8 +322,10 @@ private:
     VectorBatch *ProcessFilterAndProject(VectorBatch *vecBatch, ExecutionContext *context,
         AlignedBuffer<int32_t> *selectedRowsBuffer);
 
+    void FindMovableProjectionChannels();
+
     VectorBatch *ProcessProject(VectorBatch *vecBatch, ExecutionContext *context, intptr_t *valueAddrs,
-        intptr_t *nullAddrs, intptr_t *offsetAddrs, intptr_t *dictionaries);
+        intptr_t *nullAddrs, intptr_t *offsetAddrs, intptr_t *dictionaries, bool moveInputColumns = false);
 };
 
 class ExprSet {

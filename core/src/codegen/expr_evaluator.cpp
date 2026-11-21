@@ -2,6 +2,7 @@
  * Copyright (c) Huawei Technologies Co., Ltd. 2022-2023. All rights reserved.
  * Description: Expression evaluator
  */
+#include <algorithm>
 #include <iostream>
 #include <memory>
 #include <sstream>
@@ -787,6 +788,9 @@ ExpressionEvaluator::ExpressionEvaluator(const std::vector<Expr *> &projectionEx
     isSupportVectorization = verifier.IsSupportVectorization();
     isSupportCodegen = verifier.IsSupportCodegen();
     useCodegen = !(preferVectorization && isSupportVectorization) && isSupportCodegen;
+    if (!useCodegen) {
+        FindMovableProjectionChannels();
+    }
 }
 
 ExpressionEvaluator::ExpressionEvaluator(Expr *filterExpression, const std::vector<Expr *> &projectionExprs,
@@ -872,6 +876,45 @@ VectorBatch *ExpressionEvaluator::Evaluate(VectorBatch *vecBatch, ExecutionConte
     }
 }
 
+void ExpressionEvaluator::FindMovableProjectionChannels()
+{
+    std::vector<int32_t> outputsByChannel(inputTypes.GetSize(), 0);
+    std::vector<int32_t> channels(projectVecCount, -1);
+    for (int32_t output = 0; output < projectVecCount; ++output) {
+        const auto *expr = projExprs[output];
+        if (expr->GetType() != ExprType::FIELD_E) {
+            continue;
+        }
+        const auto *field = static_cast<const FieldExpr *>(expr);
+        if (field->input != nullptr || field->colVal < 0 || field->colVal >= inputTypes.GetSize()) {
+            continue;
+        }
+        ++outputsByChannel[field->colVal];
+        const auto type = field->GetReturnTypeId();
+        if ((type == OMNI_ROW || type == OMNI_ARRAY) && type == inputTypes.GetType(field->colVal)->GetId()) {
+            channels[output] = field->colVal;
+        }
+    }
+    for (auto &channel : channels) {
+        if (channel >= 0 && outputsByChannel[channel] != 1) {
+            channel = -1;
+        }
+    }
+    if (std::any_of(channels.begin(), channels.end(), [](int32_t channel) { return channel >= 0; })) {
+        movableProjectionChannels = std::move(channels);
+    }
+}
+
+VectorBatch *ExpressionEvaluator::EvaluateOwnedProjection(VectorBatch *vecBatch, ExecutionContext *context)
+{
+    if (movableProjectionChannels.empty() || context->hasFilter) {
+        return Evaluate(vecBatch, context);
+    }
+    context->SetConfig(queryConfig_);
+    context->SetThrowOnError(!overflowConfig->IsOverflowAsNull());
+    return ProcessProject(vecBatch, context, nullptr, nullptr, nullptr, nullptr, true);
+}
+
 void ExpressionEvaluator::FilterFuncGeneration()
 {
     if (!useCodegen) {
@@ -911,23 +954,40 @@ void ExpressionEvaluator::ProjectFuncGeneration()
 }
 
 VectorBatch *ExpressionEvaluator::ProcessProject(VectorBatch *vecBatch, ExecutionContext *context, intptr_t *valueAddrs,
-    intptr_t *nullAddrs, intptr_t *offsetAddrs, intptr_t *dictionaries)
+    intptr_t *nullAddrs, intptr_t *offsetAddrs, intptr_t *dictionaries, bool moveInputColumns)
 {
     auto rowCount = vecBatch->GetRowCount();
     auto projectedVecs = std::make_unique<VectorBatch>(rowCount);
+    const auto inputCount = moveInputColumns ? vecBatch->GetVectorCount() : 0;
+    std::vector<int32_t> deferredOutputs;
+    if (moveInputColumns) {
+        deferredOutputs.reserve(projectVecCount);
+    }
 
     if (!useCodegen) {
         for (int32_t i = 0; i < projectVecCount; i++) {
-            context->SetResultRowSize(vecBatch->GetRowCount());
+            context->SetResultRowSize(rowCount);
+            const auto channel = moveInputColumns ? movableProjectionChannels[i] : -1;
+            if (channel >= 0 && channel < inputCount) {
+                auto *input = vecBatch->Get(channel);
+                auto *const *inputs = vecBatch->GetVectors();
+                if (input != nullptr && input->GetSize() == rowCount &&
+                    std::count(inputs, inputs + inputCount, input) == 1) {
+                    deferredOutputs.push_back(i);
+                    projectedVecs->Append(nullptr);
+                    continue;
+                }
+            }
             ExprEval e(vecBatch, context);
             e.VisitExpr(*projExprs[i]);
-            auto outCol = e.GetResult();
+            std::unique_ptr<BaseVector> outCol(e.GetResult());
             if (context->HasError()) {
                 context->GetArena()->Reset();
                 std::string errorMessage = context->GetError();
                 throw OmniException("OPERATOR_RUNTIME_ERROR", errorMessage);
             }
-            projectedVecs->Append(outCol);
+            projectedVecs->Append(outCol.get());
+            outCol.release();
         }
     } else {
         for (int32_t i = 0; i < projectVecCount; i++) {
@@ -942,6 +1002,14 @@ VectorBatch *ExpressionEvaluator::ProcessProject(VectorBatch *vecBatch, Executio
         }
     }
     context->GetArena()->Reset();
+    // Other expressions may still read these columns, so detach them only after evaluation.
+    for (auto output : deferredOutputs) {
+        const auto channel = movableProjectionChannels[output];
+        auto *input = vecBatch->Get(channel);
+        input->SetIsField(false);
+        vecBatch->SetVector(channel, nullptr);
+        projectedVecs->SetVector(output, input);
+    }
     return projectedVecs.release();
 }
 
