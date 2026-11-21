@@ -364,7 +364,8 @@ TEST_F(ComparisonTest, EqualNULLSafeNestedColumns)
     using namespace omniruntime::expressions;
     constexpr int32_t rowSize = 6;
     const DataTypePtr arrayType = std::make_shared<ArrayType>(DoubleType());
-    const DataTypePtr rowType = std::make_shared<RowType>(std::vector<DataTypePtr>{arrayType});
+    std::vector<DataTypePtr> rowFields{arrayType};
+    const DataTypePtr rowType = std::make_shared<RowType>(rowFields);
     const auto nan = std::numeric_limits<double>::quiet_NaN();
     double left[] = {nan, 0, -0.0, 1.0};
     double right[] = {-nan, 0, 0.0, 1.0};
