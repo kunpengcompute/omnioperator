@@ -12,7 +12,10 @@
 #include "vectorization/functions/Md5ConcatWsFusion.h"
 #include "vectorization/functions/SizeFunction.h"
 #include "vectorization/functions/SubscriptUtil.h"
+#include "vector/unsafe_vector.h"
 #include "vector/vector_copy.h"
+#include <array>
+#include <type_traits>
 #include <memory>
 #include <string>
 #include <vector>
@@ -261,46 +264,56 @@ ExprEval::ExprEval(ExecutionContext *context, bool borrowLambdaInputs)
     inputRowSize = rowSize;
 }
 
+namespace {
+// Scalar literals and constant IF branches share the same storage mapping.
+template <typename Callback>
+bool WithScalarLiteralReader(DataTypeId type, Callback callback)
+{
+    switch (type) {
+        case OMNI_INT:
+        case OMNI_DATE32:
+            callback([](const LiteralExpr &e) { return e.intVal; });
+            return true;
+        case OMNI_SHORT:
+            callback([](const LiteralExpr &e) { return e.shortVal; });
+            return true;
+        case OMNI_BYTE:
+            callback([](const LiteralExpr &e) { return e.byteVal; });
+            return true;
+        case OMNI_LONG:
+        case OMNI_TIMESTAMP:
+        case OMNI_DECIMAL64:
+            callback([](const LiteralExpr &e) { return e.longVal; });
+            return true;
+        case OMNI_DOUBLE:
+            callback([](const LiteralExpr &e) { return e.doubleVal; });
+            return true;
+        case OMNI_FLOAT:
+            callback([](const LiteralExpr &e) { return e.floatVal; });
+            return true;
+        case OMNI_BOOLEAN:
+            callback([](const LiteralExpr &e) { return e.boolVal; });
+            return true;
+        case OMNI_DECIMAL128:
+            callback([](const LiteralExpr &e) { return Decimal128(*e.stringVal); });
+            return true;
+        case OMNI_VARCHAR:
+        case OMNI_CHAR:
+        case OMNI_VARBINARY:
+            callback([](const LiteralExpr &e) { return std::string_view(*e.stringVal); });
+            return true;
+        default:
+            return false;
+    }
+}
+} // namespace
+
 void ExprEval::Visit(const LiteralExpr &e)
 {
     if (!e.isRoot) {
         auto typeId = e.dataType->GetId();
         BaseVector *constVec = nullptr;
-        switch (e.dataType->GetId()) {
-            case OMNI_INT:
-            case OMNI_DATE32:
-                constVec = new ConstVector(e.intVal, typeId, rowSize);
-                break;
-            case OMNI_SHORT:
-                constVec = new ConstVector(e.shortVal, typeId, rowSize);
-                break;
-            case OMNI_BYTE:
-                constVec = new ConstVector(e.byteVal, typeId, rowSize);
-                break;
-            case OMNI_LONG:
-            case OMNI_TIMESTAMP:
-            case OMNI_DECIMAL64:
-                constVec = new ConstVector(e.longVal, typeId, rowSize);
-                break;
-            case OMNI_DOUBLE:
-                constVec = new ConstVector(e.doubleVal, typeId, rowSize);
-                break;
-            case OMNI_FLOAT:
-                constVec = new ConstVector(e.floatVal, typeId, rowSize);
-                break;
-            case OMNI_BOOLEAN:
-                constVec = new ConstVector(e.boolVal, typeId, rowSize);
-                break;
-            case OMNI_DECIMAL128: {
-                Decimal128 decimal128(*e.stringVal);
-                constVec = new ConstVector<Decimal128>(decimal128, typeId, rowSize);
-                break;
-            }
-            case OMNI_VARCHAR:
-            case OMNI_CHAR:
-            case OMNI_VARBINARY:
-                constVec = new ConstVector(std::string_view(*e.stringVal), typeId, rowSize);
-                break;
+        switch (typeId) {
             case OMNI_MAP: {
                 // Non-root null map literals (e.g. stack padding: array(col, null)) must match
                 // batch row count; size 1 would overrun in variadic functions like array()/named_struct().
@@ -338,7 +351,13 @@ void ExprEval::Visit(const LiteralExpr &e)
                 constVec = nullArrayVec;
                 break;
             }
-            default: LogError("Do not support such vector type %d", typeIds[e.dataType->GetId()]);
+            default:
+                if (!WithScalarLiteralReader(typeId, [&](auto read) {
+                    using Value = decltype(read(e));
+                    constVec = new ConstVector(e.isNull ? Value{} : read(e), typeId, rowSize);
+                })) {
+                    LogError("Do not support such vector type %d", typeIds[typeId]);
+                }
         }
         if (constVec != nullptr && e.isNull) {
             constVec->SetNulls(0, true, constVec->GetSize());
@@ -898,6 +917,92 @@ void ExprEval::Visit(const SimilarExpr &)
 {
 }
 
+namespace {
+template <typename Write>
+void ForEachIfChoice(BaseVector *condition, int32_t rowCount, Write write)
+{
+    const auto encoding = condition->GetEncoding();
+    if (encoding == OMNI_ENCODING_CONST) {
+        const bool takeTrue = !condition->IsNull(0) && static_cast<ConstVector<bool> *>(condition)->GetConstValue();
+        for (int32_t row = 0; row < rowCount; ++row) {
+            write(row, takeTrue);
+        }
+    } else if (encoding == OMNI_FLAT) {
+        const auto *values = unsafe::UnsafeVector::GetRawValues(static_cast<Vector<bool> *>(condition));
+        if (condition->HasNull()) {
+            for (int32_t row = 0; row < rowCount; ++row) {
+                write(row, !condition->IsNull(row) && values[row]);
+            }
+        } else {
+            for (int32_t row = 0; row < rowCount; ++row) {
+                write(row, values[row]);
+            }
+        }
+    } else {
+        for (int32_t row = 0; row < rowCount; ++row) {
+            write(row, !condition->IsNull(row) && VectorHelper::GetValueFromVector<bool>(condition, row));
+        }
+    }
+}
+
+template <typename Read>
+std::unique_ptr<BaseVector> SelectScalarLiterals(BaseVector *condition, int32_t rowCount, DataType *resultType,
+    const LiteralExpr &onTrue, const LiteralExpr &onFalse, Read read)
+{
+    using Value = decltype(read(onTrue));
+    using Output = std::conditional_t<std::is_same_v<Value, std::string_view>,
+        Vector<LargeStringContainer<std::string_view>>, Vector<Value>>;
+    std::unique_ptr<Output> result(static_cast<Output *>(VectorHelper::CreateComplexVector(resultType, rowCount)));
+    const std::array<const LiteralExpr *, 2> branches{&onFalse, &onTrue};
+    std::array<Value, 2> values{};
+    std::array<bool, 2> decoded{};
+    if constexpr (std::is_arithmetic_v<Value>) {
+        values = {read(onFalse), read(onTrue)};
+    }
+    auto writeValue = [&](int32_t row, bool takeTrue) {
+        if constexpr (!std::is_arithmetic_v<Value>) {
+            // Only decode a string or decimal payload if its branch is selected.
+            if (!decoded[takeTrue]) {
+                values[takeTrue] = read(*branches[takeTrue]);
+                decoded[takeTrue] = true;
+            }
+        }
+        result->SetValue(row, values[takeTrue]);
+    };
+    if (onTrue.isNull || onFalse.isNull) {
+        ForEachIfChoice(condition, rowCount, [&](int32_t row, bool takeTrue) {
+            if (branches[takeTrue]->isNull) {
+                result->SetNull(row);
+            } else {
+                writeValue(row, takeTrue);
+            }
+        });
+    } else {
+        ForEachIfChoice(condition, rowCount, writeValue);
+    }
+    return result;
+}
+
+std::unique_ptr<BaseVector> TrySelectScalarLiterals(const IfExpr &expr, BaseVector *condition, int32_t rowCount)
+{
+    if (expr.arguments[1]->GetType() != ExprType::LITERAL_E || expr.arguments[2]->GetType() != ExprType::LITERAL_E) {
+        return nullptr;
+    }
+    const auto type = expr.GetReturnTypeId();
+    const auto &onTrue = static_cast<const LiteralExpr &>(*expr.arguments[1]);
+    const auto &onFalse = static_cast<const LiteralExpr &>(*expr.arguments[2]);
+    if (onTrue.GetReturnTypeId() != type || onFalse.GetReturnTypeId() != type) {
+        return nullptr;
+    }
+
+    std::unique_ptr<BaseVector> result;
+    WithScalarLiteralReader(type, [&](auto read) {
+        result = SelectScalarLiterals(condition, rowCount, expr.dataType.get(), onTrue, onFalse, read);
+    });
+    return result;
+}
+} // namespace
+
 void ExprEval::Visit(const IfExpr &e)
 {
     if (rowSize == 0) {
@@ -906,6 +1011,11 @@ void ExprEval::Visit(const IfExpr &e)
     }
     e.arguments[0]->Accept(*this);
     std::unique_ptr<BaseVector> condition(GetResult());
+    if (auto result = TrySelectScalarLiterals(e, condition.get(), rowSize)) {
+        inputValues_.push(result.get());
+        result.release();
+        return;
+    }
     std::vector<int32_t> trueRows;
     std::vector<int32_t> falseRows;
     for (int32_t row = 0; row < rowSize; ++row) {
