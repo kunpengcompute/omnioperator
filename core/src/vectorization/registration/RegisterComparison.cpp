@@ -22,6 +22,13 @@ void RegisterCompareFunctions(const std::string &prefix)
     auto complexEqualFunction = std::make_shared<ComplexTypeEqualFunction>();
     VectorFunction::RegisterVectorFunction("equal", {OMNI_ARRAY, OMNI_ARRAY}, OMNI_BOOLEAN, complexEqualFunction);
     VectorFunction::RegisterVectorFunction("equal", {OMNI_ROW, OMNI_ROW}, OMNI_BOOLEAN, complexEqualFunction);
+
+    auto complexNullSafeEqualFunction = std::make_shared<ComplexTypeEqualFunction>(true);
+    const auto equalNullSafeName = prefix + "equal_null_safe";
+    VectorFunction::RegisterVectorFunction(equalNullSafeName, {OMNI_ARRAY, OMNI_ARRAY}, OMNI_BOOLEAN,
+        complexNullSafeEqualFunction);
+    VectorFunction::RegisterVectorFunction(equalNullSafeName, {OMNI_ROW, OMNI_ROW}, OMNI_BOOLEAN,
+        complexNullSafeEqualFunction);
     
     // Register Greatest and Least functions for all supported types
     VectorFunction::RegisterVectorFunctionFactory(GreatestSignatures(), makeGreatest);

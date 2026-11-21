@@ -5,6 +5,7 @@
 
 #pragma once
 #include "vectorization/VectorFunction.h"
+#include "vectorization/functions/Comparisons.h"
 #include "vector/array_vector.h"
 #include "vector/row_vector.h"
 #include "vector/vector_helper.h"
@@ -13,6 +14,8 @@ namespace omniruntime::vectorization {
 
 class ComplexTypeEqualFunction : public VectorFunction {
 public:
+    explicit ComplexTypeEqualFunction(bool nanEqualsNan = false) : nanEqualsNan_(nanEqualsNan) {}
+
     void Apply(std::stack<BaseVector *> &args, const DataTypePtr &outputType, BaseVector *&result,
         op::ExecutionContext *context) const override
     {
@@ -39,6 +42,14 @@ public:
     }
 
 private:
+    template <typename T>
+    bool CompareFloatingPoint(BaseVector *left, BaseVector *right, int32_t leftIndex, int32_t rightIndex) const
+    {
+        const auto leftValue = VectorHelper::GetValueFromVector<T>(left, leftIndex);
+        const auto rightValue = VectorHelper::GetValueFromVector<T>(right, rightIndex);
+        return nanEqualsNan_ ? Equal<T>{}(leftValue, rightValue) : leftValue == rightValue;
+    }
+
     void ApplyArray(BaseVector *left, BaseVector *right, BaseVector *result, int32_t size) const
     {
         auto *leftArray = dynamic_cast<ArrayVector *>(left);
@@ -68,11 +79,7 @@ private:
                     auto *rightElements = rightArray->GetElementVector().get();
 
                     for (int32_t j = 0; j < leftSize && equal; j++) {
-                        if (leftElements->IsNull(leftOffset + j) != rightElements->IsNull(rightOffset + j)) {
-                            equal = false;
-                        } else if (!leftElements->IsNull(leftOffset + j)) {
-                            equal = CompareElements(leftElements, rightElements, leftOffset + j, rightOffset + j);
-                        }
+                        equal = CompareElements(leftElements, rightElements, leftOffset + j, rightOffset + j);
                     }
                     static_cast<Vector<bool> *>(result)->SetValue(i, equal);
                 }
@@ -105,11 +112,7 @@ private:
                     auto *leftChild = leftRow->ChildAt(j).get();
                     auto *rightChild = rightRow->ChildAt(j).get();
 
-                    if (leftChild->IsNull(i) != rightChild->IsNull(i)) {
-                        equal = false;
-                    } else if (!leftChild->IsNull(i)) {
-                        equal = CompareElements(leftChild, rightChild, i, i);
-                    }
+                    equal = CompareElements(leftChild, rightChild, i, i);
                 }
                 static_cast<Vector<bool> *>(result)->SetValue(i, equal);
             }
@@ -118,6 +121,12 @@ private:
 
     bool CompareElements(BaseVector *left, BaseVector *right, int32_t leftIndex, int32_t rightIndex) const
     {
+        const bool leftIsNull = left->IsNull(leftIndex);
+        const bool rightIsNull = right->IsNull(rightIndex);
+        if (leftIsNull || rightIsNull) {
+            return leftIsNull && rightIsNull;
+        }
+
         auto typeId = left->GetTypeId();
 
         switch (typeId) {
@@ -140,11 +149,9 @@ private:
                 return VectorHelper::GetValueFromVector<int64_t>(left, leftIndex) ==
                        VectorHelper::GetValueFromVector<int64_t>(right, rightIndex);
             case OMNI_FLOAT:
-                return VectorHelper::GetValueFromVector<float>(left, leftIndex) ==
-                       VectorHelper::GetValueFromVector<float>(right, rightIndex);
+                return CompareFloatingPoint<float>(left, right, leftIndex, rightIndex);
             case OMNI_DOUBLE:
-                return VectorHelper::GetValueFromVector<double>(left, leftIndex) ==
-                       VectorHelper::GetValueFromVector<double>(right, rightIndex);
+                return CompareFloatingPoint<double>(left, right, leftIndex, rightIndex);
             case OMNI_CHAR:
             case OMNI_VARCHAR:
             case OMNI_VARBINARY:
@@ -182,13 +189,8 @@ private:
             auto *rightElements = rightArray->GetElementVector().get();
 
             for (int32_t j = 0; j < leftSize; j++) {
-                if (leftElements->IsNull(leftOffset + j) != rightElements->IsNull(rightOffset + j)) {
+                if (!CompareElements(leftElements, rightElements, leftOffset + j, rightOffset + j)) {
                     return false;
-                }
-                if (!leftElements->IsNull(leftOffset + j)) {
-                    if (!CompareElements(leftElements, rightElements, leftOffset + j, rightOffset + j)) {
-                        return false;
-                    }
                 }
             }
             return true;
@@ -205,19 +207,16 @@ private:
                 auto *leftChild = leftRow->ChildAt(j).get();
                 auto *rightChild = rightRow->ChildAt(j).get();
 
-                if (leftChild->IsNull(leftIndex) != rightChild->IsNull(rightIndex)) {
+                if (!CompareElements(leftChild, rightChild, leftIndex, rightIndex)) {
                     return false;
-                }
-                if (!leftChild->IsNull(leftIndex)) {
-                    if (!CompareElements(leftChild, rightChild, leftIndex, rightIndex)) {
-                        return false;
-                    }
                 }
             }
             return true;
         }
         return false;
     }
+
+    const bool nanEqualsNan_;
 };
 
 }
