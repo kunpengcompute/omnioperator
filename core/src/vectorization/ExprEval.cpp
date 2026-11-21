@@ -680,7 +680,7 @@ void ExprEval::Visit(const FieldExpr &e)
 ExprEval::FunctionInputs::FunctionInputs(ExprEval &evaluator, const VectorFunction *function)
     : evaluator_(evaluator), function_(function != nullptr && (evaluator.borrowLambdaInputs_ ||
         (!evaluator.vecBatch_.empty() && evaluator.lambdaParams_.empty() && evaluator.capturedParams_.empty() &&
-            evaluator.capturedRootPaths_.empty())) ? function->AsReadOnly() : nullptr)
+            evaluator.capturedRootPaths_.empty())) ? dynamic_cast<const ReadOnlyVectorFunction *>(function) : nullptr)
 {
 }
 
@@ -718,7 +718,7 @@ void ExprEval::FunctionInputs::Apply(const VectorFunction &function, const DataT
     // that leave them to the caller get an owner here; caller-owned fields stay
     // untouched.
     std::vector<std::unique_ptr<BaseVector>> owned;
-    if (!function.ReleasesInputs()) {
+    {
         owned.reserve(evaluated_.size());
         for (auto *input : evaluated_) {
             if (input != nullptr && !input->GetIsField()) {

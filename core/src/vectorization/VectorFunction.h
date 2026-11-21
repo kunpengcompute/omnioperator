@@ -77,18 +77,6 @@ public:
     virtual void Apply(std::stack<vec::BaseVector *> &args, const type::DataTypePtr &outputType,
         vec::BaseVector *&result, op::ExecutionContext *context) const = 0;
 
-    /// Legacy Apply entries pop their arguments from the stack. Returning true
-    /// (the default) means the implementation releases those arguments itself;
-    /// false means the caller (ExprEval) retains ownership and releases them
-    /// after Apply returns.
-    virtual bool ReleasesInputs() const
-    {
-        return true;
-    }
-
-    // Only audited read-only implementations expose the borrowing interface.
-    virtual const ReadOnlyVectorFunction *AsReadOnly() const { return nullptr; }
-
     /// Registers stateless VectorFunction. The same instance will be used for all
     /// expressions.
     /// Returns true iff an new function is inserted
@@ -141,7 +129,7 @@ class ReadOnlyVectorFunction : public VectorFunction {
 public:
     explicit ReadOnlyVectorFunction(size_t inputCount = 1, bool preserveFieldInputs = false)
         : inputCount_(inputCount), preserveFieldInputs_(preserveFieldInputs) {}
-    const ReadOnlyVectorFunction *AsReadOnly() const final { return this; }
+    const ReadOnlyVectorFunction *AsReadOnly() const { return this; }
 
     void Apply(std::stack<vec::BaseVector *> &args, const type::DataTypePtr &outputType,
         vec::BaseVector *&result, op::ExecutionContext *context) const final
