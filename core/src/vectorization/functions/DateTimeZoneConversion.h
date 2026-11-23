@@ -70,4 +70,12 @@ bool ToCalendar(
     bool requiresZoneName = false,
     UtcToLocalState *state = nullptr);
 
+bool ToSparkLegacyFromUnixTimeCalendar(
+    int64_t utcSeconds,
+    int32_t microsOfSecond,
+    const ResolvedTimeZone &timeZone,
+    const config::QueryConfig &config,
+    CalendarTime &result,
+    bool requiresZoneName = false);
+
 } // namespace omniruntime::vectorization::datetime

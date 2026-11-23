@@ -255,4 +255,48 @@ bool ToCalendar(
     return Timestamp::epochToCalendarUtc(localSeconds, result.calendar);
 }
 
+bool ToSparkLegacyFromUnixTimeCalendar(
+    int64_t utcSeconds,
+    int32_t microsOfSecond,
+    const ResolvedTimeZone &timeZone,
+    const config::QueryConfig &config,
+    CalendarTime &result,
+    bool requiresZoneName)
+{
+    constexpr int64_t javaZoneInfoStart = -2208988800LL;
+    if (utcSeconds >= javaZoneInfoStart || timeZone.timeZone == nullptr) {
+        return false;
+    }
+    const auto jvmName = config.SparkJvmTimezone();
+    if (jvmName.empty()) {
+        return false;
+    }
+    const auto jvmZone = ResolveTimeZone(jvmName, false).timeZone;
+    if (jvmZone == nullptr) {
+        return false;
+    }
+
+    // Spark's LEGACY formatter rebases the instant in the executor JVM's
+    // default zone, then formats it using java.util.TimeZone's pre-1900 raw
+    // offset for the SQL session zone. tzdb instead applies historical LMT
+    // offsets (for example Shanghai +08:05:43), so retain only the JVM's
+    // historical-vs-raw offset delta on top of the session raw offset.
+    const int64_t jvmHistoricalOffset = jvmZone->getInfo(std::chrono::seconds(utcSeconds), false).offset.count();
+    const int64_t jvmRawOffset = config.SparkJvmRawOffsetSeconds();
+    const int64_t sessionRawOffset = timeZone.timeZone->getInfo(std::chrono::seconds(0), false).offset.count();
+    const int64_t localSeconds = utcSeconds + sessionRawOffset + (jvmHistoricalOffset - jvmRawOffset);
+    result = {};
+    result.microsOfSecond = microsOfSecond;
+    result.offsetSeconds = static_cast<int32_t>(sessionRawOffset);
+    if (!Timestamp::epochToCalendarUtc(localSeconds, result.calendar)) {
+        return false;
+    }
+    if (requiresZoneName) {
+        result.zoneAbbreviation = timeZone.displayId.rfind("GMT", 0) == 0
+            ? timeZone.displayId
+            : timeZone.timeZone->getInfo(std::chrono::seconds(0), true).abbreviation;
+    }
+    return true;
+}
+
 } // namespace omniruntime::vectorization::datetime
