@@ -110,14 +110,41 @@ extern "C" DLLEXPORT char *FromUnixTimeWithoutTz(int64_t contextPtr, int64_t tim
 extern "C" DLLEXPORT char *FromUnixTime(int64_t contextPtr, bool *isNull, int64_t timestamp, const char *fmtStr,
     int32_t fmtLen, const char *tzStr, int32_t tzLen, int32_t *outLen)
 {
+    if (isNull != nullptr && *isNull) {
+        *outLen = 0;
+        return nullptr;
+    }
     time_t timeStampVal = timestamp;
-    setenv("TZ", TimeZoneUtil::GetTZ(tzStr), 1);
-    tzset();
     struct tm ltm;
-    localtime_r(&timeStampVal, &ltm);
-    if (!TimeZoneUtil::JudgeDSTByFromUnixTime(tzStr, tzLen, &ltm)) {
-        timeStampVal -= type::SECOND_OF_HOUR;
+    bool usedLegacyCalendar = false;
+    if (contextPtr != 0) {
+        const auto &queryConfig = GetQueryConfig(contextPtr);
+        if (queryConfig.SparkLegacyTimeParserPolicy() == "LEGACY" && tzStr != nullptr) {
+            const auto zone = vectorization::datetime::ResolveTimeZone(
+                std::string_view(tzStr, static_cast<size_t>(tzLen)), false);
+            vectorization::datetime::CalendarTime calendar;
+            if (vectorization::datetime::ToSparkLegacyFromUnixTimeCalendar(
+                    timestamp, 0, zone, queryConfig, calendar,
+                    std::string_view(fmtStr, static_cast<size_t>(fmtLen)).find('%') != std::string_view::npos)) {
+                ltm = calendar.calendar;
+#if defined(__GLIBC__)
+                ltm.tm_gmtoff = calendar.offsetSeconds;
+                ltm.tm_zone = calendar.zoneAbbreviation.empty()
+                    ? const_cast<char *>("GMT")
+                    : const_cast<char *>(calendar.zoneAbbreviation.c_str());
+#endif
+                usedLegacyCalendar = true;
+            }
+        }
+    }
+    if (!usedLegacyCalendar) {
+        setenv("TZ", TimeZoneUtil::GetTZ(tzStr), 1);
+        tzset();
         localtime_r(&timeStampVal, &ltm);
+        if (!TimeZoneUtil::JudgeDSTByFromUnixTime(tzStr, tzLen, &ltm)) {
+            timeStampVal -= type::SECOND_OF_HOUR;
+            localtime_r(&timeStampVal, &ltm);
+        }
     }
     int32_t resultLen = fmtLen + 3;
     auto result = ArenaAllocatorMalloc(contextPtr, resultLen);

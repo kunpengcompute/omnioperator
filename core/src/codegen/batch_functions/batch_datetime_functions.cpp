@@ -4,6 +4,7 @@
  */
 #include "batch_datetime_functions.h"
 #include <ctime>
+#include <string_view>
 #include "codegen/context_helper.h"
 #include "type/Timestamp.h"
 #include "type/date32.h"
@@ -80,16 +81,37 @@ extern "C" DLLEXPORT void BatchFromUnixTime(bool *outputNull, int64_t contextPtr
     const char **fmtStrs, int32_t *fmtLens, const char **tzStrs, int32_t *tzLens,
     char **output, int32_t *outLens, int32_t rowCnt)
 {
-    std::string tzStr(tzStrs[0], tzLens[0]);
-    setenv("TZ", TimeZoneUtil::GetTZ(tzStr.c_str()), 1);
-    tzset();
+    const auto &queryConfig = GetQueryConfig(contextPtr);
+    const bool legacyPolicy = queryConfig.SparkLegacyTimeParserPolicy() == "LEGACY";
     for (int32_t i = 0; i < rowCnt; i++) {
         time_t timeStampVal = timestamps[i];
         struct tm ltm;
-        localtime_r(&timeStampVal, &ltm);
-        if (!TimeZoneUtil::JudgeDSTByFromUnixTime(tzStrs[i], tzLens[i], &ltm)) {
-            timeStampVal -= type::SECOND_OF_HOUR;
+        bool usedLegacyCalendar = false;
+        if (legacyPolicy && tzStrs[i] != nullptr) {
+            const auto zone = vectorization::datetime::ResolveTimeZone(
+                std::string_view(tzStrs[i], static_cast<size_t>(tzLens[i])), false);
+            vectorization::datetime::CalendarTime calendar;
+            if (vectorization::datetime::ToSparkLegacyFromUnixTimeCalendar(
+                    timestamps[i], 0, zone, queryConfig, calendar, true)) {
+                ltm = calendar.calendar;
+#if defined(__GLIBC__)
+                ltm.tm_gmtoff = calendar.offsetSeconds;
+                ltm.tm_zone = calendar.zoneAbbreviation.empty()
+                    ? const_cast<char *>("GMT")
+                    : const_cast<char *>(calendar.zoneAbbreviation.c_str());
+#endif
+                usedLegacyCalendar = true;
+            }
+        }
+        if (!usedLegacyCalendar) {
+            const std::string tzStr(tzStrs[i], tzLens[i]);
+            setenv("TZ", TimeZoneUtil::GetTZ(tzStr.c_str()), 1);
+            tzset();
             localtime_r(&timeStampVal, &ltm);
+            if (!TimeZoneUtil::JudgeDSTByFromUnixTime(tzStrs[i], tzLens[i], &ltm)) {
+                timeStampVal -= type::SECOND_OF_HOUR;
+                localtime_r(&timeStampVal, &ltm);
+            }
         }
         int32_t resultLen = fmtLens[i] + 3;
         auto result = ArenaAllocatorMalloc(contextPtr, resultLen);

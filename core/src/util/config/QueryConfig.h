@@ -159,6 +159,7 @@ public:
     static constexpr const char *kSessionTimezone = "session_timezone";
     static constexpr const char *kSparkJvmTimezone = "spark_jvm_timezone";
     static constexpr const char *kSparkJvmRawOffsetSeconds = "spark_jvm_raw_offset_seconds";
+    static constexpr const char *kSparkLegacyTimeParserPolicy = "spark_legacy_time_parser_policy";
 
     /// If true, timezone-less timestamp conversions (e.g. string to timestamp,
     /// when the string does not specify a timezone) will be adjusted to the user
@@ -474,6 +475,11 @@ public:
     int32_t SparkJvmRawOffsetSeconds() const
     {
         return get<int32_t>(kSparkJvmRawOffsetSeconds, 0);
+    }
+
+    std::string SparkLegacyTimeParserPolicy() const
+    {
+        return get<std::string>(kSparkLegacyTimeParserPolicy, "CORRECTED");
     }
 
     bool AdjustTimestampToTimezone() const
