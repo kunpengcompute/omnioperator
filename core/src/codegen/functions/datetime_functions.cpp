@@ -110,10 +110,6 @@ extern "C" DLLEXPORT char *FromUnixTimeWithoutTz(int64_t contextPtr, int64_t tim
 extern "C" DLLEXPORT char *FromUnixTime(int64_t contextPtr, bool *isNull, int64_t timestamp, const char *fmtStr,
     int32_t fmtLen, const char *tzStr, int32_t tzLen, int32_t *outLen)
 {
-    if (isNull != nullptr && *isNull) {
-        *outLen = 0;
-        return nullptr;
-    }
     time_t timeStampVal = timestamp;
     struct tm ltm;
     bool usedLegacyCalendar = false;
