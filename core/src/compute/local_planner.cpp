@@ -11,6 +11,7 @@
 #include "local_planner.h"
 
 #include <operator/aggregation/group_aggregation_expr.h>
+#include <operator/aggregation/sort_aggregation_expr.h>
 
 #include "operator/join/broadcast_hash_table_cache.h"
 #include "operator/join/hash_builder_expr.h"
@@ -83,7 +84,8 @@ bool AreJoinSpillKeysSupported(const std::shared_ptr<const HashJoinNode> &joinNo
             }
             const auto id = key->GetReturnTypeId();
             if (id != omniruntime::type::OMNI_INT && id != omniruntime::type::OMNI_LONG &&
-                id != omniruntime::type::OMNI_DATE32 && id != omniruntime::type::OMNI_VARCHAR) {
+                id != omniruntime::type::OMNI_DATE32 && id != omniruntime::type::OMNI_VARCHAR &&
+                id != omniruntime::type::OMNI_BOOLEAN) {
                 return false;
             }
         }
@@ -94,11 +96,16 @@ bool AreJoinSpillKeysSupported(const std::shared_ptr<const HashJoinNode> &joinNo
 
 bool IsJoinSpillSupported(const std::shared_ptr<const HashJoinNode> &joinNode)
 {
+    if (joinNode->IsNullAware()) {
+        return false;
+    }
+    const bool probeOnlyBuildRight =
+        (joinNode->IsLeftSemi() || joinNode->IsLeftAnti() || joinNode->IsExistence()) && joinNode->IsBuildRight();
     const bool joinTypeSupported = joinNode->IsInnerJoin() || joinNode->IsFullJoin() ||
         (joinNode->IsLeftJoin() && joinNode->IsBuildRight()) ||
         (joinNode->IsRightJoin() && joinNode->IsBuildLeft()) ||
         (joinNode->IsLeftJoin() && joinNode->IsBuildLeft()) ||
-        (joinNode->IsRightJoin() && joinNode->IsBuildRight());
+        (joinNode->IsRightJoin() && joinNode->IsBuildRight()) || probeOnlyBuildRight;
     if (!joinTypeSupported) {
         return false;
     }
@@ -159,6 +166,10 @@ OperatorFactory* createOperatorFactory(
     } else if (auto aggregationNode = std::dynamic_pointer_cast<const AggregationNode>(planNode)) {
         if (aggregationNode->GetGroupByKeys().empty()) {
             return AggregationWithExprOperatorFactory::CreateAggregationWithExprOperatorFactory(
+                aggregationNode, queryConfig);
+        }
+        if (aggregationNode->IsSorted()) {
+            return SortAggregationWithExprOperatorFactory::CreateSortAggregationWithExprOperatorFactory(
                 aggregationNode, queryConfig);
         }
         return HashAggregationWithExprOperatorFactory::CreateAggregationWithExprOperatorFactory(

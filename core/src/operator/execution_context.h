@@ -14,6 +14,9 @@
 #include "util/TimeUtils.h"
 
 namespace omniruntime {
+namespace type {
+class DataType;
+}
 namespace expressions {
 class LambdaExpr;
 }
@@ -297,12 +300,25 @@ public:
         throwOnError_ = throwOnError;
     }
 
+    /// True while expression evaluation must throw at the first per-row error
+    /// (is_overflow_as_null = false). Lazy conjunct evaluation is only safe
+    /// when errors degrade to NULLs, so the AND/OR visitors consult this.
+    bool ThrowOnError() const
+    {
+        return throwOnError_;
+    }
+
     void SetError(int32_t index, const std::exception_ptr &exceptionPtr);
 
     void SetStatus(vector_size_t index, const vectorization::Status &status);
 
     void SetCurrentLambda(const omniruntime::expressions::LambdaExpr *lambda) { currentLambda_ = lambda; }
     const omniruntime::expressions::LambdaExpr *GetCurrentLambda() const { return currentLambda_; }
+
+    // to_json reads struct field names from the input DataType. Apply only receives the
+    // output type, so the evaluator stashes the input type here.
+    void SetToJsonInputType(const type::DataType *type) { toJsonInputType_ = type; }
+    const type::DataType *GetToJsonInputType() const { return toJsonInputType_; }
 
     int32_t getInputParamsNUms() const {
         return inputParamsNUms;
@@ -319,6 +335,7 @@ private:
     bool hasError = false;
     std::string errorMessage;
     const omniruntime::expressions::LambdaExpr *currentLambda_ = nullptr;
+    const type::DataType *toJsonInputType_ = nullptr;
     config::QueryConfig queryConfig_;
     int32_t inputParamsNUms = 0;
 
