@@ -513,7 +513,7 @@ void ExprEval::Visit(const UnaryExpr &e)
     if (e.vectorFunction == nullptr) {
         OMNI_THROW("Vectorization Error:", "Vector function not found for unary expression");
     }
-    auto result = VectorHelper::CreateFlatVector(context->GetPool(), e.dataType->GetId(), CurrentRowCount());
+    BaseVector *result = nullptr;
     e.vectorFunction->Apply(inputValues_, e.dataType, result, context);
     inputValues_.push(result);
 }
