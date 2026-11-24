@@ -1148,6 +1148,9 @@ bool ExprEval::TryProjectArrayStructField(const FuncExpr &e)
     if (!oneBased && dynamic_cast<const GetArrayItemFunction *>(item->vectorFunction.get()) == nullptr) {
         return false;
     }
+    if (oneBased && TrySelectFirstArrayFilter(*item, ordinal->intVal)) {
+        return true;
+    }
 
     // The subscript still evaluates its two inputs in order and keeps the same
     // NULL and index rules. Only the requested field needs to be materialized.
@@ -1161,6 +1164,37 @@ bool ExprEval::TryProjectArrayStructField(const FuncExpr &e)
     return true;
 }
 
+namespace {
+const ArrayFilterVectorFunction *FindArrayFilter(const FuncExpr *filter)
+{
+    if (filter == nullptr || filter->arguments.size() != 2 ||
+        filter->arguments[1]->GetType() != ExprType::LAMBDA_E) {
+        return nullptr;
+    }
+    return dynamic_cast<const ArrayFilterVectorFunction *>(filter->vectorFunction.get());
+}
+} // namespace
+
+bool ExprEval::TrySelectFirstArrayFilter(const FuncExpr &e, int32_t fieldOrdinal)
+{
+    if (e.arguments.size() != 2 || dynamic_cast<const SubscriptImpl *>(e.vectorFunction.get()) == nullptr) {
+        return false;
+    }
+    const auto *index = dynamic_cast<const LiteralExpr *>(e.arguments[1]);
+    if (index == nullptr || index->isRoot || index->isNull || index->GetReturnTypeId() != OMNI_INT || index->intVal != 1) {
+        return false;
+    }
+    const auto *filter = dynamic_cast<const FuncExpr *>(e.arguments[0]);
+    const auto *arrayFilter = FindArrayFilter(filter);
+    if (arrayFilter == nullptr) {
+        return false;
+    }
+    filter->arguments[0]->Accept(*this);
+    filter->arguments[1]->Accept(*this);
+    inputValues_.push(arrayFilter->FirstMatch(inputValues_, e.dataType, fieldOrdinal, context));
+    return true;
+}
+
 bool ExprEval::TryCountArrayFilter(const FuncExpr &e)
 {
     if (e.arguments.empty() || e.arguments.size() > 2 ||
@@ -1168,11 +1202,7 @@ bool ExprEval::TryCountArrayFilter(const FuncExpr &e)
         return false;
     }
     const auto *filter = dynamic_cast<const FuncExpr *>(e.arguments[0]);
-    if (filter == nullptr || filter->arguments.size() != 2 ||
-        filter->arguments[1]->GetType() != ExprType::LAMBDA_E) {
-        return false;
-    }
-    const auto *arrayFilter = dynamic_cast<const ArrayFilterVectorFunction *>(filter->vectorFunction.get());
+    const auto *arrayFilter = FindArrayFilter(filter);
     if (arrayFilter == nullptr) {
         return false;
     }
@@ -1228,6 +1258,9 @@ void ExprEval::Visit(const FuncExpr &e)
         return;
     }
     if (e.funcName == "size" && TryCountArrayFilter(e)) {
+        return;
+    }
+    if (e.funcName == "element_at" && TrySelectFirstArrayFilter(e)) {
         return;
     }
     const bool needQueryConfig = (e.funcName == "spark_partition_id" || e.funcName == "uuid" || e.funcName == "rand");

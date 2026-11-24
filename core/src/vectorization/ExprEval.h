@@ -113,6 +113,7 @@ private:
     void VisitArrayAggregate(const expressions::FuncExpr &e);
     bool TryProjectArrayStructField(const expressions::FuncExpr &e);
     bool TryCountArrayFilter(const expressions::FuncExpr &e);
+    bool TrySelectFirstArrayFilter(const expressions::FuncExpr &e, int32_t fieldOrdinal = -1);
     std::vector<type::DataTypeId> typeIds;
     op::ExecutionContext *context;
     std::vector<vec::BaseVector *> vecBatch_;

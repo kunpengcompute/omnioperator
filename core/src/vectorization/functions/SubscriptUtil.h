@@ -104,7 +104,7 @@ inline BaseVector *ProjectArrayElements(int32_t *positions, int32_t size, BaseVe
         return result.release();
     }
     // Complex vectors cross JNI with flat children; nested dictionary children are unsupported.
-    if (materialize) {
+    if (materialize || elements->GetEncoding() != OMNI_FLAT) {
         // Flat scalar leaves copy in one batch: the scalar CopyPositions handles -1 and NULL
         // source rows with the same per-row semantics as the loop below.
         if (elements->GetEncoding() == OMNI_FLAT && typeId != OMNI_NONE && typeId != OMNI_INVALID) {
@@ -121,17 +121,13 @@ inline BaseVector *ProjectArrayElements(int32_t *positions, int32_t size, BaseVe
         }
         return result.release();
     }
-    auto *result = VectorHelper::CreateDictionaryVector(positions, size, elements, typeId);
-    for (int32_t row = 0; row < size; ++row) {
-        if (positions[row] < 0) {
-            result->SetNull(row);
-        }
-    }
-    return result;
+    return VectorHelper::CreateDictionaryVector(positions, size, elements, typeId, true);
 }
 
 BaseVector *ApplyArraySubscript(BaseVector *array, BaseVector *indices, const DataTypePtr &outputType,
     bool oneBased, int32_t fieldOrdinal = -1);
+BaseVector *ProjectArraySubscriptPositions(BaseVector *elements, int32_t *positions, int32_t rowCount,
+    const DataTypePtr &outputType, int32_t fieldOrdinal);
 
 class SubscriptImpl : public ReadOnlyVectorFunction {
 public:

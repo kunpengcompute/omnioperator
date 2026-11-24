@@ -47,10 +47,8 @@ BaseVector *ProjectArraySubscript(ArrayVector *array, BaseVector *indices, const
     int32_t fieldOrdinal)
 {
     const auto rowCount = array->GetSize();
-    const auto &resultType = fieldOrdinal < 0 ? outputType :
-        static_cast<const RowType &>(*outputType).childAt(fieldOrdinal);
     if (rowCount == 0) {
-        return VectorHelper::CreateComplexVector(resultType.get(), 0);
+        return ProjectArraySubscriptPositions(nullptr, nullptr, 0, outputType, fieldOrdinal);
     }
     int32_t positions[rowCount];
     memset(positions, -1, sizeof(positions));
@@ -75,13 +73,30 @@ BaseVector *ProjectArraySubscript(ArrayVector *array, BaseVector *indices, const
         }
     });
 
-    auto elements = array->GetElementVector();
-    if (fieldOrdinal >= 0) {
-        return ProjectArrayStructField(elements.get(), resultType, fieldOrdinal, rowCount, positions);
-    }
-    return ProjectArrayElements(positions, rowCount, elements.get(), outputType);
+    return ProjectArraySubscriptPositions(array->GetElementVector().get(), positions, rowCount, outputType, fieldOrdinal);
 }
 } // namespace
+
+BaseVector *ProjectArraySubscriptPositions(BaseVector *elements, int32_t *positions, int32_t rowCount,
+    const DataTypePtr &outputType, int32_t fieldOrdinal)
+{
+    const auto &resultType = fieldOrdinal < 0 ? outputType :
+        static_cast<const RowType &>(*outputType).childAt(fieldOrdinal);
+    if (rowCount == 0) {
+        return VectorHelper::CreateComplexVector(resultType.get(), 0);
+    }
+    if (elements == nullptr || elements->GetSize() == 0) {
+        auto result = std::unique_ptr<BaseVector>(VectorHelper::CreateComplexVector(resultType.get(), rowCount));
+        for (int32_t row = 0; row < rowCount; ++row) {
+            VectorHelper::SetNull(result.get(), row);
+        }
+        return result.release();
+    }
+    if (fieldOrdinal >= 0) {
+        return ProjectArrayStructField(elements, resultType, fieldOrdinal, rowCount, positions);
+    }
+    return ProjectArrayElements(positions, rowCount, elements, outputType);
+}
 
 BaseVector *ApplyArraySubscript(BaseVector *array, BaseVector *indices, const DataTypePtr &outputType,
     bool oneBased, int32_t fieldOrdinal)

@@ -36,7 +36,7 @@ BaseVector *VectorHelper::CreateStringDictionary(const int32_t *values, int32_t 
 {
     auto nullsBuffer = std::make_unique<NullsBuffer>(valueSize);
     for (int i = 0; i < valueSize; i++) {
-        if (UNLIKELY(vector->IsNull(values[i]) || (valueAsNullifyIndices && values[i] == -1))) {
+        if (UNLIKELY((valueAsNullifyIndices && values[i] == -1) || vector->IsNull(values[i]))) {
             nullsBuffer->SetNull(i);
         }
     }

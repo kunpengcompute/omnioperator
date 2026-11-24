@@ -774,10 +774,10 @@ class RowParser {
     struct Column {
         using Decode = uint8_t *(*)(uint8_t *, const Column *, int32_t);
 
-        explicit Column(BaseVector *target) : vector(target)
+        explicit Column(BaseVector *target, bool coalesceStructNulls = false) : vector(target)
         {
             const auto type = target->GetTypeId();
-            decode = Decoders()[type];
+            decode = coalesceStructNulls && type == OMNI_ROW ? DecodeStructWithNullRuns : Decoders()[type];
             switch (type) {
                 case OMNI_ARRAY:
                     children.emplace_back(static_cast<ArrayVector *>(target)->GetElementVector().get());
@@ -803,6 +803,31 @@ class RowParser {
         uint8_t *Parse(uint8_t *row, int32_t rowIndex) const
         {
             return decode(row, this, rowIndex);
+        }
+
+        void FlushNullRun(int32_t end) const
+        {
+            if (nullRunStart >= 0) {
+                auto *target = static_cast<RowVector *>(vector);
+                if (end - nullRunStart == 1) {
+                    target->SetNull(nullRunStart);
+                } else {
+                    target->SetNullRange(nullRunStart, end - nullRunStart);
+                }
+                nullRunStart = -1;
+            }
+        }
+
+        static uint8_t *DecodeStructWithNullRuns(uint8_t *row, const Column *column, int32_t rowIndex)
+        {
+            if (*row & (0x1 << BaseSerialize::NULL_POS)) {
+                if (column->nullRunStart < 0) {
+                    column->nullRunStart = rowIndex;
+                }
+                return row + BaseSerialize::PrefixLen;
+            }
+            column->FlushNullRun(rowIndex);
+            return DecodeColumn<OMNI_ROW>(row, column, rowIndex);
         }
 
         template <type::DataTypeId id>
@@ -840,16 +865,31 @@ class RowParser {
         BaseVector *vector;
         Decode decode;
         std::vector<Column> children;
+        mutable int32_t nullRunStart = -1;
     };
+
+    RowParser(BaseVector **vectors, int32_t count, bool coalesceStructNulls)
+    {
+        columns_.reserve(count);
+        for (int32_t column = 0; column < count; ++column) {
+            columns_.emplace_back(vectors[column], coalesceStructNulls);
+        }
+    }
 
 public:
     // Bound parser is scoped to a single output batch. Existing unbound APIs
     // remain available for callers that supply different vectors on each row.
-    RowParser(BaseVector **vectors, int32_t count)
+    RowParser(BaseVector **vectors, int32_t count) : RowParser(vectors, count, false) {}
+
+    static void ParseRows(BaseVector **vectors, int32_t count, const char *rows, const int32_t *offsets,
+        int32_t rowCount)
     {
-        columns_.reserve(count);
-        for (int32_t column = 0; column < count; ++column) {
-            columns_.emplace_back(vectors[column]);
+        RowParser parser(vectors, count, true);
+        for (int32_t row = 0; row < rowCount; ++row) {
+            parser.ParseOneRow(reinterpret_cast<uint8_t *>(const_cast<char *>(rows + offsets[row])), row);
+        }
+        for (const auto &column : parser.columns_) {
+            column.FlushNullRun(rowCount);
         }
     }
 

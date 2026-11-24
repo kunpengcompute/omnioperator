@@ -8,6 +8,7 @@
 #include "vector/vector_copy.h"
 #include "vector/vector_helper.h"
 #include "type/data_type.h"
+#include "util/bit_util.h"
 #include "util/debug.h"
 
 namespace omniruntime {
@@ -85,6 +86,9 @@ void ComplexExtremaAggregator::ProcessSortedGroups(const std::vector<SortedGroup
         return;
     }
     auto *source = vectorBatch->Get(channels[0]);
+    if (BitUtil::IsAllSet(source->GetNullsBuffer()->GetNulls(), 0, source->GetSize())) {
+        return;
+    }
     ProcessSortedRows<copy::RowReference>(groups, [source](int32_t row) { return copy::VectorRow{source, row}; },
         [this, source](const std::vector<copy::RowReference> &rows) { return values_.CopyRows({source}, rows); });
 }

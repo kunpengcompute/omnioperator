@@ -837,7 +837,7 @@ public:
         auto startPositions = positions + offset;
         for (int32_t i = 0; i < length; i++) {
             auto position = startPositions[i];
-            if (this->IsNull(position)) {
+            if (position == -1 || this->IsNull(position)) {
                 vector->SetNull(i);
             } else {
                 auto value = GetValue(position);

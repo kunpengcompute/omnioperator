@@ -4,6 +4,7 @@
  */
 
 #include "row_vector.h"
+#include <algorithm>
 #include "vector_helper.h"
 #include "util/debug.h"
 
@@ -43,6 +44,27 @@ namespace {
         }
     }
 
+    void SetChildNullRange(BaseVector *child, int32_t start, int32_t length)
+    {
+        if (child == nullptr) {
+            return;
+        }
+        const auto type = child->GetTypeId();
+        if (type == type::OMNI_ROW) {
+            static_cast<RowVector *>(child)->SetNullRange(start, length);
+            return;
+        }
+        child->SetNulls(start, true, length);
+        if (type == type::OMNI_ARRAY || type == type::OMNI_MAP) {
+            auto *offsets = type == type::OMNI_ARRAY ? static_cast<ArrayVector *>(child)->GetOffsets()
+                                                    : static_cast<MapVector *>(child)->GetOffsets();
+            std::fill_n(offsets + start + 1, length, offsets[start]);
+        } else if (type == type::OMNI_VARCHAR || type == type::OMNI_CHAR || type == type::OMNI_VARBINARY) {
+            // The string container fills its pending offsets up to this row.
+            static_cast<Vector<LargeStringContainer<std::string_view>> *>(child)->SetNull(start + length - 1);
+        }
+    }
+
 } // namespace
 
     void RowVector::SetNull(int64_t index)
@@ -53,6 +75,17 @@ namespace {
         }
         for (auto *rawChild : rawChildren_) {
             SetChildNull(rawChild, static_cast<int32_t>(index));
+        }
+    }
+
+    void RowVector::SetNullRange(int32_t start, int32_t length)
+    {
+        SetNulls(start, true, length);
+        for (const auto &child : children_) {
+            SetChildNullRange(child.get(), start, length);
+        }
+        for (auto *child : rawChildren_) {
+            SetChildNullRange(child, start, length);
         }
     }
 

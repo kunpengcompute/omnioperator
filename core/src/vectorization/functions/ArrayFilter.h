@@ -6,6 +6,7 @@
 #include "vectorization/VectorFunction.h"
 #include "vectorization/ExprEval.h"
 #include "vectorization/LambdaCapture.h"
+#include "vectorization/functions/SubscriptUtil.h"
 #include "vector/array_vector.h"
 #include "type/data_operations.h"
 #include <algorithm>
@@ -88,6 +89,26 @@ namespace omniruntime::vectorization {
             return result.release();
         }
 
+        BaseVector *FirstMatch(std::stack<BaseVector *> &args, const DataTypePtr &outputType, int32_t fieldOrdinal,
+                               ExecutionContext *context) const
+        {
+            auto source = TakeArray(args);
+            auto elements = source->GetElementVector();
+            auto predicate = EvaluatePredicate(*source, elements.get(), context);
+            std::vector<int32_t> positions(source->GetSize(), -1);
+            int32_t match = -1;
+            const bool allMatch = IsConstantMatch(predicate.get());
+            VisitFilteredRows<true>(*source, predicate.get(), elements ? elements->GetSize() : 0,
+                [&](int32_t row, int64_t count) {
+                    if (count > 0) {
+                        positions[row] = allMatch ? static_cast<int32_t>(source->GetOffset(row)) : match;
+                    }
+                },
+                [&](int32_t position) { match = position; });
+            return ProjectArraySubscriptPositions(elements.get(), positions.data(), source->GetSize(), outputType,
+                fieldOrdinal);
+        }
+
     private:
         static std::unique_ptr<ArrayVector> TakeArray(std::stack<BaseVector *> &args)
         {
@@ -161,7 +182,7 @@ namespace omniruntime::vectorization {
         }
 
         // A negative count denotes a NULL array. NULL predicate results never match.
-        template <typename OnRow, typename OnMatch>
+        template <bool firstOnly = false, typename OnRow, typename OnMatch>
         static void VisitFilteredRows(ArrayVector &source, BaseVector *predicate, int32_t elementCount,
                                       OnRow onRow, OnMatch onMatch)
         {
@@ -188,6 +209,9 @@ namespace omniruntime::vectorization {
                     if (!predicate->IsNull(index) && VectorHelper::GetValueFromVector<bool>(predicate, index)) {
                         onMatch(index);
                         ++count;
+                        if constexpr (firstOnly) {
+                            break;
+                        }
                     }
                 }
                 onRow(row, count);
