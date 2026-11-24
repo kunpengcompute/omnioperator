@@ -14,7 +14,7 @@ on:
         default: '26.3.RC1'
         type: string
   schedule:
-    - cron: '0 8 25 11 *'    # UTC+8，11 月 25 日 08:00 触发一次，校验 YAML 配置是否合规
+    - cron: '0 8 26 11 *'    # UTC+8，11 月 25 日 08:00 触发一次，校验 YAML 配置是否合规
 env:
   docker_img_openeuler2203: swr.cn-north-4.myhuaweicloud.com/cloud_boostkit/openeuler_22.03_lts_sp3:omnioperator_arm_02
   docker_img_openeuler2403: swr.cn-north-4.myhuaweicloud.com/cloud_boostkit/openeuler_24.03_lts_sp3:omnioperator_arm_02
