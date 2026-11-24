@@ -1021,17 +1021,28 @@ BaseVector *ColumnProjectionProxy(BaseVector *colVec, int32_t numSelectedRows, i
 VectorBatch *ExpressionEvaluator::ProcessFilterAndProject(VectorBatch *vecBatch, ExecutionContext *context)
 {
     context->hasFilter = false;
+    context->SetIsSelectRow(nullptr);
     const int rowCount = vecBatch->GetRowCount();
     int32_t numSelectedRows = 0;
     context->SetResultRowSize(rowCount);
+    std::unique_ptr<BaseVector> selectVector;
+    std::unique_ptr<bool[]> selectMaskBuffer;
+    // Clear the borrowed selection before either backing owner is destroyed.
+    struct ResetFilterSelection {
+        ExecutionContext *context;
+        ~ResetFilterSelection()
+        {
+            context->hasFilter = false;
+            context->SetIsSelectRow(nullptr);
+        }
+    } resetFilterSelection {context};
+
     ExprEval e(vecBatch, context);
     e.VisitExpr(*filterExpr);
-
-    auto selectVector = e.GetResult();
+    selectVector.reset(e.GetResult());
     bool *selectAddr = nullptr;
-    std::unique_ptr<bool[]> selectMaskBuffer;
     if (selectVector->GetEncoding() == OMNI_ENCODING_CONST) {
-        auto *constBoolSelectVec = dynamic_cast<vec::ConstVector<bool> *>(selectVector);
+        auto *constBoolSelectVec = dynamic_cast<vec::ConstVector<bool> *>(selectVector.get());
         if (constBoolSelectVec == nullptr) {
             throw OmniException("OPERATOR_RUNTIME_ERROR",
                 "Const filter result must be a boolean const vector.");
@@ -1046,12 +1057,12 @@ VectorBatch *ExpressionEvaluator::ProcessFilterAndProject(VectorBatch *vecBatch,
         selectAddr = selectMaskBuffer.get();
         numSelectedRows = constantValue ? rowCount : 0;
     } else {
-        selectAddr = static_cast<bool *>(VectorHelper::UnsafeGetValues(selectVector));
+        selectAddr = static_cast<bool *>(VectorHelper::UnsafeGetValues(selectVector.get()));
         // FIXME: The null value check here is a temporary workaround.
         // The In expression relies on SimpleFunction.h which skips null value processing internally.
         // This check ensures nulls are properly filtered, but can be removed once the null handling logic in
         // SimpleFunction is updated to handle null values natively for In expressions.
-        auto *boolSelectVec = static_cast<vec::Vector<bool> *>(selectVector);
+        auto *boolSelectVec = static_cast<vec::Vector<bool> *>(selectVector.get());
         for (int i = 0; i < rowCount; i++) {
             if (boolSelectVec->IsNull(i)) {
                 selectAddr[i] = false;
@@ -1089,8 +1100,6 @@ VectorBatch *ExpressionEvaluator::ProcessFilterAndProject(VectorBatch *vecBatch,
         }
         projectedVecs->Append(outCol);
     }
-    context->hasFilter = false;
-    context->SetIsSelectRow(nullptr);
     return projectedVecs.release();
 }
 
