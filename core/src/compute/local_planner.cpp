@@ -10,6 +10,10 @@
 
 #include "local_planner.h"
 
+#include <algorithm>
+#include <limits>
+#include <optional>
+
 #include <operator/aggregation/group_aggregation_expr.h>
 #include <operator/aggregation/sort_aggregation_expr.h>
 
@@ -35,6 +39,70 @@
 #include "compute/task.h"
 
 namespace omniruntime::compute {
+
+namespace {
+constexpr int32_t UNBOUNDED_ROW_NUMBER = std::numeric_limits<int32_t>::max();
+
+std::optional<int32_t> InferRowNumberLimit(const expressions::Expr *expression, int32_t rankColumn,
+    type::DataTypeId rankType)
+{
+    using expressions::Operator;
+    const auto *binary = dynamic_cast<const expressions::BinaryExpr *>(expression);
+    if (binary == nullptr) {
+        // Simple field NULL checks cannot throw and impose no bound of their own.
+        const auto *unary = dynamic_cast<const expressions::UnaryExpr *>(expression);
+        const auto *check = dynamic_cast<const expressions::IsNullExpr *>(
+            unary != nullptr && unary->op == Operator::NOT ? unary->exp : expression);
+        const auto *field = check == nullptr ? nullptr : dynamic_cast<const expressions::FieldExpr *>(check->value);
+        return field != nullptr && field->input == nullptr ? std::optional{UNBOUNDED_ROW_NUMBER} : std::nullopt;
+    }
+    if (binary->op == Operator::AND || binary->op == Operator::OR) {
+        const auto left = InferRowNumberLimit(binary->left, rankColumn, rankType);
+        const auto right = InferRowNumberLimit(binary->right, rankColumn, rankType);
+        if (!left || !right) {
+            return std::nullopt;
+        }
+        return binary->op == Operator::AND ? std::min(*left, *right) : std::max(*left, *right);
+    }
+
+    const auto *field = dynamic_cast<const expressions::FieldExpr *>(binary->left);
+    const auto *literal = dynamic_cast<const expressions::LiteralExpr *>(binary->right);
+    const bool literalFirst = field == nullptr;
+    if (literalFirst) {
+        field = dynamic_cast<const expressions::FieldExpr *>(binary->right);
+        literal = dynamic_cast<const expressions::LiteralExpr *>(binary->left);
+    }
+    if (field == nullptr || field->input != nullptr || field->colVal != rankColumn || literal == nullptr ||
+        literal->isNull || literal->GetReturnTypeId() != rankType) {
+        return std::nullopt;
+    }
+    const bool exclusive = binary->op == (literalFirst ? Operator::GT : Operator::LT);
+    const bool inclusive = binary->op == Operator::EQ || binary->op == (literalFirst ? Operator::GTE : Operator::LTE);
+    if (!exclusive && !inclusive) {
+        return std::nullopt;
+    }
+    const int64_t value = rankType == type::OMNI_INT ? literal->intVal : literal->longVal;
+    if (value <= 0 || value > UNBOUNDED_ROW_NUMBER) {
+        return std::nullopt;
+    }
+    return static_cast<int32_t>(value) - (exclusive ? 1 : 0);
+}
+
+int32_t GetWindowOutputLimit(const WindowNode &window, const FilterNode *filter)
+{
+    const auto &functions = window.GetWindowFunctionTypes();
+    if (filter == nullptr || functions.size() != 1 || functions.front() != OMNI_WINDOW_TYPE_ROW_NUMBER) {
+        return 0;
+    }
+    const auto rankColumn = static_cast<int32_t>(window.GetOutputCols().size());
+    const auto rankType = window.OutputType()->GetType(rankColumn)->GetId();
+    if (rankType != type::OMNI_INT && rankType != type::OMNI_LONG) {
+        return 0;
+    }
+    const auto bound = InferRowNumberLimit(filter->GetFilterExpr(), rankColumn, rankType);
+    return bound && *bound < UNBOUNDED_ROW_NUMBER ? *bound : 0;
+}
+} // namespace
 
 // Returns ture if source nodes must run in a separate pipeline
 bool MustStartNewPipeline(int sourceId) { return sourceId != 0; }
@@ -67,7 +135,8 @@ std::shared_ptr<omniruntime::op::Operator> createUnionBuildOperator(
 OperatorFactory* createOperatorFactory(
     const std::shared_ptr<const PlanNode>& planNode,
     const config::QueryConfig& queryConfig,
-    std::shared_ptr<SplitsStore> splitsStore)
+    std::shared_ptr<SplitsStore> splitsStore,
+    const FilterNode *parentFilter)
 {
     if (auto orderByNode = std::dynamic_pointer_cast<const OrderByNode>(planNode)) {
         return SortWithExprOperatorFactory::CreateSortWithExprOperatorFactory(orderByNode, queryConfig);
@@ -76,7 +145,8 @@ OperatorFactory* createOperatorFactory(
     } else if (auto filterNode = std::dynamic_pointer_cast<const FilterNode>(planNode)) {
         return CreateFilterOperatorFactory(filterNode, queryConfig);
     } else if (auto windowNode = std::dynamic_pointer_cast<const WindowNode>(planNode)) {
-        return WindowWithExprOperatorFactory::CreateWindowWithExprOperatorFactory(windowNode, queryConfig);
+        return WindowWithExprOperatorFactory::CreateWindowWithExprOperatorFactory(
+            windowNode, queryConfig, GetWindowOutputLimit(*windowNode, parentFilter));
     } else if (auto windowGroupLimitNode = std::dynamic_pointer_cast<const WindowGroupLimitNode>(planNode)) {
         return WindowGroupLimitWithExprOperatorFactory::CreateWindowGroupLimitWithExprOperatorFactory(windowGroupLimitNode, queryConfig);
     } else if (auto topNNode = std::dynamic_pointer_cast<const TopNNode>(planNode)) {
@@ -147,7 +217,8 @@ void planDetail(
     std::vector<std::shared_ptr<OmniDriver>>* drivers,
     std::vector<OperatorFactory*>* factories,
     const config::QueryConfig& queryConfig,
-    std::shared_ptr<SplitsStore> splitsStore)
+    std::shared_ptr<SplitsStore> splitsStore,
+    const FilterNode *parentFilter = nullptr)
 {
     OperatorFactory* factory = nullptr;
     if (!currentOperators) {
@@ -161,10 +232,12 @@ void planDetail(
     if (sources.empty()) {
         drivers->back()->inputDriver = true;
     } else {
+        const auto *filter = dynamic_cast<const FilterNode *>(planNode.get());
         for (int32_t i = 0; i < sources.size(); ++i) {
             bool newPipeline = MustStartNewPipeline(i);
             planDetail(sources[i], newPipeline ? nullptr : currentOperators,
-                newPipeline ? &builderDrivers[i] : drivers, newPipeline ? nullptr : factories, queryConfig, splitsStore);
+                newPipeline ? &builderDrivers[i] : drivers, newPipeline ? nullptr : factories, queryConfig, splitsStore,
+                filter);
         }
     }
 
@@ -260,7 +333,7 @@ void planDetail(
         factories->emplace_back(nestedLoopJoinBuilderOperatorFactory);
         factory = nestedLoopJoinLookupWrapperOperatorFactory;
     } else {
-        factory = createOperatorFactory(planNode, queryConfig, splitsStore);
+        factory = createOperatorFactory(planNode, queryConfig, splitsStore, parentFilter);
     }
 
     auto currentOperator = createOperator(factory, planNode);

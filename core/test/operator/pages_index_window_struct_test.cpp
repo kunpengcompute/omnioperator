@@ -96,6 +96,18 @@ TEST(PagesIndexStructCopyTest, MixedPagesPreserveRowsNullsAndOwnership)
     EXPECT_EQ(counts->GetValue(1), 20);
     EXPECT_EQ(counts->GetValue(3), 20);
     EXPECT_EQ(totals->GetValue(2), 100);
+
+    uint64_t selected[] = {addresses[2], addresses[5]};
+    VectorBatch gathered(2);
+    VectorHelper::AppendVectors(&gathered, types, 2);
+    index.GatherOutputWithStructCopy(columns, 2, &gathered, types.GetIds(), selected, 2);
+    EXPECT_EQ(static_cast<Vector<int32_t> *>(gathered.Get(0))->GetValue(0), 2);
+    EXPECT_EQ(static_cast<Vector<int32_t> *>(gathered.Get(0))->GetValue(1), 12);
+    auto *gatheredRow = static_cast<RowVector *>(gathered.Get(1));
+    EXPECT_TRUE(gatheredRow->IsNull(0));
+    EXPECT_FALSE(gatheredRow->IsNull(1));
+    EXPECT_EQ(static_cast<Vector<int32_t> *>(gatheredRow->ChildAt(0).get())->GetValue(1), 30);
+
     counts->SetValue(0, -1);
     counts->SetNull(0);
     EXPECT_EQ(values->GetValue(1), 11);

@@ -2024,7 +2024,8 @@ struct RowSelection {
 void PagesIndex::GetOutput(int32_t *outputCols, int32_t outputColsCount, VectorBatch *outputVecBatch,
     const int32_t *sourceTypes, int32_t offset, int32_t length, int32_t outputIndex) const
 {
-    GetOutputImpl(outputCols, outputColsCount, outputVecBatch, sourceTypes, offset, length, outputIndex, false);
+    GetOutputImpl(outputCols, outputColsCount, outputVecBatch, sourceTypes, valueAddresses + offset, length,
+        outputIndex, false);
 }
 
 void PagesIndex::GetOutputWithStructCopy(int32_t *outputCols, int32_t outputColsCount, VectorBatch *outputVecBatch,
@@ -2033,14 +2034,20 @@ void PagesIndex::GetOutputWithStructCopy(int32_t *outputCols, int32_t outputCols
     if (length == 0) {
         return;
     }
-    GetOutputImpl(outputCols, outputColsCount, outputVecBatch, sourceTypes, offset, length, outputIndex, true);
+    GetOutputImpl(outputCols, outputColsCount, outputVecBatch, sourceTypes, valueAddresses + offset, length,
+        outputIndex, true);
+}
+
+void PagesIndex::GatherOutputWithStructCopy(int32_t *outputCols, int32_t outputColsCount, VectorBatch *outputVecBatch,
+    const int32_t *sourceTypes, uint64_t *addresses, int32_t length) const
+{
+    GetOutputImpl(outputCols, outputColsCount, outputVecBatch, sourceTypes, addresses, length, 0, true);
 }
 
 void PagesIndex::GetOutputImpl(int32_t *outputCols, int32_t outputColsCount, VectorBatch *outputVecBatch,
-    const int32_t *sourceTypes, int32_t offset, int32_t length, int32_t outputIndex, bool structCopyOutput) const
+    const int32_t *sourceTypes, uint64_t *vaStart, int32_t length, int32_t outputIndex, bool structCopyOutput) const
 {
     BaseVector ***inputVecBatches = this->columns;
-    uint64_t *vaStart = valueAddresses + offset;
     RowSelection selection;
 
     for (int32_t j = 0; j < outputColsCount; j++) {

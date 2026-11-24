@@ -241,6 +241,8 @@ public:
 
     void SortPagesIndexIfNecessary();
     void FinishPagesIndex();
+    // When the immediately following filter proves an upper bound on the only window result.
+    void SetRowNumberLimit(int32_t limit) { rowNumberLimit_ = limit; }
 
     OmniStatus Init() override;
 
@@ -291,6 +293,7 @@ private:
     void PrepareOutput();
     ErrorCode SpillToDisk();
     void GetOutputFromMemory(VectorBatch **outputVecBatch);
+    void GetLimitedRowNumberOutput(VectorBatch **outputVecBatch);
     void GetOutputFromDisk(VectorBatch **outputVecBatch);
     void Sort();
     void PaddingPartitionVecBatch(vec::VectorBatch *partitionVecBatch, int32_t rowIdx);
@@ -309,6 +312,12 @@ private:
     size_t rowCountOutputted = 0;
     size_t maxRowCount;
     int finalOutputColsCount = 0;
+
+    int32_t rowNumberLimit_ = 0;
+    size_t rowNumberPartitionStart_ = 0;
+    size_t rowNumberPartitionEnd_ = 0;
+    std::vector<uint64_t> retainedAddresses_;
+    std::vector<int32_t> retainedRowNumbers_;
 
     // for spill
     bool hasSpill = false;

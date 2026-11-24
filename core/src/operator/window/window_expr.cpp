@@ -158,7 +158,7 @@ WindowWithExprOperatorFactory *WindowWithExprOperatorFactory::CreateWindowWithEx
 }
 
 WindowWithExprOperatorFactory *WindowWithExprOperatorFactory::CreateWindowWithExprOperatorFactory(
-    std::shared_ptr<const WindowNode> planNode, const config::QueryConfig &queryConfig)
+    std::shared_ptr<const WindowNode> planNode, const config::QueryConfig &queryConfig, int32_t rowNumberLimit)
 {
     auto dataTypes = planNode->GetSourceTypes();
     auto outputCols = planNode->GetOutputCols();
@@ -195,12 +195,14 @@ WindowWithExprOperatorFactory *WindowWithExprOperatorFactory::CreateWindowWithEx
          argumentKeys, argumentKeys.size(), windowFrameTypes.data(), windowFrameStartTypes.data(),
          windowFrameStartChannels.data(), windowFrameEndTypes.data(), windowFrameEndChannels.data(), config,
          queryConfig, const_cast<WindowFunctionOptions *>(windowFunctionOptions.data()));
+    operatorFactory->rowNumberLimit_ = rowNumberLimit;
     return operatorFactory;
 }
 
 Operator *WindowWithExprOperatorFactory::CreateOperator()
 {
     auto windowOperator = static_cast<WindowOperator *>(operatorFactory->CreateOperator());
+    windowOperator->SetRowNumberLimit(rowNumberLimit_);
     auto windowWithExprOperator = new WindowWithExprOperator(*sourceTypes, projections, windowOperator, queryConfig_);
     return windowWithExprOperator;
 }

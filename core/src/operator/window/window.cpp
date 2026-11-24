@@ -4,6 +4,7 @@
  */
 
 #include "window.h"
+#include <numeric>
 #include "lead_lag_function.h"
 #include "vector/map_vector.h"
 #include "util/debug.h"
@@ -390,6 +391,8 @@ int32_t WindowOperator::GetOutput(VectorBatch **outputVecBatch)
 
     if (hasSpill) {
         GetOutputFromDisk(outputVecBatch);
+    } else if (rowNumberLimit_ > 0) {
+        GetLimitedRowNumberOutput(outputVecBatch);
     } else {
         GetOutputFromMemory(outputVecBatch);
     }
@@ -402,6 +405,8 @@ int32_t WindowOperator::GetOutput(VectorBatch **outputVecBatch)
     if (totalRowCount == rowCountOutputted) {
         totalRowCount = 0;
         rowCountOutputted = 0;
+        rowNumberPartitionStart_ = 0;
+        rowNumberPartitionEnd_ = 0;
         hasPrepare = false;
         inputVecBatchForAgg->SetVector(0, nullptr);
         // reset
@@ -446,6 +451,50 @@ void WindowOperator::GetOutputFromMemory(VectorBatch **outputVecBatch)
 
     *outputVecBatch = output.release();
     rowCountOutputted += rowCount;
+}
+
+void WindowOperator::GetLimitedRowNumberOutput(VectorBatch **outputVecBatch)
+{
+    const auto capacity = std::min(maxRowCount, totalRowCount - rowCountOutputted);
+    retainedAddresses_.clear();
+    retainedAddresses_.reserve(capacity);
+    retainedRowNumbers_.clear();
+    retainedRowNumbers_.reserve(capacity);
+
+    const auto *addresses = pagesIndex->GetValueAddresses();
+    auto position = rowCountOutputted;
+    while (position < totalRowCount && retainedAddresses_.size() < capacity) {
+        if (position == rowNumberPartitionEnd_) {
+            rowNumberPartitionStart_ = position;
+            rowNumberPartitionEnd_ = FindGroupEnd(
+                pagesIndex.get(), unGroupedPartitionHashStrategy.get(), static_cast<int32_t>(position));
+        }
+        // Keep a prefix of the existing sorted order, including its ordering of ties.
+        const auto end = std::min(rowNumberPartitionStart_ + rowNumberLimit_, rowNumberPartitionEnd_);
+        const auto count = std::min(end - position, capacity - retainedAddresses_.size());
+        retainedAddresses_.insert(retainedAddresses_.end(), addresses + position, addresses + position + count);
+        const auto first = retainedRowNumbers_.size();
+        retainedRowNumbers_.resize(first + count);
+        std::iota(retainedRowNumbers_.begin() + first, retainedRowNumbers_.end(),
+            static_cast<int32_t>(position - rowNumberPartitionStart_ + 1));
+        position += count;
+        if (position == end) {
+            position = rowNumberPartitionEnd_;
+        }
+    }
+
+    const auto rowCount = static_cast<int32_t>(retainedAddresses_.size());
+    auto output = std::make_unique<VectorBatch>(rowCount);
+    VectorHelper::AppendVectors(output.get(), DataTypes(outputTypes), rowCount);
+    pagesIndex->GatherOutputWithStructCopy(outputCols.data(), outputColsCount, output.get(), sourceTypes.GetIds(),
+        retainedAddresses_.data(), rowCount);
+    auto *numbers = output->Get(outputColsCount);
+    for (int32_t i = 0; i < rowCount; ++i) {
+        int64_t number = retainedRowNumbers_[i];
+        VectorHelper::SetValue(numbers, i, &number);
+    }
+    rowCountOutputted = position;
+    *outputVecBatch = output.release();
 }
 
 void WindowOperator::ProcessData(VectorBatch *&outputVecBatch, int32_t rowCount)

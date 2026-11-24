@@ -72,6 +72,10 @@ public:
         omniruntime::vec::VectorBatch *outputVecBatch, const int32_t *sourceTypes,
         int32_t offset, int32_t length, int32_t outputIndex = 0) const;
 
+    void GatherOutputWithStructCopy(int32_t *outputCols, int32_t outputColsCount,
+        omniruntime::vec::VectorBatch *outputVecBatch, const int32_t *sourceTypes,
+        uint64_t *addresses, int32_t length) const;
+
     void GetOutputInplaceSort(int32_t *outputCols, int32_t outputColsCount,
         omniruntime::vec::VectorBatch *outputVecBatch, const int32_t *sourceTypes, int32_t offset,
         int32_t length) const;
@@ -122,7 +126,7 @@ public:
 private:
     void GetOutputImpl(int32_t *outputCols, int32_t outputColsCount,
         omniruntime::vec::VectorBatch *outputVecBatch, const int32_t *sourceTypes,
-        int32_t offset, int32_t length, int32_t outputIndex, bool structCopyOutput) const;
+        uint64_t *addresses, int32_t length, int32_t outputIndex, bool structCopyOutput) const;
 
     void ColumnarSort(const int32_t *sortCols, const int32_t *sortAscendings, const int32_t *sortNullFirsts,
         int32_t sortColCount, int64_t *values, std::vector<uint32_t> &varcharLength, int32_t from, int32_t to,
