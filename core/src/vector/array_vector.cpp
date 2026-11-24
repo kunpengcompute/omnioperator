@@ -4,6 +4,8 @@
  */
 
 #include "array_vector.h"
+#include <limits>
+#include <numeric>
 #include "vector_helper.h"
 #include "util/debug.h"
 
@@ -192,11 +194,9 @@ ArrayVector *ArrayVector::CopyPositions(const int *positions, int positionOffset
         std::string message = "ArrayVector positions is null or the input length is incorrect: " + std::to_string(length) + ".";
         throw OmniException("OPERATOR_RUNTIME_ERROR", message);
     }
-    ArrayVector *newArrayVector = new ArrayVector(length);
+    auto newArrayVector = std::make_unique<ArrayVector>(length);
     auto startPositions = positions + positionOffset;
 
-    std::vector<int> elementPositions;
-    int elementLength = 0;
     for (int32_t i = 0; i < length; i++) {
         int position = startPositions[i];
         // position == -1 means that this position in newArrayVector should be set to NULL.
@@ -223,21 +223,33 @@ ArrayVector *ArrayVector::CopyPositions(const int *positions, int positionOffset
             throw OmniException("OPERATOR_RUNTIME_ERROR", message);
         }
         newArrayVector->SetSize(i, elementSize);
-        elementLength += elementSize;
-        updateElementPositions(elementPositions, elementIndex, elementSize);
     }
 
     auto elementVector = this->GetElementVector();
+    const auto *targetOffsets = newArrayVector->GetOffsets();
+    const auto elementLength = targetOffsets[length];
+    if (UNLIKELY(elementLength > std::numeric_limits<int32_t>::max())) {
+        OMNI_THROW("OPERATOR_RUNTIME_ERROR", "Array CopyPositions result exceeds int32_t element count");
+    }
     if (UNLIKELY(elementLength == 0)) {
         // need create concreate vector, not BaseVector
         auto elementDataType = VectorHelper::GetDataType(elementVector.get());
         newArrayVector->SetElementVectorFromRaw(VectorHelper::CreateComplexVector(elementDataType.get(), elementLength));
     } else {
-        auto newElementVector = elementVector->CopyPositions(elementPositions.data(), 0, elementLength);
+        auto elementPositions = std::unique_ptr<int[]>(new int[elementLength]);
+        for (int32_t row = 0; row < length; ++row) {
+            const auto begin = targetOffsets[row];
+            const auto end = targetOffsets[row + 1];
+            if (begin != end) {
+                std::iota(elementPositions.get() + begin, elementPositions.get() + end,
+                    static_cast<int>(GetOffset(startPositions[row])));
+            }
+        }
+        auto newElementVector = elementVector->CopyPositions(elementPositions.get(), 0, elementLength);
         newArrayVector->SetElementVectorFromRaw(newElementVector);
     }
 
-    return newArrayVector;
+    return newArrayVector.release();
 }
 
 void ArrayVector::Expand(int32_t needCapacity)

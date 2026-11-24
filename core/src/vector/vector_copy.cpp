@@ -11,6 +11,7 @@
 #include "array_vector.h"
 #include "map_vector.h"
 #include "row_vector.h"
+#include "util/bit_util.h"
 
 namespace omniruntime::vec::copy {
 namespace {
@@ -181,6 +182,18 @@ T ReadValue(BaseVector *source, int32_t row)
     }
 }
 
+template <typename T>
+void CopyFlatRange(Vector<T> &target, int32_t destination, Vector<T> &source, int32_t start, int32_t length,
+    bool hasNull)
+{
+    std::memcpy(target.GetValuesBuffer() + destination, source.GetValuesBuffer() + source.GetOffset() + start,
+        static_cast<size_t>(length) * sizeof(T));
+    if (hasNull) {
+        BitUtil::CopyBits(source.GetNullsBuffer()->GetNulls(), start, target.GetNullsBuffer()->GetNulls(),
+            destination, length);
+    }
+}
+
 template <typename T, Encoding encoding>
 void CopyField(CopyPlan &plan)
 {
@@ -188,21 +201,36 @@ void CopyField(CopyPlan &plan)
     target->SetNulls(plan.targetOffset, false, plan.selection.size);
     if constexpr (encoding == OMNI_FLAT && !std::is_same_v<T, std::string_view>) {
         if (plan.selection.rows == nullptr && plan.selection.ranges == nullptr &&
-            plan.selection.nullMask == nullptr && plan.sources[0] != nullptr && !plan.sources[0]->HasNull()) {
+            plan.selection.nullMask == nullptr && plan.sources[0] != nullptr) {
             auto *source = static_cast<Vector<T> *>(plan.sources[0]);
-            std::memcpy(target->GetValuesBuffer() + plan.targetOffset,
-                source->GetValuesBuffer() + source->GetOffset() + plan.selection.sourceOffset,
-                static_cast<size_t>(plan.selection.size) * sizeof(T));
+            CopyFlatRange(*target, plan.targetOffset, *source, plan.selection.sourceOffset, plan.selection.size,
+                source->HasNull());
             return;
         }
         if (plan.selection.rows == nullptr && plan.selection.ranges != nullptr &&
-            plan.selection.nullMask == nullptr && std::all_of(plan.sources.begin(), plan.sources.end(),
-                [](BaseVector *source) { return source != nullptr && !source->HasNull(); })) {
-            auto *destination = target->GetValuesBuffer() + plan.targetOffset;
+            plan.selection.nullMask == nullptr) {
+            auto destination = plan.targetOffset;
+            if (std::all_of(plan.sources.begin(), plan.sources.end(),
+                    [](BaseVector *source) { return source != nullptr && !source->HasNull(); })) {
+                for (const auto &range : *plan.selection.ranges) {
+                    auto *source = static_cast<Vector<T> *>(plan.sources[range.source]);
+                    CopyFlatRange(*target, destination, *source, range.position, range.length, false);
+                    destination += range.length;
+                }
+                return;
+            }
+            std::vector<uint8_t> hasNull;
+            hasNull.reserve(plan.sources.size());
+            for (auto *source : plan.sources) {
+                hasNull.push_back(source != nullptr && source->HasNull());
+            }
             for (const auto &range : *plan.selection.ranges) {
                 auto *source = static_cast<Vector<T> *>(plan.sources[range.source]);
-                std::memcpy(destination, source->GetValuesBuffer() + source->GetOffset() + range.position,
-                    static_cast<size_t>(range.length) * sizeof(T));
+                if (source != nullptr) {
+                    CopyFlatRange(*target, destination, *source, range.position, range.length, hasNull[range.source]);
+                } else {
+                    target->SetNulls(destination, true, range.length);
+                }
                 destination += range.length;
             }
             return;

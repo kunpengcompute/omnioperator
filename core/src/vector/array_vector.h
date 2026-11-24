@@ -116,13 +116,6 @@ public:
      */
     ArrayVector *CopyPositions(const int *positions, int positionOffset, int length);
 
-    static void updateElementPositions(std::vector<int> &elementPositions, int index, int size)
-    {
-        for (int i = 0; i < size; ++i) {
-            elementPositions.push_back(index++);
-        }
-    }
-
     void Expand(int32_t needCapacity) override;
 
     /* *
