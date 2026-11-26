@@ -181,7 +181,7 @@ void OrcRowReader::StartNextStripe()
                                                *contents_->stream, writerTimezone,
                                                readerTimezone);
         reader = omniruntime::reader::omniBuildReader(getSelectedType(), stripeStreams,
-            (julianPtr == nullptr) ? nullptr : julianPtr.get(),
+            julianPtr.get(), currentStripeFooter.writertimezone(),
             options_->GetTimezoneRawOffsetMicros());
 
         if (sargsApplier) {
