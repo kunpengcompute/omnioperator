@@ -2807,7 +2807,8 @@ ErrorCode HashAggregationOperator::SpillHashMap()
         InitSpillInfos();
         spiller = new Spiller(DataTypes(spillTypes), groupByCloIdx, sortOrders,
                               operatorConfig.GetSpillConfig()->GetSpillPath(), spillConfig->GetMaxSpillBytes(),
-                              spillConfig->GetWriteBufferSize(), spillConfig->IsSpillCompressEnabled());
+                              spillConfig->GetWriteBufferSize(), spillConfig->IsSpillCompressEnabled(),
+                              spillConfig->GetDiskReserveBytes());
         hasSpill = true;
     }
     UpdateSpillTimesInfo();

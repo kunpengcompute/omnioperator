@@ -10,7 +10,7 @@ namespace omniruntime {
 namespace op {
 bool ChildSpillTracker::CheckIfExceedAndReserve(uint64_t bytes)
 {
-    if (spilledBytes + bytes >= maxSpillBytes) {
+    if (maxSpillBytes != 0 && spilledBytes + bytes >= maxSpillBytes) {
         LogInfo("Spilled size exceeded the spill limit of %llu.", maxSpillBytes);
         return true;
     } else {

@@ -84,8 +84,6 @@ TEST(SpillTest, TestSpillNoneSinceExceededLimit)
     auto status = spiller.Spill(&pagesIndex, false, false, nullptr);
     ASSERT_EQ(status, ErrorCode::EXCEED_SPILL_THRESHOLD);
     ASSERT_EQ(spiller.GetSpilledBytes(), 0);
-    auto spillTracker = spiller.GetSpillTracker();
-    delete spillTracker;
     rmdir(path.c_str());
 }
 

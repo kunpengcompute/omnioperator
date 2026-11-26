@@ -152,6 +152,16 @@ public:
         int32_t peerGroupEnd, int32_t frameStart, int32_t frameEnd) override;
     void ResetAccumulator();
 
+    // running aggregation used when the partition is read from spill files row by row
+    void StreamReset();
+    void StreamAccumulate(VectorBatch *inputVecBatchForAgg, BaseVector *argumentVector, int32_t rowIdx);
+    void StreamEvaluate(BaseVector *column, int32_t index);
+
+    int32_t GetArgumentChannel() const
+    {
+        return argumentChannels[0];
+    }
+
 private:
     WindowIndex *windowIndex;
     std::vector<int32_t> argumentChannels;
@@ -192,6 +202,26 @@ public:
     void ProcessRow(VectorBatch *inputVecBatchForAgg, BaseVector *column, int32_t index, int32_t peerGroupStart,
         int32_t peerGroupEnd, int32_t frameStart, int32_t frameEnd) override;
 
+    int32_t GetValueChannel() const
+    {
+        return valueChannel_;
+    }
+
+    int64_t GetOffset() const
+    {
+        return offset_;
+    }
+
+    int32_t GetOffsetChannel() const
+    {
+        return offsetChannel_;
+    }
+
+    bool IsIgnoreNulls() const
+    {
+        return ignoreNulls_;
+    }
+
 private:
     void CopyValueFromPartition(BaseVector *outputColumn, int32_t outputIndex, int32_t sourceRow);
     bool IsValueNullInPartition(int32_t sourceRow);
@@ -225,6 +255,11 @@ public:
     void Reset() override;
     void RankingProcessRow(BaseVector *column, int32_t index, bool newPeerGroup, int32_t peerGroupCount,
         int32_t currentPositionIndex) override;
+
+    int32_t GetNumBuckets() const
+    {
+        return numBuckets_;
+    }
 
 private:
     int32_t numBuckets_;

@@ -53,7 +53,9 @@ public:
     SpillConfig(const SpillConfig &spillConfig)
         : SpillConfig(spillConfig.spillConfigId, spillConfig.spillEnabled, spillConfig.spillPath,
         spillConfig.maxSpillBytes, spillConfig.writeBufferSize, spillConfig.spillCompressEnabled)
-    {}
+    {
+        diskReserveBytes = spillConfig.diskReserveBytes;
+    }
 
     virtual ~SpillConfig() = default;
 
@@ -92,6 +94,16 @@ public:
         this->maxSpillBytes = maxSpillSize;
     }
 
+    uint64_t GetDiskReserveBytes() const
+    {
+        return diskReserveBytes;
+    }
+
+    void SetDiskReserveBytes(uint64_t reserveBytes)
+    {
+        this->diskReserveBytes = reserveBytes;
+    }
+
     uint64_t GetWriteBufferSize() const
     {
         return writeBufferSize;
@@ -108,9 +120,12 @@ protected:
     SpillConfigId spillConfigId;
     bool spillEnabled;
     std::string spillPath;
+    // 0 means no limit on the total spilled bytes of one operator
     uint64_t maxSpillBytes;
     uint64_t writeBufferSize;
     bool spillCompressEnabled;
+    // free space that must be kept on the spill disk
+    uint64_t diskReserveBytes = 0;
 };
 
 class OLKSpillConfig : public SpillConfig {
@@ -300,6 +315,9 @@ public:
     static OperatorConfig DeserializeOperatorConfig(const std::string &configString);
 
     static void CheckSpillConfig(SpillConfig *spillConfig);
+
+    static bool HasEnoughDiskSpace(const std::string &spillPath, uint64_t diskReserveBytes,
+        uint64_t *availableDiskSize = nullptr);
 
 private:
     std::shared_ptr<SpillConfig> spillConfig = nullptr;

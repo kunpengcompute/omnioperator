@@ -116,6 +116,10 @@ OperatorConfig OperatorConfig::DeserializeOperatorConfig(const std::string &conf
                 throw omniruntime::exception::OmniException("UNSUPPORTED_ERROR", omniExceptionInfo);
             }
         }
+        if (result.at("spillConfig").contains("diskReserveBytes")) {
+            resultSpillConfig->SetDiskReserveBytes(
+                result.at("spillConfig").at("diskReserveBytes").get<uint64_t>());
+        }
     }
 
     if (result.contains("skipExpressionVerify")) {
@@ -133,24 +137,34 @@ OperatorConfig OperatorConfig::DeserializeOperatorConfig(const std::string &conf
     return OperatorConfig{resultSpillConfig, resultOverflowConfig, needSkipVerify, adaptThreshold, curIsRowOutput, isStatisticalAggregate};
 }
 
-void CheckHasEnoughDiskSpace(const char *spillPathChars, SpillConfig &spillConfig)
+bool OperatorConfig::HasEnoughDiskSpace(const std::string &spillPath, uint64_t diskReserveBytes,
+    uint64_t *availableDiskSize)
 {
     struct statfs diskInfo;
-    auto result = statfs(spillPathChars, &diskInfo);
+    auto result = statfs(spillPath.c_str(), &diskInfo);
     if (result != 0) {
-        std::string message = GetErrorMessage(ErrorCode::DISK_STAT_FAILED) + "Get stat for " + spillPathChars +
+        std::string message = GetErrorMessage(ErrorCode::DISK_STAT_FAILED) + "Get stat for " + spillPath +
             " failed since " + strerror(errno) + ".";
         throw exception::OmniException(GetErrorCode(ErrorCode::DISK_STAT_FAILED), message);
     }
 
-    auto availableDiskSize =
+    auto availableSize =
         static_cast<uint64_t>(static_cast<double>(diskInfo.f_bavail * diskInfo.f_bsize) * DEFAULT_AVAILABLE_THRESHOLD);
-    auto maxSpillBytes = spillConfig.GetMaxSpillBytes();
-    if (availableDiskSize < maxSpillBytes) {
+    if (availableDiskSize != nullptr) {
+        *availableDiskSize = availableSize;
+    }
+    return availableSize >= diskReserveBytes;
+}
+
+static void CheckHasEnoughDiskSpace(const std::string &spillPath, SpillConfig &spillConfig)
+{
+    uint64_t availableDiskSize = 0;
+    auto diskReserveBytes = spillConfig.GetDiskReserveBytes();
+    if (!OperatorConfig::HasEnoughDiskSpace(spillPath, diskReserveBytes, &availableDiskSize)) {
         std::string message = GetErrorMessage(ErrorCode::DISK_SPACE_NOT_ENOUGH) +
-            "The available size of the disk where the spill directory " + spillPathChars +
+            "The available size of the disk where the spill directory " + spillPath +
             " located:" + std::to_string(availableDiskSize / GB_UNIT) +
-            "GB and the max spill size:" + std::to_string(maxSpillBytes / GB_UNIT) + "GB.";
+            "GB and the disk reserve size:" + std::to_string(diskReserveBytes / GB_UNIT) + "GB.";
         throw exception::OmniException(GetErrorCode(ErrorCode::DISK_SPACE_NOT_ENOUGH), message);
     }
 }
@@ -193,7 +207,7 @@ void OperatorConfig::CheckSpillConfig(SpillConfig *spillConfig)
         throw exception::OmniException(GetErrorCode(ErrorCode::EMPTY_PATH), GetErrorMessage(ErrorCode::EMPTY_PATH));
     }
     CreateSpillDirectories(spillPath);
-    CheckHasEnoughDiskSpace(spillPath.c_str(), *spillConfig);
+    CheckHasEnoughDiskSpace(spillPath, *spillConfig);
 }
 }
 }

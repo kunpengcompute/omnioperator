@@ -81,6 +81,27 @@ public:
         currentPosition_++;
     }
 
+    int32_t GetValueChannel() const
+    {
+        return valueChannel_;
+    }
+
+    int64_t GetOffset() const
+    {
+        return offset_;
+    }
+
+    // -1 means the default value is null
+    int32_t GetDefaultValueChannel() const
+    {
+        return hasDefaultValue_ ? defaultValueChannel_ : -1;
+    }
+
+    bool IsIgnoreNulls() const
+    {
+        return ignoreNulls_;
+    }
+
 private:
     void SetDefaultOrNull(BaseVector *outputColumn, int32_t outputIndex, int32_t currentRowInPartition)
     {
