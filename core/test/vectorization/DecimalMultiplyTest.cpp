@@ -90,6 +90,9 @@ TEST(DecimalMultiplyTest, OverflowAfterRoundingAndScaleExpansion)
 
 TEST(DecimalMultiplyTest, WideIntermediateAndMixedStorage)
 {
+    CheckMultiply(DecimalType(38, 6), DecimalType(38, 6), DecimalType(38, 6),
+        {"99999999999999999999999999999999999999"},
+        {"99999999999999999999999999999999999999"}, {"NULL"});
     CheckMultiply(DecimalType(38, 20), DecimalType(38, 20), DecimalType(38, 2),
         {"100000000000000000000", "-100000000000000000000", "NULL"},
         {"100000000000000000000", "100000000000000000000", "100"}, {"100", "-100", "NULL"});
