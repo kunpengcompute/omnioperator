@@ -154,7 +154,7 @@ static void UpdatePartialStateVarchar(std::vector<std::string> *list, BaseVector
         }
         std::string_view constVal = static_cast<vec::ConstVector<std::string_view> *>(vector)->GetConstValue();
         for (int32_t i = 0; i < rowCount; i++) {
-            if ((nullMap == nullptr || !(*nullMap)[baseRowIndex + i]) &&
+            if ((nullMap == nullptr || !(*nullMap)[i]) &&
                 !vector->IsNull(baseRowIndex + i)) {
                 list->push_back(std::string(constVal));
             }
@@ -162,17 +162,17 @@ static void UpdatePartialStateVarchar(std::vector<std::string> *list, BaseVector
     } else if (isDictionary) {
         auto *dictVec = reinterpret_cast<Vector<DictionaryContainer<std::string_view, LargeStringContainer>> *>(vector);
         for (int32_t i = 0; i < rowCount; i++) {
-            if ((nullMap == nullptr || !(*nullMap)[baseRowIndex + i]) &&
+            if ((nullMap == nullptr || !(*nullMap)[i]) &&
                 !vector->IsNull(baseRowIndex + i)) {
-                list->push_back(std::string(dictVec->GetValue(i)));
+                list->push_back(std::string(dictVec->GetValue(baseRowIndex + i)));
             }
         }
     } else {
         auto *flatVec = reinterpret_cast<Vector<LargeStringContainer<std::string_view>> *>(vector);
         for (int32_t i = 0; i < rowCount; i++) {
-            if ((nullMap == nullptr || !(*nullMap)[baseRowIndex + i]) &&
+            if ((nullMap == nullptr || !(*nullMap)[i]) &&
                 !vector->IsNull(baseRowIndex + i)) {
-                list->push_back(std::string(flatVec->GetValue(i)));
+                list->push_back(std::string(flatVec->GetValue(baseRowIndex + i)));
             }
         }
     }
@@ -181,9 +181,9 @@ static void UpdatePartialStateVarchar(std::vector<std::string> *list, BaseVector
 static void UpdateFinalStateVarchar(std::vector<std::string> *list, ArrayVector *arrayVector,
     int32_t rowCount, const std::shared_ptr<NullsHelper> nullMap, int32_t baseRowIndex) {
     for (int32_t i = 0; i < rowCount; i++) {
-        if ((nullMap == nullptr || !(*nullMap)[baseRowIndex + i]) &&
+        if ((nullMap == nullptr || !(*nullMap)[i]) &&
             !arrayVector->IsNull(baseRowIndex + i)) {
-            std::shared_ptr<BaseVector> elemHolder = arrayVector->GetArrayAt(i, false);
+            std::shared_ptr<BaseVector> elemHolder = arrayVector->GetArrayAt(baseRowIndex + i, false);
             BaseVector *elemVec = elemHolder.get();
             if (elemVec == nullptr || elemVec->GetSize() == 0) continue;
             auto *strElemVec = reinterpret_cast<Vector<LargeStringContainer<std::string_view>> *>(elemVec);
@@ -220,13 +220,13 @@ void CollectListVarcharAggregator::ProcessGroupInternal(std::vector<AggregateSta
         auto *list = reinterpret_cast<std::vector<std::string> *>(s->listAddr);
         if (IsInputRaw()) {
             BaseVector *sliced = vector->Slice(offset, 1);
-            auto rowNullMap = SliceNullMapForSingleRow(nullMap, offset);
+            auto rowNullMap = SliceNullMapForSingleRow(nullMap, static_cast<int32_t>(rowIndex));
             UpdatePartialStateVarchar(list, sliced, 1, rowNullMap, isDictionary, 0);
             delete sliced;
         } else {
             auto *arrayVector = reinterpret_cast<ArrayVector *>(vector);
             BaseVector *sliced = arrayVector->Slice(offset, 1);
-            auto rowNullMap = SliceNullMapForSingleRow(nullMap, offset);
+            auto rowNullMap = SliceNullMapForSingleRow(nullMap, static_cast<int32_t>(rowIndex));
             UpdateFinalStateVarchar(list, static_cast<ArrayVector *>(sliced), 1, rowNullMap, 0);
             delete sliced;
         }

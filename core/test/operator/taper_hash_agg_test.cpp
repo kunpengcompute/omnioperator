@@ -660,6 +660,60 @@ TEST_F(TaperColumnSerializeHandlerTest, WithNullKeys)
     EXPECT_EQ(handler.GetElementsSize(), 5);
 }
 
+TEST_F(TaperColumnSerializeHandlerTest, NullAndByteOneStaySeparateAcrossBatches)
+{
+    TaperColumnSerializeHandler handler(pool, 0);
+    handler.InitRowContainer({8, 8, 8, 1}, {false, false, false, false},
+        {OMNI_LONG, OMNI_TIMESTAMP, OMNI_DECIMAL64, OMNI_BYTE}, {}, pool);
+
+    Vector<int64_t> longKeys(3, OMNI_LONG);
+    Vector<int64_t> timestamps(3, OMNI_TIMESTAMP);
+    Vector<int64_t> decimals(3, OMNI_DECIMAL64);
+    for (int32_t row = 0; row < 3; ++row) {
+        longKeys.SetValue(row, -49996);
+        timestamps.SetValue(row, 1719849599000000LL);
+        decimals.SetValue(row, 0);
+    }
+    const auto insert = [&](Vector<int8_t> &bytes) {
+        BaseVector *keys[] = {&longKeys, &timestamps, &decimals, &bytes};
+        newGroups.clear();
+        handler.DecodeGroupByColumns(keys, 4, 3);
+        handler.EmplaceTable(keys, 4, 3, groups, newGroups, OMNI_FLAT);
+    };
+
+    Vector<int8_t> first(3, OMNI_BYTE);
+    first.SetNull(0);
+    first.SetValue(1, -24);
+    first.SetValue(2, 9);
+    insert(first);
+    auto *nullGroup = groups[0];
+    auto *negativeGroup = groups[1];
+    auto *nineGroup = groups[2];
+
+    // BYTE 1 and NULL have the same field hash. Reorder the existing keys
+    // so candidate indices also differ from the original input indices.
+    Vector<int8_t> second(3, OMNI_BYTE);
+    second.SetValue(0, 9);
+    second.SetValue(1, 1);
+    second.SetNull(2);
+    insert(second);
+    EXPECT_EQ(handler.GetElementsSize(), 4);
+    EXPECT_EQ(groups[0], nineGroup);
+    EXPECT_NE(groups[1], nullGroup);
+    EXPECT_EQ(groups[2], nullGroup);
+    auto *oneGroup = groups[1];
+
+    Vector<int8_t> third(3, OMNI_BYTE);
+    third.SetValue(0, -24);
+    third.SetValue(1, 1);
+    third.SetValue(2, 9);
+    insert(third);
+    EXPECT_EQ(handler.GetElementsSize(), 4);
+    EXPECT_EQ(groups[0], negativeGroup);
+    EXPECT_EQ(groups[1], oneGroup);
+    EXPECT_EQ(groups[2], nineGroup);
+}
+
 /// Three-column GROUP BY with different types.
 TEST_F(TaperColumnSerializeHandlerTest, ThreeColumnsMixedTypes)
 {
