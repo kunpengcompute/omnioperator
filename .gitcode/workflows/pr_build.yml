@@ -19,24 +19,39 @@ jobs:
   JOB_Compile:
     name: Compile
     select: selected_by_default
-    runs-on: ["self-hosted", "openeuler", "arm", "flavor=2xlarge" ]
+    runs-on: [self-hosted, os=euler, arch=arm64, type=pr, flavor=2xlarge]
     container:
       image: ${{ inputs.docker_img }}
     env:
       jdk_version: ${{ inputs.jdk_version }}
     steps:
-      # save 端 key 每次运行唯一且不给 restore-keys，靠"全部未命中即落盘"写新缓存；restore 端精确 key 故意永不等于 save 端，只靠前缀取最近一份
-      - name: ccache_tag
-        id: cct
+      # key 组成：ccache-compile-<分支>-<PR号>-<本次运行 tag>
+      # ccache 只缓存 C/C++ 编译结果，JDK 版本通过 jni.h 等头文件内容参与 hash，因此 key 里不带 jdk
+      # 分支名里的 "/" 统一转成 "-"，避免 release/2.2 这类分支把 key 变成多级路径
+      - name: cache_key_meta
+        id: ckm
         run: |-
+          branch_key=$(printf '%s' "${{ inputs.target_branch }}" | tr '/' '-')
+          printf 'branch_key=%s\n' "${branch_key}" >> "$ATOMGIT_OUTPUT"
           printf 'tag=%s\n' "${ATOMGIT_RUN_ID:-$(date +%s)}" >> "$ATOMGIT_OUTPUT"
+      # save 端 key 每次运行唯一且不给 restore-keys，靠"全部未命中即落盘"写新缓存；
+      # restore 端精确 key 故意永不等于 save 端，只按分支前缀取最近一份，杜绝跨分支复用错缓存
       - name: restore_ccache
         uses: cache
         with:
           path: /home/jenkins/agent/build_cache/.ccache
-          key: ccache-compile-hit-${{ steps.cct.outputs.tag }}
+          key: ccache-compile-hit-${{ steps.ckm.outputs.branch_key }}-${{ inputs.pr_id }}
           restore-keys: |
-            ccache-compile-
+            ccache-compile-${{ steps.ckm.outputs.branch_key }}-
+      # Maven 本地仓库缓存：package 阶段会 mvn 构建 bindings/java 与 core/src/udf/java，
+      # 路径与 build.sh 的 -Dmaven.repo.local=/home/jenkins/agent/build_cache/.maven_cache 保持一致
+      - name: restore_maven_cache
+        uses: cache
+        with:
+          path: /home/jenkins/agent/build_cache/.maven_cache
+          key: maven-hit-${{ steps.ckm.outputs.branch_key }}-${{ inputs.pr_id }}
+          restore-keys: |
+            maven-${{ steps.ckm.outputs.branch_key }}-
       - name: fast_checkout
         identifier: fast_checkout
         uses: checkout
@@ -55,4 +70,9 @@ jobs:
         uses: cache
         with:
           path: /home/jenkins/agent/build_cache/.ccache
-          key: ccache-compile-${{ steps.cct.outputs.tag }}
+          key: ccache-compile-${{ steps.ckm.outputs.branch_key }}-${{ inputs.pr_id }}-${{ steps.ckm.outputs.tag }}
+      - name: save_maven_cache
+        uses: cache
+        with:
+          path: /home/jenkins/agent/build_cache/.maven_cache
+          key: maven-${{ steps.ckm.outputs.branch_key }}-${{ inputs.pr_id }}-${{ steps.ckm.outputs.tag }}

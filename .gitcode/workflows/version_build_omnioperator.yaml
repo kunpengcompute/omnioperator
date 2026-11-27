@@ -15,23 +15,18 @@ on:
       OmniOperator_branch:
         required: true
         type: string
-      Product_Version:
-        required: true
-        type: string
 
 jobs:
   JOB_Compile:
     name: OmniOperator Build
     select: selected_by_default
-    # CodeArts 侧 OmniOperator 组合独占 pool_arm_16u_01，这里按本体编译的量申请 cpu=32
-    runs-on: ["self-hosted", "openeuler", "arm", "flavor=2xlarge" ]
+    runs-on: [self-hosted, os=euler, arch=arm64, type=version, flavor=2xlarge]
     permissions:
       repository: read
       id-token: write
     container:
       image: ${{ inputs.docker_img }}
     env:
-      Product_Version: ${{ inputs.Product_Version }}
       module: ${{ inputs.module }}
       jdk_version: ${{ inputs.jdk_version }}
       OmniOperator_branch: ${{ inputs.OmniOperator_branch }}
