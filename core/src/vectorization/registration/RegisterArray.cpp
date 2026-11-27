@@ -27,6 +27,7 @@
 #include "vectorization/functions/ArraysOverlapFunction.h"
 #include "vectorization/functions/ArrayConstructorFunction.h"
 #include "vectorization/functions/SortArrayFunction.h"
+#include "vectorization/functions/ArraySortFunction.h"
 
 namespace omniruntime::vectorization {
 
@@ -414,5 +415,11 @@ void RegisterArrayFunctions(const std::string &prefix)
         std::make_shared<SortArrayFunction>());
     VectorFunction::RegisterVectorFunction("sort_array", {OMNI_ARRAY, OMNI_BOOLEAN}, OMNI_ARRAY,
         std::make_shared<SortArrayFunction>());
+
+    VectorFunction::RegisterVectorFunction("array_sort", {OMNI_ARRAY}, OMNI_ARRAY,
+        std::make_shared<ArraySortFunction>(false));
+    // The lambda has an INT result type; ExprEval binds it through ExecutionContext.
+    VectorFunction::RegisterVectorFunction("array_sort", {OMNI_ARRAY, OMNI_INT}, OMNI_ARRAY,
+        std::make_shared<ArraySortFunction>(true));
 }
 }

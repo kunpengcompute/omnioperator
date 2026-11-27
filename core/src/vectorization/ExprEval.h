@@ -54,6 +54,14 @@ public:
     std::vector<vec::BaseVector *> lambdaParams_;
     std::unordered_map<std::string, int32_t> paramNameToIdxMap;
 
+protected:
+    ExprEval(op::ExecutionContext *context, int32_t rows) : context(context), rowSize(rows) {}
+
+    void PushResult(vec::BaseVector *result)
+    {
+        inputValues_.push(result);
+    }
+
 private:
     bool TryEvaluateMd5ConcatWsFusion(const expressions::FuncExpr &e);
 
