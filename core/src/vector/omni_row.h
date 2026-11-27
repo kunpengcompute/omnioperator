@@ -8,7 +8,7 @@
 
 /*
  * row format:
- * 
+ *
  * FixType: isNull(1bit) + neg(1bit) + sizeLength(4bit) | fixValue |
  * Char/Varchar: isNull(1bit) + sizeLength(4bit) | realLength(n bytes) | varcharValue |
  * Array: isNull(1bit) + real_num_ele_size(4bit) | real_num_ele(n bytes) | element1 | element2 | ... |
@@ -460,7 +460,7 @@ inline uint8_t *MapRowSetVecValue(uint8_t *row, MapVector *vec, int32_t rowIndex
             return parsers[child](input, target, index);
         });
 }
- 
+
 inline uint8_t *MapRowGetValue(uint8_t *row)
 {
     auto rowMapSize = (*row) & ENCODING_META_SIZE;
