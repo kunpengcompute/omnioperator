@@ -55,6 +55,10 @@ public class VecFactory {
 
     private static Vec createFlatVec(long nativeVector, DataType dataType) {
         switch (dataType.getId()) {
+            case OMNI_INTERVAL_MONTHS:
+                return new IntVec(nativeVector, dataType);
+            case OMNI_INTERVAL_DAY_TIME:
+                return new LongVec(nativeVector, dataType);
             case OMNI_INT:
             case OMNI_DATE32:
                 return new IntVec(nativeVector);
@@ -135,6 +139,10 @@ public class VecFactory {
     private static Vec createFlatVec(long nativeVector, long nativeVectorValueBufAddress,
             long nativeVectorNullBufAddress, long nativeVectorOffsetBufAddress, int size, DataType dataType) {
         switch (dataType.getId()) {
+            case OMNI_INTERVAL_MONTHS:
+                return new IntVec(nativeVector, nativeVectorValueBufAddress, nativeVectorNullBufAddress, size, dataType);
+            case OMNI_INTERVAL_DAY_TIME:
+                return new LongVec(nativeVector, nativeVectorValueBufAddress, nativeVectorNullBufAddress, size, dataType);
             case OMNI_INT:
             case OMNI_DATE32:
                 return new IntVec(nativeVector, nativeVectorValueBufAddress, nativeVectorNullBufAddress, size);
@@ -174,6 +182,10 @@ public class VecFactory {
      */
     public static Vec createFlatVec(int size, DataType dataType) {
         switch (dataType.getId()) {
+            case OMNI_INTERVAL_MONTHS:
+                return new IntVec(size, dataType);
+            case OMNI_INTERVAL_DAY_TIME:
+                return new LongVec(size, dataType);
             case OMNI_INT:
             case OMNI_DATE32:
                 return new IntVec(size);

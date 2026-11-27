@@ -23,7 +23,8 @@ public:
         std::vector<bool> &inputRaws, std::vector<bool> &outputPartial, const OperatorConfig &operatorConfig,
         config::QueryConfig queryConfig = config::QueryConfig(), AggregationNode::Step step = AggregationNode::Step::K_SINGLE,
         bool mixedInputExpected = false, bool mixedOutputEnabled = false,
-        const std::vector<std::string> &aggUdafNames = {});
+        const std::vector<std::string> &aggUdafNames = {},
+        const PercentileOptionsByMeasure &percentileOptions = {});
 
     ~HashAggregationWithExprOperatorFactory() override;
 

@@ -5,6 +5,7 @@
 
 #include "aggregation.h"
 #include "aggregator/aggregator_factory.h"
+#include "aggregator/percentile_aggregator.h"
 namespace omniruntime {
 namespace op {
 template <class T>
@@ -152,6 +153,17 @@ OmniStatus AggregationCommonOperatorFactory::CreateAggregatorFactories(
             }
             case OMNI_AGGREGATION_TYPE_SKEWNESS: {
                 CreateAggregatorFactory<SkewnessAggregatorFactory>(aggregatorFactories, maskCols[i]);
+                break;
+            }
+            case OMNI_AGGREGATION_TYPE_PERCENTILE: {
+                const auto options = percentileOptions_.find(i);
+                OMNI_CHECK(options != percentileOptions_.end(), "Missing Spark percentile options");
+                if (maskCols[i] == Aggregator::INVALID_MASK_COL) {
+                    aggregatorFactories.push_back(std::make_unique<PercentileAggregatorFactory>(options->second));
+                } else {
+                    aggregatorFactories.push_back(std::make_unique<MaskAggregatorFactory<PercentileAggregatorFactory>>(
+                        maskCols[i], options->second));
+                }
                 break;
             }
             case OMNI_AGGREGATION_TYPE_APPROX_PERCENTILE: {

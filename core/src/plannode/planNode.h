@@ -25,6 +25,7 @@
 #include "expression/expressions.h"
 #include "operator/config/operator_config.h"
 #include "operator/window/window_function_options.h"
+#include "operator/aggregation/aggregator/percentile_options.h"
 #include "type/data_types.h"
 #include "util/config/QueryConfig.h"
 #include "connectors/Connector.h"
@@ -243,13 +244,14 @@ public:
         const std::vector<bool> &inputRaws, const std::vector<bool> &outputPartials, const bool isStatisticalAggregate,
         const DataTypesPtr outputType, PlanNodePtr source, Step step, bool mixedInputExpected = false,
         bool mixedOutputEnabled = false,
-        const std::vector<std::string> &aggUdafNames = {})
+        const std::vector<std::string> &aggUdafNames = {},
+        const op::PercentileOptionsByMeasure &percentileOptions = {})
         : PlanNode(id), groupByKeys(groupByKeys), groupByNum(groupByNum), aggKeys(aggKeys),
           sourceDataTypes(sourceDataTypes), aggsOutputTypes(aggsOutputTypes), aggFuncTypes(aggFuncTypes),
           aggFilters(aggFilters), maskColumns(maskColumns), inputRaws(inputRaws), outputPartials(outputPartials),
         isStatisticalAggregate(isStatisticalAggregate), outputType(outputType), sources({source}), step(step),
         mixedInputExpected(mixedInputExpected), mixedOutputEnabled(mixedOutputEnabled),
-        aggUdafNames(aggUdafNames) {}
+        aggUdafNames(aggUdafNames), percentileOptions(percentileOptions) {}
 
     ~AggregationNode() override = default;
 
@@ -283,6 +285,8 @@ public:
 
     const std::vector<std::string> &GetAggUdafNames() const { return aggUdafNames; }
 
+    const op::PercentileOptionsByMeasure &GetPercentileOptions() const { return percentileOptions; }
+
     Step GetStep() const { return step;}
 
     bool IsMixedInputExpected() const { return mixedInputExpected; }
@@ -297,6 +301,7 @@ private:
     const std::vector<DataTypes> aggsOutputTypes; // 要改成这个
     const std::vector<uint32_t> aggFuncTypes;
     const std::vector<std::string> aggUdafNames;
+    const op::PercentileOptionsByMeasure percentileOptions;
     const std::vector<ExprPtr> aggFilters;
     const std::vector<uint32_t> maskColumns;
     const std::vector<bool> inputRaws;

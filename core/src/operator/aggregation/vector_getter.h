@@ -101,8 +101,8 @@ const std::vector<NewUniqueVectorFunction> newUniqueVectorFunctions {
     NewUniqueVector<OMNI_TIME32>,     // OMNI_TIME32
     NewUniqueVector<OMNI_TIME64>,     // OMNI_TIME64
     NewUniqueVector<OMNI_TIMESTAMP>,  // OMNI_TIMESTAMP
-    nullptr,                          // OMNI_INTERVAL_MONTHS
-    nullptr,                          // OMNI_INTERVAL_DAY_TIME
+    NewUniqueVector<OMNI_INTERVAL_MONTHS>, // OMNI_INTERVAL_MONTHS
+    NewUniqueVector<OMNI_INTERVAL_DAY_TIME>, // OMNI_INTERVAL_DAY_TIME
     NewUniqueVector<OMNI_VARCHAR>,    // OMNI_VARCHAR
     NewUniqueVector<OMNI_CHAR>,       // OMNI_CHAR
     NewUniqueVector<OMNI_CONTAINER>,  // OMNI_CONTAINER

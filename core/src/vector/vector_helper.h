@@ -273,7 +273,9 @@ public:
     template <typename T> static BaseVector *DecodeFlatDictionaryVector(BaseVector *vector)
     {
         int size = vector->GetSize();
-        auto *flatVector = new Vector<T>(size);
+        auto id = vector->GetTypeId();
+        auto *flatVector = id == type::OMNI_INTERVAL_MONTHS || id == type::OMNI_INTERVAL_DAY_TIME
+            ? new Vector<T>(size, id) : new Vector<T>(size);
         auto dicVector = reinterpret_cast<Vector<DictionaryContainer<T>> *>(vector);
         for (int i = 0; i < size; i++) {
             if (dicVector->IsNull(i)) {

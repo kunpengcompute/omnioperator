@@ -96,10 +96,12 @@ public class DictionaryVec extends FixedWidthVec {
         Vec vector = VecFactory.createFlatVec(size, dataType);
         vector.setNulls(0, getValuesNulls(0, size), 0, size);
         switch (dataType.getId()) {
+            case OMNI_INTERVAL_MONTHS:
             case OMNI_INT:
             case OMNI_DATE32:
                 setValue(size, (IntVec) vector);
                 break;
+            case OMNI_INTERVAL_DAY_TIME:
             case OMNI_LONG:
             case OMNI_TIMESTAMP:
             case OMNI_DATE64:

@@ -209,7 +209,7 @@ std::shared_ptr<OperatorFactory> GroupingOperator::CreateResidualOperatorFactory
         aggregationNode->GetMaskColumns(), inputRaws, aggregationNode->GetOutputPartials(),
         aggregationNode->GetIsStatisticalAggregate(), aggregationNode->OutputType(), aggregationNode->Sources()[0],
         aggregationNode->GetStep(), aggregationNode->IsMixedInputExpected(), aggregationNode->IsMixedOutputEnabled(),
-        aggregationNode->GetAggUdafNames());
+        aggregationNode->GetAggUdafNames(), aggregationNode->GetPercentileOptions());
     if (aggregationNode->GetGroupByKeys().empty()) {
         return std::shared_ptr<AggregationWithExprOperatorFactory>(
             AggregationWithExprOperatorFactory::CreateAggregationWithExprOperatorFactory(residualPlanNoded,

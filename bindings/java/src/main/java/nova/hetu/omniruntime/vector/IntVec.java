@@ -4,6 +4,7 @@
 
 package nova.hetu.omniruntime.vector;
 
+import nova.hetu.omniruntime.type.DataType;
 import nova.hetu.omniruntime.type.IntDataType;
 
 /**
@@ -16,6 +17,18 @@ public class IntVec extends FixedWidthVec {
 
     public IntVec(int size) {
         super(size * BYTES, size, VecEncoding.OMNI_VEC_ENCODING_FLAT, IntDataType.INTEGER);
+    }
+
+    public IntVec(int size, DataType dataType) {
+        super(size * BYTES, size, VecEncoding.OMNI_VEC_ENCODING_FLAT, dataType);
+    }
+
+    public IntVec(long nativeVector, DataType dataType) {
+        super(nativeVector, dataType, BYTES);
+    }
+
+    public IntVec(long nativeVector, long valueAddress, long nullAddress, int size, DataType dataType) {
+        super(nativeVector, valueAddress, nullAddress, BYTES * size, size, dataType);
     }
 
     public IntVec(long nativeVector) {

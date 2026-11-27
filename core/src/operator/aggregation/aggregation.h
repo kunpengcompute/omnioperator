@@ -9,6 +9,7 @@
 #include <thread>
 #include "operator/operator_factory.h"
 #include "operator/aggregation/aggregator/only_aggregator_factory.h"
+#include "operator/aggregation/aggregator/percentile_options.h"
 #include "memory/memory_pool.h"
 #include "operator/status.h"
 
@@ -56,6 +57,8 @@ public:
         return maskCols;
     }
 
+    void SetPercentileOptions(const PercentileOptionsByMeasure &options) { percentileOptions_ = options; }
+
     virtual OmniStatus Init() = 0;
     virtual OmniStatus Close() = 0;
 
@@ -67,6 +70,7 @@ public:
         const std::vector<std::string> &udafNames = {});
 
 protected:
+    PercentileOptionsByMeasure percentileOptions_;
     std::vector<bool> inputRaws;
     std::vector<bool> outputPartials;
     std::vector<int32_t> maskCols;

@@ -19,7 +19,8 @@ HashAggregationWithExprOperatorFactory::HashAggregationWithExprOperatorFactory(
     std::vector<omniruntime::expressions::Expr *> &aggFilters, DataTypes &sourceDataTypes,
     std::vector<DataTypes> &aggOutputTypes, std::vector<uint32_t> &aggFuncTypes, std::vector<uint32_t> &maskColumns,
     std::vector<bool> &inputRaws, std::vector<bool> &outputPartial, const OperatorConfig &operatorConfig,
-    config::QueryConfig queryConfig, AggregationNode::Step step, bool mixedInputExpected, bool mixedOutputEnabled, const std::vector<std::string> &aggUdafNames)
+    config::QueryConfig queryConfig, AggregationNode::Step step, bool mixedInputExpected, bool mixedOutputEnabled, const std::vector<std::string> &aggUdafNames,
+    const PercentileOptionsByMeasure &percentileOptions)
 {
     this->queryConfig_ = queryConfig;
     uint32_t aggColNum = 0;
@@ -113,6 +114,7 @@ HashAggregationWithExprOperatorFactory::HashAggregationWithExprOperatorFactory(
     this->hashAggOperatorFactory->SetNormalizedKeyEnabledForFactory(
         queryConfig.HashAggNormalizedKeyEnabled());
     this->hashAggOperatorFactory->SetSveHashAggEnabledForFactory(queryConfig.SveHashAggEnabled());
+    this->hashAggOperatorFactory->SetPercentileOptions(percentileOptions);
     this->hashAggOperatorFactory->Init();
 }
 
@@ -151,7 +153,7 @@ HashAggregationWithExprOperatorFactory *HashAggregationWithExprOperatorFactory::
                                                       aggFuncTypes, maskColsVector, inputRaws, outputPartial,
                                                       *operatorConfig, queryConfig, planNode->GetStep(),
                                                       planNode->IsMixedInputExpected(), planNode->IsMixedOutputEnabled(),
-                                                      planNode->GetAggUdafNames());
+                                                      planNode->GetAggUdafNames(), planNode->GetPercentileOptions());
 }
 
 Operator *HashAggregationWithExprOperatorFactory::CreateOperator()

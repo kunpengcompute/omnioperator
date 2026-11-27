@@ -48,6 +48,10 @@ DataTypePtr DataTypeJsonParser(const nlohmann::json &dataTypeJson)
             return IntType();
         case OMNI_LONG:
             return LongType();
+        case OMNI_INTERVAL_MONTHS:
+            return std::make_shared<IntervalMonthsDataType>();
+        case OMNI_INTERVAL_DAY_TIME:
+            return std::make_shared<IntervalDayTimeDataType>();
         case OMNI_TIMESTAMP:
             return TimestampType();
         case OMNI_DOUBLE:

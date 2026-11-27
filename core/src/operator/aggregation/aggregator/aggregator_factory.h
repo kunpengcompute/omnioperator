@@ -689,7 +689,9 @@ public:
 
 template <class T> class MaskAggregatorFactory : public AggregatorFactory {
 public:
-    explicit MaskAggregatorFactory(int32_t maskCol) : maskColumnId(maskCol), realFactory(std::make_unique<T>()) {}
+    template <typename... Args>
+    explicit MaskAggregatorFactory(int32_t maskCol, Args &&...args)
+        : maskColumnId(maskCol), realFactory(std::make_unique<T>(std::forward<Args>(args)...)) {}
     ~MaskAggregatorFactory() override = default;
 
     std::unique_ptr<Aggregator> CreateAggregator(const DataTypes &inputTypes, const DataTypes &outputTypes,
