@@ -57,11 +57,16 @@ void ClearRecordBatch(std::vector<BaseVector*>& recordBatch)
 
 using ColumnReaders = std::vector<std::shared_ptr<ParquetColumnReader>>;
 
+// Trailing pool param forwards the per-task pool from ParquetReader's
+// options_->GetTaskPool() through to the hot CreateVector allocation inside
+// common::GetFlatBaseVectorsFromBitMark. Symmetric with OrcReader.cpp.
 uint64_t FilterData(uint8_t *bitMark, std::vector<BaseVector*> *recordBatch, int32_t vectorSize,
-                    const std::set<int32_t>& isNullSet, const std::set<int32_t>& isNotNullSet)
+                    const std::set<int32_t>& isNullSet, const std::set<int32_t>& isNotNullSet,
+                    omniruntime::mem::OmniTaskMemoryPool *taskPool)
 {
     std::vector<BaseVector*> resultBatch;
-    if (common::GetFlatBaseVectorsFromBitMark(*recordBatch, resultBatch, bitMark, vectorSize, isNullSet, isNotNullSet)) {
+    if (common::GetFlatBaseVectorsFromBitMark(*recordBatch, resultBatch, bitMark, vectorSize, isNullSet, isNotNullSet,
+                                              taskPool)) {
         ClearRecordBatch(*recordBatch);
         *recordBatch = std::move(resultBatch);
         return (*recordBatch)[0]->GetSize();
@@ -70,12 +75,13 @@ uint64_t FilterData(uint8_t *bitMark, std::vector<BaseVector*> *recordBatch, int
     return vectorSize;
 }
 
-void PackOneColumn(BaseVector *&col, uint8_t *bitMark, int32_t vectorSize, bool isAllNull, bool isAllNotNull) {
+void PackOneColumn(BaseVector *&col, uint8_t *bitMark, int32_t vectorSize, bool isAllNull, bool isAllNotNull,
+                   omniruntime::mem::OmniTaskMemoryPool *taskPool) {
     std::vector<BaseVector *> one{col}, out;
     std::set<int32_t> nullSet, notNullSet;
     if (isAllNull) nullSet.insert(0);
     if (isAllNotNull) notNullSet.insert(0);
-    if (common::GetFlatBaseVectorsFromBitMark(one, out, bitMark, vectorSize, nullSet, notNullSet)) {
+    if (common::GetFlatBaseVectorsFromBitMark(one, out, bitMark, vectorSize, nullSet, notNullSet, taskPool)) {
         col = out[0];
         delete one[0];
     }
@@ -163,7 +169,7 @@ Status DecodeAllColumns(ColumnReaders &readers, std::vector<BaseVector *> &batch
 
 void FinishPackedBatch(ColumnReaders &readers, common::PredicateCondition *pred, std::vector<BaseVector *> &batch,
                        uint8_t *bits, int32_t read_size, int32_t pass_n, long *batchRowSize,
-                       FilterBatchState &filter_batch)
+                       FilterBatchState &filter_batch, omniruntime::mem::OmniTaskMemoryPool *taskPool)
 {
     if (pass_n <= 0) {
         return;
@@ -188,7 +194,7 @@ void FinishPackedBatch(ColumnReaders &readers, common::PredicateCondition *pred,
             }
             const int32_t col = static_cast<int32_t>(i);
             PackOneColumn(batch[i], bits, read_size, nullSet.count(col) != 0,
-                          notNullSet.count(col) != 0 || !batch[i]->HasNull());
+                          notNullSet.count(col) != 0 || !batch[i]->HasNull(), taskPool);
         }
     }
     filter_batch.columns_packed = true;
@@ -197,7 +203,8 @@ void FinishPackedBatch(ColumnReaders &readers, common::PredicateCondition *pred,
 
 Status DecodeWithPushedFilter(ColumnReaders &readers, common::PredicateCondition *pred,
                               const std::set<int32_t> &filter_cols, std::vector<BaseVector *> &batch,
-                              long *batchRowSize, int64_t read_size, FilterBatchState &filter_batch)
+                              long *batchRowSize, int64_t read_size, FilterBatchState &filter_batch,
+                              omniruntime::mem::OmniTaskMemoryPool *taskPool)
 {
     const int32_t n = static_cast<int32_t>(read_size);
     uint8_t *bits = pred->MutableBitMark();
@@ -236,7 +243,7 @@ Status DecodeWithPushedFilter(ColumnReaders &readers, common::PredicateCondition
         }
         RETURN_NOT_OK(readers[i]->NextBatch(read_size, &batch[i]));
     }
-    FinishPackedBatch(readers, pred, batch, bits, n, pass_n, batchRowSize, filter_batch);
+    FinishPackedBatch(readers, pred, batch, bits, n, pass_n, batchRowSize, filter_batch, taskPool);
     return Status::OK();
 }
 
@@ -263,8 +270,11 @@ bool ReadAndFilterData(ParquetRowReader& rowReaderPtr,
         if (filter_batch.columns_packed) {
             return false;
         }
+        // Thread the per-task pool from ParquetReader's options_->GetTaskPool()
+        // (same source as OrcRowReader).
+        auto* taskPool = rowReaderPtr.GetTaskPool();
         batchRowSize = FilterData(bitMark, recordBatch, vectorSize, predicateCondition->getIsAllNullColumns(),
-                                  predicateCondition->getIsAllNotNullColumns());
+                                  predicateCondition->getIsAllNotNullColumns(), taskPool);
     } catch (const std::exception &e) {
         ClearRecordBatch(*recordBatch);
         throw OmniException("OPERATOR_RUNTIME_ERROR", std::string("Parquet predicate filtering failed: ") + e.what());
@@ -472,7 +482,8 @@ Status ParquetReader::ReadOneBatch(std::vector<omniruntime::vec::BaseVector*> &b
         filter_batch_.ClearReadSize();
         return DecodeAllColumns(columnReaders, batch, read_size);
     }
-    return DecodeWithPushedFilter(columnReaders, pred.get(), filter_cols, batch, batchRowSize, read_size, filter_batch_);
+    return DecodeWithPushedFilter(columnReaders, pred.get(), filter_cols, batch, batchRowSize, read_size, filter_batch_,
+                                  options_->GetTaskPool());
 }
 
 Status ParquetReader::GetRecordBatchReader(const std::vector<int> &row_group_indices,
@@ -480,6 +491,16 @@ Status ParquetReader::GetRecordBatchReader(const std::vector<int> &row_group_ind
 {
     std::shared_ptr<::arrow::Schema> batch_schema;
     RETURN_NOT_OK(GetFieldReaders(row_group_indices, column_indices, &columnReaders, &batch_schema));
+
+    // Thread the per-task pool down to every column reader's leaf record reader so the
+    // bulk decode in ParquetTypedRecordReader::InitVec allocates pool-accounted output
+    // Vectors. nullptr is tolerated by the pool-bound Vector ctor. Symmetric with ORC.
+    auto* taskPool = options_ != nullptr ? options_->GetTaskPool() : nullptr;
+    for (const auto& columnReader : columnReaders) {
+        if (columnReader != nullptr) {
+            columnReader->SetTaskPool(taskPool);
+        }
+    }
 
     int64_t num_rows = 0;
     for(int row_group : row_group_indices) {
