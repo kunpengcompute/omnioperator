@@ -15,6 +15,7 @@
 #include "../functions/ConcatFunction.h"
 #include "../functions/ReverseFunction.h"
 #include "../functions/ParseUrl.h"
+#include "../functions/SparkParseUrl.h"
 #include "../functions/FusedMd5ConcatWsFunction.h"
 #ifdef OMNI_HAVE_ISAL_CRYPTO_MD5
 #include "../functions/Md5VectorFunction.h"
@@ -26,6 +27,14 @@ void RegisterStringFunctions(const std::string &prefix)
 {
     RegisterFunction<InstrFunction, int32_t, std::string_view, std::string_view>(prefix + "instr", {OMNI_VARCHAR, OMNI_VARCHAR}, OMNI_INT);
     RegisterFunction<ReplaceFunction, std::string, std::string_view, std::string_view, std::string_view>(prefix + "replace", {OMNI_VARCHAR, OMNI_VARCHAR, OMNI_VARCHAR}, OMNI_VARCHAR);
+    // Spark parse_url has a trailing native-only argument for the JVM's URI scope rules.
+    // Use a distinct name because the previous three-string signature takes a query key.
+    RegisterFunction<SparkParseUrlFunction, std::string, std::string_view, std::string_view, std::string_view>(
+        prefix + "parse_url_spark_with_scope", {OMNI_VARCHAR, OMNI_VARCHAR, OMNI_VARCHAR}, OMNI_VARCHAR);
+    RegisterFunction<SparkParseUrlFunction, std::string, std::string_view, std::string_view, std::string_view,
+        std::string_view>(
+        prefix + "parse_url_spark_with_scope", {OMNI_VARCHAR, OMNI_VARCHAR, OMNI_VARCHAR, OMNI_VARCHAR}, OMNI_VARCHAR);
+
     // parse_url(url, part[, key]) -> varchar
     // Supports all CHAR/VARCHAR argument combinations.
     RegisterFunction<ParseUrlFunction, std::string, std::string_view, std::string_view>(
