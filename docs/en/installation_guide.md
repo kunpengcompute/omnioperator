@@ -181,10 +181,12 @@ This section describes the requirements for installing dependency packages and c
 |--|--|--|
 |GCC/G++|openEuler 20.03: 7.3.0|[Link](https://mirrors.tuna.tsinghua.edu.cn/gnu/gcc/gcc-7.3.0/gcc-7.3.0.tar.gz)|
 |GCC/G++|openEuler 22.03: 10.3.0|[Link](https://mirrors.tuna.tsinghua.edu.cn/gnu/gcc/gcc-10.3.0/gcc-10.3.0.tar.gz)|
+|GCC/G++|openEuler 24.03: 12.3.0|[Link](https://mirrors.tuna.tsinghua.edu.cn/gnu/gcc/gcc-12.3.0/gcc-12.3.0.tar.gz)|
 |Autoconf|2.69|[Link](https://ftp.gnu.org/gnu/autoconf/autoconf-2.69.tar.gz)|
 |CMake|3.20.5|[Link](https://github.com/Kitware/CMake/releases/download/v3.20.5/cmake-3.20.5-linux-aarch64.tar.gz)|
 
-1. Install GCC/G++. The following uses version 7.3.0 as an example.
+1. Install GCC/G++. The following uses version 7.3.0 as an example. To install another version, replace `7.3.0` in the following commands with the corresponding version in [**Table 1** Software required for source code compilation](#software).
+
     1. Check whether the GCC/G++ version is the target version.
 
             ```bash
@@ -192,24 +194,88 @@ This section describes the requirements for installing dependency packages and c
             g++ --version
             ```
 
-    2. Compile and install GCC/G++.
+    2. Prepare GMP, MPFR, and MPC.
+
+        Before building GCC, prepare GMP 4.2 or later, MPFR 3.1.0 or later, and MPC 0.8.0 or later. If any dependency is missing, `configure` exits with this error: `configure: error: Building GCC requires GMP 4.2+, MPFR 3.1.0+ and MPC 0.8.0+`.
+
+        If the node can access the Internet, extract the GCC source package and run the official script in the source directory. The script accesses the GCC infrastructure site, and `wget` or `curl` must already be installed.
 
             ```bash
-            # Extract the installation package and go to the gcc-7.3.0 directory.
             tar -zxvf gcc-7.3.0.tar.gz
             cd gcc-7.3.0
-            # Perform compilation and installation.
+            ./contrib/download_prerequisites
+            ```
+
+        An offline environment cannot run that script. Download the GMP, MPFR, and MPC source packages that match the GCC version in advance. Upload them to the GCC source directory (the same directory as `configure`, not the `build` directory created later), extract them, and create directory links without version numbers. Use the versions recorded in `contrib/download_prerequisites` of that GCC source package:
+
+        - GCC 7.3.0 and GCC 10.3.0: GMP 6.1.0, MPFR 3.1.4, and MPC 1.0.3.
+        - GCC 12.3.0: GMP 6.2.1, MPFR 4.1.0, and MPC 1.2.1.
+
+        Download URLs:
+
+        - [GMP 6.1.0](https://mirrors.tuna.tsinghua.edu.cn/gnu/gmp/gmp-6.1.0.tar.bz2), [MPFR 3.1.4](https://mirrors.tuna.tsinghua.edu.cn/gnu/mpfr/mpfr-3.1.4.tar.bz2), and [MPC 1.0.3](https://mirrors.tuna.tsinghua.edu.cn/gnu/mpc/mpc-1.0.3.tar.gz)
+        - [GMP 6.2.1](https://mirrors.tuna.tsinghua.edu.cn/gnu/gmp/gmp-6.2.1.tar.bz2), [MPFR 4.1.0](https://mirrors.tuna.tsinghua.edu.cn/gnu/mpfr/mpfr-4.1.0.tar.bz2), and [MPC 1.2.1](https://mirrors.tuna.tsinghua.edu.cn/gnu/mpc/mpc-1.2.1.tar.gz)
+
+        Run the following commands in the `gcc-7.3.0` source directory. The source packages are already in the current directory. For GCC 12.3.0, replace the file and directory names with the 6.2.1, 4.1.0, and 1.2.1 packages.
+
+            ```bash
+            tar -xf gmp-6.1.0.tar.bz2
+            tar -xf mpfr-3.1.4.tar.bz2
+            tar -xf mpc-1.0.3.tar.gz
+            ln -sfn gmp-6.1.0 gmp
+            ln -sfn mpfr-3.1.4 mpfr
+            ln -sfn mpc-1.0.3 mpc
+            ```
+
+        >![](public_sys-resources/icon-note.gif) **NOTE:** 
+        >If the node can access the Internet and the system packages meet the minimum versions above, you can also run `yum install -y gmp-devel mpfr-devel libmpc-devel`. If the `gmp`, `mpfr`, and `mpc` directories are already in the source tree, the system development packages are unnecessary. In an offline environment, use the source packages.
+
+    3. Clear `LIBRARY_PATH`.
+
+        >![](public_sys-resources/icon-notice.gif) **NOTICE:** 
+        >Check `LIBRARY_PATH` before running `configure`. If it contains the current directory `.` (the value is `.`, `.:...`, `...:.:...`, or `...:.`), `configure` exits immediately with `configure: error: LIBRARY_PATH shouldn't contain the current directory when building gcc`. This variable is usually set in `/etc/profile` or `~/.bashrc`. After you run `unset` in the current terminal, if a new terminal still contains `.`, delete that entry from the configuration file, log in again or run `source`, and then continue the build.
+
+            ```bash
+            echo "LIBRARY_PATH=${LIBRARY_PATH}"
+            unset LIBRARY_PATH
+            ```
+
+        If the service environment still needs `LIBRARY_PATH`, restore it after GCC is installed, and make sure it does not contain the current directory `.`.
+
+    4. Compile and install GCC/G++.
+
+        >![](public_sys-resources/icon-notice.gif) **NOTICE:** 
+        >Building libsanitizer in GCC 10.3.0 fails on openEuler 24.03 SP1. A full build stops in the libsanitizer subdirectory: `make[3]: *** [Makefile:528: all-recursive] Error 1`. Add `--disable-libsanitizer` to `configure` to skip this component. This guide needs only C/C++ and does not depend on libsanitizer.
+
+            ```bash
+            # If the previous steps have not extracted the package or entered the source directory, run:
+            # tar -zxvf gcc-7.3.0.tar.gz && cd gcc-7.3.0
             mkdir build && cd build
-            ../configure --prefix=/usr/local/gcc-7.3.0 --enable-languages=c,c++ --disable-multilib 
+            ../configure --prefix=/usr/local/gcc-7.3.0 --enable-languages=c,c++ --disable-multilib --disable-libsanitizer
             make -j$(nproc)
             make install
-            # Set environment variables.
+            ```
+
+    5. Set environment variables and verify the installation.
+
+        >![](public_sys-resources/icon-notice.gif) **NOTICE:** 
+        >The dynamic linker searches every directory in `LD_LIBRARY_PATH` before the default system path `/usr/lib64`. The `libstdc++` shipped with a self-built GCC may be older than the version required by the system cmake. For example, `libstdc++` from GCC 10.3.0 does not provide `GLIBCXX_3.4.29`. If `LD_LIBRARY_PATH` contains `/usr/local/gcc-10.3.0/lib64` and `/usr/lib64` is not listed before it, `cmake --version` fails with `cmake: /usr/local/gcc-10.3.0/lib64/libstdc++.so.6: version 'GLIBCXX_3.4.29' not found`. Add `/usr/lib64` to `LD_LIBRARY_PATH` and place it before the `lib64` directory of the self-built GCC.
+
+        If `LD_LIBRARY_PATH` is not set, do not append `$LD_LIBRARY_PATH`. A trailing empty entry is treated as the current directory.
+
+            ```bash
             echo 'export PATH=/usr/local/gcc-7.3.0/bin:$PATH' >> /etc/profile
-            echo 'export LD_LIBRARY_PATH=/usr/local/gcc-7.3.0/lib64:$LD_LIBRARY_PATH' >> /etc/profile
+            echo 'export LD_LIBRARY_PATH=/usr/lib64:/usr/local/gcc-7.3.0/lib64' >> /etc/profile
             source /etc/profile
-            # Verify the Installation.
             gcc --version
             g++ --version
+            ```
+
+        If `LD_LIBRARY_PATH` already exists, skip the `LD_LIBRARY_PATH` assignment in the previous block and run the following commands instead. Confirm that `/usr/lib64` comes before the GCC `lib64` directory. For another GCC version, replace `gcc-7.3.0` with the actual directory. For example, GCC 10.3.0 uses `/usr/local/gcc-10.3.0`. If `/etc/profile` already places the GCC `lib64` directory first, correct that line and then run `source /etc/profile`.
+
+            ```bash
+            echo 'export LD_LIBRARY_PATH=/usr/lib64:/usr/local/gcc-7.3.0/lib64:$LD_LIBRARY_PATH' >> /etc/profile
+            source /etc/profile
             ```
 
 2. Compile and install Autoconf.
@@ -237,6 +303,10 @@ This section describes the requirements for installing dependency packages and c
             ```
 
 3. Install CMake.
+
+    >![](public_sys-resources/icon-notice.gif) **NOTICE:** 
+    >If `cmake --version` reports `version 'GLIBCXX_3.4.29' not found` and the library path points to `/usr/local/gcc-<version>/lib64/libstdc++.so.6`, the self-built GCC `lib64` directory is listed before the system library in `LD_LIBRARY_PATH`. Follow "Set environment variables and verify the installation" above, put `/usr/lib64` before the GCC path, run `source /etc/profile`, and check the version again. Run `echo "$LD_LIBRARY_PATH"` to confirm the order. `/usr/lib64` must appear before `/usr/local/gcc-<version>/lib64`.
+
     1. Check whether the CMake version is the target version.
 
             ```bash
@@ -256,7 +326,7 @@ This section describes the requirements for installing dependency packages and c
             ```
 
 - Before installing OmniOperator, deploy necessary components in the cluster environment by following instructions in [**Table 2**  OS and software requirements](#os_and_software_requirements).
-- Before configuring environment variables, check whether the environment variable  **LD\_LIBRARY\_PATH**  exists in your environment. If the environment variable does not exist, you do not need to add  **$LD\_LIBRARY\_PATH**  during configuration, so as to prevent irrelevant content from being introduced to the current path. Otherwise, security problems may occur. All environment variable export operations in this document comply with this principle. Take  **LD\_LIBRARY\_PATH**  as an example. If  **LD\_LIBRARY\_PATH**  already exists in your environment, use  **export LD\_LIBRARY\_PATH=_$LD\_LIBRARY\_PATH:/xxx_**. Otherwise, use  **export LD\_LIBRARY\_PATH=_/xxx_**.
+- Before configuring environment variables, check whether the environment variable  **LD\_LIBRARY\_PATH**  exists in your environment. If the environment variable does not exist, you do not need to add  **$LD\_LIBRARY\_PATH**  during configuration, so as to prevent irrelevant content from being introduced to the current path. Otherwise, security problems may occur. All environment variable export operations in this document comply with this principle. Take  **LD\_LIBRARY\_PATH**  as an example. If  **LD\_LIBRARY\_PATH**  already exists in your environment, use  **export LD\_LIBRARY\_PATH=_$LD\_LIBRARY\_PATH:/xxx_**. Otherwise, use  **export LD\_LIBRARY\_PATH=_/xxx_**. The self-built GCC library path is an exception: **/usr/lib64** must come before **/usr/local/gcc-\<version\>/lib64**. Appending only the GCC **lib64** directory still overrides the system **libstdc++** and prevents the system cmake from running. For the exact setting, see "Install GCC/G++" above.
 
 This section describes the requirements for installing dependency packages and configuring environment variables on each node before installing OmniOperator.
 

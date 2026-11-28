@@ -154,7 +154,7 @@ OmniOperator算子加速组网规划的环境由4台服务器组成，使用存�
       <td>Dependency_library_Gluten.zip</td>
       <td>开源</td>
       <td>Gluten运行时所依赖的库文件。</td>
-      <td><a href="https://gitcode.com/openeuler/OmniOperator/releases/download/26.1.0-OmniOperator-2.1.0-release/Dependency_library_Gluten.zip">获取链接</a></td>
+      <td><a href="https://gitcode.com/openeuler/OmniOperator/releases/download/26.1.0-OmniOperator-2.2.0-release/Dependency_library_Gluten.zip">获取链接</a></td>
     </tr>
     <tr>
       <td rowspan="1">5</td>
@@ -226,33 +226,98 @@ OmniOperator算子加速组网规划的环境由4台服务器组成，使用存�
   </tbody>
 </table>
 
-1. 编译安装GCC/G++。以7.3.0版本为例：
+1. 编译安装GCC/G++。以7.3.0版本为例。安装其他版本时，请将下文命令中的`7.3.0`替换为[**表 1** 源码编译前需要配置的软件](#源码编译前需要配置的软件)中的对应版本。
+
     1. 查看GCC/G++版本，确认是否为目标版本。
 
         ```shell
-        gcc --version 
-        g++ --version        
-        ```    
-
-    2. 编译安装GCC/G++。
-
-      ```shell
-        # 解压安装包并进入目录gcc-7.3.0
-        tar -zxvf gcc-7.3.0.tar.gz
-        cd gcc-7.3.0
-        # 编译安装
-        mkdir build && cd build
-        ../configure --prefix=/usr/local/gcc-7.3.0 --enable-languages=c,c++ --disable-multilib 
-        make -j$(nproc)
-        make install
-        # 设置环境变量
-        echo 'export PATH=/usr/local/gcc-7.3.0/bin:$PATH' >> /etc/profile
-        echo 'export LD_LIBRARY_PATH=/usr/local/gcc-7.3.0/lib64:$LD_LIBRARY_PATH' >> /etc/profile
-        source /etc/profile
-        # 验证安装是否成功
         gcc --version
         g++ --version
-      ```   
+        ```
+
+    2. 准备GMP、MPFR和MPC。
+
+        编译GCC前必须先准备GMP 4.2及以上、MPFR 3.1.0及以上、MPC 0.8.0及以上。缺少任一依赖时，`configure`会报错并退出：`configure: error: Building GCC requires GMP 4.2+, MPFR 3.1.0+ and MPC 0.8.0+`。
+
+        有网络时，解压GCC源码后可在源码目录执行官方脚本下载依赖。脚本需要访问GCC基础设施站点，且系统中需已安装`wget`或`curl`。
+
+        ```shell
+        tar -zxvf gcc-7.3.0.tar.gz
+        cd gcc-7.3.0
+        ./contrib/download_prerequisites
+        ```
+
+        离线环境无法执行上述脚本。请提前按待编译的GCC版本下载GMP、MPFR、MPC源码包，上传到GCC源码目录（与`configure`同级，不要放到随后创建的`build`目录），解压后建立不带版本号的目录链接。版本号以该GCC源码包内`contrib/download_prerequisites`的记录为准：
+
+        - GCC 7.3.0、GCC 10.3.0：GMP 6.1.0、MPFR 3.1.4、MPC 1.0.3。
+        - GCC 12.3.0：GMP 6.2.1、MPFR 4.1.0、MPC 1.2.1。
+
+        获取地址：
+
+        - [GMP 6.1.0](https://mirrors.tuna.tsinghua.edu.cn/gnu/gmp/gmp-6.1.0.tar.bz2)、[MPFR 3.1.4](https://mirrors.tuna.tsinghua.edu.cn/gnu/mpfr/mpfr-3.1.4.tar.bz2)、[MPC 1.0.3](https://mirrors.tuna.tsinghua.edu.cn/gnu/mpc/mpc-1.0.3.tar.gz)
+        - [GMP 6.2.1](https://mirrors.tuna.tsinghua.edu.cn/gnu/gmp/gmp-6.2.1.tar.bz2)、[MPFR 4.1.0](https://mirrors.tuna.tsinghua.edu.cn/gnu/mpfr/mpfr-4.1.0.tar.bz2)、[MPC 1.2.1](https://mirrors.tuna.tsinghua.edu.cn/gnu/mpc/mpc-1.2.1.tar.gz)
+
+        以下命令在`gcc-7.3.0`源码目录中执行，源码包已放在当前目录。编译GCC 12.3.0时，请将文件名和目录名替换为6.2.1、4.1.0、1.2.1对应的包。
+
+        ```shell
+        tar -xf gmp-6.1.0.tar.bz2
+        tar -xf mpfr-3.1.4.tar.bz2
+        tar -xf mpc-1.0.3.tar.gz
+        ln -sfn gmp-6.1.0 gmp
+        ln -sfn mpfr-3.1.4 mpfr
+        ln -sfn mpc-1.0.3 mpc
+        ```
+
+        >![](public_sys-resources/icon-note.gif) **说明：** 
+        >有网络且系统安装包版本满足上述最低要求时，也可以执行`yum install -y gmp-devel mpfr-devel libmpc-devel`。已经在源码目录放置`gmp`、`mpfr`、`mpc`时，不必再安装系统开发包。离线环境请使用源码包。
+
+    3. 清理`LIBRARY_PATH`。
+
+        >![](public_sys-resources/icon-notice.gif) **须知：** 
+        >执行`configure`之前请检查`LIBRARY_PATH`。若其中包含当前目录`.`（取值为`.`、`.:...`、`...:.:...`或`...:.`），`configure`会直接报错退出：`configure: error: LIBRARY_PATH shouldn't contain the current directory when building gcc`。该变量通常写在`/etc/profile`或`~/.bashrc`中。当前终端执行`unset`后，若新开终端仍然带有`.`，请从上述配置文件中删掉对应项，再重新登录或执行`source`后继续编译。
+
+        ```shell
+        echo "LIBRARY_PATH=${LIBRARY_PATH}"
+        unset LIBRARY_PATH
+        ```
+
+        若业务环境仍需保留`LIBRARY_PATH`，请在GCC安装完成后再恢复，并确认其中不含当前目录`.`。
+
+    4. 编译安装GCC/G++。
+
+        >![](public_sys-resources/icon-notice.gif) **须知：** 
+        >GCC 10.3.0在openEuler 24.03 SP1上编译libsanitizer存在兼容性问题，默认全量编译会在libsanitizer子目录失败：`make[3]: *** [Makefile:528: all-recursive] Error 1`。`configure`时请增加`--disable-libsanitizer`跳过该组件。本文编译仅使用C/C++，不依赖libsanitizer。
+
+        ```shell
+        # 若前面的步骤尚未解压并进入源码目录，请先执行：
+        # tar -zxvf gcc-7.3.0.tar.gz && cd gcc-7.3.0
+        mkdir build && cd build
+        ../configure --prefix=/usr/local/gcc-7.3.0 --enable-languages=c,c++ --disable-multilib --disable-libsanitizer
+        make -j$(nproc)
+        make install
+        ```
+
+    5. 配置环境变量并验证安装。
+
+        >![](public_sys-resources/icon-notice.gif) **须知：** 
+        >动态链接器会先搜索`LD_LIBRARY_PATH`的全部路径，再搜索系统默认路径`/usr/lib64`。自编译GCC的`libstdc++`可能低于系统cmake所需版本。例如GCC 10.3.0的`libstdc++`不包含`GLIBCXX_3.4.29`，只要`LD_LIBRARY_PATH`中包含`/usr/local/gcc-10.3.0/lib64`，且`/usr/lib64`没有排在它前面，随后执行`cmake --version`就会报错：`cmake: /usr/local/gcc-10.3.0/lib64/libstdc++.so.6: version 'GLIBCXX_3.4.29' not found`。请把`/usr/lib64`写进`LD_LIBRARY_PATH`，并放在自编译GCC的`lib64`之前。
+
+        环境中没有`LD_LIBRARY_PATH`时，不要在取值末尾追加`$LD_LIBRARY_PATH`，避免空路径项被当作当前目录。
+
+        ```shell
+        echo 'export PATH=/usr/local/gcc-7.3.0/bin:$PATH' >> /etc/profile
+        echo 'export LD_LIBRARY_PATH=/usr/lib64:/usr/local/gcc-7.3.0/lib64' >> /etc/profile
+        source /etc/profile
+        gcc --version
+        g++ --version
+        ```
+
+        环境中已经存在`LD_LIBRARY_PATH`时，不要执行上一段中的`LD_LIBRARY_PATH`赋值，改为执行下面的命令，并确认`/usr/lib64`位于GCC的`lib64`之前。安装其他版本时，将路径中的`gcc-7.3.0`换成实际目录，例如GCC 10.3.0对应`/usr/local/gcc-10.3.0`。若`/etc/profile`里已有把GCC的`lib64`放在最前面的配置，请先修改该行，再执行`source /etc/profile`。
+
+        ```shell
+        echo 'export LD_LIBRARY_PATH=/usr/lib64:/usr/local/gcc-7.3.0/lib64:$LD_LIBRARY_PATH' >> /etc/profile
+        source /etc/profile
+        ```
 
 2. 编译安装Autoconf。
 
@@ -281,6 +346,10 @@ OmniOperator算子加速组网规划的环境由4台服务器组成，使用存�
         ```
         
 3. 安装CMake。
+
+    >![](public_sys-resources/icon-notice.gif) **须知：** 
+    >若`cmake --version`报错`version 'GLIBCXX_3.4.29' not found`，且动态库路径指向`/usr/local/gcc-<版本>/lib64/libstdc++.so.6`，说明`LD_LIBRARY_PATH`中自编译GCC的`lib64`排在系统库之前。请按上文“配置环境变量并验证安装”，将`/usr/lib64`调整到GCC路径之前，执行`source /etc/profile`后重新检查。可用`echo "$LD_LIBRARY_PATH"`确认顺序，`/usr/lib64`应出现在`/usr/local/gcc-<版本>/lib64`之前。
+
     1. 查看CMake版本，确认是否为目标版本。
 
         ```shell 
@@ -300,7 +369,7 @@ OmniOperator算子加速组网规划的环境由4台服务器组成，使用存�
         ```
 
 - 安装OmniOperator算子加速前，集群环境请参见[**表 2** 操作系统和软件要求](#operating_system_and_software_requirements)完成相关组件部署。
-- 配置环境变量前请确认环境中是否已存在`LD_LIBRARY_PATH`环境变量。如果不存在则配置时无需追加`$LD_LIBRARY_PATH`，避免当前目录（cwd）被引入动态库查找路径，导致安全问题，全文中export环境变量操作均遵循此原则。以`LD_LIBRARY_PATH`为例，如果已存在则`export LD_LIBRARY_PATH=$LD_LIBRARY_PATH:/xxx`，不存在则`export LD_LIBRARY_PATH=/xxx`。
+- 配置环境变量前请确认环境中是否已存在`LD_LIBRARY_PATH`环境变量。如果不存在则配置时无需追加`$LD_LIBRARY_PATH`，避免当前目录（cwd）被引入动态库查找路径，导致安全问题，全文中export环境变量操作均遵循此原则。以`LD_LIBRARY_PATH`为例，如果已存在则`export LD_LIBRARY_PATH=$LD_LIBRARY_PATH:/xxx`，不存在则`export LD_LIBRARY_PATH=/xxx`。自编译GCC的库路径除外：必须写成`/usr/lib64`在前、`/usr/local/gcc-<版本>/lib64`在后。仅把GCC的`lib64`追加到末尾仍会盖过系统`libstdc++`，导致系统cmake无法运行。写法见上文“编译安装GCC/G++”。
 
 ### 安装依赖<a name="ZH-CN_TOPIC_0000002515782474"></a>
 
