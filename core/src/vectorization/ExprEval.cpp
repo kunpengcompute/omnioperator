@@ -25,6 +25,7 @@ BaseVector *PreserveDecimalType(BaseVector *source, BaseVector *projected)
     return projected;
 }
 
+// A constant payload can have a separate NULL bit for each row.
 template <typename T>
 BaseVector *ColumnProjectionHelper(BaseVector *colVec, int32_t numSelectedRows)
 {
@@ -32,8 +33,12 @@ BaseVector *ColumnProjectionHelper(BaseVector *colVec, int32_t numSelectedRows)
         auto *constVec = reinterpret_cast<ConstVector<T> *>(colVec);
         T val = constVec->GetConstValue();
         auto *newConst = new ConstVector<T>(val, colVec->GetTypeId(), numSelectedRows);
-        if (constVec->HasNull() && constVec->IsNull(0)) {
-            newConst->SetNulls(0, true, numSelectedRows);
+        if (constVec->HasNull()) {
+            if (constVec->GetSize() > 1) {
+                newConst->SetNulls(0, constVec->GetNullsBuffer(), numSelectedRows);
+            } else if (constVec->IsNull(0)) {
+                newConst->SetNulls(0, true, numSelectedRows);
+            }
         }
         return PreserveDecimalType(colVec, newConst);
     }
@@ -51,8 +56,16 @@ BaseVector *ColumnProjectionCopyPositionsHelper(BaseVector *colVec, int32_t *sel
         auto *constVec = reinterpret_cast<ConstVector<T> *>(colVec);
         T val = constVec->GetConstValue();
         auto *newConst = new ConstVector<T>(val, colVec->GetTypeId(), numSelectedRows);
-        if (constVec->HasNull() && constVec->IsNull(0)) {
-            newConst->SetNulls(0, true, numSelectedRows);
+        if (constVec->HasNull()) {
+            if (constVec->GetSize() > 1) {
+                for (int32_t i = 0; i < numSelectedRows; ++i) {
+                    if (constVec->IsNull(selectedRows[i])) {
+                        newConst->SetNull(i);
+                    }
+                }
+            } else if (constVec->IsNull(0)) {
+                newConst->SetNulls(0, true, numSelectedRows);
+            }
         }
         return PreserveDecimalType(colVec, newConst);
     }

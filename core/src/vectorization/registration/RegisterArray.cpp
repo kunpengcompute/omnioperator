@@ -18,6 +18,7 @@
 #include "vectorization/functions/ArrayCompactFunction.h"
 #include "vectorization/functions/ArrayContainsFunction.h"
 #include "vectorization/functions/ArrayRepeatFunction.h"
+#include "vectorization/functions/Sequence.h"
 #include "vectorization/functions/ArrayRemoveFunction.h"
 #include "vectorization/functions/ArrayDistinctFunction.h"
 #include "vectorization/functions/ArrayExceptFunction.h"
@@ -307,6 +308,21 @@ void RegisterArrayFunctions(const std::string &prefix)
         std::make_shared<ArrayRepeatFunction>());
     VectorFunction::RegisterVectorFunction("array_repeat", {OMNI_NONE, OMNI_BOOLEAN}, OMNI_ARRAY,
         std::make_shared<ArrayRepeatFunction>());
+
+    for (auto type : {OMNI_BYTE, OMNI_SHORT, OMNI_INT, OMNI_LONG}) {
+        VectorFunction::RegisterVectorFunction("sequence", {type, type}, OMNI_ARRAY,
+            MakeSequenceFunction(type, 2));
+        VectorFunction::RegisterVectorFunction("sequence", {type, type, type}, OMNI_ARRAY,
+            MakeSequenceFunction(type, 3));
+    }
+    for (auto type : {OMNI_DATE32, OMNI_TIMESTAMP}) {
+        VectorFunction::RegisterVectorFunction("sequence", {type, type, OMNI_VARCHAR}, OMNI_ARRAY,
+            MakeSequenceFunction(type, 3));
+        for (auto step : {OMNI_INT, OMNI_LONG, OMNI_INTERVAL_MONTHS, OMNI_INTERVAL_DAY_TIME, OMNI_ROW}) {
+            VectorFunction::RegisterVectorFunction("sequence", {type, type, step, OMNI_VARCHAR}, OMNI_ARRAY,
+                MakeSequenceFunction(type, 4, step));
+        }
+    }
 
     // Register array constructor function (variadic) for all supported element types
     // array(T, T, ..., T) -> array<T>: Constructs an array from a variable number of arguments
