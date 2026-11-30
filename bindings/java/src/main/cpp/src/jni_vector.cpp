@@ -11,6 +11,7 @@
 #include "vector/vector.h"
 #include "vector/mixed_vector.h"
 #include "vector/array_vector.h"
+#include "vector/sorted_group_boundaries.h"
 #include "jni_common_def.h"
 #include "operator/aggregation/container_vector.h"
 #include "type/data_type_serializer.h"
@@ -280,6 +281,39 @@ JNIEXPORT jlong JNICALL Java_nova_hetu_omniruntime_vector_VecBatch_newVectorBatc
     }
     env->ReleaseLongArrayElements(jVectorAddresses, vecAddresses, JNI_ABORT);
     return reinterpret_cast<uintptr_t>(reinterpret_cast<void *>(vecBatch));
+}
+
+JNIEXPORT jintArray JNICALL Java_nova_hetu_omniruntime_vector_VecBatch_findGroupStarts(JNIEnv *env, jclass,
+    jlongArray keyVectors, jint rowCount)
+{
+    JNI_METHOD_START
+    if (keyVectors == nullptr || rowCount < 0) {
+        return nullptr;
+    }
+    const jsize keyCount = env->GetArrayLength(keyVectors);
+    std::vector<jlong> addresses(keyCount);
+    if (keyCount > 0) {
+        env->GetLongArrayRegion(keyVectors, 0, keyCount, addresses.data());
+        if (env->ExceptionCheck()) {
+            return nullptr;
+        }
+    }
+    std::vector<BaseVector *> vectors;
+    vectors.reserve(keyCount);
+    for (auto address : addresses) {
+        vectors.push_back(reinterpret_cast<BaseVector *>(address));
+    }
+    const auto starts = FindSortedGroupStarts(vectors, rowCount);
+    if (!starts) {
+        return nullptr;
+    }
+    const auto length = static_cast<jsize>(starts->size());
+    auto result = env->NewIntArray(length);
+    if (result != nullptr && length > 0) {
+        env->SetIntArrayRegion(result, 0, length, starts->data());
+    }
+    return result;
+    JNI_METHOD_END(nullptr)
 }
 
 JNIEXPORT jlong JNICALL Java_nova_hetu_omniruntime_vector_VecBatch_newMixedBatchNative(JNIEnv *env, jclass jcls,

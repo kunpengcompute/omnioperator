@@ -162,6 +162,15 @@ public class VecBatch implements Closeable {
     public static native long newVectorBatchNative(long[] nativeVectors, int rowCount);
 
     /**
+     * Find the start row of each group in an already sorted batch.
+     *
+     * @param keyVectors borrowed native vector addresses in grouping key order
+     * @param rowCount number of rows in the batch
+     * @return increasing start rows including zero for a nonempty batch, or null if a key cannot be compared
+     */
+    public static native int[] findGroupStarts(long[] keyVectors, int rowCount);
+
+    /**
      * create vector batch based on the number of vectors for mix mode.
      *
      * @param nativeVectors native vector array
