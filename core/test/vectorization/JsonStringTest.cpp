@@ -258,7 +258,7 @@ TEST(JsonStringTest, FloatScalar) {
     BaseVector* result = nullptr;
     JsonStringTestHelper::ExecuteJsonString(vec, OMNI_FLOAT, result);
     JsonStringTestHelper::ValidateStringResult(result, 0, "1.5");
-    JsonStringTestHelper::ValidateStringResult(result, 1, "3");
+    JsonStringTestHelper::ValidateStringResult(result, 1, "3.0");
     JsonStringTestHelper::ValidateStringResult(result, 2, "-2.25");
     delete vec;
     delete result;
