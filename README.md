@@ -2,6 +2,7 @@
 
 ## 最新消息<a name="ZH-CN_TOPIC_0000002547298195"></a>
 
+- \[2026-12-30\]：发布OmniOperator 2.3.0。新增迭代式哈希算法的实现优化OmniOperator Join算子； 新增SVE sumInt64和SVE vertical hash table；新增支持from_unixtime和unix_timestamp表达式；新增数据湖格式支持：Paimon 1.4.1；新增远程Shuffle服务支持：Celeborn 0.5.2/0.5.3。
 - \[2026-06-30\]：发布OmniOperator 2.2.0。新增ObjHashAggregateExec、InsertIntoHiveTable、GenerateExec、HiveTableScanExec支持；新增数据湖格式支持：Delta Lake 3.2.0、Hudi 0.15.0、Iceberg 1.5.0。
 - \[2026-03-30\]：发布OmniOperator 2.1.0。新增InsertIntoHadoopFsRelationCommand支持插入HDFS、WriteFile支持ORC写入、Window支持Array数据分段、FileSourceScanExec支持Array数据读取、LocalLimitExec支持Array数据截取；新增支持datediff、pmod、charTypeWriteSideCheck、least、concat_ws、get_json_object表达式。
 - \[2025-12-30\]：发布OmniOperator 2.0.0。新增适配Spark的适配层Gluten 1.3版本；SparkExtension新增支持concat_ws、regexp、regexp_replace、trim和floor表达式。

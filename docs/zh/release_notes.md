@@ -4,24 +4,11 @@
 
 ### 产品版本信息<a name="ZH-CN_TOPIC_0000002515610876"></a>
 
-<a name="table227mcpsimp"></a>
-<table><tbody><tr id="row232mcpsimp"><th class="firstcol" valign="top" width="30%" id="mcps1.1.3.1.1"><p id="p234mcpsimp"><a name="p234mcpsimp"></a><a name="p234mcpsimp"></a>产品名称</p>
-</th>
-<td class="cellrowborder" valign="top" width="70%" headers="mcps1.1.3.1.1 "><p id="p236mcpsimp"><a name="p236mcpsimp"></a><a name="p236mcpsimp"></a>Kunpeng BoostKit</p>
-</td>
-</tr>
-<tr id="row237mcpsimp"><th class="firstcol" valign="top" width="30%" id="mcps1.1.3.2.1"><p id="p239mcpsimp"><a name="p239mcpsimp"></a><a name="p239mcpsimp"></a>产品版本</p>
-</th>
-<td class="cellrowborder" valign="top" width="70%" headers="mcps1.1.3.2.1 "><p id="p241mcpsimp"><a name="p241mcpsimp"></a><a name="p241mcpsimp"></a>26.0.RC2</p>
-</td>
-</tr>
-<tr id="row242mcpsimp"><th class="firstcol" valign="top" width="30%" id="mcps1.1.3.3.1"><p id="p244mcpsimp"><a name="p244mcpsimp"></a><a name="p244mcpsimp"></a>软件名称和版本</p>
-</th>
-<td class="cellrowborder" valign="top" width="70%" headers="mcps1.1.3.3.1 "><p id="p14490142642819"><a name="p14490142642819"></a><a name="p14490142642819"></a>OmniOperator 2.2.0</p>
-</td>
-</tr>
-</tbody>
-</table>
+|项目| 内容                 |
+|--|--------------------|
+|产品名称| 鲲鹏BoostKit         |
+|产品版本| 26.3.0             |
+|软件名称和版本| OmniOperator 2.3.0 |
 
 ### 软件版本配套说明<a name="ZH-CN_TOPIC_0000002515610832"></a>
 
@@ -38,110 +25,68 @@
 
 ### 硬件版本配套说明<a name="ZH-CN_TOPIC_0000002547210819"></a>
 
-<a name="table305mcpsimp"></a>
-<table><tbody><tr id="row315mcpsimp"><th class="firstcol" valign="top" width="30%" id="mcps1.1.3.1.1"><p id="p317mcpsimp"><a name="p317mcpsimp"></a><a name="p317mcpsimp"></a>处理器</p>
-</th>
-<td class="cellrowborder" valign="top" width="70%" headers="mcps1.1.3.1.1 "><p id="p319mcpsimp"><a name="p319mcpsimp"></a><a name="p319mcpsimp"></a>鲲鹏920系列处理器</p>
-</td>
-</tr>
-<tr id="row320mcpsimp"><th class="firstcol" valign="top" width="30%" id="mcps1.1.3.2.1"><p id="p322mcpsimp"><a name="p322mcpsimp"></a><a name="p322mcpsimp"></a>内存大小</p>
-</th>
-<td class="cellrowborder" valign="top" width="70%" headers="mcps1.1.3.2.1 "><p id="p324mcpsimp"><a name="p324mcpsimp"></a><a name="p324mcpsimp"></a>32GB以上</p>
-</td>
-</tr>
-</tbody>
-</table>
+|项目| 内容                              |
+|--|---------------------------------|
+|处理器| 鲲鹏920系列处理器/鲲鹏920新型号处理器/鲲鹏950处理器 |
+|内存大小| 32GB及以上                         |
 
 ### 病毒扫描结果<a name="ZH-CN_TOPIC_0000002515450916"></a>
 
 本软件包、版本文档、产品文档经过防病毒软件扫描，未发现病毒。详细信息如下：
 
-<a name="table357mcpsimp"></a>
-<table><tbody><tr id="row362mcpsimp"><th class="firstcol" valign="top" width="30%" id="mcps1.1.3.1.1"><p id="p12130195313518"><a name="p12130195313518"></a><a name="p12130195313518"></a><strong id="b14130553173510"><a name="b14130553173510"></a><a name="b14130553173510"></a>Engine Name</strong></p>
-</th>
-<td class="cellrowborder" valign="top" width="70%" headers="mcps1.1.3.1.1 "><p id="p10878165113106"><a name="p10878165113106"></a><a name="p10878165113106"></a>QiAnXin</p>
-</td>
-</tr>
-<tr id="row367mcpsimp"><th class="firstcol" valign="top" width="30%" id="mcps1.1.3.2.1"><p id="p1413075318358"><a name="p1413075318358"></a><a name="p1413075318358"></a><strong id="b12130653123512"><a name="b12130653123512"></a><a name="b12130653123512"></a>Engine Version</strong></p>
-</th>
-<td class="cellrowborder" valign="top" width="70%" headers="mcps1.1.3.2.1 "><p id="p14878651191010"><a name="p14878651191010"></a><a name="p14878651191010"></a>8.0.5.5260</p>
-</td>
-</tr>
-<tr id="row372mcpsimp"><th class="firstcol" valign="top" width="30%" id="mcps1.1.3.3.1"><p id="p16130155318350"><a name="p16130155318350"></a><a name="p16130155318350"></a><strong id="b6130153123511"><a name="b6130153123511"></a><a name="b6130153123511"></a>Virus Lib Version</strong></p>
-</th>
-<td class="cellrowborder" valign="top" width="70%" headers="mcps1.1.3.3.1 "><p id="p11410171883911"><a name="p11410171883911"></a><a name="p11410171883911"></a>2026-03-10 08:00:00.0</p>
-</td>
-</tr>
-<tr id="row377mcpsimp"><th class="firstcol" valign="top" width="30%" id="mcps1.1.3.4.1"><p id="p8130953193518"><a name="p8130953193518"></a><a name="p8130953193518"></a><strong id="b111307535355"><a name="b111307535355"></a><a name="b111307535355"></a>Scan Time</strong></p>
-</th>
-<td class="cellrowborder" valign="top" width="70%" headers="mcps1.1.3.4.1 "><p id="p5410131843916"><a name="p5410131843916"></a><a name="p5410131843916"></a>2026-03-11 22:44:53</p>
-</td>
-</tr>
-<tr id="row382mcpsimp"><th class="firstcol" valign="top" width="30%" id="mcps1.1.3.5.1"><p id="p1313025319356"><a name="p1313025319356"></a><a name="p1313025319356"></a><strong id="b121301753183517"><a name="b121301753183517"></a><a name="b121301753183517"></a>Scan Result</strong></p>
-</th>
-<td class="cellrowborder" valign="top" width="70%" headers="mcps1.1.3.5.1 "><p id="p38586519104"><a name="p38586519104"></a><a name="p38586519104"></a>OK</p>
-</td>
-</tr>
-</tbody>
-</table>
+|项目|内容|
+|--|--|
+|Engine Name|QiAnXin|
+|Engine Version|10.8.0.8000|
+|Virus Lib Version|2026.11.29.5001|
+|Scan Time|2026-11-30 16:34:27|
+|Scan Result|OK|
 
-<a name="table387mcpsimp"></a>
-<table><tbody><tr id="row392mcpsimp"><th class="firstcol" valign="top" width="30%" id="mcps1.1.3.1.1"><p id="p13535157143515"><a name="p13535157143515"></a><a name="p13535157143515"></a><strong id="b1753505723520"><a name="b1753505723520"></a><a name="b1753505723520"></a>Engine Name</strong></p>
-</th>
-<td class="cellrowborder" valign="top" width="70%" headers="mcps1.1.3.1.1 "><p id="p1570295461010"><a name="p1570295461010"></a><a name="p1570295461010"></a>Bitdefender</p>
-</td>
-</tr>
-<tr id="row397mcpsimp"><th class="firstcol" valign="top" width="30%" id="mcps1.1.3.2.1"><p id="p3535135713512"><a name="p3535135713512"></a><a name="p3535135713512"></a><strong id="b8535125763512"><a name="b8535125763512"></a><a name="b8535125763512"></a>Engine Version</strong></p>
-</th>
-<td class="cellrowborder" valign="top" width="70%" headers="mcps1.1.3.2.1 "><p id="p9701105414107"><a name="p9701105414107"></a><a name="p9701105414107"></a>7.5.1.200224</p>
-</td>
-</tr>
-<tr id="row402mcpsimp"><th class="firstcol" valign="top" width="30%" id="mcps1.1.3.3.1"><p id="p553585714356"><a name="p553585714356"></a><a name="p553585714356"></a><strong id="b13535205714355"><a name="b13535205714355"></a><a name="b13535205714355"></a>Virus Lib Version</strong></p>
-</th>
-<td class="cellrowborder" valign="top" width="70%" headers="mcps1.1.3.3.1 "><p id="p263642653917"><a name="p263642653917"></a><a name="p263642653917"></a>7.99958</p>
-</td>
-</tr>
-<tr id="row407mcpsimp"><th class="firstcol" valign="top" width="30%" id="mcps1.1.3.4.1"><p id="p7535357123511"><a name="p7535357123511"></a><a name="p7535357123511"></a><strong id="b55351577359"><a name="b55351577359"></a><a name="b55351577359"></a>Scan Time</strong></p>
-</th>
-<td class="cellrowborder" valign="top" width="70%" headers="mcps1.1.3.4.1 "><p id="p0636132614396"><a name="p0636132614396"></a><a name="p0636132614396"></a>2026-03-11 22:45:17</p>
-</td>
-</tr>
-<tr id="row412mcpsimp"><th class="firstcol" valign="top" width="30%" id="mcps1.1.3.5.1"><p id="p853575743519"><a name="p853575743519"></a><a name="p853575743519"></a><strong id="b15535145733510"><a name="b15535145733510"></a><a name="b15535145733510"></a>Scan Result</strong></p>
-</th>
-<td class="cellrowborder" valign="top" width="70%" headers="mcps1.1.3.5.1 "><p id="p37001254111013"><a name="p37001254111013"></a><a name="p37001254111013"></a>OK</p>
-</td>
-</tr>
-</tbody>
-</table>
+|项目|内容|
+|--|--|
+|Engine Name|Bitdefender|
+|Engine Version|27.0.65.370|
+|Virus Lib Version|7.99958|
+|Scan Time|2026-11-30 16:35:10|
+|Scan Result|OK|
 
-<a name="table417mcpsimp"></a>
-<table><tbody><tr id="row422mcpsimp"><th class="firstcol" valign="top" width="30%" id="mcps1.1.3.1.1"><p id="p66372112364"><a name="p66372112364"></a><a name="p66372112364"></a><strong id="b1063791183613"><a name="b1063791183613"></a><a name="b1063791183613"></a>Engine Name</strong></p>
-</th>
-<td class="cellrowborder" valign="top" width="70%" headers="mcps1.1.3.1.1 "><p id="p116641002116"><a name="p116641002116"></a><a name="p116641002116"></a>Kaspersky</p>
-</td>
-</tr>
-<tr id="row427mcpsimp"><th class="firstcol" valign="top" width="30%" id="mcps1.1.3.2.1"><p id="p186373114366"><a name="p186373114366"></a><a name="p186373114366"></a><strong id="b363712193619"><a name="b363712193619"></a><a name="b363712193619"></a>Engine Version</strong></p>
-</th>
-<td class="cellrowborder" valign="top" width="70%" headers="mcps1.1.3.2.1 "><p id="p1366450171114"><a name="p1366450171114"></a><a name="p1366450171114"></a>12.0.0.6672</p>
-</td>
-</tr>
-<tr id="row432mcpsimp"><th class="firstcol" valign="top" width="30%" id="mcps1.1.3.3.1"><p id="p86387113364"><a name="p86387113364"></a><a name="p86387113364"></a><strong id="b1763811110368"><a name="b1763811110368"></a><a name="b1763811110368"></a>Virus Lib Version</strong></p>
-</th>
-<td class="cellrowborder" valign="top" width="70%" headers="mcps1.1.3.3.1 "><p id="p176532032163918"><a name="p176532032163918"></a><a name="p176532032163918"></a>2026-03-11 10:04:00</p>
-</td>
-</tr>
-<tr id="row437mcpsimp"><th class="firstcol" valign="top" width="30%" id="mcps1.1.3.4.1"><p id="p963814153612"><a name="p963814153612"></a><a name="p963814153612"></a><strong id="b1638201103619"><a name="b1638201103619"></a><a name="b1638201103619"></a>Scan Time</strong></p>
-</th>
-<td class="cellrowborder" valign="top" width="70%" headers="mcps1.1.3.4.1 "><p id="p1965303216394"><a name="p1965303216394"></a><a name="p1965303216394"></a>2026-03-11 22:44:59</p>
-</td>
-</tr>
-<tr id="row442mcpsimp"><th class="firstcol" valign="top" width="30%" id="mcps1.1.3.5.1"><p id="p563815113365"><a name="p563815113365"></a><a name="p563815113365"></a><strong id="b663812173616"><a name="b663812173616"></a><a name="b663812173616"></a>Scan Result</strong></p>
-</th>
-<td class="cellrowborder" valign="top" width="70%" headers="mcps1.1.3.5.1 "><p id="p18662160201113"><a name="p18662160201113"></a><a name="p18662160201113"></a>OK</p>
-</td>
-</tr>
-</tbody>
-</table>
+|项目|内容|
+|--|--|
+|Engine Name|Kaspersky|
+|Engine Version|12.0.0.6672|
+|Virus Lib Version|2026-11-29 10:04:00|
+|Scan Time|2026-11-30 16:45:16|
+|Scan Result|OK|
+
+## V2.3.0<a name="ZH-CN_TOPIC_0000002517208390"></a>
+
+### 更新说明<a name="ZH-CN_TOPIC_0000002548808279"></a>
+
+鲲鹏BoostKit大数据OmniRuntime OmniOperator算子加速特性通过使用一个基础架构支撑不同引擎（例如Spark），减少重复优化工作，从而释放通用、异构算力，有效推动鲲鹏生态。
+
+**新增特性<a name="section9559165534817"></a>**
+
+- 新增迭代式哈希算法的实现优化OmniOperator Join算子。
+- 新增SVE sumInt64和SVE vertical hash table。 
+- 新增支持from_unixtime和unix_timestamp表达式。
+- 新增数据湖格式支持：Paimon 1.4.1。
+- 新增远程Shuffle服务支持：Celeborn 0.5.2/0.5.3。
+
+**修改特性<a name="section299616132492"></a>**
+
+无
+
+**删除特性<a name="section65399205498"></a>**
+
+无
+
+### 已解决的问题<a name="ZH-CN_TOPIC_0000002548688267"></a>
+
+无
+
+### 遗留问题<a name="ZH-CN_TOPIC_0000002517048478"></a>
+
+无
 
 ## V2.2.0<a name="ZH-CN_TOPIC_0000002517208390"></a>
 
@@ -339,20 +284,10 @@
 
 ### 已解决的问题<a name="ZH-CN_TOPIC_0000002547210769"></a>
 
-<a name="zh-cn_topic_0000001498002964_table1077520124617"></a>
-<table><tbody>
-<tr id="zh-cn_topic_0000001498002964_row157751511464"><th class="firstcol" valign="top" width="20.830000000000002%" id="mcps1.1.3.2.1"><p id="zh-cn_topic_0000001498002964_p167751810462"><a name="zh-cn_topic_0000001498002964_p167751810462"></a><a name="zh-cn_topic_0000001498002964_p167751810462"></a>严重级别</p>
-</th>
-<td class="cellrowborder" valign="top" width="79.17%" headers="mcps1.1.3.2.1 "><p id="zh-cn_topic_0000001498002964_p87750114611"><a name="zh-cn_topic_0000001498002964_p87750114611"></a><a name="zh-cn_topic_0000001498002964_p87750114611"></a>一般</p>
-</td>
-</tr>
-<tr id="zh-cn_topic_0000001498002964_row11775191144616"><th class="firstcol" valign="top" width="20.830000000000002%" id="mcps1.1.3.3.1"><p id="zh-cn_topic_0000001498002964_p20775919467"><a name="zh-cn_topic_0000001498002964_p20775919467"></a><a name="zh-cn_topic_0000001498002964_p20775919467"></a>问题描述</p>
-</th>
-<td class="cellrowborder" valign="top" width="79.17%" headers="mcps1.1.3.3.1 "><p id="zh-cn_topic_0000001498002964_p1987484454610"><a name="zh-cn_topic_0000001498002964_p1987484454610"></a><a name="zh-cn_topic_0000001498002964_p1987484454610"></a>在Spark执行INSERT语句且只有1个数据分区的场景下，当出现50个表连续SMJ（Sort Merge Join）操作时，可能会导致SMJ算子在堆外内存耗尽时调用new来申请vector内存，从而引发core dump问题。</p>
-</td>
-</tr>
-</tbody>
-</table>
+|项目|内容|
+|--|--|
+|严重级别|一般|
+|问题描述|在Spark执行INSERT语句且只有1个数据分区的场景下，当出现50个表连续SMJ（Sort Merge Join）操作时，可能会导致SMJ算子在堆外内存耗尽时调用new来申请vector内存，从而引发core dump问题。|
 
 ### 遗留问题<a name="ZH-CN_TOPIC_0000002547210813"></a>
 
@@ -386,40 +321,14 @@
 
 ### 遗留问题<a name="ZH-CN_TOPIC_0000002547130753"></a>
 
-<a name="zh-cn_topic_0000001498002964_table1077520124617"></a>
-<table><tbody>
-<tr id="zh-cn_topic_0000001498002964_row157751511464"><th class="firstcol" valign="top" width="20.830000000000002%" id="mcps1.1.3.2.1"><p id="zh-cn_topic_0000001498002964_p167751810462"><a name="zh-cn_topic_0000001498002964_p167751810462"></a><a name="zh-cn_topic_0000001498002964_p167751810462"></a>严重级别</p>
-</th>
-<td class="cellrowborder" valign="top" width="79.17%" headers="mcps1.1.3.2.1 "><p id="zh-cn_topic_0000001498002964_p87750114611"><a name="zh-cn_topic_0000001498002964_p87750114611"></a><a name="zh-cn_topic_0000001498002964_p87750114611"></a>一般</p>
-</td>
-</tr>
-<tr id="zh-cn_topic_0000001498002964_row11775191144616"><th class="firstcol" valign="top" width="20.830000000000002%" id="mcps1.1.3.3.1"><p id="zh-cn_topic_0000001498002964_p20775919467"><a name="zh-cn_topic_0000001498002964_p20775919467"></a><a name="zh-cn_topic_0000001498002964_p20775919467"></a>问题描述</p>
-</th>
-<td class="cellrowborder" valign="top" width="79.17%" headers="mcps1.1.3.3.1 "><p id="zh-cn_topic_0000001498002964_p1987484454610"><a name="zh-cn_topic_0000001498002964_p1987484454610"></a><a name="zh-cn_topic_0000001498002964_p1987484454610"></a>在Spark执行INSERT语句且只有1个数据分区的场景下，当出现50个表连续SMJ（Sort Merge Join）操作时，可能会导致SMJ算子在堆外内存耗尽时调用new来申请vector内存，从而引发core dump问题。</p>
-</td>
-</tr>
-<tr id="zh-cn_topic_0000001498002964_row12775151134619"><th class="firstcol" valign="top" width="20.830000000000002%" id="mcps1.1.3.4.1"><p id="zh-cn_topic_0000001498002964_p197756111466"><a name="zh-cn_topic_0000001498002964_p197756111466"></a><a name="zh-cn_topic_0000001498002964_p197756111466"></a>根因分析</p>
-</th>
-<td class="cellrowborder" valign="top" width="79.17%" headers="mcps1.1.3.4.1 "><a name="ol1498472654417"></a><a name="ol1498472654417"></a><ol id="ol1498472654417"><li>由于OmniOperator算子加速当前是列式处理，相比于Spark开源版本的行式处理，内存占用会更大，而且SMJ算子计算过程中申请的资源需要在Task结束后才能释放。</li><li>出现问题的场景是INSERT语句且只有1个数据分区，Spark只会生成1个task去执行任务。因此，会导致50个表的Sort Merge Join都在1个task内执行。此时用例配置的38g堆外内存在连续50个SMJ算子计算过程中已经耗尽，此时再通过new申请内存时，出现core dump。</li></ol>
-</td>
-</tr>
-<tr id="zh-cn_topic_0000001498002964_row1677518118466"><th class="firstcol" valign="top" width="20.830000000000002%" id="mcps1.1.3.5.1"><p id="zh-cn_topic_0000001498002964_p97756164616"><a name="zh-cn_topic_0000001498002964_p97756164616"></a><a name="zh-cn_topic_0000001498002964_p97756164616"></a>影响评估</p>
-</th>
-<td class="cellrowborder" valign="top" width="79.17%" headers="mcps1.1.3.5.1 "><p id="zh-cn_topic_0000001498002964_p19775813469"><a name="zh-cn_topic_0000001498002964_p19775813469"></a><a name="zh-cn_topic_0000001498002964_p19775813469"></a>该用例属于高负载的场景，Spark作业本身是为了利用大规模集群的并发优势，正常情况下不会存在单个task（单线程）执行大量表join的业务场景。当前暂未在真实业务场景下遇到该问题，对客户影响很小。</p>
-</td>
-</tr>
-<tr id="zh-cn_topic_0000001498002964_row1177581134617"><th class="firstcol" valign="top" width="20.830000000000002%" id="mcps1.1.3.6.1"><p id="zh-cn_topic_0000001498002964_p677517114617"><a name="zh-cn_topic_0000001498002964_p677517114617"></a><a name="zh-cn_topic_0000001498002964_p677517114617"></a>规避和应急措施</p>
-</th>
-<td class="cellrowborder" valign="top" width="79.17%" headers="mcps1.1.3.6.1 "><a name="zh-cn_topic_0000001498002964_ol88617589303"></a><a name="zh-cn_topic_0000001498002964_ol88617589303"></a><ol id="zh-cn_topic_0000001498002964_ol88617589303"><li>调整spark.memory.offHeap.size参数，增大堆外内存后，重新运行业务流程。</li><li>回退到Spark开源版本流程触发业务。</li></ol>
-</td>
-</tr>
-<tr id="zh-cn_topic_0000001498002964_row1777511154617"><th class="firstcol" valign="top" width="20.830000000000002%" id="mcps1.1.3.7.1"><p id="zh-cn_topic_0000001498002964_p87762154616"><a name="zh-cn_topic_0000001498002964_p87762154616"></a><a name="zh-cn_topic_0000001498002964_p87762154616"></a>解决计划</p>
-</th>
-<td class="cellrowborder" valign="top" width="79.17%" headers="mcps1.1.3.7.1 "><a name="zh-cn_topic_0000001498002964_ol7508324455"></a><a name="zh-cn_topic_0000001498002964_ol7508324455"></a><ol id="zh-cn_topic_0000001498002964_ol7508324455"><li>已在特性指南上增加故障案例说明，当用户出现该问题时能够迅速完成定位和规避。</li><li>此问题单遗留，在下一个商用版本Kunpeng BoostKit 24.0.0中解决。</li></ol>
-</td>
-</tr>
-</tbody>
-</table>
+|项目|内容|
+|--|--|
+|严重级别|一般|
+|问题描述|在Spark执行INSERT语句且只有1个数据分区的场景下，当出现50个表连续SMJ（Sort Merge Join）操作时，可能会导致SMJ算子在堆外内存耗尽时调用new来申请vector内存，从而引发core dump问题。|
+|根因分析|1. 由于OmniOperator算子加速当前是列式处理，相比于Spark开源版本的行式处理，内存占用会更大，而且SMJ算子计算过程中申请的资源需要在Task结束后才能释放。2. 出现问题的场景是INSERT语句且只有1个数据分区，Spark只会生成1个task去执行任务。因此，会导致50个表的Sort Merge Join都在1个task内执行。此时用例配置的38g堆外内存在连续50个SMJ算子计算过程中已经耗尽，此时再通过new申请内存时，出现core dump。|
+|影响评估|该用例属于高负载的场景，Spark作业本身是为了利用大规模集群的并发优势，正常情况下不会存在单个task（单线程）执行大量表join的业务场景。当前暂未在真实业务场景下遇到该问题，对客户影响很小。|
+|规避和应急措施|1. 调整spark.memory.offHeap.size参数，增大堆外内存后，重新运行业务流程。2. 回退到Spark开源版本流程触发业务。|
+|解决计划|1. 已在特性指南上增加故障案例说明，当用户出现该问题时能够迅速完成定位和规避。2. 此问题单遗留，在下一个商用版本Kunpeng BoostKit 24.0.0中解决。|
 
 ## V1.4.0<a name="ZH-CN_TOPIC_0000002515450946"></a>
 
