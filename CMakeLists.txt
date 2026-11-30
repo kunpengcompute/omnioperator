@@ -143,6 +143,24 @@ if (OMNI_SUBOP_ENABLED)
     add_definitions(-DOMNI_SUBOP_ENABLED)
 endif ()
 
+option(OMNI_SUBOP_TAPER_HASHAGG "Use OmniSubOperator Taper for HashAgg" OFF)
+option(OMNI_SUBOP_TAPER_HASHJOIN "Use OmniSubOperator Taper for HashJoin" OFF)
+set(OMNI_SUBOP_ROOT "" CACHE PATH "OmniSubOperator source tree or install prefix")
+if (OMNI_SUBOP_TAPER_HASHAGG OR OMNI_SUBOP_TAPER_HASHJOIN)
+    find_path(OMNI_SUBOP_TAPER_INCLUDE_DIR adapters/omniruntime/TaperHashTable.h
+        HINTS ${OMNI_SUBOP_ROOT} ${OMNI_SUBOP_ROOT}/src ${OMNI_SUBOP_ROOT}/include)
+    if (NOT OMNI_SUBOP_TAPER_INCLUDE_DIR)
+        message(FATAL_ERROR "Set OMNI_SUBOP_ROOT to the OmniSubOperator source tree or install prefix")
+    endif ()
+    include_directories(${OMNI_SUBOP_TAPER_INCLUDE_DIR})
+    if (OMNI_SUBOP_TAPER_HASHAGG)
+        add_definitions(-DOMNI_SUBOP_TAPER_HASHAGG)
+    endif ()
+    if (OMNI_SUBOP_TAPER_HASHJOIN)
+        add_definitions(-DOMNI_SUBOP_TAPER_HASHJOIN)
+    endif ()
+endif ()
+
 #-ffast-math
 #-fopt-info-vec-optimized
 set(CMAKE_CXX_FLAGS_DEBUG "${DEBUG_COMPILE_LEVEL} ${SIMD_COMPILE_LEVEL} -fno-var-tracking-assignments -pipe -g -Wall -fPIC -fno-omit-frame-pointer -fno-common -fno-stack-protector -ftest-coverage -fprofile-arcs")
