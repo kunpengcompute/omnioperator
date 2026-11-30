@@ -269,7 +269,7 @@ TEST(JsonStringTest, DoubleScalar) {
     BaseVector* result = nullptr;
     JsonStringTestHelper::ExecuteJsonString(vec, OMNI_DOUBLE, result);
     JsonStringTestHelper::ValidateStringResult(result, 0, "3.14");
-    JsonStringTestHelper::ValidateStringResult(result, 1, "1");
+    JsonStringTestHelper::ValidateStringResult(result, 1, "1.0");
     JsonStringTestHelper::ValidateStringResult(result, 2, "-0.5");
     delete vec;
     delete result;

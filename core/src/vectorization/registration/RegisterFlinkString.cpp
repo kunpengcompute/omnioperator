@@ -8,6 +8,7 @@
  * Flink-only functions that Spark does not provide keep their original names.
  */
 
+#include <optional>
 #include <string>
 #include "../functions/String.h"
 #include "RegistrationHelpers.h"
@@ -16,8 +17,196 @@ namespace omniruntime::vectorization {
 void RegisterSplitIndex(const std::string &prefix);
 void RegisterCountChar(const std::string &prefix);
 
+namespace {
+template <typename T>
+struct FlinkAsciiFunction {
+    void call(int32_t &result, const std::string_view &input)
+    {
+        result = 0;
+        if (!input.empty()) {
+            int32_t firstByte = static_cast<unsigned char>(input.front());
+            result = firstByte < 128 ? firstByte : firstByte - 256;
+        }
+    }
+};
+
+template <typename T>
+struct FlinkDecimalToStringFunction {
+    void call(std::string &result, int64_t value, int32_t scale)
+    {
+        result = std::to_string(value);
+        insertDecimalPoint(result, scale);
+    }
+
+    void call(std::string &result, const Decimal128 &value, int32_t scale)
+    {
+        result = value.ToString();
+        insertDecimalPoint(result, scale);
+    }
+
+private:
+    static void insertDecimalPoint(std::string &text, int32_t scale)
+    {
+        if (scale <= 0) {
+            return;
+        }
+        const size_t sign = text.front() == '-' ? 1 : 0;
+        const size_t fractionalDigits = static_cast<size_t>(scale);
+        const size_t digits = text.size() - sign;
+        if (digits <= fractionalDigits) {
+            text.insert(sign, fractionalDigits - digits + 1, '0');
+        }
+        text.insert(text.size() - fractionalDigits, 1, '.');
+    }
+};
+
+// Java string functions count UTF-16 code units. A truncated surrogate is
+// encoded as '?' by Java's UTF-8 encoder.
+void DecodeFlinkString(std::string &result, std::string_view utf16)
+{
+    result.clear();
+    for (size_t offset = 0; offset < utf16.size(); offset += 2) {
+        auto readUnit = [&](size_t pos) {
+            return static_cast<uint16_t>(static_cast<unsigned char>(utf16[pos]))
+                | (static_cast<uint16_t>(static_cast<unsigned char>(utf16[pos + 1])) << 8);
+        };
+        int32_t codePoint = readUnit(offset);
+        if (codePoint >= 0xD800 && codePoint <= 0xDBFF) {
+            int32_t low = offset + 2 < utf16.size() ? readUnit(offset + 2) : 0;
+            if (low >= 0xDC00 && low <= 0xDFFF) {
+                codePoint = 0x10000 + ((codePoint - 0xD800) << 10) + (low - 0xDC00);
+                offset += 2;
+            } else {
+                codePoint = '?';
+            }
+        } else if (codePoint >= 0xDC00 && codePoint <= 0xDFFF) {
+            codePoint = '?';
+        }
+        AppendUtf8Codepoint(result, codePoint);
+    }
+}
+
+template <bool Left, typename T>
+struct FlinkUtf16PadFunction {
+    bool call(std::string &result, const std::string_view &input, int64_t size, const std::string_view &pad)
+    {
+        if (size < 0 || pad.empty()) {
+            return false;
+        }
+        if (size == 0 || static_cast<uint64_t>(size) > pad_detail::kPadMaxSize) {
+            result.clear();
+            return true;
+        }
+        if (IsAsciiString(input) && IsAsciiString(pad)) {
+            return pad_detail::ComputePad<Left>(result, input, size, pad);
+        }
+
+        std::string encodedInput;
+        std::string encodedPad;
+        if (!encode_detail::EncodeUtf16LE(encodedInput, input) || !encode_detail::EncodeUtf16LE(encodedPad, pad)) {
+            return false;
+        }
+        const auto bytes = static_cast<size_t>(size) * 2;
+        if (encodedInput.size() >= bytes) {
+            DecodeFlinkString(result, std::string_view(encodedInput).substr(0, bytes));
+            return true;
+        }
+        size_t remaining = bytes - encodedInput.size();
+        std::string padded;
+        padded.reserve(bytes);
+        if (!Left) {
+            padded.append(encodedInput);
+        }
+        while (remaining > 0) {
+            size_t chunk = std::min(remaining, encodedPad.size());
+            padded.append(encodedPad, 0, chunk);
+            remaining -= chunk;
+        }
+        if (Left) {
+            padded.append(encodedInput);
+        }
+        DecodeFlinkString(result, padded);
+        return true;
+    }
+};
+
+template <typename T>
+using FlinkUtf16LPadFunction = FlinkUtf16PadFunction<true, T>;
+
+template <typename T>
+using FlinkUtf16RPadFunction = FlinkUtf16PadFunction<false, T>;
+
+template <typename T>
+struct FlinkCharWidthFunction {
+    bool call(std::string &result, const std::string_view &input, int32_t width)
+    {
+        return pad_detail::ComputePad<false>(result, input, width, " ");
+    }
+};
+
+template <typename T>
+struct FlinkOverlayFunction {
+    bool call(std::string &result, const std::string_view &input, const std::string_view &replacement,
+        int64_t position)
+    {
+        return overlay(result, input, replacement, position, std::nullopt);
+    }
+
+    bool call(std::string &result, const std::string_view &input, const std::string_view &replacement,
+        int64_t position, int64_t length)
+    {
+        return overlay(result, input, replacement, position, static_cast<int32_t>(length));
+    }
+
+private:
+    static bool overlay(std::string &result, std::string_view input, std::string_view replacement,
+        int64_t position, std::optional<int32_t> length)
+    {
+        std::string base;
+        std::string repl;
+        if (!encode_detail::EncodeUtf16LE(base, input) || !encode_detail::EncodeUtf16LE(repl, replacement)) {
+            return false;
+        }
+        if (position <= 0 || static_cast<size_t>(position) > base.size() / 2) {
+            result.assign(input);
+            return true;
+        }
+        const int64_t count = length ? *length : static_cast<int64_t>(repl.size() / 2);
+        const auto start = static_cast<size_t>(position - 1) * 2;
+        std::string overlaid = base.substr(0, start);
+        overlaid.append(repl);
+        if (count > 0 && position + count <= static_cast<int64_t>(base.size() / 2)) {
+            overlaid.append(base, start + static_cast<size_t>(count) * 2);
+        }
+        DecodeFlinkString(result, overlaid);
+        return true;
+    }
+};
+} // namespace
+
 void RegisterFlinkStringFunctions(const std::string &prefix)
 {
+    RegisterFunction<FlinkAsciiFunction, int32_t, std::string_view>(
+        prefix + "flink_ascii", {OMNI_VARCHAR}, OMNI_INT);
+    RegisterFunction<FlinkCharWidthFunction, std::string, std::string_view, int32_t>(
+        prefix + "flink_char_width", {OMNI_CHAR, OMNI_INT}, OMNI_CHAR);
+    RegisterFunction<FlinkDecimalToStringFunction, std::string, int64_t, int32_t>(
+        prefix + "flink_decimal_to_string", {OMNI_DECIMAL64, OMNI_INT}, OMNI_VARCHAR);
+    RegisterFunction<FlinkDecimalToStringFunction, std::string, Decimal128, int32_t>(
+        prefix + "flink_decimal_to_string", {OMNI_DECIMAL128, OMNI_INT}, OMNI_VARCHAR);
+    RegisterFunction<FlinkOverlayFunction, std::string, std::string_view, std::string_view, int32_t>(
+        prefix + "flink_overlay", {OMNI_VARCHAR, OMNI_VARCHAR, OMNI_INT}, OMNI_VARCHAR);
+    RegisterFunction<FlinkOverlayFunction, std::string, std::string_view, std::string_view, int32_t, int32_t>(
+        prefix + "flink_overlay", {OMNI_VARCHAR, OMNI_VARCHAR, OMNI_INT, OMNI_INT}, OMNI_VARCHAR);
+    RegisterFunction<FlinkOverlayFunction, std::string, std::string_view, std::string_view, int64_t>(
+        prefix + "flink_overlay", {OMNI_VARCHAR, OMNI_VARCHAR, OMNI_LONG}, OMNI_VARCHAR);
+    RegisterFunction<FlinkOverlayFunction, std::string, std::string_view, std::string_view, int64_t, int32_t>(
+        prefix + "flink_overlay", {OMNI_VARCHAR, OMNI_VARCHAR, OMNI_LONG, OMNI_INT}, OMNI_VARCHAR);
+    RegisterFunction<FlinkOverlayFunction, std::string, std::string_view, std::string_view, int32_t, int64_t>(
+        prefix + "flink_overlay", {OMNI_VARCHAR, OMNI_VARCHAR, OMNI_INT, OMNI_LONG}, OMNI_VARCHAR);
+    RegisterFunction<FlinkOverlayFunction, std::string, std::string_view, std::string_view, int64_t, int64_t>(
+        prefix + "flink_overlay", {OMNI_VARCHAR, OMNI_VARCHAR, OMNI_LONG, OMNI_LONG}, OMNI_VARCHAR);
+
     // Flink FROM_BASE64(string) -> STRING: decoded bytes are interpreted as a UTF-8 string.
     // A VARCHAR-returning overload makes the result marshallable to RowData and matches the
     // signature RexNodeUtil emits (returnType=VARCHAR). Same UnBase64Function body as the
@@ -70,39 +259,39 @@ void RegisterFlinkStringFunctions(const std::string &prefix)
 
     // Flink LPAD (SqlFunctionUtils.lpad): a negative length or empty pad string
     // yields NULL, where Spark's "lpad" yields an empty string.
-    RegisterFunction<FlinkLPadFunction, std::string, std::string_view, int64_t, std::string_view>(
+    RegisterFunction<FlinkUtf16LPadFunction, std::string, std::string_view, int64_t, std::string_view>(
         prefix + "flink_lpad", {OMNI_VARCHAR, OMNI_LONG, OMNI_VARCHAR}, OMNI_VARCHAR);
-    RegisterFunction<FlinkLPadFunction, std::string, std::string_view, int32_t, std::string_view>(
+    RegisterFunction<FlinkUtf16LPadFunction, std::string, std::string_view, int32_t, std::string_view>(
         prefix + "flink_lpad", {OMNI_VARCHAR, OMNI_INT, OMNI_VARCHAR}, OMNI_VARCHAR);
-    RegisterFunction<FlinkLPadFunction, std::string, std::string_view, int64_t, std::string_view>(
+    RegisterFunction<FlinkUtf16LPadFunction, std::string, std::string_view, int64_t, std::string_view>(
         prefix + "flink_lpad", {OMNI_CHAR, OMNI_LONG, OMNI_CHAR}, OMNI_VARCHAR);
-    RegisterFunction<FlinkLPadFunction, std::string, std::string_view, int32_t, std::string_view>(
+    RegisterFunction<FlinkUtf16LPadFunction, std::string, std::string_view, int32_t, std::string_view>(
         prefix + "flink_lpad", {OMNI_CHAR, OMNI_INT, OMNI_CHAR}, OMNI_VARCHAR);
-    RegisterFunction<FlinkLPadFunction, std::string, std::string_view, int64_t, std::string_view>(
+    RegisterFunction<FlinkUtf16LPadFunction, std::string, std::string_view, int64_t, std::string_view>(
         prefix + "flink_lpad", {OMNI_VARCHAR, OMNI_LONG, OMNI_CHAR}, OMNI_VARCHAR);
-    RegisterFunction<FlinkLPadFunction, std::string, std::string_view, int32_t, std::string_view>(
+    RegisterFunction<FlinkUtf16LPadFunction, std::string, std::string_view, int32_t, std::string_view>(
         prefix + "flink_lpad", {OMNI_VARCHAR, OMNI_INT, OMNI_CHAR}, OMNI_VARCHAR);
-    RegisterFunction<FlinkLPadFunction, std::string, std::string_view, int64_t, std::string_view>(
+    RegisterFunction<FlinkUtf16LPadFunction, std::string, std::string_view, int64_t, std::string_view>(
         prefix + "flink_lpad", {OMNI_CHAR, OMNI_LONG, OMNI_VARCHAR}, OMNI_VARCHAR);
-    RegisterFunction<FlinkLPadFunction, std::string, std::string_view, int32_t, std::string_view>(
+    RegisterFunction<FlinkUtf16LPadFunction, std::string, std::string_view, int32_t, std::string_view>(
         prefix + "flink_lpad", {OMNI_CHAR, OMNI_INT, OMNI_VARCHAR}, OMNI_VARCHAR);
 
     // Flink RPAD (SqlFunctionUtils.rpad): same NULL boundaries as flink_lpad.
-    RegisterFunction<FlinkRPadFunction, std::string, std::string_view, int64_t, std::string_view>(
+    RegisterFunction<FlinkUtf16RPadFunction, std::string, std::string_view, int64_t, std::string_view>(
         prefix + "flink_rpad", {OMNI_VARCHAR, OMNI_LONG, OMNI_VARCHAR}, OMNI_VARCHAR);
-    RegisterFunction<FlinkRPadFunction, std::string, std::string_view, int32_t, std::string_view>(
+    RegisterFunction<FlinkUtf16RPadFunction, std::string, std::string_view, int32_t, std::string_view>(
         prefix + "flink_rpad", {OMNI_VARCHAR, OMNI_INT, OMNI_VARCHAR}, OMNI_VARCHAR);
-    RegisterFunction<FlinkRPadFunction, std::string, std::string_view, int64_t, std::string_view>(
+    RegisterFunction<FlinkUtf16RPadFunction, std::string, std::string_view, int64_t, std::string_view>(
         prefix + "flink_rpad", {OMNI_CHAR, OMNI_LONG, OMNI_CHAR}, OMNI_VARCHAR);
-    RegisterFunction<FlinkRPadFunction, std::string, std::string_view, int32_t, std::string_view>(
+    RegisterFunction<FlinkUtf16RPadFunction, std::string, std::string_view, int32_t, std::string_view>(
         prefix + "flink_rpad", {OMNI_CHAR, OMNI_INT, OMNI_CHAR}, OMNI_VARCHAR);
-    RegisterFunction<FlinkRPadFunction, std::string, std::string_view, int64_t, std::string_view>(
+    RegisterFunction<FlinkUtf16RPadFunction, std::string, std::string_view, int64_t, std::string_view>(
         prefix + "flink_rpad", {OMNI_VARCHAR, OMNI_LONG, OMNI_CHAR}, OMNI_VARCHAR);
-    RegisterFunction<FlinkRPadFunction, std::string, std::string_view, int32_t, std::string_view>(
+    RegisterFunction<FlinkUtf16RPadFunction, std::string, std::string_view, int32_t, std::string_view>(
         prefix + "flink_rpad", {OMNI_VARCHAR, OMNI_INT, OMNI_CHAR}, OMNI_VARCHAR);
-    RegisterFunction<FlinkRPadFunction, std::string, std::string_view, int64_t, std::string_view>(
+    RegisterFunction<FlinkUtf16RPadFunction, std::string, std::string_view, int64_t, std::string_view>(
         prefix + "flink_rpad", {OMNI_CHAR, OMNI_LONG, OMNI_VARCHAR}, OMNI_VARCHAR);
-    RegisterFunction<FlinkRPadFunction, std::string, std::string_view, int32_t, std::string_view>(
+    RegisterFunction<FlinkUtf16RPadFunction, std::string, std::string_view, int32_t, std::string_view>(
         prefix + "flink_rpad", {OMNI_CHAR, OMNI_INT, OMNI_VARCHAR}, OMNI_VARCHAR);
 
     // Spark has neither function. Keep the names RexNodeUtil already emits.
