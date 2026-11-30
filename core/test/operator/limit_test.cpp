@@ -130,6 +130,53 @@ TEST(NativeOmniLimitOperator, TestLimitMultiInput)
     delete operatorFactory;
 }
 
+TEST(NativeOmniLimitOperator, TestUnboundedOffsetWithEncodedBatches)
+{
+    LimitOperator op(-1, 4);
+    op.setNoMoreInput(false);
+    DataTypes types({IntType()});
+    int32_t values[] = {10, 20, 30};
+    VectorBatch *output = nullptr;
+    op.GetOutput(&output);
+    EXPECT_FALSE(op.isFinished());
+    op.AddInput(CreateVectorBatch(types, 3, values));
+    op.GetOutput(&output);
+    EXPECT_EQ(output, nullptr);
+    EXPECT_FALSE(op.isFinished());
+
+    Vector<int32_t> entries(3, OMNI_INT);
+    entries.SetValue(0, 10);
+    entries.SetValue(1, 20);
+    entries.SetValue(2, 30);
+    entries.SetNull(1);
+    int32_t indices[] = {2, 0, 1};
+    auto encoded = new VectorBatch(3);
+    encoded->Append(VectorHelper::CreateDictionary(indices, 3, &entries));
+    auto constant = new ConstVector<int32_t>(0, OMNI_INT, 3);
+    constant->SetNulls(0, true, 3);
+    encoded->Append(constant);
+    op.AddInput(encoded);
+    op.GetOutput(&output);
+    ASSERT_NE(output, nullptr);
+    ASSERT_EQ(output->GetRowCount(), 2);
+    ASSERT_EQ(output->Get(0)->GetEncoding(), OMNI_DICTIONARY);
+    EXPECT_EQ(static_cast<Vector<DictionaryContainer<int32_t>> *>(output->Get(0))->GetValue(0), 10);
+    EXPECT_TRUE(output->Get(0)->IsNull(1));
+    EXPECT_EQ(output->Get(1)->GetEncoding(), OMNI_ENCODING_CONST);
+    EXPECT_TRUE(output->Get(1)->IsNull(0));
+    EXPECT_TRUE(output->Get(1)->IsNull(1));
+    VectorHelper::FreeVecBatch(output);
+
+    output = nullptr;
+    op.GetOutput(&output);
+    EXPECT_EQ(output, nullptr);
+    EXPECT_FALSE(op.isFinished());
+    op.noMoreInput();
+    op.GetOutput(&output);
+    EXPECT_EQ(output, nullptr);
+    EXPECT_TRUE(op.isFinished());
+}
+
 // test null
 TEST(NativeOmniLimitOperator, TestLimitWithNull)
 {

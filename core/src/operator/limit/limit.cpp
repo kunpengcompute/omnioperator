@@ -95,11 +95,7 @@ int32_t LimitOperator::GetOutput(VectorBatch **resultVecBatch)
         return 0;
     }
 
-    if (remainingLimit <= 0) {
-        SetStatus(OMNI_STATUS_FINISHED);
-        return 0;
-    }
-    if (noMoreInput_) {
+    if (remainingLimit == 0 || noMoreInput_) {
         SetStatus(OMNI_STATUS_FINISHED);
     }
     return 0;
