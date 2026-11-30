@@ -57,6 +57,10 @@ public abstract class ComplexVec extends Vec {
             case OMNI_BYTE: {
                 return new ByteVec(nativeVector);
             }
+            case OMNI_INTERVAL_MONTHS:
+                return new IntVec(nativeVector, dataType);
+            case OMNI_INTERVAL_DAY_TIME:
+                return new LongVec(nativeVector, dataType);
             case OMNI_DATE32:
             case OMNI_INT: {
                 return new IntVec(nativeVector);

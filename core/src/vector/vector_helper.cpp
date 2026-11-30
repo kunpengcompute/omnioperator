@@ -510,6 +510,7 @@ void VectorHelper::PrintVectorValue(BaseVector *vector, int32_t rowIndex)
 BaseVector *VectorHelper::CreateDictionaryVector(int *values, int valueSize, BaseVector *vector, int dataTypeId, bool valueAsNullifyIndices)
 {
     switch (dataTypeId) {
+        case type::OMNI_INTERVAL_MONTHS:
         case type::OMNI_INT:
         case type::OMNI_DATE32: {
             return CreateDictionary(values, valueSize, reinterpret_cast<Vector<int32_t> *>(vector), valueAsNullifyIndices);
@@ -518,6 +519,7 @@ BaseVector *VectorHelper::CreateDictionaryVector(int *values, int valueSize, Bas
             return CreateDictionary(values, valueSize, reinterpret_cast<Vector<int16_t> *>(vector), valueAsNullifyIndices);
         case type::OMNI_BYTE:
             return CreateDictionary(values, valueSize, reinterpret_cast<Vector<int8_t> *>(vector), valueAsNullifyIndices);
+        case type::OMNI_INTERVAL_DAY_TIME:
         case type::OMNI_LONG:
         case type::OMNI_TIMESTAMP:
         case type::OMNI_DATE64:
@@ -553,6 +555,7 @@ BaseVector *VectorHelper::CreateDictionaryVector(int *values, int valueSize, Bas
 void *VectorHelper::UnsafeGetValuesDictionary(BaseVector *vector)
 {
     switch (vector->GetTypeId()) {
+        case type::OMNI_INTERVAL_MONTHS:
         case type::OMNI_INT:
         case type::OMNI_DATE32: {
             return reinterpret_cast<void *>(unsafe::UnsafeDictionaryVector::GetIds(
@@ -566,6 +569,7 @@ void *VectorHelper::UnsafeGetValuesDictionary(BaseVector *vector)
             return reinterpret_cast<void *>(unsafe::UnsafeDictionaryVector::GetIds(
                 reinterpret_cast<Vector<DictionaryContainer<int8_t>> *>(vector)));
         }
+        case type::OMNI_INTERVAL_DAY_TIME:
         case type::OMNI_LONG:
         case type::OMNI_TIMESTAMP:
         case type::OMNI_DATE64:
@@ -606,6 +610,16 @@ void *VectorHelper::UnsafeGetValuesDictionary(BaseVector *vector)
 BaseVector *VectorHelper::CastConstVectorToVector(BaseVector *vector)
 {
     switch (vector->GetTypeId()) {
+        case type::OMNI_INTERVAL_MONTHS: {
+            auto *col = new Vector<int32_t>(1, type::OMNI_INTERVAL_MONTHS);
+            if (vector->IsNull(0)) {
+                col->SetNull(0);
+            } else {
+                col->SetValue(0, static_cast<ConstVector<int32_t> *>(vector)->GetConstValue());
+            }
+            delete vector;
+            return col;
+        }
         case type::OMNI_INT:
         case type::OMNI_DATE32: {
             auto *col = new Vector<int32_t>(1);
@@ -622,6 +636,16 @@ BaseVector *VectorHelper::CastConstVectorToVector(BaseVector *vector)
         case type::OMNI_BYTE: {
             auto *col = new Vector<int8_t>(1);
             col->SetValue(0, reinterpret_cast<ConstVector<int8_t> *>(vector)->GetConstValue());
+            delete vector;
+            return col;
+        }
+        case type::OMNI_INTERVAL_DAY_TIME: {
+            auto *col = new Vector<int64_t>(1, type::OMNI_INTERVAL_DAY_TIME);
+            if (vector->IsNull(0)) {
+                col->SetNull(0);
+            } else {
+                col->SetValue(0, static_cast<ConstVector<int64_t> *>(vector)->GetConstValue());
+            }
             delete vector;
             return col;
         }
@@ -690,6 +714,7 @@ void *VectorHelper::UnsafeGetValues(BaseVector *vector)
     }
     DataTypeId dataTypeId = vector->GetTypeId();
     switch (dataTypeId) {
+        case type::OMNI_INTERVAL_MONTHS:
         case type::OMNI_INT:
         case type::OMNI_DATE32: {
             return reinterpret_cast<void *>(
@@ -703,6 +728,7 @@ void *VectorHelper::UnsafeGetValues(BaseVector *vector)
             return reinterpret_cast<void *>(
                 unsafe::UnsafeVector::GetRawValues(reinterpret_cast<Vector<int8_t> *>(vector)));
         }
+        case type::OMNI_INTERVAL_DAY_TIME:
         case type::OMNI_LONG:
         case type::OMNI_TIMESTAMP:
         case type::OMNI_DATE64:
@@ -773,6 +799,7 @@ void *VectorHelper::UnsafeGetOffsetsAddr(BaseVector *vector)
 BaseVector *VectorHelper::SliceDictionaryVector(BaseVector *vector, int positionOffset, int length)
 {
     switch (vector->GetTypeId()) {
+        case type::OMNI_INTERVAL_MONTHS:
         case type::OMNI_INT:
         case type::OMNI_DATE32: {
             return reinterpret_cast<Vector<DictionaryContainer<int32_t>> *>(vector)->Slice(positionOffset, length);
@@ -783,6 +810,7 @@ BaseVector *VectorHelper::SliceDictionaryVector(BaseVector *vector, int position
         case type::OMNI_BYTE: {
             return reinterpret_cast<Vector<DictionaryContainer<int8_t>> *>(vector)->Slice(positionOffset, length);
         }
+        case type::OMNI_INTERVAL_DAY_TIME:
         case type::OMNI_LONG:
         case type::OMNI_TIMESTAMP:
         case type::OMNI_DATE64:
@@ -820,6 +848,7 @@ BaseVector *VectorHelper::SliceConstVector(BaseVector *vector, int length)
     DataTypeId dataTypeId = vector->GetTypeId();
     BaseVector *result = nullptr;
     switch (dataTypeId) {
+        case type::OMNI_INTERVAL_MONTHS:
         case type::OMNI_INT:
         case type::OMNI_DATE32:
             result = new ConstVector<int32_t>(
@@ -833,6 +862,7 @@ BaseVector *VectorHelper::SliceConstVector(BaseVector *vector, int length)
             result = new ConstVector<int8_t>(
                 reinterpret_cast<ConstVector<int8_t> *>(vector)->GetConstValue(), dataTypeId, length);
             break;
+        case type::OMNI_INTERVAL_DAY_TIME:
         case type::OMNI_LONG:
         case type::OMNI_TIMESTAMP:
         case type::OMNI_DATE64:
@@ -899,6 +929,7 @@ BaseVector *VectorHelper::SliceVector(BaseVector *vector, int positionOffset, in
     }
     DataTypeId dataTypeId = vector->GetTypeId();
     switch (dataTypeId) {
+        case type::OMNI_INTERVAL_MONTHS:
         case type::OMNI_INT:
         case type::OMNI_DATE32: {
             return reinterpret_cast<Vector<int32_t> *>(vector)->Slice(positionOffset, length);
@@ -909,6 +940,7 @@ BaseVector *VectorHelper::SliceVector(BaseVector *vector, int positionOffset, in
         case type::OMNI_BYTE: {
             return reinterpret_cast<Vector<int8_t> *>(vector)->Slice(positionOffset, length);
         }
+        case type::OMNI_INTERVAL_DAY_TIME:
         case type::OMNI_LONG:
         case type::OMNI_TIMESTAMP:
         case type::OMNI_DATE64:
@@ -954,6 +986,7 @@ BaseVector *VectorHelper::CopyPositionsDictionaryVector(BaseVector *vector, int 
 {
     DataTypeId dataTypeId = vector->GetTypeId();
     switch (dataTypeId) {
+        case type::OMNI_INTERVAL_MONTHS:
         case type::OMNI_INT:
         case type::OMNI_DATE32: {
             return reinterpret_cast<Vector<DictionaryContainer<int32_t>> *>(vector)->CopyPositions(positions,
@@ -967,6 +1000,7 @@ BaseVector *VectorHelper::CopyPositionsDictionaryVector(BaseVector *vector, int 
             return reinterpret_cast<Vector<DictionaryContainer<int8_t>> *>(vector)->CopyPositions(positions,
                 offset, length);
         }
+        case type::OMNI_INTERVAL_DAY_TIME:
         case type::OMNI_LONG:
         case type::OMNI_TIMESTAMP:
         case type::OMNI_DATE64:
@@ -1036,6 +1070,7 @@ BaseVector *VectorHelper::CopyPositionsVector(BaseVector *vector, int *positions
     }
     DataTypeId dataTypeId = vector->GetTypeId();
     switch (dataTypeId) {
+        case type::OMNI_INTERVAL_MONTHS:
         case type::OMNI_INT:
         case type::OMNI_DATE32: {
             return reinterpret_cast<Vector<int32_t> *>(vector)->CopyPositions(positions, offset, length);
@@ -1046,6 +1081,7 @@ BaseVector *VectorHelper::CopyPositionsVector(BaseVector *vector, int *positions
         case type::OMNI_BYTE: {
             return reinterpret_cast<Vector<int8_t> *>(vector)->CopyPositions(positions, offset, length);
         }
+        case type::OMNI_INTERVAL_DAY_TIME:
         case type::OMNI_LONG:
         case type::OMNI_TIMESTAMP:
         case type::OMNI_DATE64:
@@ -1100,6 +1136,7 @@ void *VectorHelper::UnsafeGetDictionary(BaseVector *vector)
 {
     DataTypeId dataTypeId = vector->GetTypeId();
     switch (dataTypeId) {
+        case type::OMNI_INTERVAL_MONTHS:
         case type::OMNI_INT:
         case type::OMNI_DATE32: {
             return reinterpret_cast<void *>(unsafe::UnsafeDictionaryVector::GetDictionary(
@@ -1113,6 +1150,7 @@ void *VectorHelper::UnsafeGetDictionary(BaseVector *vector)
             return reinterpret_cast<void *>(unsafe::UnsafeDictionaryVector::GetDictionary(
                 static_cast<Vector<DictionaryContainer<int8_t>> *>(vector)));
         }
+        case type::OMNI_INTERVAL_DAY_TIME:
         case type::OMNI_LONG:
         case type::OMNI_TIMESTAMP:
         case type::OMNI_DATE64:
@@ -1154,6 +1192,7 @@ void VectorHelper::AppendVector(BaseVector *destVector, int32_t offset, BaseVect
 {
     DataTypeId dataTypeId = destVector->GetTypeId();
     switch (dataTypeId) {
+        case type::OMNI_INTERVAL_MONTHS:
         case type::OMNI_INT:
         case type::OMNI_DATE32: {
             reinterpret_cast<Vector<int32_t> *>(destVector)->Append(srcVector, offset, length);
@@ -1167,6 +1206,7 @@ void VectorHelper::AppendVector(BaseVector *destVector, int32_t offset, BaseVect
             reinterpret_cast<Vector<int8_t> *>(destVector)->Append(srcVector, offset, length);
             break;
         }
+        case type::OMNI_INTERVAL_DAY_TIME:
         case type::OMNI_LONG:
         case type::OMNI_TIMESTAMP:
         case type::OMNI_DATE64:
@@ -1219,6 +1259,7 @@ void VectorHelper::AppendVector(BaseVector *destVector, int32_t offset, BaseVect
 
 void VectorHelper::ExpandElementVector(BaseVector *elementVec, type::DataTypeId typeId, int32_t newSize) {
     switch (typeId) {
+        case type::OMNI_INTERVAL_MONTHS:
         case type::OMNI_INT:
         case type::OMNI_DATE32: {
             auto *vec = dynamic_cast<Vector<int32_t> *>(elementVec);
@@ -1235,6 +1276,7 @@ void VectorHelper::ExpandElementVector(BaseVector *elementVec, type::DataTypeId 
             vec->Expand(newSize);
             break;
         }
+        case type::OMNI_INTERVAL_DAY_TIME:
         case type::OMNI_LONG:
         case type::OMNI_TIMESTAMP:
         case type::OMNI_DATE64:
@@ -1297,6 +1339,7 @@ BaseVector *VectorHelper::DecodeDictionaryVector(BaseVector *vector)
 {
     int32_t dataTypeId = vector->GetTypeId();
     switch (dataTypeId) {
+        case type::OMNI_INTERVAL_MONTHS:
         case type::OMNI_INT:
         case type::OMNI_DATE32: {
             return DecodeFlatDictionaryVector<int32_t>(vector);
@@ -1307,6 +1350,7 @@ BaseVector *VectorHelper::DecodeDictionaryVector(BaseVector *vector)
         case type::OMNI_BYTE: {
             return DecodeFlatDictionaryVector<int8_t>(vector);
         }
+        case type::OMNI_INTERVAL_DAY_TIME:
         case type::OMNI_LONG:
         case type::OMNI_TIMESTAMP:
         case type::OMNI_DATE64:
@@ -1372,6 +1416,7 @@ void VectorHelper::CopyFlatVector(BaseVector *destVector, BaseVector *srcVector,
     BitUtil::CopyBits(reinterpret_cast<uint64_t *>(srcNulls), offset, reinterpret_cast<uint64_t *>(destNulls), 0,
         length);
     switch (destDataTypeId) {
+        case type::OMNI_INTERVAL_MONTHS:
         case type::OMNI_INT:
         case type::OMNI_DATE32: {
             CopyFlatVector<int32_t>(destVector, srcVector, offset, length);
@@ -1385,6 +1430,7 @@ void VectorHelper::CopyFlatVector(BaseVector *destVector, BaseVector *srcVector,
             CopyFlatVector<int8_t>(destVector, srcVector, offset, length);
             break;
         }
+        case type::OMNI_INTERVAL_DAY_TIME:
         case type::OMNI_LONG:
         case type::OMNI_DATE64:
         case type::OMNI_DECIMAL64:

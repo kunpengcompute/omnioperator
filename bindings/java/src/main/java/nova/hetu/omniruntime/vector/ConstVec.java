@@ -106,6 +106,7 @@ public class ConstVec extends Vec {
         vector.setNulls(0, getValuesNulls(0, size), 0, size);
 
         switch (dataType.getId()) {
+            case OMNI_INTERVAL_MONTHS:
             case OMNI_INT:
             case OMNI_DATE32:
             case OMNI_TIME32: {
@@ -123,8 +124,7 @@ public class ConstVec extends Vec {
             case OMNI_DATE64:
             case OMNI_DECIMAL64:
             case OMNI_TIME64:
-            case OMNI_INTERVAL_DAY_TIME:
-            case OMNI_INTERVAL_MONTHS: {
+            case OMNI_INTERVAL_DAY_TIME: {
                 long val = getConstLong();
                 LongVec longVec = (LongVec) vector;
                 for (int i = 0; i < size; i++) {

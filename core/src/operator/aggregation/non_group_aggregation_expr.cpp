@@ -18,7 +18,8 @@ AggregationWithExprOperatorFactory::AggregationWithExprOperatorFactory(
     std::vector<DataTypes> &aggOutputTypes, std::vector<uint32_t> &aggFuncTypes,
     std::vector<omniruntime::expressions::Expr *> &aggFilters, std::vector<uint32_t> &maskColumns,
     std::vector<bool> &inputRaws, std::vector<bool> &outputPartial, OverflowConfig *overflowConfig,
-    bool isStatisticalAggregate, const std::vector<std::string> &aggUdafNames)
+    bool isStatisticalAggregate, const std::vector<std::string> &aggUdafNames,
+    const PercentileOptionsByMeasure &percentileOptions)
 {
     uint32_t aggColNum = 0;
     for (auto &aggKeys : aggsKeys) {
@@ -89,6 +90,7 @@ AggregationWithExprOperatorFactory::AggregationWithExprOperatorFactory(
     aggOperatorFactory = new AggregationOperatorFactory(*sourceTypes, aggFuncTypes, aggColIdx, maskColumns,
         aggOutputTypes, inputRaws, outputPartial, hasAggFilters, overflowConfig->IsOverflowAsNull(),
         isStatisticalAggregate, aggUdafNames);
+    aggOperatorFactory->SetPercentileOptions(percentileOptions);
     aggOperatorFactory->Init();
 }
 
@@ -99,9 +101,10 @@ AggregationWithExprOperatorFactory::AggregationWithExprOperatorFactory(
     std::vector<omniruntime::expressions::Expr *> &aggFilters, std::vector<uint32_t> &maskColumns,
     std::vector<bool> &inputRaws, std::vector<bool> &outputPartial, OverflowConfig *overflowConfig,
     const config::QueryConfig &queryConfig, bool isStatisticalAggregate,
-    const std::vector<std::string> &aggUdafNames)
+    const std::vector<std::string> &aggUdafNames,
+    const PercentileOptionsByMeasure &percentileOptions)
     : AggregationWithExprOperatorFactory(groupByKeys, groupByNum, aggsKeys, sourceDataTypes, aggOutputTypes, aggFuncTypes,
-    aggFilters, maskColumns, inputRaws, outputPartial, overflowConfig, isStatisticalAggregate, aggUdafNames)
+    aggFilters, maskColumns, inputRaws, outputPartial, overflowConfig, isStatisticalAggregate, aggUdafNames, percentileOptions)
 {
     this->queryConfig_ = queryConfig;
 }
@@ -220,7 +223,7 @@ AggregationWithExprOperatorFactory *AggregationWithExprOperatorFactory::CreateAg
                                                              : new OverflowConfig(OVERFLOW_CONFIG_EXCEPTION);
     auto pOperatorFactory = new AggregationWithExprOperatorFactory(groupByKeys, groupByNum, aggsKeys, *sourceDataTypes, aggsOutputTypes,
         aggFuncTypes, aggFilters, maskColsVector, inputRaws, outputPartial, overflowConfig,
-        queryConfig, isStatisticalAggregate, planNode->GetAggUdafNames());
+        queryConfig, isStatisticalAggregate, planNode->GetAggUdafNames(), planNode->GetPercentileOptions());
 
     delete overflowConfig;
     overflowConfig = nullptr;

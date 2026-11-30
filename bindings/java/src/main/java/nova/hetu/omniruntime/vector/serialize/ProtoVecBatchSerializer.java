@@ -415,10 +415,14 @@ public class ProtoVecBatchSerializer implements VecBatchSerializer {
             case OMNI_DECIMAL128:
                 vec = new Decimal128Vec(vecSize);
                 break;
+            case OMNI_INTERVAL_MONTHS:
+                vec = new IntVec(vecSize, new DataType(DataType.DataTypeId.OMNI_INTERVAL_MONTHS));
+                break;
+            case OMNI_INTERVAL_DAY_TIME:
+                vec = new LongVec(vecSize, new DataType(DataType.DataTypeId.OMNI_INTERVAL_DAY_TIME));
+                break;
             case OMNI_TIME32:
             case OMNI_TIME64:
-            case OMNI_INTERVAL_DAY_TIME:
-            case OMNI_INTERVAL_MONTHS:
             default:
                 throw new IllegalStateException("Unexpected data type: " + protoVec.getTypeExt().getId());
         }

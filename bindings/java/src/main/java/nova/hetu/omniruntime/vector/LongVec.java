@@ -4,6 +4,7 @@
 
 package nova.hetu.omniruntime.vector;
 
+import nova.hetu.omniruntime.type.DataType;
 import nova.hetu.omniruntime.type.LongDataType;
 
 import java.nio.ByteBuffer;
@@ -18,6 +19,18 @@ public class LongVec extends FixedWidthVec {
 
     public LongVec(int size) {
         super(size * BYTES, size, VecEncoding.OMNI_VEC_ENCODING_FLAT, LongDataType.LONG);
+    }
+
+    public LongVec(int size, DataType dataType) {
+        super(size * BYTES, size, VecEncoding.OMNI_VEC_ENCODING_FLAT, dataType);
+    }
+
+    public LongVec(long nativeVector, DataType dataType) {
+        super(nativeVector, dataType, BYTES);
+    }
+
+    public LongVec(long nativeVector, long valueAddress, long nullAddress, int size, DataType dataType) {
+        super(nativeVector, valueAddress, nullAddress, BYTES * size, size, dataType);
     }
 
     public LongVec(long nativeVector) {
