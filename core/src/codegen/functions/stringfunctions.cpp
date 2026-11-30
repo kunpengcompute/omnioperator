@@ -12,6 +12,7 @@
 #include "dtoa.h"
 #include "type/string_Impl.h"
 #include "type/TimestampConversion.h"
+#include "util/JsonSqlScalar.h"
 #include <algorithm>
 #include <nlohmann/json.hpp>
 #include <rapidjson/document.h>
@@ -420,50 +421,6 @@ namespace {
         return current;
     }
 
-    bool TryFormatJsonValueScalarRapidJson(const rapidjson::Value& value, std::string* result)
-    {
-        if (result == nullptr) {
-            return false;
-        }
-
-        if (value.IsString()) {
-            *result = std::string(value.GetString(), value.GetStringLength());
-            return true;
-        }
-
-        if (value.IsBool()) {
-            *result = value.GetBool() ? "true" : "false";
-            return true;
-        }
-
-        if (value.IsInt()) {
-            *result = std::to_string(value.GetInt());
-            return true;
-        }
-
-        if (value.IsUint()) {
-            *result = std::to_string(value.GetUint());
-            return true;
-        }
-
-        if (value.IsInt64()) {
-            *result = std::to_string(value.GetInt64());
-            return true;
-        }
-
-        if (value.IsUint64()) {
-            *result = std::to_string(value.GetUint64());
-            return true;
-        }
-
-        if (value.IsDouble()) {
-            *result = DoubleToString::DoubleToStringConverter(value.GetDouble());
-            return true;
-        }
-
-        return false;
-    }
-
     std::string SerializeRapidJsonValue(const rapidjson::Value& value)
     {
         rapidjson::StringBuffer buffer;
@@ -737,7 +694,7 @@ extern "C" DLLEXPORT const char* JsonValueRetNull(int64_t contextPtr, const char
         }
 
         std::string result;
-        if (!TryFormatJsonValueScalarRapidJson(*current, &result)) {
+        if (!omniruntime::util::FormatJsonScalar(*current, result)) {
             *outIsNull = true;
             *outLen = 0;
             return nullptr;
@@ -1126,7 +1083,7 @@ extern "C" DLLEXPORT const char* JsonValueExtended(
         }
 
         std::string result;
-        if (!TryFormatJsonValueScalarRapidJson(*current, &result)) {
+        if (!omniruntime::util::FormatJsonScalar(*current, result)) {
             return HandleJsonValueEmptyBehavior(contextPtr, emptyBehavior, defaultOnEmpty, defaultOnEmptyLen,
                 defaultOnEmptyIsNull, outIsNull, outLen);
         }
