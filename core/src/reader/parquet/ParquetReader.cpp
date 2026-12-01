@@ -17,6 +17,8 @@
  * limitations under the License.
  */
 
+#include <cstring>
+#include <set>
 #include <unordered_map>
 #include "ParquetReader.h"
 #include "reader/common/UriInfo.h"
@@ -53,6 +55,8 @@ void ClearRecordBatch(std::vector<BaseVector*>& recordBatch)
     recordBatch.clear();
 }
 
+using ColumnReaders = std::vector<std::shared_ptr<ParquetColumnReader>>;
+
 // Trailing pool param forwards the per-task pool from ParquetReader's
 // options_->GetTaskPool() through to the hot CreateVector allocation inside
 // common::GetFlatBaseVectorsFromBitMark. Symmetric with OrcReader.cpp.
@@ -71,6 +75,178 @@ uint64_t FilterData(uint8_t *bitMark, std::vector<BaseVector*> *recordBatch, int
     return vectorSize;
 }
 
+void PackOneColumn(BaseVector *&col, uint8_t *bitMark, int32_t vectorSize, bool isAllNull, bool isAllNotNull,
+                   omniruntime::mem::OmniTaskMemoryPool *taskPool) {
+    std::vector<BaseVector *> one{col}, out;
+    std::set<int32_t> nullSet, notNullSet;
+    if (isAllNull) nullSet.insert(0);
+    if (isAllNotNull) notNullSet.insert(0);
+    if (common::GetFlatBaseVectorsFromBitMark(one, out, bitMark, vectorSize, nullSet, notNullSet, taskPool)) {
+        col = out[0];
+        delete one[0];
+    }
+}
+
+bool CanPushFilter(const std::shared_ptr<common::PredicateCondition> &pred, const ColumnReaders &readers,
+                   std::set<int32_t> &filter_cols)
+{
+    filter_cols.clear();
+    if (pred == nullptr || pred->MutableBitMark() == nullptr) {
+        return false;
+    }
+    pred->CollectFilterColumns(filter_cols);
+    const int32_t nreaders = static_cast<int32_t>(readers.size());
+    for (int32_t c : filter_cols) {
+        if (c < 0 || c >= nreaders) {
+            return false;
+        }
+    }
+    return !filter_cols.empty();
+}
+
+void BindCacheCols(ColumnReaders &readers, common::PredicateCondition *pred, const std::set<int32_t> &cols,
+                   uint8_t *dst, int32_t n, FilterBitCombine rest, bool pack_first)
+{
+    bool first = true;
+    for (int32_t c : cols) {
+        readers[c]->SetDictCacheFilter(pred, c, dst, n, first ? FilterBitCombine::kSet : rest, pack_first && first);
+        first = false;
+    }
+}
+
+void AndBitMark(uint8_t *dst, const uint8_t *src, int32_t nbytes)
+{
+    for (int32_t i = 0; i < nbytes; ++i) {
+        dst[i] &= src[i];
+    }
+}
+
+void BindDictCache(ColumnReaders &readers, common::PredicateCondition *pred, const common::DictCachePlan &plan,
+                   uint8_t *bits, int32_t n, int32_t nbytes, std::vector<std::vector<uint8_t>> &or_scratch)
+{
+    if (plan.Empty()) {
+        return;
+    }
+    BindCacheCols(readers, pred, plan.and_cols, bits, n, FilterBitCombine::kAnd, false);
+    const bool or_into_main = plan.WritesOrIntoMain();
+    if (!or_into_main) {
+        or_scratch.resize(plan.or_groups.size());
+    }
+    for (size_t gi = 0; gi < plan.or_groups.size(); ++gi) {
+        uint8_t *dst = bits;
+        if (!or_into_main) {
+            or_scratch[gi].assign(static_cast<size_t>(nbytes) + 8, 0);
+            dst = or_scratch[gi].data();
+        }
+        BindCacheCols(readers, pred, plan.or_groups[gi].cols, dst, n, FilterBitCombine::kOr, false);
+    }
+}
+
+void MergeCachedBitMark(common::PredicateCondition *pred, std::vector<BaseVector *> &batch,
+                        const common::DictCachePlan &plan, uint8_t *bits, int32_t nbytes,
+                        const std::vector<std::vector<uint8_t>> &or_scratch)
+{
+    for (size_t gi = 0; gi < or_scratch.size(); ++gi) {
+        const uint8_t *src = or_scratch[gi].data();
+        if (plan.and_cols.empty() && gi == 0) {
+            memcpy(bits, src, static_cast<size_t>(nbytes));
+        } else {
+            AndBitMark(bits, src, nbytes);
+        }
+    }
+    for (auto *cj : plan.remaining) {
+        AndBitMark(bits, cj->compute(batch).trueBits, nbytes);
+    }
+}
+
+Status DecodeAllColumns(ColumnReaders &readers, std::vector<BaseVector *> &batch, int64_t read_size)
+{
+    for (size_t i = 0; i < readers.size(); ++i) {
+        RETURN_NOT_OK(readers[i]->NextBatch(read_size, &batch[i]));
+    }
+    return Status::OK();
+}
+
+void FinishPackedBatch(ColumnReaders &readers, common::PredicateCondition *pred, std::vector<BaseVector *> &batch,
+                       uint8_t *bits, int32_t read_size, int32_t pass_n, long *batchRowSize,
+                       FilterBatchState &filter_batch, omniruntime::mem::OmniTaskMemoryPool *taskPool)
+{
+    if (pass_n <= 0) {
+        return;
+    }
+    auto packed_ok = [&](size_t i) {
+        return readers[i]->UsedPackedSelect() && batch[i] != nullptr && batch[i]->GetSize() == pass_n;
+    };
+    const bool full_pass = pass_n == read_size;
+    bool any_packed = full_pass;
+    for (size_t i = 0; !any_packed && i < readers.size(); ++i) {
+        any_packed = packed_ok(i);
+    }
+    if (!any_packed) {
+        return;
+    }
+    if (!full_pass) {
+        const auto &nullSet = pred->getIsAllNullColumns();
+        const auto &notNullSet = pred->getIsAllNotNullColumns();
+        for (size_t i = 0; i < readers.size(); ++i) {
+            if (packed_ok(i) || batch[i] == nullptr) {
+                continue;
+            }
+            const int32_t col = static_cast<int32_t>(i);
+            PackOneColumn(batch[i], bits, read_size, nullSet.count(col) != 0,
+                          notNullSet.count(col) != 0 || !batch[i]->HasNull(), taskPool);
+        }
+    }
+    filter_batch.columns_packed = true;
+    *batchRowSize = pass_n;
+}
+
+Status DecodeWithPushedFilter(ColumnReaders &readers, common::PredicateCondition *pred,
+                              const std::set<int32_t> &filter_cols, std::vector<BaseVector *> &batch,
+                              long *batchRowSize, int64_t read_size, FilterBatchState &filter_batch,
+                              omniruntime::mem::OmniTaskMemoryPool *taskPool)
+{
+    const int32_t n = static_cast<int32_t>(read_size);
+    uint8_t *bits = pred->MutableBitMark();
+    const int32_t nbytes = omniruntime::BitUtil::Nbytes(n);
+    memset(bits, 0, static_cast<size_t>(nbytes));
+
+    common::DictCachePlan plan;
+    common::BuildDictCachePlan(pred, plan);
+    std::vector<std::vector<uint8_t>> or_scratch;
+    BindDictCache(readers, pred, plan, bits, n, nbytes, or_scratch);
+
+    const std::set<int32_t> cache_cols = plan.CacheCols();
+    const bool try_cache = !plan.Empty();
+    bool cache_ok = try_cache;
+    for (int32_t c : filter_cols) {
+        RETURN_NOT_OK(readers[c]->NextBatch(read_size, &batch[c]));
+        if (try_cache && cache_cols.count(c) != 0) {
+            cache_ok = cache_ok && readers[c]->DictCacheFilledBits();
+        }
+    }
+    if (!cache_ok) {
+        pred->compute(batch);
+    } else {
+        MergeCachedBitMark(pred, batch, plan, bits, nbytes, or_scratch);
+    }
+    filter_batch.bits_ready = true;
+
+    const int32_t pass_n = omniruntime::BitUtil::CountBits(reinterpret_cast<const uint64_t *>(bits), 0, n);
+    const bool pack_payloads = pass_n < n;
+    for (size_t i = 0; i < readers.size(); ++i) {
+        if (filter_cols.count(static_cast<int32_t>(i)) != 0) {
+            continue;
+        }
+        if (pack_payloads) {
+            readers[i]->SetPackedSelectBits(bits);
+        }
+        RETURN_NOT_OK(readers[i]->NextBatch(read_size, &batch[i]));
+    }
+    FinishPackedBatch(readers, pred, batch, bits, n, pass_n, batchRowSize, filter_batch, taskPool);
+    return Status::OK();
+}
+
 bool ReadAndFilterData(ParquetRowReader& rowReaderPtr,
                        std::vector<BaseVector*> *recordBatch, uint64_t &batchRowSize, int *omniTypeId, uint64_t batchLen)
 {
@@ -80,13 +256,19 @@ bool ReadAndFilterData(ParquetRowReader& rowReaderPtr,
         return false;
     }
     try {
-        auto predicateResult = predicateCondition->compute(*recordBatch);
-        // WHERE keeps TRUE only; FALSE and UNKNOWN are both rejected.
-        uint8_t *bitMark = predicateResult.trueBits;
-        int32_t vectorSize = (*recordBatch)[0]->GetSize();
+        const FilterBatchState &filter_batch = rowReaderPtr.LastFilterBatch();
+        uint8_t *bitMark = filter_batch.bits_ready ? predicateCondition->MutableBitMark()
+                                                  : predicateCondition->compute(*recordBatch).trueBits;
+        int32_t vectorSize = filter_batch.bits_ready ? filter_batch.full_read_size : (*recordBatch)[0]->GetSize();
+        if (vectorSize <= 0) {
+            vectorSize = (*recordBatch)[0]->GetSize();
+        }
         if (omniruntime::BitUtil::CountBits(reinterpret_cast<const uint64_t *>(bitMark), 0, vectorSize) == 0) {
             ClearRecordBatch(*recordBatch);
             return true;
+        }
+        if (filter_batch.columns_packed) {
+            return false;
         }
         // Thread the per-task pool from ParquetReader's options_->GetTaskPool()
         // (same source as OrcRowReader).
@@ -101,6 +283,8 @@ bool ReadAndFilterData(ParquetRowReader& rowReaderPtr,
 }
 
 }
+
+const FilterBatchState &ParquetRowReader::LastFilterBatch() const { return parquetReader_.LastFilterBatch(); }
 
 ParquetRowReader::ParquetRowReader(ParquetReader &parquetReader) : parquetReader_(parquetReader) {
     this->predicatePtr = parquetReader.GetOptions()->GetPredicatePtr();
@@ -284,6 +468,24 @@ Status ParquetReader::ReadNextBatch(std::vector<omniruntime::vec::BaseVector*> &
     return arrow::Status::OK();
 }
 
+Status ParquetReader::ReadOneBatch(std::vector<omniruntime::vec::BaseVector*> &batch, long *batchRowSize,
+                                   int64_t read_size)
+{
+    filter_batch_.BeginBatch(static_cast<int32_t>(read_size));
+    for (auto &reader : columnReaders) {
+        reader->ClearFilterBindings();
+    }
+
+    const auto &pred = options_->GetPredicatePtr();
+    std::set<int32_t> filter_cols;
+    if (!CanPushFilter(pred, columnReaders, filter_cols)) {
+        filter_batch_.ClearReadSize();
+        return DecodeAllColumns(columnReaders, batch, read_size);
+    }
+    return DecodeWithPushedFilter(columnReaders, pred.get(), filter_cols, batch, batchRowSize, read_size, filter_batch_,
+                                  options_->GetTaskPool());
+}
+
 Status ParquetReader::GetRecordBatchReader(const std::vector<int> &row_group_indices,
     const std::vector<int> &column_indices)
 {
@@ -304,33 +506,24 @@ Status ParquetReader::GetRecordBatchReader(const std::vector<int> &row_group_ind
     for(int row_group : row_group_indices) {
         num_rows += arrow_reader->parquet_reader()->metadata()->RowGroup(row_group)->num_rows();
     }
-    // Use lambda function to generate BaseVectors
-    auto batches = [num_rows, this](std::vector<omniruntime::vec::BaseVector*> &batch,
-        long *batchRowSize) mutable -> Status {
-            int64_t read_size = std::min(arrow_reader->properties().batch_size(), num_rows);
-            num_rows -= read_size;
-            *batchRowSize = read_size;
-
-            if (columnReaders.empty() || read_size <= 0) {
-                return Status::OK();
-            }
-
-            try {
-                for (uint64_t i = 0; i < columnReaders.size(); i++) {
-                    RETURN_NOT_OK(columnReaders[i]->NextBatch(read_size, &batch[i]));
-                }
-            } catch (const std::exception &e) {
-                return Status::Invalid(e.what());
-            }
-
-            // Check BaseVector
-            for (const auto& column : batch) {
-                if (column == nullptr) {
-                    return Status::Invalid("BaseVector should not be nullptr after reading");
-                }
-            }
-
+    auto batches = [num_rows, this](std::vector<omniruntime::vec::BaseVector*> &batch, long *batchRowSize) mutable -> Status {
+        const int64_t read_size = std::min(arrow_reader->properties().batch_size(), num_rows);
+        num_rows -= read_size;
+        *batchRowSize = read_size;
+        if (columnReaders.empty() || read_size <= 0) {
             return Status::OK();
+        }
+        try {
+            RETURN_NOT_OK(ReadOneBatch(batch, batchRowSize, read_size));
+        } catch (const std::exception &e) {
+            return Status::Invalid(e.what());
+        }
+        for (const auto &column : batch) {
+            if (column == nullptr) {
+                return Status::Invalid("BaseVector should not be nullptr after reading");
+            }
+        }
+        return Status::OK();
     };
 
     // todo zhangxin

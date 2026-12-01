@@ -23,6 +23,7 @@
 #undef PARQUET_IMPL_NAMESPACE
 #include "ParquetTypedRecordReader.h"
 #include "ParquetDecoder.h"
+#include "ParquetDefLevelFastPath.h"
 
 using namespace parquet::internal;
 using namespace arrow;
@@ -192,6 +193,7 @@ int64_t ParquetColumnReaderBase<DType>::InitializeLevelDecoders(const DataPage& 
 
     // Have not decoded any values from the data page yet
     num_decoded_values_ = 0;
+    page_all_present_ = false;
 
     const uint8_t* buffer = page.data();
     int32_t levels_byte_size = 0;
@@ -211,6 +213,10 @@ int64_t ParquetColumnReaderBase<DType>::InitializeLevelDecoders(const DataPage& 
 
     // Init definition levels
     if (max_def_level_ > 0) {
+        if (CanUseAllPresentFastPath(max_def_level_, max_rep_level_)) {
+            page_all_present_ = DataPageV1DefinitionLevelsAllPresent(buffer, max_size, max_def_level_,
+                    static_cast<int>(num_buffered_values_), definition_level_encoding);
+        }
         int32_t def_levels_bytes = definition_level_decoder_.SetData(
             definition_level_encoding, max_def_level_,
             static_cast<int>(num_buffered_values_), buffer, max_size);
@@ -228,6 +234,7 @@ int64_t ParquetColumnReaderBase<DType>::InitializeLevelDecodersV2(const ::parque
 
     // Have not decoded any values from the data page yet
     num_decoded_values_ = 0;
+    page_all_present_ = false;
     const uint8_t* buffer = page.data();
 
     const int64_t total_levels_length =
@@ -250,6 +257,9 @@ int64_t ParquetColumnReaderBase<DType>::InitializeLevelDecodersV2(const ::parque
     if (max_def_level_ > 0) {
         definition_level_decoder_.SetDataV2(page.definition_levels_byte_length(),
             max_def_level_, static_cast<int>(num_buffered_values_), buffer);
+        if (CanUseAllPresentFastPath(max_def_level_, max_rep_level_) && page.num_nulls() == 0) {
+            page_all_present_ = true;
+        }
     }
 
     return total_levels_length;

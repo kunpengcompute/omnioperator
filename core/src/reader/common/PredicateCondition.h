@@ -24,6 +24,7 @@
 #include <memory>
 #include <utility>
 #include <set>
+#include <vector>
 #include <arm_neon.h>
 #include "vector/vector_common.h"
 #include "util/bit_util.h"
@@ -243,6 +244,14 @@ namespace common {
         }
     }
 
+    // Column-local dict eval: `defined == false` means this subtree does not mention the column.
+    struct DictValueEval {
+        bool defined = false;
+        bool pass = false;
+        static DictValueEval None() { return {}; }
+        static DictValueEval Of(bool p) { return {true, p}; }
+    };
+
     class PredicateCondition {
     public:
         explicit PredicateCondition(const PredicateOperatorType &opType) {
@@ -261,13 +270,26 @@ namespace common {
             unknownMark = unknownMarkBuf->GetBuffer();
         }
 
-        virtual bool isAllNull(int32_t columnIndex) {
-            return false;
-        }
+        virtual bool isAllNull(int32_t columnIndex) = 0;
 
-        virtual bool isAllNotNull(int32_t columnIndex) {
-            return false;
-        }
+        virtual bool isAllNotNull(int32_t columnIndex) = 0;
+
+        // Column indices this tree reads in compute(). TRUE/FALSE leaves add none.
+        virtual void CollectFilterColumns(std::set<int32_t> &cols) const = 0;
+
+        // IS NULL or IS NOT NULL anywhere in the tree.
+        virtual bool TreeHasNullPredicate() const = 0;
+
+        // Dictionary entries are never null, so IS NULL / NOT(null-check) cannot use the dict cache.
+        virtual bool BlocksDictCache() const = 0;
+
+        virtual bool TreeHasAnd() const = 0;
+        virtual bool TreeHasOr() const = 0;
+        virtual bool TreeHasNotOverCompound() const = 0;
+
+        virtual DictValueEval EvalDictValue(int32_t col, const void *val) const = 0;
+
+        uint8_t *MutableBitMark() { return bitMark; }
 
         void buildNullColumns(int32_t columnCount) {
             for (int32_t i = 0; i < columnCount; i++) {
@@ -420,10 +442,97 @@ namespace common {
             return columnIndex == index && op == IS_NOT_NULL;
         }
 
+        void CollectFilterColumns(std::set<int32_t> &cols) const override {
+            if (op == TRUE || op == FALSE || index < 0) {
+                return;
+            }
+            cols.insert(index);
+        }
+
+        bool TreeHasNullPredicate() const override { return op == IS_NULL || op == IS_NOT_NULL; }
+
+        bool BlocksDictCache() const override { return op == IS_NULL; }
+
+        bool TreeHasAnd() const override { return false; }
+
+        bool TreeHasOr() const override { return false; }
+
+        bool TreeHasNotOverCompound() const override { return false; }
+
+        DictValueEval EvalDictValue(int32_t col, const void *val) const override {
+            if (op == TRUE) {
+                return DictValueEval::Of(true);
+            }
+            if (op == FALSE) {
+                return DictValueEval::Of(false);
+            }
+            if (index != col) {
+                return DictValueEval::None();
+            }
+            const T &x = *static_cast<const T *>(val);
+            switch (op) {
+                case EQUAL_TO:
+                    return DictValueEval::Of(data_operator::equalTo(x, value));
+                case GREATER_THAN:
+                    return DictValueEval::Of(data_operator::greater(x, value));
+                case GREATER_THAN_OR_EQUAL:
+                    return DictValueEval::Of(data_operator::greaterEqual(x, value));
+                case LESS_THAN:
+                    return DictValueEval::Of(data_operator::less(x, value));
+                case LESS_THAN_OR_EQUAL:
+                    return DictValueEval::Of(data_operator::lessEqual(x, value));
+                case IS_NOT_NULL:
+                    return DictValueEval::Of(true);
+                case IS_NULL:
+                    return DictValueEval::Of(false);
+                default:
+                    return DictValueEval::None();
+            }
+        }
+
     private:
         int32_t index;
         T value;
     };
+
+    inline int32_t FirstDecodedSize(const std::vector<BaseVector *> &vecBatch) {
+        for (auto *v : vecBatch) {
+            if (v != nullptr) {
+                return v->GetSize();
+            }
+        }
+        return 0;
+    }
+
+    inline void CombinePredicateResults(uint8_t *dstTrue, uint8_t *dstUnknown, const PredicateResult &left,
+                                        const PredicateResult &right, int32_t vectorSize, bool combineAnd) {
+        int32_t step = static_cast<int32_t>(NEON_BYTE_SIZE / sizeof(uint8_t));
+        int32_t byteLen = BitUtil::Nbytes(vectorSize);
+        int32_t index = 0;
+        for (; index + step <= byteLen; index += step) {
+            uint8x16_t leftTrue = vld1q_u8(left.trueBits + index);
+            uint8x16_t leftUnknown = vld1q_u8(left.unknownBits + index);
+            uint8x16_t rightTrue = vld1q_u8(right.trueBits + index);
+            uint8x16_t rightUnknown = vld1q_u8(right.unknownBits + index);
+            uint8x16_t trueBits = combineAnd ? (leftTrue & rightTrue) : (leftTrue | rightTrue);
+            uint8x16_t leftFalse = ~(leftTrue | leftUnknown);
+            uint8x16_t rightFalse = ~(rightTrue | rightUnknown);
+            uint8x16_t falseBits = combineAnd ? (leftFalse | rightFalse) : (leftFalse & rightFalse);
+            vst1q_u8(dstTrue + index, trueBits);
+            vst1q_u8(dstUnknown + index, ~(trueBits | falseBits));
+        }
+        for (; index < byteLen; ++index) {
+            uint8_t validBits = validBitsMask(vectorSize, index);
+            uint8_t leftFalse = validBits & static_cast<uint8_t>(~(left.trueBits[index] | left.unknownBits[index]));
+            uint8_t rightFalse = validBits & static_cast<uint8_t>(~(right.trueBits[index] | right.unknownBits[index]));
+            dstTrue[index] = combineAnd ? (left.trueBits[index] & right.trueBits[index])
+                                        : (left.trueBits[index] | right.trueBits[index]);
+            uint8_t falseBits = combineAnd ? (leftFalse | rightFalse) : (leftFalse & rightFalse);
+            dstUnknown[index] = validBits & static_cast<uint8_t>(~(dstTrue[index] | falseBits));
+        }
+        clearUnusedTailBits(dstTrue, vectorSize);
+        clearUnusedTailBits(dstUnknown, vectorSize);
+    }
 
     class NotPredicateCondition : public PredicateCondition {
     public:
@@ -437,7 +546,7 @@ namespace common {
         }
 
         PredicateResult compute(std::vector<BaseVector *> &vecBatch) override {
-            auto vectorSize = vecBatch[0]->GetSize();
+            auto vectorSize = FirstDecodedSize(vecBatch);
             PredicateResult childResult = child->compute(vecBatch);
             int32_t byteLen = BitUtil::Nbytes(vectorSize);
             int32_t step = static_cast<int32_t>(NEON_BYTE_SIZE / sizeof(uint8_t));
@@ -459,15 +568,43 @@ namespace common {
             return {bitMark, unknownMark};
         }
 
+        void CollectFilterColumns(std::set<int32_t> &cols) const override {
+            child->CollectFilterColumns(cols);
+        }
+
+        bool isAllNull([[maybe_unused]] int32_t columnIndex) override { return false; }
+
+        bool isAllNotNull([[maybe_unused]] int32_t columnIndex) override { return false; }
+
+        bool TreeHasNullPredicate() const override { return child->TreeHasNullPredicate(); }
+
+        bool BlocksDictCache() const override { return child->TreeHasNullPredicate(); }
+
+        bool TreeHasAnd() const override { return child->TreeHasAnd(); }
+
+        bool TreeHasOr() const override { return child->TreeHasOr(); }
+
+        bool TreeHasNotOverCompound() const override {
+            return child->TreeHasAnd() || child->TreeHasOr() || child->TreeHasNotOverCompound();
+        }
+
+        DictValueEval EvalDictValue(int32_t col, const void *val) const override {
+            const DictValueEval childEval = child->EvalDictValue(col, val);
+            if (!childEval.defined) {
+                return DictValueEval::None();
+            }
+            return DictValueEval::Of(!childEval.pass);
+        }
+
     private:
         std::unique_ptr<PredicateCondition> child;
     };
 
-    class AndPredicateCondition : public PredicateCondition {
+    class BinaryPredicateCondition : public PredicateCondition {
     public:
-        AndPredicateCondition(std::unique_ptr<PredicateCondition> left, std::unique_ptr<PredicateCondition> right)
-            : PredicateCondition(AND), left(std::move(left)), right(std::move(right)) {
-        }
+        BinaryPredicateCondition(PredicateOperatorType opType, std::unique_ptr<PredicateCondition> leftChild,
+                                 std::unique_ptr<PredicateCondition> rightChild)
+            : PredicateCondition(opType), left(std::move(leftChild)), right(std::move(rightChild)) {}
 
         void init(const int32_t size) override {
             PredicateCondition::init(size);
@@ -475,36 +612,73 @@ namespace common {
             right->init(size);
         }
 
-        PredicateResult compute(std::vector<BaseVector *> &vecBatch) override {
-            auto vectorSize = vecBatch[0]->GetSize();
+        void CollectFilterColumns(std::set<int32_t> &cols) const override {
+            left->CollectFilterColumns(cols);
+            right->CollectFilterColumns(cols);
+        }
+
+        bool isAllNull([[maybe_unused]] int32_t columnIndex) override { return false; }
+
+        bool isAllNotNull([[maybe_unused]] int32_t columnIndex) override { return false; }
+
+        bool TreeHasNullPredicate() const override {
+            return left->TreeHasNullPredicate() || right->TreeHasNullPredicate();
+        }
+
+        bool BlocksDictCache() const override {
+            return left->BlocksDictCache() || right->BlocksDictCache();
+        }
+
+        bool TreeHasAnd() const override {
+            return op == AND || left->TreeHasAnd() || right->TreeHasAnd();
+        }
+
+        bool TreeHasOr() const override {
+            return op == OR || left->TreeHasOr() || right->TreeHasOr();
+        }
+
+        bool TreeHasNotOverCompound() const override {
+            return left->TreeHasNotOverCompound() || right->TreeHasNotOverCompound();
+        }
+
+        const PredicateCondition *Left() const { return left.get(); }
+        const PredicateCondition *Right() const { return right.get(); }
+
+        DictValueEval EvalDictValue(int32_t col, const void *val) const override {
+            const DictValueEval leftEval = left->EvalDictValue(col, val);
+            const DictValueEval rightEval = right->EvalDictValue(col, val);
+            if (!leftEval.defined) {
+                return rightEval;
+            }
+            if (!rightEval.defined) {
+                return leftEval;
+            }
+            if (op == AND) {
+                return DictValueEval::Of(leftEval.pass && rightEval.pass);
+            }
+            return DictValueEval::Of(leftEval.pass || rightEval.pass);
+        }
+
+    protected:
+        PredicateResult computeCombine(std::vector<BaseVector *> &vecBatch, bool combineAnd) {
             PredicateResult leftResult = left->compute(vecBatch);
             PredicateResult rightResult = right->compute(vecBatch);
-            int32_t byteLen = BitUtil::Nbytes(vectorSize);
-            int32_t step = static_cast<int32_t>(NEON_BYTE_SIZE / sizeof(uint8_t));
-            int32_t index = 0;
-            for (; index + step <= byteLen; index += step) {
-                uint8x16_t leftTrue = vld1q_u8(leftResult.trueBits + index);
-                uint8x16_t leftUnknown = vld1q_u8(leftResult.unknownBits + index);
-                uint8x16_t rightTrue = vld1q_u8(rightResult.trueBits + index);
-                uint8x16_t rightUnknown = vld1q_u8(rightResult.unknownBits + index);
-                uint8x16_t trueBits = leftTrue & rightTrue;
-                uint8x16_t falseBits = (~(leftTrue | leftUnknown)) | (~(rightTrue | rightUnknown));
-                vst1q_u8(bitMark + index, trueBits);
-                vst1q_u8(unknownMark + index, ~(trueBits | falseBits));
-            }
-            for (; index < byteLen; ++index) {
-                uint8_t validBits = validBitsMask(vectorSize, index);
-                uint8_t leftFalse = validBits & static_cast<uint8_t>(
-                    ~(leftResult.trueBits[index] | leftResult.unknownBits[index]));
-                uint8_t rightFalse = validBits & static_cast<uint8_t>(
-                    ~(rightResult.trueBits[index] | rightResult.unknownBits[index]));
-                bitMark[index] = leftResult.trueBits[index] & rightResult.trueBits[index];
-                uint8_t falseBits = leftFalse | rightFalse;
-                unknownMark[index] = validBits & static_cast<uint8_t>(~(bitMark[index] | falseBits));
-            }
-            clearUnusedTailBits(bitMark, vectorSize);
-            clearUnusedTailBits(unknownMark, vectorSize);
+            CombinePredicateResults(bitMark, unknownMark, leftResult, rightResult, FirstDecodedSize(vecBatch), combineAnd);
             return {bitMark, unknownMark};
+        }
+
+        std::unique_ptr<PredicateCondition> left;
+        std::unique_ptr<PredicateCondition> right;
+    };
+
+    class AndPredicateCondition : public BinaryPredicateCondition {
+    public:
+        AndPredicateCondition(std::unique_ptr<PredicateCondition> leftChild,
+                              std::unique_ptr<PredicateCondition> rightChild)
+            : BinaryPredicateCondition(AND, std::move(leftChild), std::move(rightChild)) {}
+
+        PredicateResult compute(std::vector<BaseVector *> &vecBatch) override {
+            return computeCombine(vecBatch, true);
         }
 
         bool isAllNull(int32_t columnIndex) override {
@@ -514,60 +688,170 @@ namespace common {
         bool isAllNotNull(int32_t columnIndex) override {
             return left->isAllNotNull(columnIndex) || right->isAllNotNull(columnIndex);
         }
-
-    private:
-        std::unique_ptr<PredicateCondition> left;
-        std::unique_ptr<PredicateCondition> right;
     };
 
-    class OrPredicateCondition : public PredicateCondition {
+    class OrPredicateCondition : public BinaryPredicateCondition {
     public:
-        OrPredicateCondition(std::unique_ptr<PredicateCondition> left, std::unique_ptr<PredicateCondition> right)
-            : PredicateCondition(OR), left(std::move(left)), right(std::move(right)) {
-        }
-
-        void init(const int32_t size) override {
-            PredicateCondition::init(size);
-            left->init(size);
-            right->init(size);
-        }
+        OrPredicateCondition(std::unique_ptr<PredicateCondition> leftChild,
+                             std::unique_ptr<PredicateCondition> rightChild)
+            : BinaryPredicateCondition(OR, std::move(leftChild), std::move(rightChild)) {}
 
         PredicateResult compute(std::vector<BaseVector *> &vecBatch) override {
-            auto vectorSize = vecBatch[0]->GetSize();
-            PredicateResult leftResult = left->compute(vecBatch);
-            PredicateResult rightResult = right->compute(vecBatch);
-            int32_t byteLen = BitUtil::Nbytes(vectorSize);
-            int32_t step = static_cast<int32_t>(NEON_BYTE_SIZE / sizeof(uint8_t));
-            int32_t index = 0;
-            for (; index + step <= byteLen; index += step) {
-                uint8x16_t leftTrue = vld1q_u8(leftResult.trueBits + index);
-                uint8x16_t leftUnknown = vld1q_u8(leftResult.unknownBits + index);
-                uint8x16_t rightTrue = vld1q_u8(rightResult.trueBits + index);
-                uint8x16_t rightUnknown = vld1q_u8(rightResult.unknownBits + index);
-                uint8x16_t trueBits = leftTrue | rightTrue;
-                uint8x16_t falseBits = (~(leftTrue | leftUnknown)) & (~(rightTrue | rightUnknown));
-                vst1q_u8(bitMark + index, trueBits);
-                vst1q_u8(unknownMark + index, ~(trueBits | falseBits));
+            return computeCombine(vecBatch, false);
+        }
+    };
+
+    // Top-level AND factors. A lone OR/leaf is one conjunct.
+    inline void FlattenAndConjuncts(PredicateCondition *pred, std::vector<PredicateCondition *> &out) {
+        if (pred == nullptr) {
+            return;
+        }
+        if (auto *andPred = dynamic_cast<AndPredicateCondition *>(pred)) {
+            FlattenAndConjuncts(const_cast<PredicateCondition *>(andPred->Left()), out);
+            FlattenAndConjuncts(const_cast<PredicateCondition *>(andPred->Right()), out);
+            return;
+        }
+        out.push_back(pred);
+    }
+
+    inline bool IsSingleColCacheable(const PredicateCondition *cj, int32_t *col) {
+        if (cj == nullptr || cj->BlocksDictCache()) {
+            return false;
+        }
+        std::set<int32_t> cc;
+        cj->CollectFilterColumns(cc);
+        if (cc.size() != 1) {
+            return false;
+        }
+        if (col != nullptr) {
+            *col = *cc.begin();
+        }
+        return true;
+    }
+
+    // OR-tree of cacheable single-column pieces (no AND, no NOT wrapping AND/OR).
+    inline bool IsPureOrCacheable(const PredicateCondition *cj, std::set<int32_t> &cols) {
+        cols.clear();
+        if (cj == nullptr || cj->BlocksDictCache() || cj->TreeHasNotOverCompound() || cj->TreeHasAnd()) {
+            return false;
+        }
+        if (auto *orp = dynamic_cast<const OrPredicateCondition *>(cj)) {
+            std::set<int32_t> leftCols;
+            std::set<int32_t> rightCols;
+            if (!IsPureOrCacheable(orp->Left(), leftCols) ||
+                !IsPureOrCacheable(orp->Right(), rightCols)) {
+                return false;
             }
-            for (; index < byteLen; ++index) {
-                uint8_t validBits = validBitsMask(vectorSize, index);
-                uint8_t leftFalse = validBits & static_cast<uint8_t>(
-                    ~(leftResult.trueBits[index] | leftResult.unknownBits[index]));
-                uint8_t rightFalse = validBits & static_cast<uint8_t>(
-                    ~(rightResult.trueBits[index] | rightResult.unknownBits[index]));
-                bitMark[index] = leftResult.trueBits[index] | rightResult.trueBits[index];
-                uint8_t falseBits = leftFalse & rightFalse;
-                unknownMark[index] = validBits & static_cast<uint8_t>(~(bitMark[index] | falseBits));
+            cols = std::move(leftCols);
+            cols.insert(rightCols.begin(), rightCols.end());
+            return !cols.empty();
+        }
+        int32_t col = -1;
+        if (!IsSingleColCacheable(cj, &col)) {
+            return false;
+        }
+        cols.insert(col);
+        return true;
+    }
+
+    struct DictCacheOrGroup {
+        PredicateCondition *cj = nullptr;
+        std::set<int32_t> cols;
+    };
+
+    struct DictCachePlan {
+        std::set<int32_t> and_cols;
+        std::vector<DictCacheOrGroup> or_groups;
+        std::vector<PredicateCondition *> remaining;
+
+        std::set<int32_t> CacheCols() const {
+            std::set<int32_t> out = and_cols;
+            for (const auto &g : or_groups) {
+                out.insert(g.cols.begin(), g.cols.end());
             }
-            clearUnusedTailBits(bitMark, vectorSize);
-            clearUnusedTailBits(unknownMark, vectorSize);
-            return {bitMark, unknownMark};
+            return out;
         }
 
-    private:
-        std::unique_ptr<PredicateCondition> left;
-        std::unique_ptr<PredicateCondition> right;
+        bool Empty() const { return and_cols.empty() && or_groups.empty(); }
+
+        // Pack the filter column while decoding. Safe only when this column is
+        // the whole predicate: a later conjunct (OR group / remaining) can still
+        // reject a row that this column would have packed away.
+        bool CanPackHits() const {
+            return and_cols.size() == 1 && or_groups.empty() && remaining.empty();
+        }
+
+        // No AND factors, one OR group: write that group into the main bitMark
+        // instead of allocating a scratch buffer.
+        bool WritesOrIntoMain() const {
+            return and_cols.empty() && or_groups.size() == 1;
+        }
     };
+
+    // Per-column dict caches for AND conjuncts and for pure multi-column OR groups.
+    // Cross-column OR is cached as kSet/kOr on a full-length bitMark (no pack_hits).
+    // A column that appears both as an AND factor and inside an OR group is not cached.
+    inline void BuildDictCachePlan(PredicateCondition *pred, DictCachePlan &plan) {
+        plan.and_cols.clear();
+        plan.or_groups.clear();
+        plan.remaining.clear();
+        if (pred == nullptr) {
+            return;
+        }
+        std::vector<PredicateCondition *> conjuncts;
+        FlattenAndConjuncts(pred, conjuncts);
+        std::vector<std::pair<PredicateCondition *, int32_t>> and_cjs;
+        for (auto *cj : conjuncts) {
+            int32_t col = -1;
+            std::set<int32_t> or_cols;
+            if (IsSingleColCacheable(cj, &col)) {
+                and_cjs.emplace_back(cj, col);
+                plan.and_cols.insert(col);
+            } else if (IsPureOrCacheable(cj, or_cols) && or_cols.size() >= 2) {
+                plan.or_groups.push_back({cj, std::move(or_cols)});
+            } else {
+                plan.remaining.push_back(cj);
+            }
+        }
+        std::set<int32_t> seen_or;
+        std::set<int32_t> conflict;
+        for (const auto &g : plan.or_groups) {
+            for (int32_t c : g.cols) {
+                if (plan.and_cols.count(c) != 0 || seen_or.count(c) != 0) {
+                    conflict.insert(c);
+                }
+                seen_or.insert(c);
+            }
+        }
+        if (conflict.empty()) {
+            return;
+        }
+        for (int32_t c : conflict) {
+            plan.and_cols.erase(c);
+        }
+        for (const auto &p : and_cjs) {
+            if (conflict.count(p.second) != 0) {
+                plan.remaining.push_back(p.first);
+            }
+        }
+        std::vector<DictCacheOrGroup> kept;
+        kept.reserve(plan.or_groups.size());
+        for (auto &g : plan.or_groups) {
+            bool has_conflict = false;
+            for (int32_t c : conflict) {
+                if (g.cols.count(c) != 0) {
+                    has_conflict = true;
+                    break;
+                }
+            }
+            if (has_conflict) {
+                plan.remaining.push_back(g.cj);
+            } else {
+                kept.push_back(std::move(g));
+            }
+        }
+        plan.or_groups = std::move(kept);
+    }
 }
 
 #endif //PREDICATECONDITION_H

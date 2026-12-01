@@ -35,6 +35,19 @@ using namespace arrow::internal;
 
 namespace omniruntime::reader {
 
+struct FilterBatchState {
+    bool bits_ready = false;
+    bool columns_packed = false;
+    int32_t full_read_size = 0;
+
+    void BeginBatch(int32_t read_size) {
+        bits_ready = columns_packed = false;
+        full_read_size = read_size;
+    }
+
+    void ClearReadSize() { full_read_size = 0; }
+};
+
 class OmniRecordBatchReader {
 public:
     OmniRecordBatchReader(std::function<arrow::Status(std::vector<omniruntime::vec::BaseVector*> &batch, long *batchRowSize)> batches)
@@ -65,6 +78,8 @@ public:
 
     uint64_t Next(std::vector<BaseVector *> **batch, int *omniTypeId, uint64_t batchLen) override;
 
+    const FilterBatchState &LastFilterBatch() const;
+    
     // Expose the per-task pool stashed on ReaderOptions so the file-scope
     // FilterData/ReadAndFilterData helpers can thread it through
     // common::GetFlatBaseVectorsFromBitMark. Symmetric with OrcRowReader::GetTaskPool().
@@ -94,6 +109,8 @@ public:
         Expression pushedFilterArray, const std::vector<std::string>& fieldNames);
 
     arrow::Status ReadNextBatch(std::vector<omniruntime::vec::BaseVector*> &batch, long *batchRowSize);
+
+    const FilterBatchState &LastFilterBatch() const { return filter_batch_; }
 
     std::unique_ptr<parquet::arrow::FileReader> arrow_reader;
 
@@ -132,6 +149,8 @@ private:
 
     arrow::Status GetRecordBatchReader(const std::vector<int> &row_group_indices, const std::vector<int> &column_indices);
 
+    arrow::Status ReadOneBatch(std::vector<omniruntime::vec::BaseVector*> &batch, long *batchRowSize, int64_t read_size);
+
     arrow::Status GetFieldReaders(const std::vector<int> &row_group_indices, const std::vector<int> &column_indices,
         std::vector<std::shared_ptr<ParquetColumnReader>>* out, std::shared_ptr<::arrow::Schema>* out_schema);
 
@@ -144,6 +163,8 @@ private:
     std::unique_ptr<common::TimeRebaseInfo> rebaseInfoPtr;
 
     std::shared_ptr<arrow::io::RandomAccessFile> file;
+
+    FilterBatchState filter_batch_;
 };
 
 // Out-of-line definition — ParquetReader is now complete at this point in the

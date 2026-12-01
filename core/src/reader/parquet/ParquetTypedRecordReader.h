@@ -22,10 +22,15 @@
 #define OMNI_RUNTIME_COLUMN_TYPE_READER_H
 
 #include "ParquetDecoder.h"
+#include "reader/common/PredicateCondition.h"
+#include <cstdint>
+#include <cstring>
+#include <vector>
 #include <parquet/column_page.h>
 #include <parquet/column_reader.h>
 #include <arrow/util/int_util_overflow.h>
 #include "reader/common/TimeRebaseInfo.h"
+#include "simd/func/filter.h"
 
 using ResizableBuffer = ::arrow::ResizableBuffer;
 using namespace omniruntime::vec;
@@ -136,6 +141,7 @@ namespace omniruntime::reader {
         ::parquet::Type::type current_decoding_type;
 
         bool new_dictionary_ = false;
+        bool page_all_present_ = false;
 
         std::unordered_map<int, std::unique_ptr<DecoderType>> decoders_;
 
@@ -177,6 +183,19 @@ namespace omniruntime::reader {
 
         virtual BaseVector* GetBaseVec() = 0;
 
+        virtual void SetPackedSelectBits([[maybe_unused]] uint8_t* bits) {}
+
+        virtual bool UsedPackedSelect() const { return false; }
+
+        virtual void SetDictCacheFilter([[maybe_unused]] common::PredicateCondition* pred,
+                                        [[maybe_unused]] int32_t col,
+                                        [[maybe_unused]] uint8_t* row_bits, [[maybe_unused]] int32_t row_n,
+                                        [[maybe_unused]] FilterBitCombine combine = FilterBitCombine::kSet,
+                                        [[maybe_unused]] bool pack_hits = false) {}
+
+        virtual bool DictCacheFilledBits() const { return false; }
+
+        virtual void ClearFilterBindings() {}
         // Per-task pool threaded down from ParquetReader (options_->GetTaskPool())
         // via ParquetColumnReader::SetTaskPool fan-out. Stamped after construction,
         // before the first read, so InitVec's Vector allocation is pool-accounted.
@@ -366,7 +385,7 @@ namespace omniruntime::reader {
                     break;
                 }
 
-                if (this->max_def_level_ > 0) {
+                if (this->max_def_level_ > 0 && !this->page_all_present_) {
                     ReserveLevels(batch_size);
 
                     int16_t* def_levels = this->def_levels() + levels_written_;
@@ -391,7 +410,7 @@ namespace omniruntime::reader {
                     levels_written_ += levels_read;
                     records_read += ReadRecordData(num_records - records_read);
                 } else {
-                    // No repetition or definition levels
+                    // Required column, or optional page with no nulls (skip def levels)
                     batch_size = std::min(num_records - records_read, batch_size);
                     records_read += ReadRecordData(batch_size);
                 }
@@ -597,12 +616,15 @@ namespace omniruntime::reader {
             }
 
             vec_ = nullptr;
+            any_packed_in_batch_ = false;
+            packed_output_ = false;
         }
 
         void SetPageReader(std::unique_ptr<::parquet::PageReader> reader) override {
             at_record_start_ = true;
             this->pager_ = std::move(reader);
             ResetDecoders();
+            InvalidateFilterCache();
         }
 
         bool HasMoreData() const override { return this->pager_ != nullptr; }
@@ -613,16 +635,98 @@ namespace omniruntime::reader {
         void ResetDecoders() { this->decoders_.clear(); }
 
         virtual void ReadValuesSpaced(int64_t values_with_nulls, int64_t null_count) {
+            if (dict_cache_pred_ != nullptr) {
+                dict_cache_failed_ = true;
+                dict_cache_filled_bits_ = false;
+            }
+            const bool try_pack = packed_select_enabled_ && any_packed_in_batch_ && filter_row_bits_ != nullptr;
+            if (this->current_decoder_ != nullptr) {
+                this->current_decoder_->ClearFilterBindings();
+            }
             int64_t num_decoded = this->current_decoder_->DecodeSpaced(
-                ValuesHead<T>(), static_cast<int>(values_with_nulls),
-                static_cast<int>(null_count), nulls_, values_written_);
+                ValuesHead<T>(), values_with_nulls, null_count, nulls_, values_written_);
             CheckNumberDecoded(num_decoded, values_with_nulls);
+            if (try_pack) {
+                last_dense_packed_count_ = LeftPackDecodedPage(
+                    ValuesHead<T>(), values_with_nulls);
+                filter_row_off_ += static_cast<int32_t>(values_with_nulls);
+                packed_output_ = true;
+            } else {
+                packed_output_ = false;
+                if (packed_select_enabled_ && !any_packed_in_batch_) packed_select_enabled_ = false;
+            }
         }
 
         virtual void ReadValuesDense(int64_t values_to_read) {
-        int64_t num_decoded =
-            this->current_decoder_->Decode(ValuesHead<T>(), static_cast<int>(values_to_read));
-        CheckNumberDecoded(num_decoded, values_to_read);
+            if (TryDictCache(values_to_read)) {
+                return;
+            }
+            if (packed_select_enabled_ && filter_row_bits_ != nullptr && this->current_decoder_ != nullptr) {
+                this->current_decoder_->BindFilterDecode(filter_row_bits_, &filter_row_off_);
+            }
+            int64_t num_decoded = this->current_decoder_->Decode(ValuesHead<T>(), values_to_read);
+            CheckNumberDecoded(num_decoded, values_to_read);
+            if (!packed_select_enabled_ || filter_row_bits_ == nullptr) {
+                return;
+            }
+            if (this->current_decoder_ != nullptr &&
+                this->current_decoder_->LastFilterDecode() == FilterDecodeKind::kPacked) {
+                last_dense_packed_count_ = this->current_decoder_->LastPackedCount();
+            } else {
+                last_dense_packed_count_ = LeftPackDecodedPage(ValuesHead<T>(), static_cast<int32_t>(values_to_read));
+                filter_row_off_ += static_cast<int32_t>(values_to_read);
+            }
+            last_packed_nulls_ = 0;
+            packed_output_ = true;
+            any_packed_in_batch_ = true;
+            ClearNullBits(values_written_, last_dense_packed_count_);
+        }
+
+        void SetPackedSelectBits(uint8_t* bits) override {
+            packed_select_enabled_ = bits != nullptr;
+            filter_row_bits_ = bits;
+            filter_row_off_ = 0;
+            packed_output_ = false;
+            any_packed_in_batch_ = false;
+            last_dense_packed_count_ = 0;
+            last_packed_nulls_ = 0;
+        }
+
+        bool UsedPackedSelect() const override { return packed_output_ || any_packed_in_batch_; }
+
+        void SetDictCacheFilter(common::PredicateCondition* pred, int32_t col, uint8_t* row_bits, int32_t row_n,
+                                FilterBitCombine combine = FilterBitCombine::kSet, bool pack_hits = false) override {
+            dict_cache_pred_ = pred;
+            dict_cache_col_ = col;
+            dict_cache_row_bits_ = row_bits;
+            dict_cache_row_n_ = row_n;
+            dict_cache_combine_ = combine;
+            dict_cache_pack_hits_ = pack_hits && this->max_def_level_ == 0;
+            filter_row_off_ = 0;
+            dict_cache_failed_ = false;
+            dict_cache_filled_bits_ = false;
+        }
+
+        bool DictCacheFilledBits() const override {
+            return dict_cache_filled_bits_ && filter_cache_ready_ && !dict_cache_failed_;
+        }
+
+        void ClearFilterBindings() override {
+            packed_select_enabled_ = false;
+            packed_output_ = false;
+            any_packed_in_batch_ = false;
+            filter_row_bits_ = nullptr;
+            filter_row_off_ = 0;
+            last_dense_packed_count_ = 0;
+            last_packed_nulls_ = 0;
+            dict_cache_pred_ = nullptr;
+            dict_cache_row_bits_ = nullptr;
+            dict_cache_pack_hits_ = false;
+            dict_cache_failed_ = false;
+            dict_cache_filled_bits_ = false;
+            if (this->current_decoder_ != nullptr) {
+                this->current_decoder_->ClearFilterBindings();
+            }
         }
 
         // Return number of logical records read.
@@ -638,7 +742,7 @@ namespace omniruntime::reader {
             int64_t values_to_read = 0;
             if (this->max_rep_level_ > 0) {
                 records_read = DelimitRecords(num_records, &values_to_read);
-            } else if (this->max_def_level_ > 0) {
+            } else if (this->max_def_level_ > 0 && !this->page_all_present_) {
                 records_read = std::min<int64_t>(levels_written_ - levels_position_, num_records);
                 levels_position_ += records_read;
             } else {
@@ -646,28 +750,38 @@ namespace omniruntime::reader {
             }
 
             int64_t null_count = 0;
-            if (leaf_info_.HasNullableValues()) {
+            if (leaf_info_.HasNullableValues() && !this->page_all_present_) {
                 int64_t values_read = 0;
-                DefLevelsToNulls(def_levels() + start_levels_position, levels_position_ - start_levels_position, leaf_info_,
-                    &values_read, &null_count, nulls_, start_levels_position);
+                const int64_t def_n = levels_position_ - start_levels_position;
+                ClearNullBits(values_written_, def_n);
+                DefLevelsToNulls(def_levels() + start_levels_position, def_n, leaf_info_, 
+                    &values_read, &null_count, nulls_, values_written_);
                 values_to_read = values_read - null_count;
                 DCHECK_GE(values_to_read, 0);
-                ReadValuesSpaced(values_read, null_count);
+                if (null_count == 0) {
+                    ReadValuesDense(values_to_read);
+                } else {
+                    ReadValuesSpaced(values_read, null_count);
+                }
             } else {
                 DCHECK_GE(values_to_read, 0);
                 ReadValuesDense(values_to_read);
             }
 
-            if (this->leaf_info_.def_level > 0) {
+            if (this->leaf_info_.def_level > 0 && !this->page_all_present_) {
                 // Optional, repeated, or some mix thereof
                 this->ConsumeBufferedValues(levels_position_ - start_levels_position);
             } else {
-                // Flat, non-repeated
+                // Flat required, or optional page with no nulls
                 this->ConsumeBufferedValues(values_to_read);
             }
-            // Total values, including null spaces, if any
-            values_written_ += values_to_read + null_count;
-            null_count_ += null_count;
+            if (packed_output_) {
+                values_written_ += last_dense_packed_count_;
+                null_count_ += last_packed_nulls_;
+            } else {
+                values_written_ += values_to_read + null_count;
+                null_count_ += null_count;
+            }
 
             return records_read;
         }
@@ -684,6 +798,125 @@ namespace omniruntime::reader {
             values_capacity_ = 0;
             null_count_ = 0;
             values_decode_ = 0;
+        }
+
+        static bool EvalDictValueThunk(void *ctx, const void *val) {
+            auto *self = static_cast<ParquetTypedRecordReader *>(ctx);
+            const common::DictValueEval e = self->dict_cache_pred_->EvalDictValue(self->dict_cache_col_, val);
+            return !e.defined || e.pass;
+        }
+
+        void InvalidateFilterCache() {
+            filter_cache_ready_ = false;
+            filter_cache_pred_ = nullptr;
+            filter_cache_len_ = 0;
+            filter_cache_dict_ = nullptr;
+        }
+
+        bool EnsureFilterCache() {
+            if constexpr (!(std::is_same_v<T, V> &&
+                            (TYPE_ID == OMNI_INT || TYPE_ID == OMNI_LONG || TYPE_ID == OMNI_DOUBLE ||
+                             TYPE_ID == OMNI_FLOAT || TYPE_ID == OMNI_DATE32))) {
+                return false;
+            } else {
+                if (dict_cache_pred_ == nullptr || dict_cache_row_bits_ == nullptr || this->current_decoder_ == nullptr) {
+                    return false;
+                }
+                auto *dict_dec = dynamic_cast<ParquetDictDecoder<DType> *>(this->current_decoder_);
+                if (dict_dec == nullptr) {
+                    return false;
+                }
+                const T *dict = nullptr;
+                int32_t dlen = 0;
+                dict_dec->GetDictionary(&dict, &dlen);
+                if (dict == nullptr || dlen <= 0 || dict_cache_col_ < 0) {
+                    return false;
+                }
+                if (filter_cache_ready_ && filter_cache_pred_ == dict_cache_pred_ && filter_cache_len_ == dlen &&
+                    filter_cache_dict_ == dict) {
+                    return true;
+                }
+                // +4 so 32-bit cache gather (byte offsets) can load past the last index.
+                filter_cache_.assign(static_cast<size_t>(dlen) + 4, static_cast<uint8_t>(FilterResult::kUnknown));
+                filter_cache_len_ = dlen;
+                filter_cache_dict_ = dict;
+                filter_cache_pred_ = dict_cache_pred_;
+                filter_cache_ready_ = true;
+                return true;
+            }
+        }
+
+        bool TryDictCache(int64_t n) {
+            if (dict_cache_pred_ == nullptr || dict_cache_failed_) {
+                return false;
+            }
+            packed_output_ = false;
+            if (filter_row_off_ < 0 || n < 0 ||
+                filter_row_off_ > dict_cache_row_n_ ||
+                n > dict_cache_row_n_ - filter_row_off_) {
+                dict_cache_failed_ = true;
+                dict_cache_filled_bits_ = false;
+                return false;
+            }
+            if (!EnsureFilterCache()) {
+                dict_cache_failed_ = true;
+                dict_cache_filled_bits_ = false;
+                return false;
+            }
+            DictFilterCache binding;
+            binding.cache = filter_cache_.data();
+            binding.eval = &ParquetTypedRecordReader::EvalDictValueThunk;
+            binding.eval_ctx = this;
+            binding.combine = dict_cache_combine_;
+            binding.pack_hits = dict_cache_pack_hits_;
+            this->current_decoder_->BindFilterDecode(dict_cache_row_bits_, &filter_row_off_, &binding);
+            int64_t num_decoded =
+                this->current_decoder_->Decode(ValuesHead<T>(), static_cast<int>(n));
+            CheckNumberDecoded(num_decoded, n);
+            const bool filled = this->current_decoder_ != nullptr &&
+                this->current_decoder_->LastFilterDecode() == FilterDecodeKind::kDictCache;
+            if (!filled) {
+                dict_cache_failed_ = true;
+                dict_cache_filled_bits_ = false;
+            } else {
+                dict_cache_filled_bits_ = true;
+                if (binding.pack_hits && this->current_decoder_ != nullptr) {
+                    last_dense_packed_count_ = this->current_decoder_->LastPackedCount();
+                    last_packed_nulls_ = 0;
+                    packed_output_ = true;
+                    any_packed_in_batch_ = true;
+                    ClearNullBits(values_written_, last_dense_packed_count_);
+                }
+            }
+            return true;
+        }
+
+        void ClearNullBits(int64_t start, int64_t n) {
+            if (nulls_ == nullptr || n <= 0) {
+                return;
+            }
+            simd::FillFilterBits(nulls_, static_cast<int32_t>(start), static_cast<int32_t>(start + n), false);
+        }
+
+        template <typename U>
+        int32_t LeftPackDecodedPage(U* values, int32_t n) {
+            int32_t w = 0;
+            last_packed_nulls_ = 0;
+            for (int32_t i = 0; i < n; ++i) {
+                if (!simd::GetFilterBit(filter_row_bits_, filter_row_off_ + i)) {
+                    continue;
+                }
+                values[w] = values[i];
+                if (nulls_ != nullptr) {
+                    const int32_t src = static_cast<int32_t>(values_written_) + i;
+                    const int32_t dst = static_cast<int32_t>(values_written_) + w;
+                    const bool is_null = omniruntime::BitUtil::IsBitSet(nulls_, src);
+                    omniruntime::BitUtil::SetBit(nulls_, static_cast<uint32_t>(dst), is_null);
+                    last_packed_nulls_ += is_null ? 1 : 0;
+                }
+                ++w;
+            }
+            return w;
         }
 
         virtual BaseVector* GetBaseVec() {
@@ -712,6 +945,28 @@ namespace omniruntime::reader {
         int64_t parquet_vec_capacity_ = 0;
         uint8_t* nulls_ = nullptr;
         int32_t byte_width_;
+
+        bool packed_select_enabled_ = false;
+        bool packed_output_ = false;
+        bool any_packed_in_batch_ = false;
+        int64_t last_dense_packed_count_ = 0;
+        int64_t last_packed_nulls_ = 0;
+        uint8_t* filter_row_bits_ = nullptr;
+        int32_t filter_row_off_ = 0;
+
+        common::PredicateCondition* dict_cache_pred_ = nullptr;
+        int32_t dict_cache_col_ = -1;
+        uint8_t* dict_cache_row_bits_ = nullptr;
+        int32_t dict_cache_row_n_ = 0;
+        FilterBitCombine dict_cache_combine_ = FilterBitCombine::kSet;
+        std::vector<uint8_t> filter_cache_;
+        int32_t filter_cache_len_ = 0;
+        const T *filter_cache_dict_ = nullptr;
+        common::PredicateCondition *filter_cache_pred_ = nullptr;
+        bool filter_cache_ready_ = false;
+        bool dict_cache_failed_ = false;
+        bool dict_cache_filled_bits_ = false;
+        bool dict_cache_pack_hits_ = false;
     };
 
     class ParquetByteRecordReader : public ParquetTypedRecordReader<OMNI_BYTE, ::parquet::Int32Type> {
