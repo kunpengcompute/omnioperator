@@ -3,6 +3,7 @@
  */
 
 #include <gtest/gtest.h>
+#include "vector/sorted_group_boundaries.h"
 #include "vector/vector_common.h"
 #include "test/util/test_util.h"
 
@@ -10,6 +11,21 @@ using namespace omniruntime::vec;
 using namespace omniruntime::TestUtil;
 
 namespace VectorHelperTest {
+TEST(VectorHelper, sortedGroupStartsWithConstantKey)
+{
+    constexpr int32_t rowCount = 1024;
+    ConstVector<int32_t> constantKey(7, OMNI_INT);
+    unsafe::UnsafeBaseVector::SetSize(&constantKey, rowCount);
+    Vector<int32_t> varyingKey(rowCount, OMNI_INT);
+    for (int32_t row = 0; row < rowCount; ++row) {
+        varyingKey.SetValue(row, row < rowCount / 2 ? 1 : 2);
+    }
+
+    const auto starts = FindSortedGroupStarts({&constantKey, &varyingKey}, rowCount);
+    ASSERT_TRUE(starts.has_value());
+    EXPECT_EQ(*starts, (std::vector<int32_t>{0, rowCount / 2}));
+}
+
 TEST(VectorHelper, setAndGetValue)
 {
     // int32 test

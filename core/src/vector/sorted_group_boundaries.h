@@ -28,6 +28,9 @@ struct GroupKey {
 
     bool SameValue(int32_t left, int32_t right) const
     {
+        if (vector->GetEncoding() == OMNI_ENCODING_CONST) {
+            return true;
+        }
         const bool leftNull = vector->IsNull(left);
         const bool rightNull = vector->IsNull(right);
         return leftNull || rightNull ? leftNull == rightNull : equal(*this, left, right);
