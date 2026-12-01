@@ -47,39 +47,13 @@ endif (CCACHE_FOUND)
 find_package(re2 REQUIRED)
 find_package(fmt REQUIRED)
 
-# SVE vs NEON gate for the omni SIMD layer.
-# omni hard-coded -march=armv8-a+crc+sve, and core/src/simd/targets.h selects
-# OMNI_SVE_256 unless the COVERAGE macro is defined (then OMNI_NEON). Apple
-# Silicon (the Mac dev env) implements no SVE: SVE instructions SIGILL at runtime
-# (seen in omniruntime::reader::BitNotFlip) and the SVE-only SIMD headers fail to
-# compile. The build runs in a container sharing the host kernel, so /proc/cpuinfo
-# reflects the real CPU. When the host lacks SVE, drop +sve AND define COVERAGE so
-# simd/targets.h picks the NEON path. A 区 Kunpeng has SVE and keeps it.
-# (Defining COVERAGE here does NOT add gcov instrumentation — those flags live
-# only in CMAKE_CXX_FLAGS_DEBUG; release builds use CMAKE_CXX_FLAGS_RELEASE.)
-set(OMNI_USE_SVE FALSE)
-set(OMNI_USE_SVE2 FALSE)
-if (NOT (DEFINED COVERAGE AND COVERAGE STREQUAL "ON"))
-    execute_process(COMMAND grep -qw sve2 /proc/cpuinfo RESULT_VARIABLE OMNI_SVE2_RC)
-    if (OMNI_SVE2_RC EQUAL 0)
-        set(OMNI_USE_SVE2 TRUE)
-        set(OMNI_USE_SVE TRUE)
-    else ()
-        execute_process(COMMAND grep -qw sve /proc/cpuinfo RESULT_VARIABLE OMNI_SVE_RC)
-        if (OMNI_SVE_RC EQUAL 0)
-            set(OMNI_USE_SVE TRUE)
-        endif ()
-    endif ()
-endif ()
-if (OMNI_USE_SVE2)
-    set(SIMD_COMPILE_LEVEL "-march=armv8.3-a+crc+sve2 -fpermissive")
-elseif (OMNI_USE_SVE)
-    set(SIMD_COMPILE_LEVEL "-march=armv8.3-a+crc+sve -fpermissive")
+if (ENABLE_SVE)
+    add_definitions(-DENABLE_SVE)
+    set(SIMD_COMPILE_LEVEL "-march=armv8-a+crc+sve -fpermissive")
 else ()
-    add_definitions(-DCOVERAGE)
     set(SIMD_COMPILE_LEVEL "-march=armv8-a+crc -fpermissive")
 endif ()
-message(STATUS "OmniOperator SIMD: SVE=${OMNI_USE_SVE} SVE2=${OMNI_USE_SVE2} flags=${SIMD_COMPILE_LEVEL}")
+message(STATUS "OmniOperator SIMD: ENABLE_SVE=${ENABLE_SVE} flags=${SIMD_COMPILE_LEVEL}")
 
 #-ffast-math
 #-fopt-info-vec-optimized

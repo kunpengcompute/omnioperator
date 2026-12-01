@@ -95,6 +95,9 @@ else
       elif [ "$i" == '--experimental-sort-enable' ]; then
           echo "-- Enable Experimental Sort"
           OPTIONS+=" -DOMNI_ENABLE_EXPERIMENTAL_SORT=ON"
+      elif [ "$i" == '--enable-sve' ]; then
+          echo "-- ENABLE SVE"
+          OPTIONS+=" -DENABLE_SVE=ON"
       else
           exit_with_message_and_print_help "ERROR: Invalid option: $i"
       fi
