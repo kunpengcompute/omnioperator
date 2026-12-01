@@ -156,6 +156,11 @@ setup_dependencies() {
   echo "Start to clone folly-${folly_tag} source code and build..."
   rm -rf ${folly_source_dir} && mkdir -p ${folly_source_dir}
   git clone --branch ${folly_tag} --depth=1 ${folly_repo} ${folly_source_dir}
+  local folly_patch
+  for folly_patch in folly-runtime-sigstack.patch folly-system-deps.patch; do
+    git -C "${folly_source_dir}" apply --check "${workspace}/build_scripts/patches/${folly_patch}"
+    git -C "${folly_source_dir}" apply "${workspace}/build_scripts/patches/${folly_patch}"
+  done
   cd ${folly_source_dir}
   mkdir -p build && cd build
   cmake .. -DFOLLY_HAVE_INT128_T=ON -DBUILD_SHARED_LIBS=OFF -DBUILD_TESTS=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON
