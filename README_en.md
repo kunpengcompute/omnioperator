@@ -2,6 +2,7 @@
 
 ## What's New<a name="EN-US_TOPIC_0000002547298195"></a>
 
+- \[2026-12-30\]: Released OmniOperator 2.3.0. Added an iterative hash algorithm to optimize the OmniOperator Join operator. Added SVE sumInt64 and SVE vertical hash table. Added support for the **from\_unixtime** and **unix\_timestamp** expressions. Added support for the data lake format Paimon 1.4.1. Added support for the remote shuffle services Celeborn 0.5.2 and 0.5.3.
 - \[2026-06-30\]: Released OmniOperator 2.2.0. Added support for **ObjHashAggregateExec**, **InsertIntoHiveTable**, **GenerateExec**, and **HiveTableScanExec**. Added support for the following data lake formats: Delta Lake 3.2.0, Hudi 0.15.0, and Iceberg 1.5.0.
 - \[2026-03-30\]: Released OmniOperator 2.1.0. Added **InsertIntoHadoopFsRelationCommand** to support HDFS insertion, **WriteFile** to support ORC write, **Window** to support array data segmentation, **FileSourceScanExec** to support array data read, and **LocalLimitExec** to support array data truncation. Added support for the expressions: **datediff**, **pmod**, **charTypeWriteSideCheck**, **least**, **concat_ws**, and **get_json_object**.
 - \[2025-12-30\]: Released OmniOperator 2.0.0. Added the adaptation layer Gluten 1.3 for Spark, and added the **concat\_ws**, **regexp**, **regexp\_replace**, **trim**, and **floor** expressions for SparkExtension.

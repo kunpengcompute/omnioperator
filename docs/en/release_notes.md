@@ -12,12 +12,12 @@
 </tr>
 <tr id="row237mcpsimp"><th class="firstcol" valign="top" width="30%" id="mcps1.1.3.2.1"><p id="p239mcpsimp"><a name="p239mcpsimp"></a><a name="p239mcpsimp"></a>Product Name</p>
 </th>
-<td class="cellrowborder" valign="top" width="70%" headers="mcps1.1.3.2.1 "><p id="p241mcpsimp"><a name="p241mcpsimp"></a><a name="p241mcpsimp"></a>26.0.RC1</p>
+<td class="cellrowborder" valign="top" width="70%" headers="mcps1.1.3.2.1 "><p id="p241mcpsimp"><a name="p241mcpsimp"></a><a name="p241mcpsimp"></a>26.3.0</p>
 </td>
 </tr>
 <tr id="row242mcpsimp"><th class="firstcol" valign="top" width="30%" id="mcps1.1.3.3.1"><p id="p244mcpsimp"><a name="p244mcpsimp"></a><a name="p244mcpsimp"></a>Software Name and Version</p>
 </th>
-<td class="cellrowborder" valign="top" width="70%" headers="mcps1.1.3.3.1 "><p id="p14490142642819"><a name="p14490142642819"></a><a name="p14490142642819"></a>OmniOperator 2.1.0</p>
+<td class="cellrowborder" valign="top" width="70%" headers="mcps1.1.3.3.1 "><p id="p14490142642819"><a name="p14490142642819"></a><a name="p14490142642819"></a>OmniOperator 2.3.0</p>
 </td>
 </tr>
 </tbody>
@@ -64,17 +64,17 @@ The software packages, release documents, and product documents have been scanne
 </tr>
 <tr id="row367mcpsimp"><th class="firstcol" valign="top" width="30%" id="mcps1.1.3.2.1"><p id="p1413075318358"><a name="p1413075318358"></a><a name="p1413075318358"></a><strong id="b12130653123512"><a name="b12130653123512"></a><a name="b12130653123512"></a>Engine Version</strong></p>
 </th>
-<td class="cellrowborder" valign="top" width="70%" headers="mcps1.1.3.2.1 "><p id="p14878651191010"><a name="p14878651191010"></a><a name="p14878651191010"></a>8.0.5.5260</p>
+<td class="cellrowborder" valign="top" width="70%" headers="mcps1.1.3.2.1 "><p id="p14878651191010"><a name="p14878651191010"></a><a name="p14878651191010"></a>10.8.0.8000</p>
 </td>
 </tr>
 <tr id="row372mcpsimp"><th class="firstcol" valign="top" width="30%" id="mcps1.1.3.3.1"><p id="p16130155318350"><a name="p16130155318350"></a><a name="p16130155318350"></a><strong id="b6130153123511"><a name="b6130153123511"></a><a name="b6130153123511"></a>Virus Lib Version</strong></p>
 </th>
-<td class="cellrowborder" valign="top" width="70%" headers="mcps1.1.3.3.1 "><p id="p11410171883911"><a name="p11410171883911"></a><a name="p11410171883911"></a>2026-03-10 08:00:00.0</p>
+<td class="cellrowborder" valign="top" width="70%" headers="mcps1.1.3.3.1 "><p id="p11410171883911"><a name="p11410171883911"></a><a name="p11410171883911"></a>2026.11.29.5001</p>
 </td>
 </tr>
 <tr id="row377mcpsimp"><th class="firstcol" valign="top" width="30%" id="mcps1.1.3.4.1"><p id="p8130953193518"><a name="p8130953193518"></a><a name="p8130953193518"></a><strong id="b111307535355"><a name="b111307535355"></a><a name="b111307535355"></a>Scan Time</strong></p>
 </th>
-<td class="cellrowborder" valign="top" width="70%" headers="mcps1.1.3.4.1 "><p id="p5410131843916"><a name="p5410131843916"></a><a name="p5410131843916"></a>2026-03-11 22:44:53</p>
+<td class="cellrowborder" valign="top" width="70%" headers="mcps1.1.3.4.1 "><p id="p5410131843916"><a name="p5410131843916"></a><a name="p5410131843916"></a>2026-11-30 16:34:27</p>
 </td>
 </tr>
 <tr id="row382mcpsimp"><th class="firstcol" valign="top" width="30%" id="mcps1.1.3.5.1"><p id="p1313025319356"><a name="p1313025319356"></a><a name="p1313025319356"></a><strong id="b121301753183517"><a name="b121301753183517"></a><a name="b121301753183517"></a>Scan Result</strong></p>
@@ -93,7 +93,7 @@ The software packages, release documents, and product documents have been scanne
 </tr>
 <tr id="row397mcpsimp"><th class="firstcol" valign="top" width="30%" id="mcps1.1.3.2.1"><p id="p3535135713512"><a name="p3535135713512"></a><a name="p3535135713512"></a><strong id="b8535125763512"><a name="b8535125763512"></a><a name="b8535125763512"></a>Engine Version</strong></p>
 </th>
-<td class="cellrowborder" valign="top" width="70%" headers="mcps1.1.3.2.1 "><p id="p9701105414107"><a name="p9701105414107"></a><a name="p9701105414107"></a>7.5.1.200224</p>
+<td class="cellrowborder" valign="top" width="70%" headers="mcps1.1.3.2.1 "><p id="p9701105414107"><a name="p9701105414107"></a><a name="p9701105414107"></a>27.0.65.370</p>
 </td>
 </tr>
 <tr id="row402mcpsimp"><th class="firstcol" valign="top" width="30%" id="mcps1.1.3.3.1"><p id="p553585714356"><a name="p553585714356"></a><a name="p553585714356"></a><strong id="b13535205714355"><a name="b13535205714355"></a><a name="b13535205714355"></a>Virus Lib Version</strong></p>
@@ -103,7 +103,7 @@ The software packages, release documents, and product documents have been scanne
 </tr>
 <tr id="row407mcpsimp"><th class="firstcol" valign="top" width="30%" id="mcps1.1.3.4.1"><p id="p7535357123511"><a name="p7535357123511"></a><a name="p7535357123511"></a><strong id="b55351577359"><a name="b55351577359"></a><a name="b55351577359"></a>Scan Time</strong></p>
 </th>
-<td class="cellrowborder" valign="top" width="70%" headers="mcps1.1.3.4.1 "><p id="p0636132614396"><a name="p0636132614396"></a><a name="p0636132614396"></a>2026-03-11 22:45:17</p>
+<td class="cellrowborder" valign="top" width="70%" headers="mcps1.1.3.4.1 "><p id="p0636132614396"><a name="p0636132614396"></a><a name="p0636132614396"></a>2026-11-30 16:35:10</p>
 </td>
 </tr>
 <tr id="row412mcpsimp"><th class="firstcol" valign="top" width="30%" id="mcps1.1.3.5.1"><p id="p853575743519"><a name="p853575743519"></a><a name="p853575743519"></a><strong id="b15535145733510"><a name="b15535145733510"></a><a name="b15535145733510"></a>Scan Result</strong></p>
@@ -127,12 +127,12 @@ The software packages, release documents, and product documents have been scanne
 </tr>
 <tr id="row432mcpsimp"><th class="firstcol" valign="top" width="30%" id="mcps1.1.3.3.1"><p id="p86387113364"><a name="p86387113364"></a><a name="p86387113364"></a><strong id="b1763811110368"><a name="b1763811110368"></a><a name="b1763811110368"></a>Virus Lib Version</strong></p>
 </th>
-<td class="cellrowborder" valign="top" width="70%" headers="mcps1.1.3.3.1 "><p id="p176532032163918"><a name="p176532032163918"></a><a name="p176532032163918"></a>2026-03-11 10:04:00</p>
+<td class="cellrowborder" valign="top" width="70%" headers="mcps1.1.3.3.1 "><p id="p176532032163918"><a name="p176532032163918"></a><a name="p176532032163918"></a>2026-11-29 10:04:00</p>
 </td>
 </tr>
 <tr id="row437mcpsimp"><th class="firstcol" valign="top" width="30%" id="mcps1.1.3.4.1"><p id="p963814153612"><a name="p963814153612"></a><a name="p963814153612"></a><strong id="b1638201103619"><a name="b1638201103619"></a><a name="b1638201103619"></a>Scan Time</strong></p>
 </th>
-<td class="cellrowborder" valign="top" width="70%" headers="mcps1.1.3.4.1 "><p id="p1965303216394"><a name="p1965303216394"></a><a name="p1965303216394"></a>2026-03-11 22:44:59</p>
+<td class="cellrowborder" valign="top" width="70%" headers="mcps1.1.3.4.1 "><p id="p1965303216394"><a name="p1965303216394"></a><a name="p1965303216394"></a>2026-11-30 16:45:16</p>
 </td>
 </tr>
 <tr id="row442mcpsimp"><th class="firstcol" valign="top" width="30%" id="mcps1.1.3.5.1"><p id="p563815113365"><a name="p563815113365"></a><a name="p563815113365"></a><strong id="b663812173616"><a name="b663812173616"></a><a name="b663812173616"></a>Scan Result</strong></p>
@@ -142,6 +142,64 @@ The software packages, release documents, and product documents have been scanne
 </tr>
 </tbody>
 </table>
+
+## V2.3.0<a name="EN-US_TOPIC_0000002517208393"></a>
+
+### Change Description<a name="EN-US_TOPIC_0000002548808283"></a>
+
+The OmniRuntime OmniOperator feature of Kunpeng BoostKit for Big Data uses a unified infrastructure to support different engines (such as Spark), reducing repeated optimization work, fully exploring common and heterogeneous computing power, and promoting the Kunpeng ecosystem.
+
+**New Features<a name="section9559165534817_v230"></a>**
+
+- Added an iterative hash algorithm to optimize the OmniOperator Join operator.
+- Added SVE sumInt64 and SVE vertical hash table.
+- Added support for the `from_unixtime` and `unix_timestamp` expressions.
+- Added support for the data lake format Paimon 1.4.1.
+- Added support for the remote shuffle services Celeborn 0.5.2 and 0.5.3.
+
+**Modified Features<a name="section299616132492_v230"></a>**
+
+None
+
+**Deleted Features<a name="section65399205498_v230"></a>**
+
+None
+
+### Resolved Issues<a name="EN-US_TOPIC_0000002548688267_v230"></a>
+
+None
+
+### Known Issues<a name="EN-US_TOPIC_0000002517048478_v230"></a>
+
+None
+
+## V2.2.0<a name="EN-US_TOPIC_0000002517208393"></a>
+
+### Change Description<a name="EN-US_TOPIC_0000002548808283"></a>
+
+The OmniRuntime OmniOperator feature of Kunpeng BoostKit for Big Data uses a unified infrastructure to support different engines (such as Spark), reducing repeated optimization work, fully exploring common and heterogeneous computing power, and promoting the Kunpeng ecosystem.
+
+**New Features<a name="section9559165534817_v230"></a>**
+
+- Added support for ObjHashAggregateExec, InsertIntoHiveTable, GenerateExec, and HiveTableScanExec. 
+- Added support for data lake formats: Delta Lake 3.2.0, Hudi 0.15.0, Iceberg 1.5.0. 
+- Added support for LocalLimitExec, ExpandExec, BroadcastExchangeExec, ShuffleExchangeExec, DataWritingCommandExec, TakeOrderedAndProjectExec, BroadcastNestedLoopJoinExec, Union, Filter, SortExec, SortMergeJoinExec, and WindowExec for Array/Map/Struct data types.
+
+**Modified Features<a name="section299616132492_v230"></a>**
+
+None
+
+**Deleted Features<a name="section65399205498_v230"></a>**
+
+None
+
+### Resolved Issues<a name="EN-US_TOPIC_0000002548688267_v230"></a>
+
+None
+
+### Known Issues<a name="EN-US_TOPIC_0000002517048478_v230"></a>
+
+None
 
 ## V2.1.0<a name="EN-US_TOPIC_0000002517208390"></a>
 
