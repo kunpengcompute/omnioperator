@@ -9,7 +9,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <filesystem>
 #include <string>
 #include <iostream>
 #include <sys/stat.h>
@@ -17,6 +16,7 @@
 #include <unistd.h>
 #include <vector>
 
+#include "operator/join/join_spill_filesystem.h"
 #include "join_sub_partitioner.h"
 #include "operator/config/operator_config.h"
 #include "operator/spill/spiller.h"
@@ -163,7 +163,7 @@ JoinSpillState::~JoinSpillState()
     try {
         if (!sessionDir_.empty()) {
             std::error_code error;
-            std::filesystem::remove_all(sessionDir_, error);
+            spillfs::remove_all(sessionDir_, error);
             if (error) {
                 LogWarn("Failed to remove join spill session directory %s: %s.", sessionDir_.c_str(),
                     error.message().c_str());
