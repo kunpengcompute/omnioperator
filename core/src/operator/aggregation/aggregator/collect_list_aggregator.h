@@ -28,7 +28,7 @@ struct ListState {
         return reinterpret_cast<ListState<T> *>(state);
     }
 
-    // baseRowIndex is the row index of the base vector, it is normally 0.
+    // Vector indices use baseRowIndex; nullMap is already positioned at the input range.
     void UpdatePartialState(BaseVector *vector, const int32_t rowCount, const std::shared_ptr<NullsHelper> nullMap, const bool isDictionary, int32_t baseRowIndex = 0)
     {
         std::vector<T> *list = reinterpret_cast<std::vector<T> *>(listAddr);
@@ -37,18 +37,18 @@ struct ListState {
             T *valuePtr = unsafe::UnsafeDictionaryVector::GetDictionary(dictVector);
             const int32_t *ids = unsafe::UnsafeDictionaryVector::GetIds(dictVector);
             for (uint32_t i = 0; i < static_cast<uint32_t>(rowCount); i++) {
-                if ((nullMap == nullptr || !(*nullMap)[baseRowIndex + i]) &&
+                if ((nullMap == nullptr || !(*nullMap)[i]) &&
                     !vector->IsNull(static_cast<int32_t>(baseRowIndex + i))) {
-                    list->push_back(valuePtr[ids[i]]);
+                    list->push_back(valuePtr[ids[baseRowIndex + i]]);
                 }
             }
         } else {
             auto flatVector = reinterpret_cast<Vector<T> *>(vector);
             T *valuePtr = unsafe::UnsafeVector::GetRawValues<T>(flatVector);
             for (uint32_t i = 0; i < static_cast<uint32_t>(rowCount); i++) {
-                if ((nullMap == nullptr || !(*nullMap)[baseRowIndex + i]) &&
+                if ((nullMap == nullptr || !(*nullMap)[i]) &&
                     !vector->IsNull(static_cast<int32_t>(baseRowIndex + i))) {
-                    list->push_back(valuePtr[i]);
+                    list->push_back(valuePtr[baseRowIndex + i]);
                 }
             }
         }
@@ -58,11 +58,11 @@ struct ListState {
     {
         std::vector<T> *list = reinterpret_cast<std::vector<T> *>(listAddr);
         for (uint32_t i = 0; i < static_cast<uint32_t>(rowCount); i++) {
-            if ((nullMap == nullptr || !(*nullMap)[baseRowIndex + i]) &&
+            if ((nullMap == nullptr || !(*nullMap)[i]) &&
                 !arrayVector->IsNull(static_cast<int32_t>(baseRowIndex + i))) {
-                auto elementVector = arrayVector->GetArrayAt(i, false);
+                auto elementVector = arrayVector->GetArrayAt(baseRowIndex + i, false);
                 auto elementSize = elementVector->GetSize();
-                if (isDictionary) {
+                if (elementVector->GetEncoding() == OMNI_DICTIONARY) {
                     auto *dictVector = reinterpret_cast<Vector<DictionaryContainer<T>> *>(elementVector.get());
                     T *valuePtr = unsafe::UnsafeDictionaryVector::GetDictionary(dictVector);
                     const int32_t *ids = unsafe::UnsafeDictionaryVector::GetIds(dictVector);

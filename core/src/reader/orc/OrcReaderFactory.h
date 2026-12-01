@@ -3,11 +3,12 @@
 #include "reader/ReaderFactory.h"
 #include "OrcReader.h"
 #include "OrcFileOverride.hh"
-#include <unordered_set>
 #include <regex>
 #include <unordered_map>
 #include <algorithm>
+#include <cctype>
 #include <iterator>
+#include "util/debug.h"
 
 
 namespace omniruntime::reader {
@@ -60,24 +61,22 @@ public:
 
         // Create mappings
         std::unordered_map<std::string, std::string> sparkOrcColumnsMapping;
-        std::unordered_map<std::string, std::string> orcSparkColumnsMapping;
+        std::unordered_map<std::string, std::string> sparkColumnLowerMapping;
+        for (const auto &name : sparkColumnNames) {
+            auto normalized = name;
+            std::transform(normalized.begin(), normalized.end(), normalized.begin(),
+                [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+            sparkColumnLowerMapping[normalized] = name;
+        }
 
         if (isMissMetadata) {
             // Mapping by field index
             size_t minSize = std::min(sparkColumnNames.size(), orcColumnNames.size());
             for (size_t i = 0; i < minSize; i++) {
                 sparkOrcColumnsMapping[sparkColumnNames[i]] = orcColumnNames[i];
-                orcSparkColumnsMapping[orcColumnNames[i]] = sparkColumnNames[i];
             }
         } else {
             // Mapping by lower case
-            std::unordered_map<std::string, std::string> sparkColumnLowerMapping;
-            for (const auto& sparkColumnName : sparkColumnNames) {
-                std::string lowerSparkColumn = sparkColumnName;
-                std::transform(lowerSparkColumn.begin(), lowerSparkColumn.end(), lowerSparkColumn.begin(), ::tolower);
-                sparkColumnLowerMapping[lowerSparkColumn] = sparkColumnName;
-            }
-
             std::unordered_map<std::string, std::string> orcColumnLowerMapping;
             for (const auto& orcColumnName : orcColumnNames) {
                 std::string lowerOrcColumn = orcColumnName;
@@ -91,46 +90,51 @@ public:
                     sparkOrcColumnsMapping[entry.second] = it->second;
                 }
             }
+        }
 
-            for (const auto& entry : orcColumnLowerMapping) {
-                auto it = sparkColumnLowerMapping.find(entry.first);
-                if (it != sparkColumnLowerMapping.end()) {
-                    orcSparkColumnsMapping[entry.second] = it->second;
-                }
-            }
+        // Resolve both Java schema names and normalized Substrait scan names here.
+        // Insert aliases after exact names, so exact matches retain priority.
+        for (const auto &entry : sparkColumnLowerMapping) {
+            const auto resolved = sparkOrcColumnsMapping.find(entry.second);
+            if (resolved == sparkOrcColumnsMapping.end()) continue;
+            sparkOrcColumnsMapping.emplace(entry.first, resolved->second);
         }
 
         // Use the mappings to update included columns list
         std::list<std::string> updateIncludedColumnsList;
+        // Predicate indices refer to the original Spark list, including absent columns.
+        // Resolve names without dropping slots; resolve batch indices after ORC selection.
+        std::vector<std::string> predicateColumns;
         for (const auto& col : originIncludedColumnsList) {
-            std::string lookupName = col;
-            size_t dotPos = col.find('.');
-            if (dotPos != std::string::npos) {
-                lookupName = col.substr(0, dotPos);
+            // ORC allows a top-level field name to contain '.', for example
+            // `logHead.neId`. Resolve the complete field name first.
+            auto mapIt = sparkOrcColumnsMapping.find(col);
+            if (mapIt != sparkOrcColumnsMapping.end()) {
+                updateIncludedColumnsList.push_back(mapIt->second);
+                predicateColumns.push_back(mapIt->second);
+                continue;
             }
 
-            // Check if the column has a mapping
-            auto mapIt = sparkOrcColumnsMapping.find(lookupName);
-            if (mapIt != sparkOrcColumnsMapping.end()) {
-                // Get the mapped ORC column name
-                std::string orcColName = mapIt->second;
-
-                // Replace the original column name with the mapped ORC column name
-                std::string updatedColName;
-                if (dotPos != std::string::npos) {
-                    // For nested columns, only replace the part before the dot
-                    updatedColName = orcColName + col.substr(dotPos);
-                } else {
-                    // For non-nested columns, use the mapped name directly
-                    updatedColName = orcColName;
-                }
-
-                updateIncludedColumnsList.push_back(updatedColName);
+            // If the complete name is absent, treat the name as a nested path.
+            size_t dotPos = col.find('.');
+            if (dotPos == std::string::npos) {
+                predicateColumns.push_back(col);
+                continue;
+            }
+            const std::string parentName = col.substr(0, dotPos);
+            auto parentIt = sparkOrcColumnsMapping.find(parentName);
+            if (parentIt != sparkOrcColumnsMapping.end()) {
+                updateIncludedColumnsList.push_back(parentIt->second + col.substr(dotPos));
+                predicateColumns.push_back(parentIt->second + col.substr(dotPos));
+            } else {
+                predicateColumns.push_back(col);
             }
         }
 
+        orcReader->SetColumnNames(std::move(sparkOrcColumnsMapping), std::move(predicateColumns));
         options->SetIncludedColumnsList(updateIncludedColumnsList);
-        options->ParsePredicate();
+        // Stripe pruning and time rebasing must be ready before creating the row reader.
+        options->ParseOrcMetadata();
 
         return std::move(orcReader);
     }

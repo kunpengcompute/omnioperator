@@ -616,7 +616,7 @@ omniruntime::expressions::Expr *CreateJoinFilterExpr(const std::string &filterSt
         filterExpr = JSONParser::ParseJSON(nlohmann::json::parse(filterString));
         if (filterExpr == nullptr) {
             throw omniruntime::exception::OmniException("EXPRESSION_NOT_SUPPORT",
-                "The expression is not supported yet.");
+                "The expression is not supported yet. context=CreateJoinFilterExpr filter=" + filterString);
         }
     }
     return filterExpr;

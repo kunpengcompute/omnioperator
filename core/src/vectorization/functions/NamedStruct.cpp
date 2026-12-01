@@ -4,31 +4,127 @@
  */
 
 #include "NamedStruct.h"
+#include <algorithm>
+#include <cstdlib>
+#include <cstring>
+#include <memory>
 #include "vector/vector.h"
 #include "vector/array_vector.h"
 #include "vector/map_vector.h"
+#include "vector/vector_copy.h"
 #include "type/data_operations.h"
+#include "util/debug.h"
 #include "util/type_util.h"
 
 namespace omniruntime::vectorization {
 using namespace omniruntime::type;
 using namespace omniruntime::vec;
 
-void NamedStructFunction::Apply(std::stack<BaseVector *> &args, const DataTypePtr &outputType,
-                               BaseVector *&result, ExecutionContext *context) const {
-    size_t argCount = inputDataTypes_.size();
-    std::vector<BaseVector *> allArgs;
-    for (int i = 0; i < argCount; ++i) {
-        allArgs.push_back(args.top());
-        args.pop();
-    }
-    std::reverse(allArgs.begin(), allArgs.end());
+namespace {
 
+bool CanCopyIntegralFields(const std::vector<BaseVector *> &fields, const RowType &rowType)
+{
+    for (size_t i = 0; i < fields.size(); ++i) {
+        const auto typeId = rowType.Type(static_cast<int>(i))->GetId();
+        if ((typeId != OMNI_INT && typeId != OMNI_LONG) || fields[i]->GetTypeId() != typeId) {
+            return false;
+        }
+        const auto encoding = fields[i]->GetEncoding();
+        if (encoding != OMNI_FLAT && encoding != OMNI_ENCODING_CONST && encoding != OMNI_DICTIONARY) {
+            return false;
+        }
+    }
+    return true;
+}
+
+template <typename T, typename SourceVector>
+void CopyIntegralValues(SourceVector &source, Vector<T> &target, int32_t size)
+{
+    auto *values = target.GetValuesBuffer();
+    if (!source.HasNull()) {
+        for (int32_t row = 0; row < size; ++row) {
+            values[row] = source.GetValue(row);
+        }
+        return;
+    }
+    for (int32_t row = 0; row < size; ++row) {
+        if (source.IsNull(row)) {
+            target.SetNull(row);
+        } else {
+            values[row] = source.GetValue(row);
+        }
+    }
+}
+
+template <typename T>
+void CopyIntegralField(BaseVector &source, BaseVector &target, int32_t size)
+{
+    // The result is a newly allocated, non-sliced Flat child. Never share source buffers.
+    if (size == 0) {
+        return;
+    }
+    auto &output = static_cast<Vector<T> &>(target);
+    output.SetNulls(0, false, size);
+    switch (source.GetEncoding()) {
+        case OMNI_FLAT: {
+            auto &input = static_cast<Vector<T> &>(source);
+            if (!input.HasNull()) {
+                std::memcpy(output.GetValuesBuffer(), input.GetValuesBuffer() + input.GetOffset(),
+                            static_cast<size_t>(size) * sizeof(T));
+            } else {
+                CopyIntegralValues<T>(input, output, size);
+            }
+            break;
+        }
+        case OMNI_ENCODING_CONST: {
+            if (source.IsNull(0)) {
+                output.SetNulls(0, true, size);
+            } else {
+                const auto value = static_cast<ConstVector<T> &>(source).GetConstValue();
+                std::fill_n(output.GetValuesBuffer(), size, value);
+            }
+            break;
+        }
+        case OMNI_DICTIONARY:
+            CopyIntegralValues<T>(static_cast<Vector<DictionaryContainer<T>> &>(source), output, size);
+            break;
+        default:
+            OMNI_THROW("NamedStruct Error", "Unexpected encoding after integral field validation");
+    }
+}
+} // namespace
+
+size_t NamedStructFunction::CandidateInputCount(const RowType &outputType) const
+{
+    return inputDataTypes_.empty() ? outputType.Size() : inputDataTypes_.size();
+}
+
+size_t NamedStructFunction::InputCount(size_t available, const DataTypePtr &outputType, ExecutionContext *) const
+{
+    const auto *rowType = dynamic_cast<const RowType *>(outputType.get());
+    return rowType == nullptr ? 0 : std::min(available, CandidateInputCount(*rowType));
+}
+
+void NamedStructFunction::ApplyBorrowed(std::stack<BaseVector *> &args, const DataTypePtr &outputType,
+                               BaseVector *&result, ExecutionContext *context) const {
     auto *rowType = dynamic_cast<const RowType *>(outputType.get());
     if (rowType == nullptr) {
         OMNI_THROW("NamedStruct Error", "Output type must be RowType");
     }
     size_t fieldCount = static_cast<size_t>(rowType->Size());
+    // The generic/default function instance may not carry argument metadata;
+    // the ROW type still provides the canonical field arity.
+    const size_t argCount = CandidateInputCount(*rowType);
+    if (argCount > args.size()) {
+        OMNI_THROW("NamedStruct Error", "Not enough arguments on the stack");
+    }
+    std::vector<BaseVector *> allArgs;
+    for (size_t i = 0; i < argCount; ++i) {
+        allArgs.push_back(args.top());
+        args.pop();
+    }
+    std::reverse(allArgs.begin(), allArgs.end());
+
     size_t consumedCount = 0;
     std::vector<BaseVector *> argVectors;
     std::vector<BaseVector *> nameVectors;
@@ -87,36 +183,55 @@ void NamedStructFunction::Apply(std::stack<BaseVector *> &args, const DataTypePt
             OMNI_THROW("NamedStruct Error", "All arguments must have the same size");
         }
     }
-    result = VectorHelper::CreateComplexVector(const_cast<DataType *>(outputType.get()), size);
-    auto *resultRow = static_cast<RowVector *>(result);
-    std::vector<int64_t> mapRunningOffsets(argVectors.size(), 0);
-    for (int32_t row = 0; row < size; ++row) {
+    // Validate the whole call before filling any field; unsupported combinations keep the original path.
+    const bool copyIntegralFields = CanCopyIntegralFields(argVectors, *rowType);
+    std::unique_ptr<BaseVector> ownedResult(
+        VectorHelper::CreateComplexVector(const_cast<DataType *>(outputType.get()), size));
+    auto *resultRow = static_cast<RowVector *>(ownedResult.get());
+    if (copyIntegralFields) {
         for (size_t childIdx = 0; childIdx < argVectors.size(); ++childIdx) {
-            BaseVector *srcVec = argVectors[childIdx];
-            BaseVector *dstVec = resultRow->ChildAt(static_cast<int32_t>(childIdx)).get();
-            int32_t readRow = (srcVec->GetEncoding() == OMNI_ENCODING_CONST) ? 0 : row;
-            if (srcVec->IsNull(readRow)) {
-                dstVec->SetNull(row);
+            auto &source = *argVectors[childIdx];
+            auto &target = *resultRow->ChildAt(static_cast<int32_t>(childIdx));
+            if (rowType->Type(static_cast<int>(childIdx))->GetId() == OMNI_INT) {
+                CopyIntegralField<int32_t>(source, target, size);
             } else {
-                DataTypeId fieldTypeId = rowType->Type(static_cast<int>(childIdx))->GetId();
-                int64_t *pOffset = (fieldTypeId == OMNI_MAP) ? &mapRunningOffsets[childIdx] : nullptr;
-                CopyFieldAtRow(srcVec, dstVec, row, fieldTypeId, readRow, pOffset);
+                CopyIntegralField<int64_t>(source, target, size);
+            }
+        }
+    } else {
+        // Copy complex fields into independent flat output children, including
+        // nested dictionary scalars. Unsupported layouts keep the original loop.
+        std::vector<char> batchedField(argVectors.size(), 0);
+        for (size_t childIdx = 0; childIdx < argVectors.size(); ++childIdx) {
+            const auto typeId = rowType->Type(static_cast<int>(childIdx))->GetId();
+            if (typeId == OMNI_ARRAY || typeId == OMNI_MAP || typeId == OMNI_ROW) {
+                batchedField[childIdx] = copy::TryAppendRange(argVectors[childIdx], 0, size,
+                    resultRow->ChildAt(static_cast<int32_t>(childIdx)).get());
+            }
+        }
+        std::vector<int64_t> mapRunningOffsets(argVectors.size(), 0);
+        for (int32_t row = 0; row < size; ++row) {
+            for (size_t childIdx = 0; childIdx < argVectors.size(); ++childIdx) {
+                if (batchedField[childIdx]) {
+                    continue;
+                }
+                BaseVector *srcVec = argVectors[childIdx];
+                BaseVector *dstVec = resultRow->ChildAt(static_cast<int32_t>(childIdx)).get();
+                int32_t readRow = (srcVec->GetEncoding() == OMNI_ENCODING_CONST) ? 0 : row;
+                if (srcVec->IsNull(readRow)) {
+                    VectorHelper::SetNull(dstVec, row);
+                } else {
+                    DataTypeId fieldTypeId = rowType->Type(static_cast<int>(childIdx))->GetId();
+                    int64_t *pOffset = (fieldTypeId == OMNI_MAP) ? &mapRunningOffsets[childIdx] : nullptr;
+                    CopyFieldAtRow(srcVec, dstVec, row, fieldTypeId, readRow, pOffset);
+                }
             }
         }
     }
     for (size_t i = 0; i + consumedCount < allArgs.size(); ++i) {
         args.push(allArgs[i]);
     }
-    for (auto *vec : argVectors) {
-        if (vec != nullptr && !vec->GetIsField()) {
-            delete vec;
-        }
-    }
-    for (auto *vec : nameVectors) {
-        if (vec != nullptr && !vec->GetIsField()) {
-            delete vec;
-        }
-    }
+    result = ownedResult.release();
 }
 
 void NamedStructFunction::CopyFieldAtRow(BaseVector *srcVec, BaseVector *dstVec, int32_t dstRow,

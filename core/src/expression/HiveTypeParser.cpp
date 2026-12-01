@@ -17,6 +17,7 @@
 #include "HiveTypeParser.h"
 
 #include <cctype>
+#include <algorithm>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -82,6 +83,7 @@ HiveTypeParser::HiveTypeParser()
 
 DataTypePtr HiveTypeParser::parse(const std::string &ser)
 {
+    std::lock_guard<std::mutex> lock(parseMutex_);
     remaining_ = folly::StringPiece(ser);
     Result result = parseType();
     OMNI_CHECK(remaining_.empty() || TokenType::EndOfStream == lookAhead(),
@@ -161,6 +163,9 @@ ResultList HiveTypeParser::parseTypeList(bool hasFieldNames)
         subTypeList.push_back(result.type);
         if (TokenType::Comma == lookAhead()) {
             eatToken(TokenType::Comma);
+            OMNI_CHECK(lookAhead() != TokenType::EndSubType, "Trailing comma in Hive type");
+        } else {
+            OMNI_CHECK(lookAhead() == TokenType::EndSubType, "Missing comma or closing bracket in Hive type");
         }
     }
 }
@@ -190,7 +195,7 @@ Token HiveTypeParser::nextToken(bool ignorePredefined)
 
 TokenAndRemaining HiveTypeParser::nextToken(folly::StringPiece sp, bool ignorePredefined) const
 {
-    while (!sp.empty() && isspace(sp.front())) {
+    while (!sp.empty() && std::isspace(static_cast<unsigned char>(sp.front()))) {
         sp.advance(1);
     }
 
@@ -203,6 +208,15 @@ TokenAndRemaining HiveTypeParser::nextToken(folly::StringPiece sp, bool ignorePr
             for (auto &token : metadata->tokenString) {
                 folly::StringPiece match(token);
                 if (!match.empty() && sp.startsWith(match, folly::AsciiCaseInsensitive{})) {
+                    // A primitive name must end at a token boundary (e.g. "intx"
+                    // is not the type "int" followed by another type).
+                    if (std::isalnum(static_cast<unsigned char>(token.back())) &&
+                        sp.size() > match.size()) {
+                        const auto next = static_cast<unsigned char>(sp[match.size()]);
+                        if (std::isalnum(next) || isSupportedSpecialChar(next)) {
+                            continue;
+                        }
+                    }
                     return makeExtendedToken(metadata.get(), sp, match.size());
                 }
             }
@@ -211,7 +225,8 @@ TokenAndRemaining HiveTypeParser::nextToken(folly::StringPiece sp, bool ignorePr
 
     auto iter = sp.cbegin();
     size_t len = 0;
-    while (isalnum(*iter) || isSupportedSpecialChar(*iter)) {
+    while (iter != sp.cend() &&
+        (std::isalnum(static_cast<unsigned char>(*iter)) || isSupportedSpecialChar(*iter))) {
         ++len;
         ++iter;
     }

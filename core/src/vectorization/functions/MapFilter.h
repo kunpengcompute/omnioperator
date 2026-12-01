@@ -23,7 +23,6 @@ namespace omniruntime::vectorization {
         {
             BaseVector *mapBaseVec = args.top();
             args.pop();
-            auto mapGuard = MakeVectorArgGuard(mapBaseVec);
 
             const expressions::LambdaExpr *lambdaExpr = context->GetCurrentLambda();
             if (lambdaExpr == nullptr) {
@@ -39,14 +38,26 @@ namespace omniruntime::vectorization {
             auto srcKeyTypeId = srcMapVec->GetKeyVector()->GetTypeId();
             auto srcValueTypeId = srcMapVec->GetValueVector()->GetTypeId();
 
+            auto outMapType = std::dynamic_pointer_cast<MapType>(outputType);
+            DataTypePtr outKeyType = outMapType != nullptr ? outMapType->Key() : nullptr;
+            DataTypePtr outValueType = outMapType != nullptr ? outMapType->Value() : nullptr;
+
             result = new MapVector(mapRowSize);
             auto *dstMapVec = static_cast<MapVector *>(result);
+            auto emptyProjection = [dstMapVec, &outKeyType, &outValueType, srcKeyTypeId, srcValueTypeId]() {
+                if (outKeyType != nullptr && outValueType != nullptr) {
+                    VectorHelper::EmptyMapProjection(dstMapVec, outKeyType, outValueType);
+                } else {
+                    VectorHelper::EmptyMapProjection(dstMapVec, srcKeyTypeId, srcValueTypeId);
+                }
+            };
 
             if (mapRowSize == 0 || srcMapVec->GetNullCount() == mapRowSize) {
                 for (int32_t i = 0; i < mapRowSize; ++i) {
                     dstMapVec->SetNull(i);
                 }
-                VectorHelper::EmptyMapProjection(dstMapVec, srcKeyTypeId, srcValueTypeId);
+                emptyProjection();
+                delete srcMapVec;
                 return;
             }
 
@@ -59,9 +70,11 @@ namespace omniruntime::vectorization {
                         dstMapVec->SetNull(i);
                     }
                 }
-                VectorHelper::EmptyMapProjection(dstMapVec, srcKeyTypeId, srcValueTypeId);
+                emptyProjection();
+                delete srcMapVec;
                 return;
             }
+            std::unique_ptr<BaseVector> srcMapVecHolder(srcMapVec);
             std::unique_ptr<BaseVector> keyForLambdaHolder(keyElementVec->Slice(0, keyElementVec->GetSize()));
             std::unique_ptr<BaseVector> valueForLambdaHolder(valueElementVec->Slice(0, valueElementVec->GetSize()));
             BaseVector *keyForLambda = keyForLambdaHolder.get();
@@ -69,12 +82,12 @@ namespace omniruntime::vectorization {
             keyForLambda->SetIsField(true);
             valueForLambda->SetIsField(true);
 
+            context->SetResultRowSize(keyElementVec->GetSize());
             ExprEval lambdaEval(context);
             lambdaEval.paramNameToIdxMap = lambdaExpr->paramNameToIdxMap_;
             lambdaEval.lambdaParams_.push_back(keyForLambda);
             lambdaEval.lambdaParams_.push_back(valueForLambda);
 
-            context->SetResultRowSize(keyElementVec->GetSize());
             lambdaBody->Accept(lambdaEval);
             context->SetResultRowSize(mapRowSize);
             std::unique_ptr<BaseVector> boolResultVecHolder(lambdaEval.GetResult());
@@ -120,7 +133,7 @@ namespace omniruntime::vectorization {
 
             int32_t selectedCount = static_cast<int32_t>(selectedIndices.size());
             if (selectedCount == 0) {
-                VectorHelper::EmptyMapProjection(dstMapVec, srcKeyTypeId, srcValueTypeId);
+                emptyProjection();
             } else {
                 BaseVector *filteredKeys = keyElementVec->CopyPositions(
                     selectedIndices.data(), 0, selectedCount);

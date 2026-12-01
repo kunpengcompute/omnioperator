@@ -1,6 +1,7 @@
 #include "reader/orc/OmniWriter.hh"
 #include "reader/orc/OmniRowReaderImpl.hh"
 #include "reader/orc/OrcFileOverride.hh"
+#include "reader/orc/OrcHistoricalTimeZones.h"
 #include <vector/vector_common.h>
 #include "orc/OrcFile.hh"
 #include "scan_test.h"
@@ -30,13 +31,19 @@ protected:
         remove(filename.c_str());
     }
 
-    void ScanFile(int numRows, int typeId, std::vector<BaseVector*>& outBatch) {
+    void ScanFile(int numRows, int typeId, std::vector<BaseVector*>& outBatch,
+                  const std::string& readerTimezone = "") {
         orc::ReaderOptions readerOpts;
         std::unique_ptr<orc::Reader> reader = omniruntime::reader::omniCreateReader(
                 readFileOverride(UriInfo("file", filename, "", "-1"), common::ReadMode::POSITION_READ), readerOpts);
 
         orc::RowReaderOptions rowOpts;
         std::unique_ptr<common::JulianGregorianRebase> julian;
+        if (!readerTimezone.empty()) {
+            // These fixtures are after the Gregorian cutover in the fixed-offset zone.
+            julian = std::make_unique<common::JulianGregorianRebase>(
+                readerTimezone, std::vector<int64_t>{-12219321600000000LL}, std::vector<int64_t>{0});
+        }
         std::unique_ptr<common::PredicateCondition> pred;
 
         auto readerImpl = dynamic_cast<OmniReaderImpl*>(reader.get());
@@ -683,6 +690,61 @@ TEST_F(WriteTest, WriteTimestampFlat)
     }
 
     for (auto v : readBatch) delete v;
+}
+
+TEST_F(WriteTest, ReadTimestampWithDifferentHistoricalTimezoneOffset)
+{
+    constexpr int64_t historicalMicros = -2207808343000000LL; // 1900-01-15 midnight in Shanghai
+    constexpr int64_t modernMicros = 1577808000000000LL; // 2020-01-01 midnight in Shanghai
+    constexpr int64_t historicalOffsetMicros = 343000000LL;
+    constexpr int64_t transitionMicros = -2177481943000000LL; // instant when Shanghai returned to UTC+08:00
+    constexpr int64_t standardOffsetMicros = 28800000000LL;
+    constexpr int numRows = 3;
+
+    auto outStream = writeFileOverride(UriInfo("file", filename, "", "-1"));
+    auto schema = orc::createPrimitiveType(orc::TypeKind::STRUCT);
+    schema->addStructField("ts", orc::createPrimitiveType(orc::TypeKind::TIMESTAMP));
+    orc::WriterOptions options;
+    options.setTimezoneName("Asia/Shanghai");
+    auto writer = createOmniWriter(*schema, outStream.get(), options);
+
+    Vector<int64_t> timestamps(numRows);
+    timestamps.SetValue(0, historicalMicros);
+    timestamps.SetValue(1, transitionMicros);
+    timestamps.SetValue(2, modernMicros);
+    RowVector row(numRows, std::vector<BaseVector *>{&timestamps});
+    for (int i = 0; i < numRows; ++i) {
+        timestamps.SetNotNull(i);
+        row.SetNotNull(i);
+    }
+    writer->add(&row, 0, numRows);
+    writer->close();
+    writer.reset();
+    outStream.reset();
+
+    for (const std::string zone : {"GMT", "Etc/GMT-8"}) {
+        SCOPED_TRACE(zone);
+        struct ClearHistoricalTimeZones {
+            ~ClearHistoricalTimeZones() { SetOrcHistoricalTimeZones(""); }
+        } clearHistoricalTimeZones;
+        SetOrcHistoricalTimeZones("{\"reader\":\"" + zone + R"(","zones":{
+            "Asia/Shanghai":[1420041600,28800,-2208988800,29143,-2177481943,28800],
+            "Etc/GMT-8":[1420041600,28800],"GMT":[1420070400,0]}})");
+        std::vector<BaseVector *> readBatch;
+        ScanFile(numRows, omniruntime::type::OMNI_TIMESTAMP, readBatch, zone);
+        ASSERT_EQ(readBatch.size(), 1);
+        std::unique_ptr<BaseVector> result(readBatch.front());
+        auto *readTimestamps = dynamic_cast<Vector<int64_t> *>(result.get());
+        ASSERT_NE(readTimestamps, nullptr);
+        ASSERT_EQ(readTimestamps->GetSize(), numRows);
+        for (int i = 0; i < numRows; ++i) {
+            EXPECT_FALSE(readTimestamps->IsNull(i));
+        }
+        const int64_t baseAdjustment = zone == "GMT" ? standardOffsetMicros : 0;
+        EXPECT_EQ(readTimestamps->GetValue(0), historicalMicros + baseAdjustment + historicalOffsetMicros);
+        EXPECT_EQ(readTimestamps->GetValue(1), transitionMicros + baseAdjustment);
+        EXPECT_EQ(readTimestamps->GetValue(2), modernMicros + baseAdjustment);
+    }
 }
 
 using OmniStringVector = Vector<LargeStringContainer<std::string_view>>;

@@ -8,10 +8,15 @@
 #include <chrono>
 #include <cstdint>
 #include <ctime>
+#include <optional>
 #include <string>
 #include <string_view>
 
 #include "type/tz/TimeZoneMap.h"
+
+namespace omniruntime::config {
+class QueryConfig;
+}
 
 namespace omniruntime::vectorization::datetime {
 
@@ -54,6 +59,9 @@ std::chrono::seconds ConvertLocalToUtc(
     const tz::TimeZone *timeZone,
     LocalToUtcState *state = nullptr);
 
+std::optional<int64_t> ConvertSparkLegacyHistoricalUnixTimestamp(
+    int64_t localSeconds, const tz::TimeZone *sessionTimeZone, const config::QueryConfig &config);
+
 bool ToCalendar(
     int64_t utcSeconds,
     int32_t microsOfSecond,
@@ -61,5 +69,13 @@ bool ToCalendar(
     CalendarTime &result,
     bool requiresZoneName = false,
     UtcToLocalState *state = nullptr);
+
+bool ToSparkLegacyFromUnixTimeCalendar(
+    int64_t utcSeconds,
+    int32_t microsOfSecond,
+    const ResolvedTimeZone &timeZone,
+    const config::QueryConfig &config,
+    CalendarTime &result,
+    bool requiresZoneName = false);
 
 } // namespace omniruntime::vectorization::datetime

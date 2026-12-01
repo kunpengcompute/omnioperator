@@ -295,7 +295,10 @@ private:
     void Sort();
     void PaddingPartitionVecBatch(vec::VectorBatch *partitionVecBatch, int32_t rowIdx);
     template <typename T> void PaddingPartitionVector(vec::BaseVector *groupedVector, int32_t rowIdx, int32_t colIdx);
+    void CheckPartitionPaddingOffsets(int64_t startOffset, int64_t endOffset, int32_t rowIdx, int32_t colIdx,
+        const char *vectorKind);
     void WindowOperator::PaddingPartitionArrayVector(vec::BaseVector *groupedVector, int32_t rowIdx, int32_t colIdx);
+    void WindowOperator::PaddingPartitionMapVector(vec::BaseVector *groupedVector, int32_t rowIdx, int32_t colIdx);
     void WindowOperator::PaddingPartitionRowVector(vec::BaseVector *groupedVector, int32_t rowIdx, int32_t colIdx);
     bool ProcessNextWindowPartition();
     bool IsSamePartition(VectorBatch *lastBatch, int32_t lastIdx);

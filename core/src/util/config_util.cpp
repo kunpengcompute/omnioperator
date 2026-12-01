@@ -86,6 +86,10 @@ Properties ConfigUtil::CreateProperties()
     // second, set properties
     static Properties tmpProperties;
     SetProperties(tmpProperties);
+    // The parsed entries are only needed while initializing Properties. Keep
+    // the runtime configuration in Properties and release this temporary
+    // cache so long-lived processes do not retain the config strings.
+    configMap.clear();
 
     return tmpProperties;
 }

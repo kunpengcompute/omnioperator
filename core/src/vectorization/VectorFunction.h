@@ -7,6 +7,7 @@
 
 #include <memory>
 #include <stack>
+#include <algorithm>
 #include "vector/vector.h"
 #include "operator/execution_context.h"
 #include "vector/vector_helper.h"
@@ -34,6 +35,7 @@ struct Equals {
 };
 
 class VectorFunction;
+class ReadOnlyVectorFunction;
 
 class SimpleFunctionAdapterFactory {
 public:
@@ -86,6 +88,18 @@ public:
     virtual void Apply(std::stack<vec::BaseVector *> &args, const type::DataTypePtr &outputType,
         vec::BaseVector *&result, op::ExecutionContext *context) const = 0;
 
+    /// Legacy Apply entries pop their arguments from the stack. Returning true
+    /// (the default) means the implementation releases those arguments itself;
+    /// false means the caller (ExprEval) retains ownership and releases them
+    /// after Apply returns.
+    virtual bool ReleasesInputs() const
+    {
+        return true;
+    }
+
+    // Only audited read-only implementations expose the borrowing interface.
+    virtual const ReadOnlyVectorFunction *AsReadOnly() const { return nullptr; }
+
     /// Registers stateless VectorFunction. The same instance will be used for all
     /// expressions.
     /// Returns true iff an new function is inserted
@@ -130,5 +144,65 @@ public:
     static inline FunctionMap functionMap_;
     static inline FunctionFactoryMap functionFactoryMap_;
     static inline SimpleFunctionFactoryMap simpleFunctionFactoryMap_;
+};
+
+// Read-only implementations expose one algorithm. The legacy Apply entry point
+// still releases consumed arguments; ExprEval owns temporaries on the borrowed path.
+class ReadOnlyVectorFunction : public VectorFunction {
+public:
+    explicit ReadOnlyVectorFunction(size_t inputCount = 1, bool preserveFieldInputs = false)
+        : inputCount_(inputCount), preserveFieldInputs_(preserveFieldInputs) {}
+    const ReadOnlyVectorFunction *AsReadOnly() const final { return this; }
+
+    void Apply(std::stack<vec::BaseVector *> &args, const type::DataTypePtr &outputType,
+        vec::BaseVector *&result, op::ExecutionContext *context) const final
+    {
+        const auto depth = args.size();
+        const auto count = InputCount(depth, outputType, context);
+        // Unary/binary legacy and lambda calls must not copy an entire deque or
+        // allocate an argument snapshot. Larger variadic calls own one pointer array.
+        vec::BaseVector *local[4];
+        std::unique_ptr<vec::BaseVector *[]> extra(count > 4 ? new vec::BaseVector *[count] : nullptr);
+        auto **inputs = count > 4 ? extra.get() : local;
+        for (size_t i = 0; i < count; ++i) {
+            inputs[i] = args.top();
+            args.pop();
+        }
+        for (size_t i = count; i > 0; --i) args.push(inputs[i - 1]);
+        struct ConsumedInputs {
+            vec::BaseVector **inputs;
+            size_t count;
+            size_t depth;
+            const std::stack<vec::BaseVector *> &remaining;
+            bool preserveFields;
+            ~ConsumedInputs()
+            {
+                // named_struct may restore an unrelated stack prefix.
+                for (size_t i = 0; i < count && remaining.size() + i < depth; ++i) {
+                    auto *input = inputs[i];
+                    // A caller-owned field can itself be a slice.
+                    if (input != nullptr && (!preserveFields || !input->GetIsField())) {
+                        delete input;
+                    }
+                }
+            }
+        } consumed{inputs, count, depth, args, preserveFieldInputs_};
+        ApplyBorrowed(args, outputType, result, context);
+    }
+
+    // Inputs are caller-owned and read-only. Return a separate vector object,
+    // whose buffers remain valid after the argument objects have been released.
+    virtual void ApplyBorrowed(std::stack<vec::BaseVector *> &args, const type::DataTypePtr &outputType,
+        vec::BaseVector *&result, op::ExecutionContext *context) const = 0;
+
+protected:
+    virtual size_t InputCount(size_t available, const type::DataTypePtr &, op::ExecutionContext *) const
+    {
+        return std::min(inputCount_, available);
+    }
+
+private:
+    size_t inputCount_;
+    bool preserveFieldInputs_;
 };
 }

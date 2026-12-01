@@ -210,6 +210,52 @@ TEST(CollectSetAggregatorTest, FactoryFinalArrayInt)
     EXPECT_FALSE(agg->IsInputRaw());
 }
 
+// The partial collect_set buffer is an ArrayVector whose child can retain
+// dictionary encoding.  The final merge must inspect the child encoding, not
+// the outer ArrayVector encoding.
+TEST(CollectSetAggregatorTest, FinalMergeDictionaryChildByte)
+{
+    CollectSetAggregatorFactory factory;
+    std::vector<int32_t> channels = {0};
+    DataTypes inputTypes(std::vector<DataTypePtr>{ArrayOf(ByteType())});
+    DataTypes outputTypes(std::vector<DataTypePtr>{ArrayOf(ByteType())});
+    auto agg = factory.CreateAggregator(inputTypes, outputTypes, channels, false, false, false);
+    ASSERT_NE(agg, nullptr);
+
+    auto executionContext = std::make_unique<ExecutionContext>();
+    agg->SetExecutionContext(executionContext.get());
+    auto state = NewAndInitState(agg.get());
+
+    auto *dictionary = new Vector<int8_t>(1);
+    dictionary->SetValue(0, static_cast<int8_t>(-24));
+    int32_t ids[1] = {0};
+    BaseVector *dictionaryChild = VectorHelper::CreateDictionary(ids, 1, dictionary);
+    auto *inputArray = new ArrayVector(1, std::shared_ptr<BaseVector>(dictionaryChild));
+    inputArray->SetOffset(0, 0);
+    inputArray->SetSize(0, 1);
+
+    auto *inputBatch = new VectorBatch(1);
+    inputBatch->Append(inputArray);
+    agg->ProcessGroup(state.get(), inputBatch, 0, 1);
+
+    auto *outputElements = new Vector<int8_t>(0);
+    BaseVector *outputVector = new ArrayVector(1, std::shared_ptr<BaseVector>(outputElements));
+    std::vector<BaseVector *> extractVectors = {outputVector};
+    agg->ExtractValues(state.get(), extractVectors, 0);
+
+    auto *resultArray = static_cast<ArrayVector *>(extractVectors[0]);
+    ASSERT_FALSE(resultArray->IsNull(0));
+    auto resultElements = resultArray->GetArrayAt(0, false);
+    ASSERT_NE(resultElements, nullptr);
+    ASSERT_EQ(resultElements->GetSize(), 1);
+    EXPECT_EQ(static_cast<Vector<int8_t> *>(resultElements.get())->GetValue(0), static_cast<int8_t>(-24));
+
+    VectorHelper::FreeVecBatch(inputBatch);
+    delete dictionary;
+    delete outputVector;
+    DestroyCollectSetState(agg.get(), state.get());
+}
+
 TEST(CollectSetAggregatorTest, FactoryFinalArrayLong)
 {
     CollectSetAggregatorFactory factory;

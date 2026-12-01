@@ -1477,3 +1477,59 @@ TEST_F(ArrayConstructorTest, StructArrayBasic)
     delete input;
     delete result;
 }
+
+TEST_F(ArrayConstructorTest, NestedStructArray)
+{
+    int rowSize = 2;
+    std::vector<DataTypePtr> rowFieldTypes{omniruntime::type::IntType()};
+    auto structType = std::make_shared<RowType>(rowFieldTypes);
+    auto inputType = std::make_shared<ArrayType>(structType);
+    auto outputType = std::make_shared<ArrayType>(inputType);
+
+    auto makeInput = [](int32_t first, int32_t second) {
+        auto values = std::make_shared<Vector<int32_t>>(2);
+        values->SetValue(0, first);
+        values->SetValue(1, second);
+        auto rows = std::make_shared<RowVector>(2,
+            std::vector<std::shared_ptr<BaseVector>>{values});
+        auto arrays = new ArrayVector(2, rows);
+        arrays->SetOffset(0, 0);
+        arrays->SetOffset(1, 1);
+        arrays->SetOffset(2, 2);
+        return arrays;
+    };
+
+    auto *input = new VectorBatch(rowSize);
+    input->Append(makeInput(1, 2));
+    input->Append(makeInput(10, 20));
+
+    auto expr = FuncExpr("array", {
+        new FieldExpr(0, inputType),
+        new FieldExpr(1, inputType)
+    }, outputType);
+
+    auto context = new ExecutionContext();
+    context->SetResultRowSize(rowSize);
+    ExprEval e(input, context);
+    e.VisitExpr(expr);
+    auto result = e.GetResult();
+
+    auto *outer = dynamic_cast<ArrayVector *>(result);
+    ASSERT_NE(outer, nullptr);
+    ASSERT_EQ(outer->GetSize(0), 2);
+    ASSERT_EQ(outer->GetSize(1), 2);
+    auto *middle = dynamic_cast<ArrayVector *>(outer->GetElementVector().get());
+    ASSERT_NE(middle, nullptr);
+    auto *rows = dynamic_cast<RowVector *>(middle->GetElementVector().get());
+    ASSERT_NE(rows, nullptr);
+    auto *values = dynamic_cast<Vector<int32_t> *>(rows->ChildAt(0).get());
+    ASSERT_NE(values, nullptr);
+    EXPECT_EQ(values->GetValue(0), 1);
+    EXPECT_EQ(values->GetValue(1), 10);
+    EXPECT_EQ(values->GetValue(2), 2);
+    EXPECT_EQ(values->GetValue(3), 20);
+
+    delete context;
+    delete input;
+    delete result;
+}

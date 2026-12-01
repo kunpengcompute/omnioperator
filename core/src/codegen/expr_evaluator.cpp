@@ -199,8 +199,15 @@ bool Projection::Initialize(bool filter, const DataTypes &inputDataTypes, Overfl
     // short-circuit logic for column projections
     // no need to go through codegen
     if (expr->GetType() == ExprType::FIELD_E) {
+        const auto *field = static_cast<const FieldExpr *>(expr);
+        if (field->input != nullptr) {
+            // A child ordinal is not a top-level input column. Both execution
+            // modes use the vector field path instead of compiling this access.
+            this->isStructFieldProjection = true;
+            return true;
+        }
         this->isColumnProjection = true;
-        this->columnProjectionIndex = static_cast<const FieldExpr *>(expr)->colVal;
+        this->columnProjectionIndex = field->colVal;
         return true;
     }
 
@@ -210,7 +217,9 @@ bool Projection::Initialize(bool filter, const DataTypes &inputDataTypes, Overfl
         return SetLiteralValue(static_cast<const LiteralExpr *>(expr));
     }
 
-    // OMNI_ARRAY is not supported by codegen (ToLLVMType returns null). Only allow constant-array path.
+    // Complex outputs must fall back to Spark execution: ToLLVMType maps OMNI_ARRAY/OMNI_ROW to
+    // i64, so codegen compiles but Project cannot materialize the result (CreateFlatVector
+    // throws on complex types). Constant outputs are short-circuited above.
     if (expr->GetReturnTypeId() == OMNI_ARRAY) {
         const auto *f = dynamic_cast<const FuncExpr *>(expr);
         if (f && f->funcName == "array" && !f->arguments.empty()) {
@@ -236,6 +245,10 @@ bool Projection::Initialize(bool filter, const DataTypes &inputDataTypes, Overfl
                 return true;
             }
         }
+        return false;
+    }
+
+    if (expr->GetReturnTypeId() == OMNI_ROW || expr->GetReturnTypeId() == OMNI_MAP) {
         return false;
     }
 
@@ -398,7 +411,15 @@ BaseVector *Projection::Project(VectorBatch *vecBatch, int32_t selectedRows[], i
         throw omniruntime::exception::OmniException("OPERATOR_RUNTIME_ERROR",
             "Unsupported projection (e.g. array type not supported in codegen)");
     }
-    if (this->isColumnProjection) {
+    if (this->isStructFieldProjection) {
+        std::vector<BaseVector *> inputs;
+        inputs.reserve(vecBatch->GetVectorCount());
+        for (int32_t i = 0; i < vecBatch->GetVectorCount(); ++i) {
+            inputs.push_back(vecBatch->Get(i));
+        }
+        return vectorization::ProjectStructField(*static_cast<const FieldExpr *>(expr),
+            inputs, selectedRows, numSelectedRows);
+    } else if (this->isColumnProjection) {
         return ColumnProjectionProxy(vecBatch, selectedRows, numSelectedRows, typeIds);
     } else if (this->isConstantProjection) {
         BaseVector *outVec = nullptr;

@@ -1044,7 +1044,7 @@ public:
         const T* flatVals = decoded.FlatValues<T>();
 
         if (!rawNulls || !flatVals) {
-            return BatchCompareDecoded<T, HasNull>(decoded, count, offset, nullByte, nullMask, indices, idxFrom, groups);
+            return BatchCompareDecoded<T, HasNull, false, false>(decoded, count, offset, nullByte, nullMask, indices, idxFrom, groups);
         }
 
         const int32_t n = count;
@@ -1058,15 +1058,15 @@ public:
 
             svuint64_t vWordIdx = svlsr_n_u64_x(pg, vIdx, 6);
             svuint64_t vNullByteOff = svlsl_n_u64_x(pg, vWordIdx, 3);
-            svuint64_t vNullWords = svld1_gather_offset_u64(pg, vNullByteOff, (uint64_t)rawNulls);
+            svuint64_t vNullWords = svld1_gather_u64offset_u64(pg, rawNulls, vNullByteOff);
 
             svuint64_t vPtrOffsets = svlsl_n_u64_x(pg, vIdx, 3);
-            svuint64_t vRowPtrs = svld1_gather_offset_u64(pg, vPtrOffsets, (uint64_t)groups);
+            svuint64_t vRowPtrs = svld1_gather_u64offset_u64(pg, reinterpret_cast<const uint64_t *>(groups), vPtrOffsets);
 
             svuint64_t vBitIdx = svand_n_u64_x(pg, vIdx, 63);
             svuint64_t vNullMasks = svlsl_u64_x(pg, svdup_n_u64(1), vBitIdx);
-            svuint64_t vDecodedNotNull = svand_u64_x(pg, vNullWords, vNullMasks);
-            svbool_t vDecodedIsNull = svcmpeq_n_u64(pg, vDecodedNotNull, 0);
+            svuint64_t vDecodedNullBits = svand_u64_x(pg, vNullWords, vNullMasks);
+            svbool_t vDecodedIsNull = svcmpne_n_u64(pg, vDecodedNullBits, 0);
 
             svuint64_t vNullAddr = svadd_n_u64_x(pg, vRowPtrs, (uint64_t)nullByte);
             svuint64_t vRowNullByte = svld1ub_gather_u64(pg, vNullAddr);
@@ -1076,40 +1076,42 @@ public:
             svbool_t vNullMatch = svnot_b_z(pg, vNullXor);
             svbool_t vBothNull = svand_b_z(pg, vRowIsNull, vDecodedIsNull);
 
+            const auto vDecodedAddr = svadd_n_u64_x(pg, svmul_n_u64_x(pg, vIdx, sizeof(T)),
+                reinterpret_cast<uint64_t>(flatVals));
             svbool_t vValueMatch;
 
             if constexpr (std::is_same_v<T, int8_t>) {
                 svuint64_t vValueAddr = svadd_n_u64_x(pg, vRowPtrs, (uint64_t)offset);
                 svint64_t vRowValues = svld1sb_gather_s64(pg, vValueAddr);
-                svint64_t vDecodedValues = svld1sb_s64(pg, flatVals + i);
+                svint64_t vDecodedValues = svld1sb_gather_s64(pg, vDecodedAddr);
                 vValueMatch = svcmpeq_s64(pg, vRowValues, vDecodedValues);
             } else if constexpr (std::is_same_v<T, int16_t>) {
                 svuint64_t vValueAddr = svadd_n_u64_x(pg, vRowPtrs, (uint64_t)offset);
                 svint64_t vRowValues = svld1sh_gather_s64(pg, vValueAddr);
-                svint64_t vDecodedValues = svld1sh_s64(pg, flatVals + i);
+                svint64_t vDecodedValues = svld1sh_gather_s64(pg, vDecodedAddr);
                 vValueMatch = svcmpeq_s64(pg, vRowValues, vDecodedValues);
             } else if constexpr (std::is_same_v<T, int32_t>) {
                 svuint64_t vValueAddr = svadd_n_u64_x(pg, vRowPtrs, (uint64_t)offset);
                 svint64_t vRowValues = svld1sw_gather_s64(pg, vValueAddr);
-                svint64_t vDecodedValues = svld1sw_s64(pg, flatVals + i);
+                svint64_t vDecodedValues = svld1sw_gather_s64(pg, vDecodedAddr);
                 vValueMatch = svcmpeq_s64(pg, vRowValues, vDecodedValues);
             } else if constexpr (std::is_same_v<T, int64_t>) {
                 svuint64_t vValueAddr = svadd_n_u64_x(pg, vRowPtrs, (uint64_t)offset);
                 svint64_t vRowValues = svld1_gather_s64(pg, vValueAddr);
-                svint64_t vDecodedValues = svld1_s64(pg, flatVals + i);
+                svint64_t vDecodedValues = svld1_gather_s64(pg, vDecodedAddr);
                 vValueMatch = svcmpeq_s64(pg, vRowValues, vDecodedValues);
             } else if constexpr (std::is_same_v<T, double>) {
                 svuint64_t vValueAddr = svadd_n_u64_x(pg, vRowPtrs, (uint64_t)offset);
                 svfloat64_t vRowValues = svld1_gather_f64(pg, vValueAddr);
-                svfloat64_t vDecodedValues = svld1_f64(pg, flatVals + i);
+                svfloat64_t vDecodedValues = svld1_gather_f64(pg, vDecodedAddr);
                 vValueMatch = svcmpeq_f64(pg, vRowValues, vDecodedValues);
             } else if constexpr (std::is_same_v<T, uint8_t>) {
                 svuint64_t vValueAddr = svadd_n_u64_x(pg, vRowPtrs, (uint64_t)offset);
                 svuint64_t vRowValues = svld1ub_gather_u64(pg, vValueAddr);
-                svuint64_t vDecodedValues = svld1ub_u64(pg, flatVals + i);
+                svuint64_t vDecodedValues = svld1ub_gather_u64(pg, vDecodedAddr);
                 vValueMatch = svcmpeq_u64(pg, vRowValues, vDecodedValues);
             } else {
-                return BatchCompareDecoded<T, HasNull>(decoded, count, offset, nullByte, nullMask, indices, idxFrom, groups);
+                return BatchCompareDecoded<T, HasNull, false, false>(decoded, count, offset, nullByte, nullMask, indices, idxFrom, groups);
             }
 
             svbool_t vMatch = svand_b_z(pg, vNullMatch, svorr_b_z(pg, vBothNull, vValueMatch));
@@ -1138,11 +1140,12 @@ public:
     /// SVE-optimized batch compare for no-null case.
     template <typename T>
     int32_t SveBatchCompareNoNullDecoded(const DecodedVector& decoded, int32_t count, int32_t offset,
+                                          uint32_t nullByte, uint8_t nullMask,
                                           int32_t* indices, int32_t& idxFrom, uint8_t* const* groups)
     {
         const T* flatVals = decoded.FlatValues<T>();
         if (!flatVals) {
-            return BatchCompareDecoded<T, false>(decoded, count, offset, 0, 0, indices, idxFrom, groups);
+            return BatchCompareDecoded<T, false, false, false>(decoded, count, offset, nullByte, nullMask, indices, idxFrom, groups);
         }
 
         const int32_t n = count;
@@ -1154,43 +1157,49 @@ public:
 
             svuint64_t vIdx = svld1uw_u64(pg, (uint32_t*)&indices[i]);
             svuint64_t vPtrOffsets = svlsl_n_u64_x(pg, vIdx, 3);
-            svuint64_t vRowPtrs = svld1_gather_offset_u64(pg, vPtrOffsets, (uint64_t)groups);
+            svuint64_t vRowPtrs = svld1_gather_u64offset_u64(pg, reinterpret_cast<const uint64_t *>(groups), vPtrOffsets);
 
+            const auto vDecodedAddr = svadd_n_u64_x(pg, svmul_n_u64_x(pg, vIdx, sizeof(T)),
+                reinterpret_cast<uint64_t>(flatVals));
             svbool_t vValueMatch;
 
             if constexpr (std::is_same_v<T, int8_t>) {
                 svuint64_t vValueAddr = svadd_n_u64_x(pg, vRowPtrs, (uint64_t)offset);
                 svint64_t vRowValues = svld1sb_gather_s64(pg, vValueAddr);
-                svint64_t vDecodedValues = svld1sb_s64(pg, flatVals + i);
+                svint64_t vDecodedValues = svld1sb_gather_s64(pg, vDecodedAddr);
                 vValueMatch = svcmpeq_s64(pg, vRowValues, vDecodedValues);
             } else if constexpr (std::is_same_v<T, int16_t>) {
                 svuint64_t vValueAddr = svadd_n_u64_x(pg, vRowPtrs, (uint64_t)offset);
                 svint64_t vRowValues = svld1sh_gather_s64(pg, vValueAddr);
-                svint64_t vDecodedValues = svld1sh_s64(pg, flatVals + i);
+                svint64_t vDecodedValues = svld1sh_gather_s64(pg, vDecodedAddr);
                 vValueMatch = svcmpeq_s64(pg, vRowValues, vDecodedValues);
             } else if constexpr (std::is_same_v<T, int32_t>) {
                 svuint64_t vValueAddr = svadd_n_u64_x(pg, vRowPtrs, (uint64_t)offset);
                 svint64_t vRowValues = svld1sw_gather_s64(pg, vValueAddr);
-                svint64_t vDecodedValues = svld1sw_s64(pg, flatVals + i);
+                svint64_t vDecodedValues = svld1sw_gather_s64(pg, vDecodedAddr);
                 vValueMatch = svcmpeq_s64(pg, vRowValues, vDecodedValues);
             } else if constexpr (std::is_same_v<T, int64_t>) {
                 svuint64_t vValueAddr = svadd_n_u64_x(pg, vRowPtrs, (uint64_t)offset);
                 svint64_t vRowValues = svld1_gather_s64(pg, vValueAddr);
-                svint64_t vDecodedValues = svld1_s64(pg, flatVals + i);
+                svint64_t vDecodedValues = svld1_gather_s64(pg, vDecodedAddr);
                 vValueMatch = svcmpeq_s64(pg, vRowValues, vDecodedValues);
             } else if constexpr (std::is_same_v<T, double>) {
                 svuint64_t vValueAddr = svadd_n_u64_x(pg, vRowPtrs, (uint64_t)offset);
                 svfloat64_t vRowValues = svld1_gather_f64(pg, vValueAddr);
-                svfloat64_t vDecodedValues = svld1_f64(pg, flatVals + i);
+                svfloat64_t vDecodedValues = svld1_gather_f64(pg, vDecodedAddr);
                 vValueMatch = svcmpeq_f64(pg, vRowValues, vDecodedValues);
             } else if constexpr (std::is_same_v<T, uint8_t>) {
                 svuint64_t vValueAddr = svadd_n_u64_x(pg, vRowPtrs, (uint64_t)offset);
                 svuint64_t vRowValues = svld1ub_gather_u64(pg, vValueAddr);
-                svuint64_t vDecodedValues = svld1ub_u64(pg, flatVals + i);
+                svuint64_t vDecodedValues = svld1ub_gather_u64(pg, vDecodedAddr);
                 vValueMatch = svcmpeq_u64(pg, vRowValues, vDecodedValues);
             } else {
-                return BatchCompareDecoded<T, false>(decoded, count, offset, 0, 0, indices, idxFrom, groups);
+                return BatchCompareDecoded<T, false, false, false>(decoded, count, offset, nullByte, nullMask, indices, idxFrom, groups);
             }
+
+            const auto vNullAddr = svadd_n_u64_x(pg, vRowPtrs, nullByte);
+            const auto vRowNullBits = svand_n_u64_x(pg, svld1ub_gather_u64(pg, vNullAddr), nullMask);
+            vValueMatch = svand_b_z(pg, vValueMatch, svcmpeq_n_u64(pg, vRowNullBits, 0));
 
             if (!svptest_any(pg, svnot_b_z(pg, vValueMatch))) {
                 i += activeCount;
@@ -1215,13 +1224,13 @@ public:
 #endif
 
     /// Batch compare using DecodedVector — flat values accessed directly, no encoding switch.
-    template <typename T, bool HasNull, bool isDic = false>
+    template <typename T, bool HasNull, bool isDic = false, bool useSve = true>
     int32_t BatchCompareDecoded(const DecodedVector& decoded, int32_t count, int32_t offset,
                                 uint32_t nullByte, uint8_t nullMask,
                                 int32_t* indices, int32_t& idxFrom, uint8_t* const* groups)
     {
 #ifdef __ARM_FEATURE_SVE
-        if constexpr (!isDic) {
+        if constexpr (useSve && !isDic) {
             if constexpr (HasNull) {
                 if constexpr (std::is_same_v<T, int8_t> || std::is_same_v<T, int16_t> ||
                               std::is_same_v<T, int32_t> || std::is_same_v<T, int64_t> ||
@@ -1232,7 +1241,7 @@ public:
                 if constexpr (std::is_same_v<T, int8_t> || std::is_same_v<T, int16_t> ||
                               std::is_same_v<T, int32_t> || std::is_same_v<T, int64_t> ||
                               std::is_same_v<T, double> || std::is_same_v<T, uint8_t>) {
-                    return SveBatchCompareNoNullDecoded<T>(decoded, count, offset, indices, idxFrom, groups);
+                    return SveBatchCompareNoNullDecoded<T>(decoded, count, offset, nullByte, nullMask, indices, idxFrom, groups);
                 }
             }
         }
@@ -1269,7 +1278,8 @@ public:
             for (int32_t i = idxFrom; i < count; ++i) {
                 int32_t idx = indices[i];
                 uint8_t* row = groups[idx];
-                if (RowContainer::ReadValue<T>(reinterpret_cast<char*>(row), offset) != getValue(idx)) {
+                if (RowContainer::IsNullAt(reinterpret_cast<char*>(row), nullByte, nullMask) ||
+                    RowContainer::ReadValue<T>(reinterpret_cast<char*>(row), offset) != getValue(idx)) {
                     std::swap(indices[i], indices[idxFrom]);
                     idxFrom++;
                 }
@@ -1304,7 +1314,8 @@ public:
 
                 svuint64_t vIdx = svld1uw_u64(pg, (uint32_t*)&indices[i]);
                 svuint64_t vPtrOffsets = svlsl_n_u64_x(pg, vIdx, 3);
-                svuint64_t vRowPtrs = svld1_gather_offset_u64(pg, vPtrOffsets, (uint64_t)groups);
+                svuint64_t vRowPtrs =
+                    svld1_gather_u64offset_u64(pg, reinterpret_cast<const uint64_t *>(groups), vPtrOffsets);
 
                 svbool_t vRowIsNull;
                 svbool_t vDecodedIsNull;
@@ -1316,11 +1327,11 @@ public:
 
                     svuint64_t vWordIdx = svlsr_n_u64_x(pg, vIdx, 6);
                     svuint64_t vNullByteOff = svlsl_n_u64_x(pg, vWordIdx, 3);
-                    svuint64_t vNullWords = svld1_gather_offset_u64(pg, vNullByteOff, (uint64_t)rawNulls);
+                    svuint64_t vNullWords = svld1_gather_u64offset_u64(pg, rawNulls, vNullByteOff);
                     svuint64_t vBitIdx = svand_n_u64_x(pg, vIdx, 63);
                     svuint64_t vNullMasks = svlsl_u64_x(pg, svdup_n_u64(1), vBitIdx);
-                    svuint64_t vDecodedNotNull = svand_u64_x(pg, vNullWords, vNullMasks);
-                    vDecodedIsNull = svcmpeq_n_u64(pg, vDecodedNotNull, 0);
+                    svuint64_t vDecodedNullBits = svand_u64_x(pg, vNullWords, vNullMasks);
+                    vDecodedIsNull = svcmpne_n_u64(pg, vDecodedNullBits, 0);
 
                     svbool_t vNullXor = sveor_b_z(pg, vRowIsNull, vDecodedIsNull);
                     svbool_t vNullMatch = svnot_b_z(pg, vNullXor);
@@ -1402,6 +1413,10 @@ public:
                         vValueMatch = svcmpeq_u64(pg, vRowValues, vConst);
                     }
 
+                    const auto vNullAddr = svadd_n_u64_x(pg, vRowPtrs, nullByte);
+                    const auto vRowNullBits = svand_n_u64_x(pg, svld1ub_gather_u64(pg, vNullAddr), nullMask);
+                    vValueMatch = svand_b_z(pg, vValueMatch, svcmpeq_n_u64(pg, vRowNullBits, 0));
+
                     if (!svptest_any(pg, svnot_b_z(pg, vValueMatch))) {
                         i += activeCount;
                         continue;
@@ -1448,7 +1463,8 @@ public:
             for (int32_t i = idxFrom; i < count; ++i) {
                 int32_t idx = indices[i];
                 uint8_t* row = groups[idx];
-                if (RowContainer::ReadValue<T>(reinterpret_cast<char*>(row), offset) != constVal) {
+                if (RowContainer::IsNullAt(reinterpret_cast<char*>(row), nullByte, nullMask) ||
+                    RowContainer::ReadValue<T>(reinterpret_cast<char*>(row), offset) != constVal) {
                     std::swap(indices[i], indices[idxFrom]);
                     idxFrom++;
                 }

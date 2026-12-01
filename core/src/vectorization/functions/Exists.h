@@ -74,11 +74,11 @@ namespace omniruntime::vectorization {
             BaseVector *lambdaInput = lambdaInputHolder.get();
             lambdaInput->SetIsField(true);
 
+            context->SetResultRowSize(lambdaInput->GetSize());
             ExprEval lambdaEval(context);
             lambdaEval.paramNameToIdxMap = lambdaExpr->paramNameToIdxMap_;
             lambdaEval.lambdaParams_.push_back(lambdaInput);
 
-            context->SetResultRowSize(lambdaInput->GetSize());
             lambdaBody->Accept(lambdaEval);
             context->SetResultRowSize(arrRowSize);
             std::unique_ptr<BaseVector> lambdaResultVecHolder(lambdaEval.GetResult());

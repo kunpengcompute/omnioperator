@@ -97,6 +97,8 @@ std::optional<vec::VectorBatch *> HiveDataSource::next(uint64_t size) {
     auto rowsRemaining = output_->GetRowCount();
     if (rowsRemaining == 0) {
         // no rows passed the pushed down filters.
+        delete output_;
+        output_ = nullptr;
         return getEmptyOutput();
     }
     completedRows_ += static_cast<uint64_t>(rowsRemaining);

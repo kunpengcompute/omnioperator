@@ -290,12 +290,9 @@ int initExpressionTree(orc::SearchArgumentBuilder& builder,const nlohmann::json&
     return 0;
 }
 
-void ParseJson(nlohmann::json &jsonConfig,
-               std::list<std::string>& includedColumnsList,
-               std::shared_ptr<common::JulianGregorianRebase>& julianPtr,
-               std::shared_ptr<common::PredicateCondition>& predicate,
-               std::unique_ptr<::orc::SearchArgument>& searchArgument)
+void ReaderOptions::ParseOrcMetadata()
 {
+    auto &jsonConfig = *enhancementJson_;
     if (jsonConfig.contains("expressionTree") && jsonConfig.contains("leaves")) {
         const auto& exprTree = jsonConfig["expressionTree"];
         const auto& leaves = jsonConfig["leaves"];
@@ -303,15 +300,11 @@ void ParseJson(nlohmann::json &jsonConfig,
         std::unique_ptr<orc::SearchArgumentBuilder> builder = orc::SearchArgumentFactory::newBuilder();
         initExpressionTree(*builder, exprTree, leaves);
         auto sargBuilded = builder->build();
-        searchArgument = std::unique_ptr<orc::SearchArgument>(sargBuilded.release());
+        searchArgument_ = std::unique_ptr<orc::SearchArgument>(sargBuilded.release());
     }
 
     if (jsonConfig.contains("tz") && jsonConfig.contains("switches") && jsonConfig.contains("diffs")) {
-        julianPtr = common::BuildJulianGregorianRebase(jsonConfig);
-    }
-
-    if (jsonConfig.contains("vecPredicateCondition")) {
-        predicate = common::BuildVecPredicateCondition(jsonConfig, includedColumnsList.size());
+        julianPtr_ = common::BuildJulianGregorianRebase(jsonConfig);
     }
 }
 
@@ -408,9 +401,20 @@ void ReaderOptions::ParseEnhanceJson(const std::string &enhancementJson)
     }
 }
 
-void ReaderOptions::ParsePredicate()
+void ReaderOptions::ParsePredicate(const std::vector<std::string> &batchColumnNames,
+    const std::vector<std::string> &predicateColumns)
 {
-    ParseJson(*enhancementJson_, includedColumnsList_, julianPtr_, predicatePtr_, searchArgument_);
+    predicatePtr_.reset();
+    if (enhancementJson_->contains("vecPredicateCondition")) {
+        const auto includedColumns = predicateColumns.empty()
+            ? std::vector<std::string>(includedColumnsList_.begin(), includedColumnsList_.end()) : predicateColumns;
+        std::string condStr = enhancementJson_->at("vecPredicateCondition").get<std::string>();
+        auto jsonCond = nlohmann::json::parse(condStr);
+        common::RemapVecPredicateConditionIndex(jsonCond, includedColumns, batchColumnNames, 0);
+        // Keep the Spark-side indices intact if another row reader is created.
+        nlohmann::json predicateConfig = {{"vecPredicateCondition", jsonCond.dump()}};
+        predicatePtr_ = common::BuildVecPredicateCondition(predicateConfig, batchColumnNames.size());
+    }
     if (batchLen_ > 0 && predicatePtr_ != nullptr) {
         predicatePtr_->init(batchLen_);
     }
@@ -474,6 +478,9 @@ void ReaderOptions::ParseEnhanceJson(const std::string &enhancementJson, FileFor
             }
             includedColumnsList_.assign(includedColumns.begin(), includedColumns.end());
             SetParquetIncludedColumns(std::move(includedColumns));
+            break;
+        }
+        case FileFormat::TEXT: {
             break;
         }
         default: {

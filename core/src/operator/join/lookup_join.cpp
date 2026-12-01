@@ -11,6 +11,7 @@
 #include "type/data_type.h"
 #include "vector/large_string_container.h"
 #include "vector/vector_helper.h"
+#include "vector/vector_copy.h"
 #include "simd/simd.h"
 #include "hash_builder.h"
 #include "lookup_join.h"
@@ -261,7 +262,8 @@ void LookupJoinOperatorFactory::JoinFilterCodeGen(Expr *filterExpr, OverflowConf
     if (!result) {
         delete simpleFilter;
         simpleFilter = nullptr;
-        throw omniruntime::exception::OmniException("EXPRESSION_NOT_SUPPORT", "The expression is not supported yet.");
+        throw omniruntime::exception::OmniException("EXPRESSION_NOT_SUPPORT",
+            "The expression is not supported yet. context=LookupJoinFilter expr=" + filterExpr->toString());
     }
 }
 
@@ -313,6 +315,7 @@ LookupJoinOperator::LookupJoinOperator(const type::DataTypes &probeTypes, std::v
         auto buildColsCount = std::visit([&](auto &&arg) { return arg.GetBuildDataTypes()->GetSize(); }, *hashTables);
         auto allColsCount = originalProbeColsCount + buildColsCount;
         this->values = new int64_t[allColsCount]();
+        this->arraySizes = new int64_t[allColsCount]();
         this->nulls = new bool[allColsCount]();
         this->lengths = new int32_t[allColsCount]();
 
@@ -349,10 +352,15 @@ LookupJoinOperator::LookupJoinOperator(const type::DataTypes &probeTypes, std::v
 
 LookupJoinOperator::~LookupJoinOperator()
 {
+    if (curInputBatch != nullptr) {
+        VectorHelper::FreeVecBatch(curInputBatch);
+        curInputBatch = nullptr;
+    }
     delete[] probeHashColumns;
     delete[] probeOutputColumns;
     delete[] probeFilterColumns;
     delete[] values;
+    delete[] arraySizes;
     delete[] nulls;
     delete[] lengths;
     delete[] probeFilterTypeIds;
@@ -1040,7 +1048,7 @@ bool LookupJoinOperator::needsInput()
     if (probeRestoreActive_ || HasPendingRestoreProbeInput()) {
         return false;
     }
-    return Operator::needsInput() && curInputBatch == nullptr;
+    return !isFinished() && !noMoreInput_ && curInputBatch == nullptr;
 }
 
 void LookupJoinOperator::PrepareCurrentProbe()
@@ -1213,6 +1221,10 @@ int32_t LookupJoinOperator::AddInput(VectorBatch *vecBatch)
         ResetInputVecBatch();
         SetStatus(OMNI_STATUS_NORMAL);
         return 0;
+    }
+    if (curInputBatch != nullptr) {
+        VectorHelper::FreeVecBatch(curInputBatch);
+        curInputBatch = nullptr;
     }
     UpdateAddInputInfo(vecBatch->GetRowCount());
 
@@ -2329,9 +2341,14 @@ void ALWAYS_INLINE LookupJoinOperator::ProbeJoinPosition(int32_t probePosition)
             uint32_t colIdx = probeFilterCols[j];
             auto probeVec = probeFilterColumns[j];
             nulls[colIdx] = probeVec->IsNull(probePosition);
-            values[colIdx] =
-                OperatorUtil::GetValuePtrAndLength(probeVec,
-                probePosition, lengths + colIdx, probeFilterTypeIds[j]);
+            if (probeFilterTypeIds[j] == OMNI_ARRAY) {
+                arraySizes[colIdx] = reinterpret_cast<vec::ArrayVector *>(probeVec)->GetSize(probePosition);
+                values[colIdx] = reinterpret_cast<int64_t>(arraySizes + colIdx);
+                lengths[colIdx] = 0;
+            } else {
+                values[colIdx] = OperatorUtil::GetValuePtrAndLength(probeVec,
+                    probePosition, lengths + colIdx, probeFilterTypeIds[j]);
+            }
         }
     }
 }
@@ -2343,8 +2360,14 @@ bool ALWAYS_INLINE LookupJoinOperator::BuildJoinPosition(
         uint32_t colIdx = buildFilterCols[j];
         auto buildVec = (*buildFilterColPtrs)[j][buildBatchIdx];
         nulls[colIdx] = buildVec->IsNull(buildRowIdx);
-        values[colIdx] =
-            OperatorUtil::GetValuePtrAndLength(buildVec, buildRowIdx, lengths + colIdx, buildFilterTypeIds[j]);
+        if (buildFilterTypeIds[j] == OMNI_ARRAY) {
+            arraySizes[colIdx] = reinterpret_cast<vec::ArrayVector *>(buildVec)->GetSize(buildRowIdx);
+            values[colIdx] = reinterpret_cast<int64_t>(arraySizes + colIdx);
+            lengths[colIdx] = 0;
+        } else {
+            values[colIdx] = OperatorUtil::GetValuePtrAndLength(buildVec,
+                buildRowIdx, lengths + colIdx, buildFilterTypeIds[j]);
+        }
     }
     return simpleFilter->Evaluate(values, nulls, lengths, reinterpret_cast<int64_t>(contextPtr));
 }
@@ -2898,7 +2921,7 @@ template <bool isInnerJoin>
 static NO_INLINE BaseVector *ConstructBuildStructColumn(
     const std::tuple<int32_t, BaseVector ***, uint32_t, uint32_t> *buildTemp, uint32_t outputCol, int32_t numRows, RowType* structType)
 {
-    auto *ret = new RowVector(numRows);
+    auto ret = std::make_unique<RowVector>(numRows);
 
     const auto& childrenTypes = structType->Children();
     size_t childrenSize = structType->Size();
@@ -2908,6 +2931,23 @@ static NO_INLINE BaseVector *ConstructBuildStructColumn(
         // create an empty vector for each child type
         BaseVector *childVector = vec::VectorHelper::CreateComplexVector(childType, numRows);
         ret->AddChild(childVector);
+    }
+
+    std::vector<copy::VectorRow> rows;
+    rows.reserve(numRows);
+    for (int32_t i = 0; i < numRows; ++i) {
+        auto *array = std::get<1>(buildTemp[i]);
+        if constexpr (!isInnerJoin) {
+            if (array == nullptr) {
+                rows.push_back({nullptr, 0});
+                continue;
+            }
+        }
+        rows.push_back({array[outputCol][std::get<2>(buildTemp[i])],
+            static_cast<int32_t>(std::get<3>(buildTemp[i]))});
+    }
+    if (copy::TryAppendRows(rows, ret.get())) {
+        return ret.release();
     }
 
     for (int32_t i = 0; i < numRows; i++) {
@@ -2946,7 +2986,7 @@ static NO_INLINE BaseVector *ConstructBuildStructColumn(
         }
         delete srcVector;
     }
-    return ret;
+    return ret.release();
 }
 
 template<bool isInnerJoin>

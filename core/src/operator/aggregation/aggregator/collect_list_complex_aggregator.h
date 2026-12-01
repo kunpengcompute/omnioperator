@@ -5,16 +5,16 @@
 #ifndef OMNI_RUNTIME_COLLECT_LIST_COMPLEX_AGGREGATOR_H
 #define OMNI_RUNTIME_COLLECT_LIST_COMPLEX_AGGREGATOR_H
 
-#include <unordered_set>
 #include "typed_aggregator.h"
 #include "complex_aggregator_util.h"
+#include "complex_value_store.h"
 #include "vector/array_vector.h"
 #include "vector/vector_helper.h"
 
 namespace omniruntime {
 namespace op {
 
-// State: listAddr points to std::vector<BaseVector*> (owned complex slices); order preserved.
+// State owns an ordered list of ranges in independent complex-value pages.
 #pragma pack(push, 1)
 struct ComplexListState {
     int64_t listAddr = 0;
@@ -28,11 +28,14 @@ struct ComplexListState {
 };
 #pragma pack(pop)
 
-using ComplexListType = std::vector<vec::BaseVector *>;
+using ComplexListType = std::vector<ComplexValueStore::Range>;
 
 class CollectListComplexAggregator : public TypedAggregator {
 public:
     ~CollectListComplexAggregator() override;
+
+    void ProcessSortedGroups(const std::vector<SortedGroupRange> &groups, VectorBatch *vectorBatch,
+        size_t aggIdx, int32_t filterOffset) override;
 
     void ExtractValues(const AggregateState *state, std::vector<BaseVector *> &vectors, int32_t rowIndex) override;
     void ExtractValuesBatch(std::vector<AggregateState *> &groupStates, std::vector<BaseVector *> &vectors,
@@ -41,9 +44,6 @@ public:
     void InitState(AggregateState *state) override;
     void InitStates(std::vector<AggregateState *> &groupStates) override;
     void DestroyState(AggregateState *state) override;
-    // Frees every ComplexListType allocated by this aggregator; called by the
-    // aggregation operator after a successful spill.
-    void DestroyAllStates() override;
     std::vector<DataTypePtr> GetSpillType() override;
     size_t GetStateSize() override { return 8u; }
     void ProcessGroupUnspill(std::vector<UnspillRowInfo> &unspillRows, int32_t rowCount, int32_t &vectorIndex) override;
@@ -67,7 +67,8 @@ protected:
 private:
     type::DataTypeId targetColTypeId_;
     type::DataTypePtr targetColDataType_;
-    std::unordered_set<int64_t> allocatedListAddrs_;
+    std::vector<int64_t> allocatedListAddrs_;
+    ComplexValueStore values_;
 };
 
 }  // namespace op

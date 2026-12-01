@@ -456,6 +456,10 @@ public:
             }
             return;
         }
+        if (srcVector->IsNull(srcIndex)) {
+            SetNull(dstVector, dstIndex);
+            return;
+        }
         return DYNAMIC_TYPE_DISPATCH(VectorCopyValue, typeId, srcVector, srcIndex, dstVector, dstIndex);
     }
 
@@ -1853,6 +1857,34 @@ public:
         }
     }
 
+    static bool HasDictionaryChild(BaseVector *srcVector)
+    {
+        if (srcVector == nullptr) {
+            return false;
+        }
+        switch (srcVector->GetTypeId()) {
+            case type::OMNI_ROW: {
+                auto rowVector = static_cast<RowVector *>(srcVector);
+                for (int i = 0; i < rowVector->ChildSize(); i++) {
+                    if (HasDictionaryChild(rowVector->ChildAt(i).get())) {
+                        return true;
+                    }
+                }
+                return false;
+            }
+            case type::OMNI_ARRAY: {
+                return HasDictionaryChild(static_cast<ArrayVector *>(srcVector)->GetElementVector().get());
+            }
+            case type::OMNI_MAP: {
+                auto mapVector = static_cast<MapVector *>(srcVector);
+                return HasDictionaryChild(mapVector->GetKeyVector().get()) ||
+                       HasDictionaryChild(mapVector->GetValueVector().get());
+            }
+            default:
+                return srcVector->GetEncoding() == OMNI_DICTIONARY;
+        }
+    }
+
     static void EmptyArrayProjection(ArrayVector *dstArrVec, DataTypeId typeId)
     {
         if (dstArrVec == nullptr) {
@@ -1860,6 +1892,17 @@ public:
         }
         auto emptyElemVec = VectorHelper::CreateFlatVector(static_cast<int32_t>(typeId), 0);
         dstArrVec->SetElementVector(std::shared_ptr<BaseVector>(emptyElemVec));
+    }
+
+    // Preferred overload: keeps the full element type (e.g. struct fields, nested
+    // array/map element types, decimal precision) instead of a bare DataTypeId,
+    // so complex element vectors are created with a correct schema.
+    static void EmptyArrayProjection(ArrayVector *dstArrVec, const DataTypePtr &elementType)
+    {
+        if (dstArrVec == nullptr || elementType == nullptr) {
+            return;
+        }
+        dstArrVec->SetElementVector(CreateComplexVectorShared(elementType.get(), 0));
     }
 
     static void EmptyMapProjection(MapVector *dstArrVec, DataTypeId keyTypeId, DataTypeId valueTypeId)
@@ -1871,6 +1914,17 @@ public:
         auto emptyValueElemVec = VectorHelper::CreateFlatVector(static_cast<int32_t>(valueTypeId),0);
         dstArrVec->SetKeyVector(std::shared_ptr<BaseVector>(emptyKeyElemVec));
         dstArrVec->SetValueVector(std::shared_ptr<BaseVector>(emptyValueElemVec));
+    }
+
+    // Preferred overload: keeps full key/value types so complex values (struct,
+    // nested array/map, decimal) get correctly schematized empty vectors.
+    static void EmptyMapProjection(MapVector *dstMapVec, const DataTypePtr &keyType, const DataTypePtr &valueType)
+    {
+        if (dstMapVec == nullptr || keyType == nullptr || valueType == nullptr) {
+            return;
+        }
+        dstMapVec->SetKeyVector(CreateComplexVectorShared(keyType.get(), 0));
+        dstMapVec->SetValueVector(CreateComplexVectorShared(valueType.get(), 0));
     }
 
     static void CreateNullArrayVector(int32_t rowSize, const DataTypePtr& dataType, BaseVector*& output)

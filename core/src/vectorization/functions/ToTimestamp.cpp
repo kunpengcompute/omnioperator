@@ -332,7 +332,7 @@ private:
     void ApplyStringWithFormat(std::stack<BaseVector *> &args, const DataTypePtr &outputType,
         BaseVector *&result, op::ExecutionContext *context,
         const tz::TimeZone *explicitTz = nullptr,
-        bool isLegacy = true) const
+        std::optional<bool> sparkLegacyPolicy = std::nullopt) const
     {
         auto formatArg = args.top();
         args.pop();
@@ -349,6 +349,7 @@ private:
 
         bool formatIsConst = (formatArg->GetEncoding() == OMNI_ENCODING_CONST);
         datetime::CompiledParseFormat constCompiledFormat;
+        const bool isLegacy = sparkLegacyPolicy.value_or(true);
 
         if (formatIsConst) {
             auto *constFormatVec = static_cast<ConstVector<std::string_view> *>(formatArg);
@@ -358,6 +359,7 @@ private:
 
         const tz::TimeZone *sessionTz = (explicitTz != nullptr)
             ? explicitTz : getTimeZoneFromConfig(context->queryConfig());
+        const auto &queryConfig = context->queryConfigRef();
         datetime::LocalToUtcState timeZoneState;
 
         for (int32_t row = 0; row < size; ++row) {
@@ -383,9 +385,19 @@ private:
 
             int64_t resultMicros = 0;
             if (datetime::ParseDateTimeString(inputStr, *compiledFormat, resultMicros)) {
-                resultMicros =
+                std::optional<int64_t> legacyMicros;
+                if (sparkLegacyPolicy.value_or(false)) {
+                    const auto localTimestamp = Timestamp::fromMicros(resultMicros);
+                    const auto legacySeconds = datetime::ConvertSparkLegacyHistoricalUnixTimestamp(
+                        localTimestamp.getSeconds(), sessionTz, queryConfig);
+                    if (legacySeconds.has_value()) {
+                        legacyMicros = *legacySeconds * Timestamp::kMicrosecondsInSecond +
+                            static_cast<int64_t>(localTimestamp.getNanos()) / Timestamp::kNanosecondsInMicrosecond;
+                    }
+                }
+                resultMicros = legacyMicros.has_value() ? *legacyMicros :
                     ConvertLocalMicrosToUtc(resultMicros, sessionTz, timeZoneState);
-                int64_t seconds = resultMicros / Timestamp::kMicrosecondsInSecond;
+                const int64_t seconds = resultMicros / Timestamp::kMicrosecondsInSecond;
                 auto *resultVec = static_cast<Vector<int64_t> *>(result);
                 resultVec->SetValue(row, seconds);
                 result->SetNotNull(row);

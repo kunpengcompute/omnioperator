@@ -11,6 +11,7 @@
 #include "vectorization/functions/Cast.h"
 #include "vectorization/functions/NamedStruct.h"
 #include "vectorization/functions/MapFunction.h"
+#include "vectorization/functions/DecimalArithmetic.h"
 #include "type/data_type.h"
 #include "vector/vector.h"
 #include "codegen/func_registry.h"
@@ -73,7 +74,16 @@ std::vector<BaseVector *> GetConstantInputs(const std::vector<Expr *> &arguments
                 case OMNI_VARBINARY:
                     constantInputs.push_back(new ConstVector(std::string_view(*literalExpr->stringVal), typeId));
                     break;
-                default: LogError("Do not support such vector type %d", typeId);
+                // Complex literals are evaluated by ExprEval. They are not scalar
+                // constants for function factories; preserve their argument slots.
+                case OMNI_ARRAY:
+                case OMNI_MAP:
+                case OMNI_ROW:
+                    constantInputs.push_back(nullptr);
+                    break;
+                default:
+                    constantInputs.push_back(nullptr);
+                    LogError("Do not support such vector type %d", typeId);
             }
         } else {
             constantInputs.push_back(nullptr);
@@ -462,6 +472,26 @@ std::string GetStringOp(Operator op)
     }
 }
 
+static std::shared_ptr<VectorFunction> CreateDecimalArithmeticFunction(Operator op, const DataTypePtr &leftType,
+    const DataTypePtr &rightType, const DataTypePtr &resultType)
+{
+    if (leftType == nullptr || rightType == nullptr || resultType == nullptr) {
+        return nullptr;
+    }
+    DataTypeId leftId = leftType->GetId();
+    DataTypeId rightId = rightType->GetId();
+    DataTypeId resultId = resultType->GetId();
+    if (op == Operator::MUL && TypeUtil::IsDecimalType(leftId) && TypeUtil::IsDecimalType(rightId) &&
+        TypeUtil::IsDecimalType(resultId)) {
+        return std::make_shared<vectorization::DecimalMultiplyFunction>(leftType, rightType, resultType);
+    }
+    if (op == Operator::DIV && leftId == rightId && leftId == resultId &&
+        (leftId == OMNI_DECIMAL64 || leftId == OMNI_DECIMAL128)) {
+        return std::make_shared<vectorization::DecimalDivideFunction>(leftType, rightType, resultType);
+    }
+    return nullptr;
+}
+
 BinaryExpr::BinaryExpr(Operator bop, Expr *leftExpr, Expr *rightExpr, DataTypePtr dt)
 {
     op = bop;
@@ -471,6 +501,9 @@ BinaryExpr::BinaryExpr(Operator bop, Expr *leftExpr, Expr *rightExpr, DataTypePt
     std::vector<omniruntime::type::DataTypeId> args = {left->dataType->GetId(), right->dataType->GetId()};
     auto signature = std::make_shared<FunctionSignature>(GetStringOp(bop), args, dataType->GetId());
     vectorFunction = VectorFunction::Find(signature);
+    if (vectorFunction == nullptr) {
+        vectorFunction = CreateDecimalArithmeticFunction(bop, left->dataType, right->dataType, dataType);
+    }
 }
 
 BinaryExpr::~BinaryExpr()
@@ -1014,6 +1047,11 @@ FuncExpr::~FuncExpr()
 }
 
 FuncExpr::FuncExpr(const std::string &fnName, const std::vector<Expr *> &args, DataTypePtr returnType)
+    : FuncExpr(fnName, args, std::move(returnType), config::QueryConfig())
+{}
+
+FuncExpr::FuncExpr(const std::string &fnName, const std::vector<Expr *> &args, DataTypePtr returnType,
+    const config::QueryConfig &queryConfig)
     : funcName(fnName), arguments(args), functionType(BUILTIN)
 {
     dataType = std::move(returnType);
@@ -1024,9 +1062,9 @@ FuncExpr::FuncExpr(const std::string &fnName, const std::vector<Expr *> &args, D
     auto signature = std::make_shared<FunctionSignature>(funcName, argTypes, dataType->GetId());
     this->function = FunctionRegistry::LookupFunction(signature.get());
     constantInputs = GetConstantInputs(arguments);
-    vectorFunction = VectorFunction::Find(signature, constantInputs);
+    vectorFunction = VectorFunction::Find(signature, constantInputs, queryConfig);
     if (vectorFunction == nullptr) {
-        vectorFunction = VectorFunction::Find(signature);
+        vectorFunction = VectorFunction::Find(signature, queryConfig);
     }
     if (funcName == "named_struct") {
         vectorFunction = std::make_shared<NamedStructFunction>(GetInputDataTypes());

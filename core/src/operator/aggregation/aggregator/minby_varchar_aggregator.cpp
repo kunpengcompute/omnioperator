@@ -162,16 +162,17 @@ void MinByVarcharAggregator<COL1_ID, COL2_ID>::ProcessSingleInternal(AggregateSt
     auto *col1Vector = this->curVectorBatch->Get(this->channels[0]);
     auto *col2Vector = this->curVectorBatch->Get(this->channels[1]);
 
-    for (int32_t i = rowOffset; i < rowCount; i++) {
-        if (nullMap != nullptr && (*nullMap)[i]) {
+    for (int32_t idx = 0; idx < rowCount; ++idx) {
+        const int32_t rowIdx = rowOffset + idx;
+        if (nullMap != nullptr && (*nullMap)[idx]) {
             continue;
         }
-        if (col2Vector->IsNull(i)) {
+        if (col2Vector->IsNull(rowIdx)) {
             continue;  // Spark: NULL values are ignored from processing by aggregate functions
         }
-        bool targetNull = col1Vector->IsNull(i);
-        targetValueType targetVal = VectorHelper::GetFlatValue<COL1_ID>(col1Vector, i);
-        auto strView = VectorHelper::GetFlatValue<COL2_ID>(col2Vector, i);
+        bool targetNull = col1Vector->IsNull(rowIdx);
+        targetValueType targetVal = VectorHelper::GetFlatValue<COL1_ID>(col1Vector, rowIdx);
+        auto strView = VectorHelper::GetFlatValue<COL2_ID>(col2Vector, rowIdx);
         if (minByVarcharState->GetStrKeyAddress() == 0) {
             minByVarcharState->SetStrKey(reinterpret_cast<int64_t>(strView.data()), strView.size());
             minByVarcharState->targetIsNull = targetNull;

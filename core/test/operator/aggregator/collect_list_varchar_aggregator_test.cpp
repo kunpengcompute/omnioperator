@@ -84,6 +84,45 @@ TEST(CollectListVarcharAggregatorTest, FactoryFinalArrayVarchar)
     EXPECT_FALSE(agg->IsInputRaw());
 }
 
+TEST(CollectListVarcharAggregatorTest, FinalMergeReadsNonzeroArrayRow)
+{
+    using StringVector = Vector<LargeStringContainer<std::string_view>>;
+    CollectListAggregatorFactory factory;
+    auto varcharType = VarcharType(100);
+    auto arrayType = ArrayOf(varcharType);
+    std::vector<int32_t> channels = {0};
+    auto agg = factory.CreateAggregator(DataTypes(std::vector<DataTypePtr>{arrayType}),
+        DataTypes(std::vector<DataTypePtr>{arrayType}), channels, false, false, false);
+    ASSERT_NE(agg, nullptr);
+
+    auto executionContext = std::make_unique<ExecutionContext>();
+    agg->SetExecutionContext(executionContext.get());
+    auto state = NewAndInitState(agg.get());
+
+    auto elements = std::make_shared<StringVector>(3, OMNI_VARCHAR);
+    elements->SetValue(0, "date");
+    elements->SetValue(1, "date");
+    elements->SetValue(2, "apple");
+    auto *input = new ArrayVector(3, elements);
+    input->SetSize(0, 2);
+    input->SetSize(1, 1);
+    input->SetSize(2, 0);
+    auto *batch = new VectorBatch(3);
+    batch->Append(input);
+    agg->ProcessGroup(state.get(), batch, 1);
+
+    VectorHelper::FreeVecBatch(batch);
+
+    ArrayVector output(1, std::make_shared<StringVector>(0, OMNI_VARCHAR));
+    std::vector<BaseVector *> extractVectors = {&output};
+    agg->ExtractValues(state.get(), extractVectors, 0);
+    agg->DestroyState(state.get());
+    auto result = output.GetArrayAt(0, false);
+    ASSERT_NE(result, nullptr);
+    ASSERT_EQ(result->GetSize(), 1);
+    EXPECT_EQ(static_cast<StringVector *>(result.get())->GetValue(0), "apple");
+}
+
 // ---- Order and duplicates preserved ----
 
 TEST(CollectListVarcharAggregatorTest, PartialProcessGroupOrderAndDuplicatesVarchar)
@@ -126,6 +165,41 @@ TEST(CollectListVarcharAggregatorTest, PartialProcessGroupOrderAndDuplicatesVarc
     VectorHelper::FreeVecBatch(vecBatch);
     delete outputVector;
     static_cast<CollectListVarcharAggregator *>(agg.get())->DestroyState(state.get());
+}
+
+TEST(CollectListVarcharAggregatorTest, PartialReadsNonzeroRowWithNullableInput)
+{
+    using StringVector = Vector<LargeStringContainer<std::string_view>>;
+    CollectListAggregatorFactory factory;
+    auto varcharType = VarcharType(100);
+    auto arrayType = ArrayOf(varcharType);
+    std::vector<int32_t> channels = {0};
+    auto agg = factory.CreateAggregator(DataTypes(std::vector<DataTypePtr>{varcharType}),
+        DataTypes(std::vector<DataTypePtr>{arrayType}), channels, true, true, false);
+    ASSERT_NE(agg, nullptr);
+
+    auto executionContext = std::make_unique<ExecutionContext>();
+    agg->SetExecutionContext(executionContext.get());
+    auto state = NewAndInitState(agg.get());
+
+    auto *input = new StringVector(3, OMNI_VARCHAR);
+    input->SetValue(0, "date");
+    input->SetValue(1, "apple");
+    input->SetNull(2);
+    auto *batch = new VectorBatch(3);
+    batch->Append(input);
+    agg->ProcessGroup(state.get(), batch, 1);
+
+    VectorHelper::FreeVecBatch(batch);
+
+    ArrayVector output(1, std::make_shared<StringVector>(0, OMNI_VARCHAR));
+    std::vector<BaseVector *> extractVectors = {&output};
+    agg->ExtractValues(state.get(), extractVectors, 0);
+    agg->DestroyState(state.get());
+    auto result = output.GetArrayAt(0, false);
+    ASSERT_NE(result, nullptr);
+    ASSERT_EQ(result->GetSize(), 1);
+    EXPECT_EQ(static_cast<StringVector *>(result.get())->GetValue(0), "apple");
 }
 
 TEST(CollectListVarcharAggregatorTest, PartialProcessGroupEmptyInputExtractNull)

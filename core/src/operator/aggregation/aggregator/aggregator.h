@@ -32,6 +32,13 @@ struct ColumnIndex {
 
 using AggregateState = uint8_t;
 
+// State addresses remain stable while a batch's sorted groups are processed.
+struct SortedGroupRange {
+    AggregateState *state;
+    int32_t rowOffset;
+    int32_t rowCount;
+};
+
 struct DecimalAverageState {
     int64_t count;
     int64_t overflow;
@@ -199,6 +206,31 @@ public:
 
         for (size_t i = 0; i < rowCount; ++i) {
             ProcessGroup(rowStates[i] + aggStateOffset, vectorBatch, rowIndex++);
+        }
+    }
+
+    // A contiguous run for one sorted group; rowStates contains its single state.
+    // The caller reuses this container. The default preserves each aggregator's
+    // existing row/filter entry points; overrides may reduce state updates for the run.
+    virtual void ProcessSortedGroup(std::vector<AggregateState *> &rowStates, VectorBatch *vectorBatch,
+        int32_t rowOffset, int32_t rowCount, size_t aggIdx, int32_t filterOffset)
+    {
+        for (int32_t row = rowOffset; row < rowOffset + rowCount; ++row) {
+            if (filterOffset >= 0) {
+                ProcessGroupFilter(rowStates, aggIdx, vectorBatch, filterOffset, row);
+            } else {
+                ProcessGroup(rowStates, vectorBatch, row);
+            }
+        }
+    }
+
+    virtual void ProcessSortedGroups(const std::vector<SortedGroupRange> &groups, VectorBatch *vectorBatch,
+        size_t aggIdx, int32_t filterOffset)
+    {
+        std::vector<AggregateState *> rowStates(1);
+        for (const auto &group : groups) {
+            rowStates[0] = group.state;
+            ProcessSortedGroup(rowStates, vectorBatch, group.rowOffset, group.rowCount, aggIdx, filterOffset);
         }
     }
 

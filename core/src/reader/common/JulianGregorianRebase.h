@@ -26,6 +26,7 @@
 #include <memory>
 #include <jni.h>
 #include <nlohmann/json.hpp>
+#include "type/RebaseDate.h"
 
 namespace common {
     class JulianGregorianRebase {
@@ -50,20 +51,6 @@ namespace common {
 
     std::unique_ptr<JulianGregorianRebase> BuildJulianGregorianRebase(nlohmann::json &json);
 
-    class JulianGregorianRebaseDays {
-    public:
-        JulianGregorianRebaseDays();
-
-        int32_t RebaseJulianToGregorianDays(int32_t days);
-
-    private:
-        int32_t CalculateJulianDayOffset(int32_t days);
-
-        std::int32_t offset{};
-        std::vector<int32_t> switches;
-        std::vector<int32_t> diffs ;
-        std::int32_t lastSwitch;
-    };
 }
 
 #endif //JULIANGREGORIANREBASE_H

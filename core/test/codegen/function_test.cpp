@@ -3564,7 +3564,7 @@ TEST(FunctionTest, UnixTimestampFromStr)
     }
     int64_t output[rowCnt];
     for (int32_t i = 0; i < rowCnt; i++) {
-        output[i] = UnixTimestampFromStr(timeStrs[i].c_str(), timeStrs[i].length(), isNullTimeStr[i],
+        output[i] = UnixTimestampFromStr(0, timeStrs[i].c_str(), timeStrs[i].length(), isNullTimeStr[i],
                                          fmtStrs[i].c_str(), fmtStrs[i].length(), isNullFmtStr[i],
                                          "Asia/Shanghai", 13, false, "CORRECTED", 9, false, retIsNull[i]);
     }

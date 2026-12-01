@@ -200,7 +200,7 @@ void CollectListAggregator<IN_ID, OUT_ID>::ProcessSingleInternal(AggregateState 
             stateType value = constVector->GetConstValue();
             std::vector<stateType> *list = reinterpret_cast<std::vector<stateType> *>(listState->listAddr);
             for (int32_t i = 0; i < rowCount; i++) {
-                if (nullMap == nullptr || !(*nullMap)[rowOffset + i]) {
+                if (nullMap == nullptr || !(*nullMap)[i]) {
                     list->push_back(value);
                 }
             }
@@ -237,13 +237,13 @@ void CollectListAggregator<IN_ID, OUT_ID>::ProcessGroupInternal(std::vector<Aggr
         ListState<stateType> *listState = ListState<stateType>::CastState(rowStates[rowIndex] + aggStateOffset);
         if (IsInputRaw()) {
             BaseVector *sliced = vector->Slice(rowIdx, 1);
-            auto rowNullMap = SliceNullMapForSingleRow(nullMap, rowIdx);
+            auto rowNullMap = SliceNullMapForSingleRow(nullMap, static_cast<int32_t>(rowIndex));
             listState->UpdatePartialState(sliced, 1, rowNullMap, isDictionary, 0);
             delete sliced;
         } else {
             auto arrayVector = reinterpret_cast<ArrayVector *>(vector);
             BaseVector *sliced = arrayVector->Slice(rowIdx, 1);
-            auto rowNullMap = SliceNullMapForSingleRow(nullMap, rowIdx);
+            auto rowNullMap = SliceNullMapForSingleRow(nullMap, static_cast<int32_t>(rowIndex));
             listState->UpdateFinalState(static_cast<ArrayVector *>(sliced), 1, rowNullMap, isDictionary, 0);
             delete sliced;
         }

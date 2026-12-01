@@ -155,7 +155,7 @@ TEST(CollectListComplexAggregatorTest, PartialProcessGroupArrayOfIntOrderPreserv
     auto state = NewAndInitState(agg.get());
     agg->ProcessGroup(state.get(), vecBatch, 0, 3);
 
-    BaseVector *outVec = VectorHelper::CreateComplexVector(outputTypes.GetType(0).get(), 1);
+    BaseVector *outVec = VectorHelper::CreateComplexVector(outputTypes.GetType(0).get(), 2);
     std::vector<BaseVector *> extractVectors = {outVec};
     agg->ExtractValues(state.get(), extractVectors, 0);
 
@@ -185,8 +185,21 @@ TEST(CollectListComplexAggregatorTest, PartialProcessGroupArrayOfIntOrderPreserv
     EXPECT_EQ(thirdFlat->GetValue(0), 4);
     EXPECT_EQ(thirdFlat->GetValue(1), 5);
 
+    // Append an empty inner array and extract at a nonzero output offset.
+    auto *emptyBatch = new VectorBatch(1);
+    emptyBatch->Append(BuildArrayIntColumn(1, {0}, {}));
+    agg->ProcessGroup(state.get(), emptyBatch, 0, 1);
+    agg->ExtractValues(state.get(), extractVectors, 1);
+    agg->DestroyState(state.get());
+    VectorHelper::FreeVecBatch(emptyBatch);
+    auto next = arrayVec->GetArrayAt(1, false);
+    auto *nextArrays = static_cast<ArrayVector *>(next.get());
+    ASSERT_EQ(nextArrays->GetSize(), 4);
+    EXPECT_EQ(nextArrays->GetSize(3), 0);
+    auto nextFirst = nextArrays->GetArrayAt(0, false);
+    EXPECT_EQ(static_cast<Vector<int32_t> *>(nextFirst.get())->GetValue(1), 2);
+    EXPECT_EQ(arrayVec->GetSize(0), 3);
     delete outVec;
-    static_cast<CollectListComplexAggregator *>(agg.get())->DestroyState(state.get());
     VectorHelper::FreeVecBatch(vecBatch);
 }
 
@@ -429,6 +442,140 @@ TEST(CollectListComplexAggregatorTest, PartialProcessGroupRowOfIntOrderPreserved
     delete outVec;
     static_cast<CollectListComplexAggregator *>(agg.get())->DestroyState(state.get());
     VectorHelper::FreeVecBatch(vecBatch);
+}
+
+// ---- Complete mode (inputRaw=true, outputPartial=false): single-stage aggregation with final output ----
+TEST(CollectListComplexAggregatorTest, FactoryCompleteRowOfInt)
+{
+    CollectListAggregatorFactory factory;
+    std::vector<int32_t> channels = {0};
+    auto rowType = RowOf({IntType()});
+    DataTypes inputTypes(std::vector<DataTypePtr>{rowType});
+    DataTypes outputTypes(std::vector<DataTypePtr>{ArrayOf(rowType)});
+    auto agg = factory.CreateAggregator(inputTypes, outputTypes, channels, true, false, false);
+    ASSERT_NE(agg, nullptr);
+    EXPECT_TRUE(agg->IsInputRaw());
+    EXPECT_FALSE(agg->IsOutputPartial());
+    EXPECT_EQ(agg->GetStateSize(), 8u);
+    EXPECT_NE(dynamic_cast<CollectListComplexAggregator *>(agg.get()), nullptr);
+}
+
+TEST(CollectListComplexAggregatorTest, CompleteProcessGroupRowOfIntMultiBatchFinalOutput)
+{
+    CollectListAggregatorFactory factory;
+    std::vector<int32_t> channels = {0};
+    auto rowType = RowOf({IntType()});
+    DataTypes inputTypes(std::vector<DataTypePtr>{rowType});
+    DataTypes outputTypes(std::vector<DataTypePtr>{ArrayOf(rowType)});
+    auto agg = factory.CreateAggregator(inputTypes, outputTypes, channels, true, false, false);
+    ASSERT_NE(agg, nullptr);
+
+    auto executionContext = std::make_unique<ExecutionContext>();
+    agg->SetExecutionContext(executionContext.get());
+
+    // Two input batches, simulating consecutive AddInput rounds of a single Complete-stage operator.
+    RowVector *colVec1 = BuildRowIntColumn(3, {42, 99, 7});
+    VectorBatch *vecBatch1 = new VectorBatch(3);
+    vecBatch1->Append(colVec1);
+    RowVector *colVec2 = BuildRowIntColumn(2, {5, 13});
+    VectorBatch *vecBatch2 = new VectorBatch(2);
+    vecBatch2->Append(colVec2);
+
+    auto state = NewAndInitState(agg.get());
+    agg->ProcessGroup(state.get(), vecBatch1, 0, 3);
+    agg->ProcessGroup(state.get(), vecBatch2, 0, 2);
+
+    BaseVector *outVec = VectorHelper::CreateComplexVector(outputTypes.GetType(0).get(), 1);
+    std::vector<BaseVector *> extractVectors = {outVec};
+    agg->ExtractValues(state.get(), extractVectors, 0);
+
+    auto *arrayVec = static_cast<ArrayVector *>(extractVectors[0]);
+    EXPECT_FALSE(arrayVec->IsNull(0));
+    std::shared_ptr<BaseVector> listElem = arrayVec->GetArrayAt(0, false);
+    ASSERT_NE(listElem, nullptr);
+    auto *rowsVec = static_cast<RowVector *>(listElem.get());
+    EXPECT_EQ(rowsVec->GetSize(), 5);  // all rows from both batches, order preserved
+
+    const int32_t expected[5] = {42, 99, 7, 5, 13};
+    for (int32_t i = 0; i < 5; i++) {
+        RowVector *rowSlice = rowsVec->Slice(i, 1);
+        auto *child = static_cast<Vector<int32_t> *>(rowSlice->ChildAt(0).get());
+        EXPECT_EQ(child->GetValue(0), expected[i]);
+        delete rowSlice;
+    }
+
+    delete outVec;
+    static_cast<CollectListComplexAggregator *>(agg.get())->DestroyState(state.get());
+    VectorHelper::FreeVecBatch(vecBatch1);
+    VectorHelper::FreeVecBatch(vecBatch2);
+}
+
+TEST(CollectListComplexAggregatorTest, SortedPagesSurviveGroupReleaseAndPartialRoundTrip)
+{
+    CollectListAggregatorFactory factory;
+    std::vector<int32_t> channels{0};
+    DataTypes input(std::vector<DataTypePtr>{ArrayOf(IntType())});
+    DataTypes output(std::vector<DataTypePtr>{ArrayOf(input.GetType(0))});
+    auto partial = factory.CreateAggregator(input, output, channels, true, true, false);
+    auto first = NewAndInitState(partial.get());
+    auto second = NewAndInitState(partial.get());
+    std::vector<int32_t> lengths(140, 1), data(138);
+    // Reserve no child elements for the NULL row so the following array stays empty.
+    lengths[0] = 0;
+    lengths[1] = 0;
+    for (size_t i = 0; i < data.size(); ++i) {
+        data[i] = static_cast<int32_t>(i) + 1;
+    }
+    auto *batch = new VectorBatch(140);
+    auto *arrays = BuildArrayIntColumn(140, lengths, data);
+    arrays->SetNull(0);
+    batch->Append(arrays);
+    partial->ProcessSortedGroups({{first.get(), 0, 131}, {second.get(), 131, 9}}, batch, 0, -1);
+    VectorHelper::FreeVecBatch(batch);
+    auto *carry = new VectorBatch(1);
+    carry->Append(BuildArrayIntColumn(1, {1}, {999}));
+    partial->ProcessSortedGroups({{first.get(), 0, 1}}, carry, 0, -1);
+    VectorHelper::FreeVecBatch(carry);
+
+    auto *spilled = new VectorBatch(1);
+    spilled->Append(VectorHelper::CreateComplexVector(output.GetType(0).get(), 1));
+    std::vector<BaseVector *> spillVectors{spilled->Get(0)};
+    std::vector<AggregateState *> states{first.get()};
+    partial->ExtractValuesForSpill(states, spillVectors);
+    partial->DestroyState(first.get());
+    // The second group still owns part of the page shared with the released first group.
+    std::unique_ptr<BaseVector> sibling(VectorHelper::CreateComplexVector(output.GetType(0).get(), 1));
+    std::vector<BaseVector *> siblingVectors{sibling.get()};
+    partial->ExtractValues(second.get(), siblingVectors, 0);
+    auto *siblingArrays = static_cast<ArrayVector *>(static_cast<ArrayVector *>(sibling.get())->GetElementVector().get());
+    EXPECT_EQ(static_cast<ArrayVector *>(sibling.get())->GetSize(0), 9);
+    EXPECT_EQ(static_cast<Vector<int32_t> *>(siblingArrays->GetElementVector().get())->GetValue(0), 130);
+    partial->DestroyState(second.get());
+
+    auto final = factory.CreateAggregator(output, output, channels, false, false, false);
+    auto merged = NewAndInitState(final.get());
+    auto unspilled = NewAndInitState(final.get());
+    final->ProcessSortedGroups({{merged.get(), 0, 1}}, spilled, 0, -1);
+    std::vector<UnspillRowInfo> unspill{{unspilled.get(), spilled, 0}};
+    int32_t column = 0;
+    final->ProcessGroupUnspill(unspill, 1, column);
+    VectorHelper::FreeVecBatch(spilled);
+    std::unique_ptr<BaseVector> result(VectorHelper::CreateComplexVector(output.GetType(0).get(), 2));
+    std::vector<BaseVector *> resultVectors{result.get()};
+    states = {merged.get(), unspilled.get()};
+    final->ExtractValuesBatch(states, resultVectors, 0, 2);
+    auto *lists = static_cast<ArrayVector *>(result.get());
+    auto *values = static_cast<ArrayVector *>(lists->GetElementVector().get());
+    auto *elements = static_cast<Vector<int32_t> *>(values->GetElementVector().get());
+    for (int32_t row = 0; row < 2; ++row) {
+        EXPECT_EQ(lists->GetSize(row), 131);
+        const int32_t begin = static_cast<int32_t>(lists->GetOffset(row));
+        EXPECT_EQ(values->GetSize(begin), 0); // A non-null empty array is retained.
+        for (int32_t i = 1; i < 130; ++i)
+            EXPECT_EQ(elements->GetValue(values->GetOffset(begin + i)), i);
+        EXPECT_EQ(elements->GetValue(values->GetOffset(begin + 130)), 999);
+        final->DestroyState(states[row]);
+    }
 }
 
 }  // namespace omniruntime

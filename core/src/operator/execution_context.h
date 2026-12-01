@@ -5,6 +5,7 @@
 #define EXECUTION_CONTEXT_H
 
 #include <memory>
+#include <vector>
 #include "memory/aligned_buffer.h"
 #include "memory/simple_arena_allocator.h"
 #include "util/config/QueryConfig.h"
@@ -19,6 +20,9 @@ class LambdaExpr;
 }
 namespace type {
 class DataType;
+}
+namespace vec {
+class BaseVector;
 }
 
 namespace op {
@@ -311,6 +315,68 @@ public:
 
     void SetCurrentLambda(const omniruntime::expressions::LambdaExpr *lambda) { currentLambda_ = lambda; }
     const omniruntime::expressions::LambdaExpr *GetCurrentLambda() const { return currentLambda_; }
+    void SetInputVectors(const std::vector<vec::BaseVector *> *vectors)
+    {
+        inputVectors_ = vectors;
+        lambdaCaptureSelectedRows_.clear();
+        lambdaCapturePositions_.clear();
+        lambdaCaptureSelectionKey_ = nullptr;
+        lambdaCapturePositionsArray_ = nullptr;
+    }
+    const std::vector<vec::BaseVector *> *GetInputVectors() const { return inputVectors_; }
+    void SetLambdaCaptureInputs(const std::vector<vec::BaseVector *> *vectors,
+        const std::vector<std::vector<std::vector<int32_t>>> *paths = nullptr,
+        const std::vector<std::vector<vec::BaseVector *>> *pathVectors = nullptr)
+    {
+        lambdaCaptureInputs_ = vectors;
+        lambdaCaptureInputPaths_ = paths;
+        lambdaCaptureInputPathVectors_ = pathVectors;
+    }
+    const std::vector<vec::BaseVector *> *GetLambdaCaptureInputs() const { return lambdaCaptureInputs_; }
+    const std::vector<std::vector<std::vector<int32_t>>> *GetLambdaCaptureInputPaths() const
+    {
+        return lambdaCaptureInputPaths_;
+    }
+    const std::vector<std::vector<vec::BaseVector *>> *GetLambdaCaptureInputPathVectors() const
+    {
+        return lambdaCaptureInputPathVectors_;
+    }
+
+    const std::vector<int32_t> &GetLambdaCaptureSelectedRows(int32_t inputSize)
+    {
+        if (lambdaCaptureSelectionKey_ != isSelectRow ||
+            lambdaCaptureSelectedRowsInputSize_ != inputSize) {
+            lambdaCaptureSelectedRows_.clear();
+            lambdaCaptureSelectedRows_.reserve(inputSize);
+            if (isSelectRow != nullptr) {
+                for (int32_t row = 0; row < inputSize; ++row) {
+                    if (isSelectRow[row]) {
+                        lambdaCaptureSelectedRows_.push_back(row);
+                    }
+                }
+            }
+            lambdaCaptureSelectionKey_ = isSelectRow;
+            lambdaCaptureSelectedRowsInputSize_ = inputSize;
+            lambdaCapturePositionsArray_ = nullptr;
+            lambdaCapturePositions_.clear();
+        }
+        return lambdaCaptureSelectedRows_;
+    }
+
+    std::vector<int32_t> &GetLambdaCapturePositionsCache(const void *array, int32_t elementCount)
+    {
+        if (lambdaCapturePositionsArray_ != array ||
+            lambdaCapturePositionsElementCount_ != elementCount ||
+            lambdaCapturePositionsFilter_ != hasFilter ||
+            lambdaCapturePositionsSelectionKey_ != isSelectRow) {
+            lambdaCapturePositions_.clear();
+            lambdaCapturePositionsArray_ = array;
+            lambdaCapturePositionsElementCount_ = elementCount;
+            lambdaCapturePositionsFilter_ = hasFilter;
+            lambdaCapturePositionsSelectionKey_ = isSelectRow;
+        }
+        return lambdaCapturePositions_;
+    }
 
     int32_t getInputParamsNUms() const {
         return inputParamsNUms;
@@ -327,15 +393,28 @@ public:
     const type::DataType *GetToJsonInputType() const { return toJsonInputType_; }
 
 private:
-    bool *isSelectRow;
-    int32_t resultRowSize;
+    bool *isSelectRow = nullptr;
+    int32_t resultRowSize = 0;
     mem::SimpleArenaAllocator arena;
     bool hasError = false;
     std::string errorMessage;
     const omniruntime::expressions::LambdaExpr *currentLambda_ = nullptr;
+    const std::vector<vec::BaseVector *> *inputVectors_ = nullptr;
+    const std::vector<vec::BaseVector *> *lambdaCaptureInputs_ = nullptr;
+    const std::vector<std::vector<std::vector<int32_t>>> *lambdaCaptureInputPaths_ = nullptr;
+    const std::vector<std::vector<vec::BaseVector *>> *lambdaCaptureInputPathVectors_ = nullptr;
     config::QueryConfig queryConfig_;
     int32_t inputParamsNUms = 0;
     const type::DataType *toJsonInputType_ = nullptr;
+
+    std::vector<int32_t> lambdaCaptureSelectedRows_;
+    std::vector<int32_t> lambdaCapturePositions_;
+    const void *lambdaCaptureSelectionKey_ = nullptr;
+    int32_t lambdaCaptureSelectedRowsInputSize_ = -1;
+    const void *lambdaCapturePositionsArray_ = nullptr;
+    const void *lambdaCapturePositionsSelectionKey_ = nullptr;
+    int32_t lambdaCapturePositionsElementCount_ = -1;
+    bool lambdaCapturePositionsFilter_ = false;
 
     // True if nulls in the input vectors were pruned (removed from the current
     // selectivity vector). Only possible is all expressions have default null

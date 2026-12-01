@@ -4,11 +4,15 @@
  */
 
 #include "window_group_limit.h"
+#include <algorithm>
+#include <type_traits>
 #include "operator/util/operator_util.h"
 #include "type/data_type.h"
 #include "vector/array_vector.h"
+#include "vector/map_vector.h"
 #include "vector/row_vector.h"
 #include "vector/vector_helper.h"
+#include "vector/vector_copy.h"
 
 using namespace omniruntime::op;
 using namespace omniruntime::type;
@@ -114,6 +118,22 @@ static void SetPartitionArrayValueFromFlat(vec::BaseVector *inputVec, int32_t in
     BaseVector *arrayValue = inputArrayVec->GetValue(inputPos);
     outputArrayVec->SetValue(outputPos, arrayValue);
     delete arrayValue;
+}
+
+static void SetPartitionMapValueFromFlat(vec::BaseVector *inputVec, int32_t inputPos, vec::BaseVector *outputVec,
+    int32_t outputPos)
+{
+    auto *inputMapVec = static_cast<MapVector *>(inputVec);
+    auto *outputMapVec = static_cast<MapVector *>(outputVec);
+
+    if (inputMapVec->IsNull(inputPos)) {
+        outputMapVec->SetNull(outputPos);
+        return;
+    }
+
+    MapVector *mapSlice = inputMapVec->Slice(inputPos, 1);
+    outputMapVec->SetValue(outputPos, mapSlice);
+    delete mapSlice;
 }
 
 // Forward declaration for SetPartitionStructValueFromFlat
@@ -491,7 +511,7 @@ static std::vector<CreateVectorFunc> createVectorFromDictionaryFuncs = {
 
 static std::vector<SetValueFunc> InitSetValueFromFlatFuncs()
 {
-    // Support scalar types plus array and struct types; other complex types remain unsupported (nullptr).
+    // Support scalar types plus array, map and struct types; other complex types remain unsupported (nullptr).
     std::vector<SetValueFunc> funcs(OMNI_ROW + 1, nullptr);
 
     funcs[OMNI_INT] = SetPartitionValueFromFlat<OMNI_INT>;
@@ -512,6 +532,7 @@ static std::vector<SetValueFunc> InitSetValueFromFlatFuncs()
     funcs[OMNI_FLOAT] = SetPartitionValueFromFlat<OMNI_FLOAT>;
     funcs[OMNI_VARBINARY] = SetPartitionValueFromFlat<OMNI_VARBINARY>;
     funcs[OMNI_ARRAY] = SetPartitionArrayValueFromFlat;
+    funcs[OMNI_MAP] = SetPartitionMapValueFromFlat;
     funcs[OMNI_ROW] = SetPartitionStructValueFromFlat;
 
     return funcs;
@@ -570,7 +591,8 @@ static void SetPartitionStructValueFromFlat(vec::BaseVector *inputVec, int32_t i
         auto childTypeId = static_cast<type::DataTypeId>(inputChild->GetTypeId());
 
         if (inputChild->IsNull(inputPos)) {
-            outputChild->SetNull(outputPos);
+            // BaseVector::SetNull is non-virtual; complex children need their own overload to keep offsets monotonic.
+            VectorHelper::SetNull(outputChild.get(), outputPos);
         } else if (childTypeId == type::OMNI_VARCHAR || childTypeId == type::OMNI_CHAR ||
                    childTypeId == type::OMNI_VARBINARY) {
             auto value = static_cast<VarcharVector *>(inputChild.get())->GetValue(inputPos);
@@ -679,6 +701,10 @@ void WindowGroupLimitOperator::Prepare(BaseVector **inputVectors)
     for (int32_t i = 0; i < partitionColNum; ++i) {
         auto partitionCol = partitionCols[i];
         auto curTypeId = sourceTypeIds[partitionCol];
+        if (curTypeId < 0 || curTypeId >= static_cast<int32_t>(vectorSerializerCenter.size())
+            || vectorSerializerCenter[curTypeId] == nullptr) {
+            OMNI_THROW("WindowGroupLimit Error", "Unsupported data type for windowGroupLimit partition column.");
+        }
         serializers[i] = vectorSerializerCenter[curTypeId];
     }
 
@@ -1056,23 +1082,56 @@ int32_t WindowGroupLimitOperator::GetOutput(omniruntime::vec::VectorBatch **outp
     int32_t resultRowIdx = 0;
     VectorHelper::AppendVectors(result.get(), sourceTypes, outputRowCount);
     auto resultVectors = result->GetVectors();
-    bool stopOutput = false;
-    for (auto iter = currentIter; iter != end && !stopOutput; ++iter) {
-        auto mapValue = iter->second;
-        auto vecBatches = mapValue->vecBatches;
-        auto rowIndexes = mapValue->rowIndexes;
-        auto vecBatchSize = mapValue->nextIndex;
-        for (int32_t i = 0; i < vecBatchSize; i++) {
-            if (resultRowIdx >= maxRowCount) {
-                stopOutput = true;
-                break;
+    auto typeIds = sourceTypes.GetIds();
+    const bool hasStruct = std::find(typeIds, typeIds + outputColNum, OMNI_ROW) != typeIds + outputColNum;
+    std::vector<std::vector<vec::copy::VectorRow>> structRows;
+    if (hasStruct) {
+        structRows.resize(outputColNum);
+        for (int32_t j = 0; j < outputColNum; ++j) {
+            if (typeIds[j] == OMNI_ROW) {
+                structRows[j].reserve(outputRowCount);
             }
-            auto vecBatch = vecBatches[i];
-            auto rowIndex = rowIndexes[i];
-            for (int32_t j = 0; j < outputColNum; j++) {
-                setOutputValueFuncs[j](vecBatch->Get(j), rowIndex, resultVectors[j], resultRowIdx);
+        }
+    }
+    auto copyRows = [&](auto gatherStructs) {
+        bool stopOutput = false;
+        for (auto iter = currentIter; iter != end && !stopOutput; ++iter) {
+            auto mapValue = iter->second;
+            auto vecBatches = mapValue->vecBatches;
+            auto rowIndexes = mapValue->rowIndexes;
+            auto vecBatchSize = mapValue->nextIndex;
+            for (int32_t i = 0; i < vecBatchSize; i++) {
+                if (resultRowIdx >= maxRowCount) {
+                    stopOutput = true;
+                    break;
+                }
+                auto vecBatch = vecBatches[i];
+                auto rowIndex = rowIndexes[i];
+                for (int32_t j = 0; j < outputColNum; j++) {
+                    if constexpr (decltype(gatherStructs)::value) {
+                        if (typeIds[j] == OMNI_ROW) {
+                            structRows[j].push_back({vecBatch->Get(j), rowIndex});
+                            continue;
+                        }
+                    }
+                    setOutputValueFuncs[j](vecBatch->Get(j), rowIndex, resultVectors[j], resultRowIdx);
+                }
+                resultRowIdx++;
             }
-            resultRowIdx++;
+        }
+    };
+    if (hasStruct) {
+        copyRows(std::true_type{});
+    } else {
+        copyRows(std::false_type{});
+    }
+    // Copy selected Struct rows before any retained input can be released by Close.
+    for (int32_t j = 0; j < outputColNum; ++j) {
+        if (typeIds[j] == OMNI_ROW && !vec::copy::TryAppendRows(structRows[j], resultVectors[j])) {
+            for (int32_t row = 0; row < resultRowIdx; ++row) {
+                const auto &source = structRows[j][row];
+                setOutputValueFuncs[j](source.vector, source.position, resultVectors[j], row);
+            }
         }
     }
     UpdateGetOutputInfo(outputRowCount);

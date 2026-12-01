@@ -1,5 +1,8 @@
 #include "OrcReader.h"
 #include "OmniColReader.hh"
+#include "util/debug.h"
+#include <algorithm>
+#include <sstream>
 
 namespace omniruntime::reader {
 
@@ -39,7 +42,9 @@ std::vector<BaseVector*> *recordBatch, uint64_t &batchRowSize, int *omniTypeId, 
     }
     predicateCondition->ClearSurvivingPositions();
     try {
-        uint8_t *bitMark = predicateCondition->compute(*recordBatch);
+        auto predicateResult = predicateCondition->compute(*recordBatch);
+        // WHERE keeps TRUE only; FALSE and UNKNOWN are both rejected.
+        uint8_t *bitMark = predicateResult.trueBits;
         int32_t vectorSize = (*recordBatch)[0]->GetSize();
         if (omniruntime::BitUtil::CountBits(reinterpret_cast<const uint64_t *>(bitMark), 0, vectorSize) == 0) {
             ClearRecordBatch(*recordBatch);
@@ -67,16 +72,64 @@ std::vector<BaseVector*> *recordBatch, uint64_t &batchRowSize, int *omniTypeId, 
 
 }
 
-OrcRowReader::OrcRowReader(std::shared_ptr<FileContents> contents, const std::shared_ptr<ReaderOptions>& options)
+OrcRowReader::OrcRowReader(std::shared_ptr<FileContents> contents, const std::shared_ptr<ReaderOptions>& options,
+    const std::unordered_map<std::string, std::string> &columnNames,
+    const std::vector<std::string> &predicateColumns)
 : ::orc::RowReaderImpl(contents, options->GetOrcRowReaderOptions())
 {
     contents_ = contents;
     options_ = options;
+    const auto &selected = getSelectedType();
+    std::vector<std::string> batchColumnNames;
+    for (uint64_t column = 0; column < selected.getSubtypeCount(); ++column) {
+        batchColumnNames.push_back(selected.getFieldName(column));
+    }
+    options->ParsePredicate(batchColumnNames, predicateColumns);
     julianDaysPtr = std::make_unique<common::JulianGregorianRebaseDays>();
     julianPtr = options->GetJulianPtr();
     predicatePtr = options->GetPredicatePtr();
     rowType_ = options->GetRowType();
     fileRowType_ = options->GetFileRowType();
+    if (fileRowType_ != nullptr && fileRowType_->size() > 0) {
+        outputColumnIndices_.assign(fileRowType_->size(), -1);
+        std::unordered_map<std::string, int32_t> queryColumns;
+        for (int32_t column = 0; column < fileRowType_->size(); ++column) {
+            const auto &name = fileRowType_->nameOf(column);
+            const auto mapped = columnNames.find(name);
+            queryColumns.emplace(mapped == columnNames.end() ? name : mapped->second, column);
+        }
+        for (uint64_t fileColumn = 0; fileColumn < selected.getSubtypeCount(); ++fileColumn) {
+            const auto queryColumn = queryColumns.find(selected.getFieldName(fileColumn));
+            if (queryColumn != queryColumns.end()) {
+                outputColumnIndices_[queryColumn->second] = static_cast<int32_t>(fileColumn);
+                fileTypeIds_.push_back(fileRowType_->childAt(queryColumn->second)->GetId());
+            } else {
+                fileTypeIds_.push_back(getDefaultOmniType(selected.getSubtype(fileColumn)));
+            }
+        }
+        needsColumnProjection_ = fileTypeIds_.size() != outputColumnIndices_.size();
+        for (size_t column = 0; column < outputColumnIndices_.size(); ++column) {
+            needsColumnProjection_ |= outputColumnIndices_[column] != static_cast<int32_t>(column);
+        }
+    }
+}
+
+void OrcRowReader::ProjectColumns(std::vector<BaseVector *> &columns, uint64_t rowCount)
+{
+    projectedColumns_.resize(outputColumnIndices_.size());
+    for (size_t column = 0; column < outputColumnIndices_.size(); ++column) {
+        const auto fileColumn = outputColumnIndices_[column];
+        if (fileColumn >= 0) {
+            projectedColumns_[column] = columns[fileColumn];
+            columns[fileColumn] = nullptr;
+        } else {
+            auto *missing = vec::VectorHelper::CreateComplexVector(fileRowType_->childAt(column).get(), rowCount);
+            missing->SetNulls(0, true, rowCount);
+            projectedColumns_[column] = missing;
+        }
+    }
+    ClearRecordBatch(columns);
+    columns.swap(projectedColumns_);
 }
 
 
@@ -128,7 +181,7 @@ void OrcRowReader::StartNextStripe()
                                                *contents_->stream, writerTimezone,
                                                readerTimezone);
         reader = omniruntime::reader::omniBuildReader(getSelectedType(), stripeStreams,
-            (julianPtr == nullptr) ? nullptr : julianPtr.get(),
+            julianPtr.get(), currentStripeFooter.writertimezone(),
             options_->GetTimezoneRawOffsetMicros());
 
         if (sargsApplier) {
@@ -173,7 +226,8 @@ uint64_t OrcRowReader::NextDirect(std::vector<BaseVector *> *batch, int *omniTyp
         throw omniruntime::exception::OmniException("EXPRESSION_NOT_SUPPORT", "enableEncodedBlock is not finished!!!");
     } else {
         const ::orc::Type &baseTp = this->getSelectedType();
-        reader->next(reinterpret_cast<void *&>(batch), rowsToRead, nullptr, baseTp, omniTypeID);
+        auto *decodeTypes = fileTypeIds_.empty() ? omniTypeID : fileTypeIds_.data();
+        reader->next(reinterpret_cast<void *&>(batch), rowsToRead, nullptr, baseTp, decodeTypes);
     }
     previousRow = firstRowOfStripe[currentStripe] + currentRowInStripe;
     currentRowInStripe += rowsToRead;
@@ -206,6 +260,12 @@ uint64_t OrcRowReader::Next(std::vector<BaseVector *> **batch, int *omniTypeID, 
     *batch = recordBatch;
     if (batchRowSize <= 0) {
         return batchRowSize;
+    }
+
+    // Vector predicates consume file-order columns. Project only after filtering,
+    // before date rebasing and the connector consume query-order columns.
+    if (needsColumnProjection_) {
+        ProjectColumns(*recordBatch, batchRowSize);
     }
 
     for (int i = 0; i < fileRowType_->size(); ++i) {

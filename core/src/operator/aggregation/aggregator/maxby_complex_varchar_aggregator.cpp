@@ -19,28 +19,28 @@ void MaxByComplexVarcharAggregator<COL2_ID>::ExtractValues(const AggregateState 
     const auto *s = State::ConstCastState(state + aggStateOffset);
     if (this->outputPartial) {
         if (s->GetStrKeyAddress() == 0) {
-            vectors[0]->SetNull(rowIndex);
-            vectors[1]->SetNull(rowIndex);
+            VectorHelper::SetNull(vectors[0], rowIndex);
+            VectorHelper::SetNull(vectors[1], rowIndex);
             return;
         }
         std::string_view val(reinterpret_cast<const char *>(s->GetStrKeyAddress()), s->GetStrKeyLen());
         static_cast<Vector<LargeStringContainer<std::string_view>> *>(vectors[1])->SetValue(rowIndex, val);
         if (s->targetValue == nullptr) {
-            vectors[0]->SetNull(rowIndex);
+            VectorHelper::SetNull(vectors[0], rowIndex);
         } else {
             SetComplexColValue(vectors[0], targetColTypeId_, rowIndex, s->targetValue);
         }
         const_cast<State *>(s)->ReleaseSortKey();
     } else {
         if (s->GetStrKeyAddress() == 0) {
-            vectors[0]->SetNull(rowIndex);
+            VectorHelper::SetNull(vectors[0], rowIndex);
             return;
         }
         if (s->targetValue == nullptr) {
-            vectors[0]->SetNull(rowIndex);
-        } else {
-            SetComplexColValue(vectors[0], targetColTypeId_, rowIndex, s->targetValue);
+            VectorHelper::SetNull(vectors[0], rowIndex);
+            return;
         }
+        SetComplexColValue(vectors[0], targetColTypeId_, rowIndex, s->targetValue);
         const_cast<State *>(s)->ReleaseSortKey();
     }
 }
@@ -56,14 +56,14 @@ void MaxByComplexVarcharAggregator<COL2_ID>::ExtractValuesBatch(std::vector<Aggr
         for (int32_t i = 0; i < rowCount; i++) {
             const auto *s = State::ConstCastState(groupStates[i] + aggStateOffset);
             if (s->GetStrKeyAddress() == 0) {
-                vectors[0]->SetNull(i);
-                vectors[1]->SetNull(i);
+                VectorHelper::SetNull(vectors[0], i);
+                VectorHelper::SetNull(vectors[1], i);
                 continue;
             }
             std::string_view val(reinterpret_cast<const char *>(s->GetStrKeyAddress()), s->GetStrKeyLen());
             sortKeyVector->SetValue(i, val);
             if (s->targetValue == nullptr) {
-                vectors[0]->SetNull(i);
+                VectorHelper::SetNull(vectors[0], i);
             } else {
                 SetComplexColValue(vectors[0], targetColTypeId_, i, s->targetValue);
             }
@@ -73,14 +73,14 @@ void MaxByComplexVarcharAggregator<COL2_ID>::ExtractValuesBatch(std::vector<Aggr
         for (int32_t i = 0; i < rowCount; i++) {
             const auto *s = State::ConstCastState(groupStates[i] + aggStateOffset);
             if (s->GetStrKeyAddress() == 0) {
-                vectors[0]->SetNull(i);
+                VectorHelper::SetNull(vectors[0], i);
                 continue;
             }
             if (s->targetValue == nullptr) {
-                vectors[0]->SetNull(i);
-            } else {
-                SetComplexColValue(vectors[0], targetColTypeId_, i, s->targetValue);
+                VectorHelper::SetNull(vectors[0], i);
+                continue;
             }
+            SetComplexColValue(vectors[0], targetColTypeId_, i, s->targetValue);
             const_cast<State *>(s)->ReleaseSortKey();
         }
     }
@@ -97,21 +97,17 @@ void MaxByComplexVarcharAggregator<COL2_ID>::ExtractValuesForSpill(std::vector<A
         auto *s = State::CastState(groupStates[rowIndex] + aggStateOffset);
         if (s->GetStrKeyAddress() == 0) {
             sortKeyVector->SetNull(rowIndex);
-            vectors[0]->SetNull(rowIndex);
+            VectorHelper::SetNull(vectors[0], rowIndex);
             continue;
         }
         s->SaveSortKey();
         std::string_view val(reinterpret_cast<const char *>(s->GetStrKeyAddress()), s->GetStrKeyLen());
         sortKeyVector->SetValue(rowIndex, val);
         if (s->targetValue == nullptr) {
-            vectors[0]->SetNull(rowIndex);
+            VectorHelper::SetNull(vectors[0], rowIndex);
         } else {
             SetComplexColValue(vectors[0], targetColTypeId_, rowIndex, s->targetValue);
         }
-        // Spilled states are discarded (arena reset) after extraction.
-        ownedValues_.Release(s->targetValue);
-        s->targetValue = nullptr;
-        s->ReleaseSortKey();
     }
 }
 
@@ -170,16 +166,15 @@ void MaxByComplexVarcharAggregator<COL2_ID>::ProcessGroupUnspill(std::vector<Uns
             }
         }
         if (shouldUpdate) {
-            ComplexSliceHolder sliceHolder(GetComplexColSlice(targetVec, targetColTypeId_, row.rowIdx));
-            BaseVector *targetSlice = sliceHolder.get();
+            BaseVector *targetSlice = GetComplexColSlice(targetVec, targetColTypeId_, row.rowIdx);
             if (ShouldSkipRowTargetNull(targetSlice, targetColTypeId_, targetVec, row.rowIdx)) {
                 continue;  // Spark: only consider rows with non-null target
             }
             s->SetStrKey(reinterpret_cast<int64_t>(sortKey.data()), static_cast<int32_t>(sortKey.size()));
             if (s->targetValue != nullptr) {
-                ownedValues_.Release(s->targetValue);
+                ReleaseComplexSliceCopy(s->targetValue, targetColTypeId_);
             }
-            s->targetValue = ownedValues_.Copy(targetSlice, targetColTypeId_, targetColDataType_.get());
+            s->targetValue = CopyComplexSliceToOwned(targetSlice, targetColTypeId_, targetColDataType_.get());
             s->SaveSortKey();
         }
     }
@@ -202,17 +197,16 @@ void MaxByComplexVarcharAggregator<COL2_ID>::ProcessSingleInternal(AggregateStat
             continue;  // Spark: NULL values are ignored from processing by aggregate functions
         }
         std::string_view strView = VectorHelper::GetFlatValue<COL2_ID>(col2Vector, i);
-        ComplexSliceHolder sliceHolder(GetComplexColSlice(col1Vector, targetColTypeId_, i));
-        vec::BaseVector *slice = sliceHolder.get();
+        vec::BaseVector *slice = GetComplexColSlice(col1Vector, targetColTypeId_, i);
         if (ShouldSkipRowTargetNull(slice, targetColTypeId_, col1Vector, i)) {
             continue;  // Spark: only consider rows with non-null target
         }
         if (s->GetStrKeyAddress() == 0) {
             s->SetStrKey(reinterpret_cast<int64_t>(strView.data()), static_cast<int32_t>(strView.size()));
             if (s->targetValue != nullptr) {
-                ownedValues_.Release(s->targetValue);
+                ReleaseComplexSliceCopy(s->targetValue, targetColTypeId_);
             }
-            s->targetValue = ownedValues_.Copy(slice, targetColTypeId_, targetColDataType_.get());
+            s->targetValue = CopyComplexSliceToOwned(slice, targetColTypeId_, targetColDataType_.get());
         } else {
             const char *curVal = strView.data();
             int32_t curLen = static_cast<int32_t>(strView.size());
@@ -221,9 +215,9 @@ void MaxByComplexVarcharAggregator<COL2_ID>::ProcessSingleInternal(AggregateStat
             if (cmp < 0 || (cmp == 0 && s->GetStrKeyLen() <= curLen)) {
                 s->SetStrKey(reinterpret_cast<int64_t>(strView.data()), curLen);
                 if (s->targetValue != nullptr) {
-                    ownedValues_.Release(s->targetValue);
+                    ReleaseComplexSliceCopy(s->targetValue, targetColTypeId_);
                 }
-                s->targetValue = ownedValues_.Copy(slice, targetColTypeId_, targetColDataType_.get());
+                s->targetValue = CopyComplexSliceToOwned(slice, targetColTypeId_, targetColDataType_.get());
             }
         }
     }
@@ -249,17 +243,16 @@ void MaxByComplexVarcharAggregator<COL2_ID>::ProcessGroupInternal(std::vector<Ag
         }
         auto *s = State::CastState(rowStates[i] + aggStateOffset);
         std::string_view strView = VectorHelper::GetFlatValue<COL2_ID>(col2Vector, rowIdx);
-        ComplexSliceHolder sliceHolder(GetComplexColSlice(col1Vector, targetColTypeId_, rowIdx));
-        vec::BaseVector *slice = sliceHolder.get();
+        vec::BaseVector *slice = GetComplexColSlice(col1Vector, targetColTypeId_, rowIdx);
         if (ShouldSkipRowTargetNull(slice, targetColTypeId_, col1Vector, rowIdx)) {
             continue;  // Spark: only consider rows with non-null target
         }
         if (s->GetStrKeyAddress() == 0) {
             s->SetStrKey(reinterpret_cast<int64_t>(strView.data()), static_cast<int32_t>(strView.size()));
             if (s->targetValue != nullptr) {
-                ownedValues_.Release(s->targetValue);
+                ReleaseComplexSliceCopy(s->targetValue, targetColTypeId_);
             }
-            s->targetValue = ownedValues_.Copy(slice, targetColTypeId_, targetColDataType_.get());
+            s->targetValue = CopyComplexSliceToOwned(slice, targetColTypeId_, targetColDataType_.get());
         } else {
             const char *curVal = strView.data();
             int32_t curLen = static_cast<int32_t>(strView.size());
@@ -268,9 +261,9 @@ void MaxByComplexVarcharAggregator<COL2_ID>::ProcessGroupInternal(std::vector<Ag
             if (cmp < 0 || (cmp == 0 && s->GetStrKeyLen() <= curLen)) {
                 s->SetStrKey(reinterpret_cast<int64_t>(strView.data()), curLen);
                 if (s->targetValue != nullptr) {
-                    ownedValues_.Release(s->targetValue);
+                    ReleaseComplexSliceCopy(s->targetValue, targetColTypeId_);
                 }
-                s->targetValue = ownedValues_.Copy(slice, targetColTypeId_, targetColDataType_.get());
+                s->targetValue = CopyComplexSliceToOwned(slice, targetColTypeId_, targetColDataType_.get());
             }
         }
     }

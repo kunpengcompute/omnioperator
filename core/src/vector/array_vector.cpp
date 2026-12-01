@@ -5,6 +5,7 @@
 
 #include "array_vector.h"
 #include "vector_helper.h"
+#include "util/debug.h"
 
 namespace omniruntime::vec {
 
@@ -42,6 +43,75 @@ BaseVector* ArrayVector::GetValue(int index)
     return GetElementVector()->Slice(startOffset, arraySize, false);
 }
 
+void ArrayVector::Append(BaseVector *other, int positionOffset, int length)
+{
+    auto *otherArrayVector = static_cast<ArrayVector *>(other);
+
+    if (length <= 0) {
+        return;
+    }
+    if (positionOffset < 0) {
+        std::string message = "Invalid append position";
+        throw OmniException("ARRAYVECTOR_APPEND_ERROR", message);
+    }
+
+    int32_t newSize = positionOffset + length;
+    Expand(newSize);
+
+    /*
+     * Bulk fast path: when the elements of source rows [0, length) form one contiguous block
+     * starting at element 0, copy them with a single AppendVector instead of per-row
+     * GetValue/SetValue element slices. The block is contiguous exactly when every null row has
+     * size 0 (the invariant maintained by SetNull/SetSize), which is equivalent to
+     * sumNonNull == GetOffset(length) given GetOffset(0) == 0 (fresh vectors and top-level
+     * Slices are zero-filled and never write offsets[0]). Any other shape falls back to the
+     * original per-row loop below, so behavior only changes on provably equivalent inputs.
+     */
+    bool canBulk = length <= otherArrayVector->GetSize() && otherArrayVector->GetOffset(0) == 0;
+    int64_t sumNonNull = 0;
+    if (canBulk) {
+        for (int i = 0; i < length; i++) {
+            if (!otherArrayVector->IsNull(i)) {
+                sumNonNull += otherArrayVector->GetSize(i);
+            }
+        }
+        canBulk = sumNonNull == otherArrayVector->GetOffset(length);
+    }
+    if (canBulk) {
+        for (int i = 0; i < length; i++) {
+            int newIndex = positionOffset + i;
+            if (otherArrayVector->IsNull(i)) {
+                SetNull(newIndex);
+            } else {
+                SetSize(newIndex, static_cast<int32_t>(otherArrayVector->GetSize(i)));
+            }
+        }
+        if (sumNonNull > 0) {
+            if (elements.get() == nullptr) {
+                std::string message("elementVector of ArrayVector is nullptr, please SetElementVector first.");
+                throw OmniException("OPERATOR_RUNTIME_ERROR", message);
+            }
+            int64_t dstElemBase = GetOffset(positionOffset);
+            elements->Expand(static_cast<int32_t>(dstElemBase + sumNonNull));
+            VectorHelper::AppendVector(elements.get(), static_cast<int32_t>(dstElemBase),
+                otherArrayVector->GetElementVector().get(), static_cast<int32_t>(sumNonNull));
+        }
+        return;
+    }
+
+    int newIndex = positionOffset;
+    for (int i = 0; i < length; i++) {
+        if (otherArrayVector->IsNull(i)) {
+            SetNull(newIndex);
+        } else {
+            auto tmp = otherArrayVector->GetValue(i);
+            SetValue(newIndex, tmp);
+            delete tmp;
+        }
+        newIndex++;
+    }
+}
+
 /**
  * Array<String> => String
  * @param index
@@ -77,6 +147,8 @@ std::string ArrayVector::GetValueToString(int index, const std::string_view &sep
 ArrayVector *ArrayVector::CopyPositions(const int *positions, int positionOffset, int length)
 {
     if (UNLIKELY((positions == nullptr) || (length < 0))) {
+        LogError("ArrayVector::CopyPositions invalid input: positions=%p positionOffset=%d length=%d vectorSize=%d",
+            static_cast<const void *>(positions), positionOffset, length, static_cast<int>(GetSize()));
         std::string message = "ArrayVector positions is null or the input length is incorrect: " + std::to_string(length) + ".";
         throw OmniException("OPERATOR_RUNTIME_ERROR", message);
     }
@@ -98,6 +170,18 @@ ArrayVector *ArrayVector::CopyPositions(const int *positions, int positionOffset
         }
         int elementIndex = this->GetOffset(position);
         int elementSize = this->GetSize(position);
+        if (UNLIKELY(elementIndex < 0 || elementSize < 0)) {
+            // Corrupt offsets would propagate a negative length into the child CopyPositions
+            // and surface as a confusing error far from the corrupted row; fail fast here.
+            LogError("ArrayVector::CopyPositions corrupt offsets at position=%d: startOffset=%d endOffset=%d "
+                "rowIdxInBatch=%d positionOffset=%d length=%d vectorSize=%d",
+                position, elementIndex, elementIndex + elementSize, i, positionOffset, length,
+                static_cast<int>(GetSize()));
+            std::string message = "ArrayVector CopyPositions source offsets are corrupt at position: "
+                + std::to_string(position) + ", startOffset=" + std::to_string(elementIndex)
+                + ", size=" + std::to_string(elementSize) + ".";
+            throw OmniException("OPERATOR_RUNTIME_ERROR", message);
+        }
         newArrayVector->SetSize(i, elementSize);
         elementLength += elementSize;
         updateElementPositions(elementPositions, elementIndex, elementSize);

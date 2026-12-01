@@ -2623,7 +2623,7 @@ TEST(BatchFunctionTest, BatchUnixTimestampFromStr)
     bool isNullPolStr[] = {false, false, false, false, false, false};
     bool retIsNull[rowCnt] = {false};
     int64_t output[rowCnt];
-    BatchUnixTimestampFromStr(timeStrPtrs, timeLens, isNullTimeStr, fmtStrPtrs, fmtLens, isNullFmtStr, tzStrPtrs,
+    BatchUnixTimestampFromStr(0, timeStrPtrs, timeLens, isNullTimeStr, fmtStrPtrs, fmtLens, isNullFmtStr, tzStrPtrs,
                               tzLens, isNullTzStr, policyStrPtrs, policyLens, isNullPolStr, retIsNull, output, rowCnt);
     std::vector<bool> expectIsNull = {false, false, false, true, false, false};
     AssertBoolEquals(expectIsNull, retIsNull);

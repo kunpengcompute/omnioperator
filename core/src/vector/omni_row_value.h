@@ -15,6 +15,9 @@
 #include "type/data_types.h"
 #include "vector_batch.h"
 #include "util/debug.h"
+#include <array>
+#include <memory>
+#include <string>
 #include <type_traits>
 /*
  * row format:
@@ -300,10 +303,21 @@ public:
                 return CalElementSize<OMNI_VARBINARY>(bv);
                 break;
             case OMNI_ARRAY:
-                return CalElementSize<OMNI_ARRAY>(bv);
+                return CalArrayElementSize(bv);
                 break;
+            case OMNI_ROW:
+                return CalStructElementSize(bv);
+                break;
+            case OMNI_MAP:
+                return CalMapElementSize(bv);
             default:
-                throw omniruntime::exception::OmniException("UNSUPPORTED_ERROR", "This type not supported yet");
+                throw omniruntime::exception::OmniException(
+                    "UNSUPPORTED_ERROR",
+                    "This type not supported yet: typeId=" +
+                        std::to_string(static_cast<int32_t>(bv->GetTypeId())) +
+                        ", encoding=" +
+                        std::to_string(static_cast<int32_t>(bv->GetEncoding())) +
+                        ", size=" + std::to_string(bv->GetSize()));
         }
     }
 
@@ -332,6 +346,99 @@ public:
                 serializedValue.TransValue(bv, index);
                 elementSize += serializedValue.CompactLength();
             }
+        }
+        return elementSize;
+    }
+
+    // array (OMNI_ARRAY) element size computed via SerializedValue<BaseVector*, OMNI_ENCODING_ARRAY>
+    // so TransValue goes to ArrayVector::GetValue (correct virtual dispatch) instead of a flat Vector<T> cast.
+    int32_t CalArrayElementSize(BaseVector* bv)
+    {
+        int32_t elementSize = 0;
+        int32_t arraySize = bv->GetSize();
+        auto *arrayVector = static_cast<ArrayVector *>(bv);
+        SerializedValue<BaseVector*, OMNI_ENCODING_ARRAY> serializedValue;
+        for (int32_t index = 0; index < arraySize; index++) {
+
+            if (bv->IsNull(index)) {
+                serializedValue.SetNull();
+            } else {
+                const int64_t startOffset = arrayVector->GetOffset(index);
+                const int64_t elementCount = arrayVector->GetSize(index);
+                // Slice returns an owning raw pointer. Keep it alive while CompactLength
+                // recursively inspects the element vector, then release it on this scope exit.
+                std::unique_ptr<BaseVector> elementVector(
+                    arrayVector->GetElementVector()->Slice(startOffset, elementCount, false));
+                serializedValue.SetValue(elementVector.get());
+                elementSize += serializedValue.CompactLength();
+                continue;
+            }
+            elementSize += serializedValue.CompactLength();
+        }
+        return elementSize;
+    }
+
+    // struct (OMNI_ROW) element size computed via SerializedValue<std::vector<BaseVector*>, OMNI_ENCODING_STRUCT>
+    // so TransValue goes to RowVector::GetValue (correct virtual dispatch) instead of a flat Vector<T> cast.
+    int32_t CalStructElementSize(BaseVector* bv)
+    {
+        int32_t elementSize = 0;
+        int32_t arraySize = bv->GetSize();
+        auto *rowVector = static_cast<RowVector *>(bv);
+        // Collect children exactly like RowVector::GetValue (write path) does: children_ only.
+        // Size calc and serialization must stay symmetric, otherwise the census computed here
+        // no longer matches the bytes written by SerializeStructElements (FillBuffer invariant).
+        std::vector<BaseVector *> children;
+        children.reserve(rowVector->ChildSize());
+        for (int32_t childIndex = 0; childIndex < rowVector->ChildSize(); ++childIndex) {
+            children.push_back(rowVector->ChildAt(childIndex).get());
+        }
+        SerializedValue<std::vector<BaseVector*>, OMNI_ENCODING_STRUCT> serializedValue;
+        for (int32_t index = 0; index < arraySize; index++) {
+            if (bv->IsNull(index)) {
+                serializedValue.SetNull();
+                elementSize += serializedValue.CompactLength();
+                continue;
+            }
+
+            std::vector<std::unique_ptr<BaseVector>> childVectors;
+            std::vector<BaseVector *> childPointers;
+            childVectors.reserve(children.size());
+            childPointers.reserve(children.size());
+            for (auto *child : children) {
+                childVectors.emplace_back(child->Slice(index, 1, false));
+                childPointers.push_back(childVectors.back().get());
+            }
+            serializedValue.SetValue(std::move(childPointers));
+            elementSize += serializedValue.CompactLength();
+        }
+        return elementSize;
+    }
+
+    // map (OMNI_MAP) element size computed via SerializedValue<std::pair<BaseVector*, BaseVector*>, OMNI_ENCODING_MAP>
+    // so TransValue goes to MapVector::GetValue (correct virtual dispatch) instead of a flat Vector<T> cast.
+    int32_t CalMapElementSize(BaseVector* bv)
+    {
+        int32_t elementSize = 0;
+        int32_t arraySize = bv->GetSize();
+        auto *mapVector = static_cast<MapVector *>(bv);
+        SerializedValue<std::pair<BaseVector*, BaseVector*>, OMNI_ENCODING_MAP> serializedValue;
+        for (int32_t index = 0; index < arraySize; index++) {
+            if (bv->IsNull(index)) {
+                serializedValue.SetNull();
+            } else {
+                const int64_t startOffset = mapVector->GetOffset(index);
+                const int64_t elementCount = mapVector->GetSize(index);
+                // Both slices are owned only for this length calculation.
+                std::unique_ptr<BaseVector> keyVector(
+                    mapVector->GetKeyVector()->Slice(startOffset, elementCount, false));
+                std::unique_ptr<BaseVector> valueVector(
+                    mapVector->GetValueVector()->Slice(startOffset, elementCount, false));
+                serializedValue.SetValue(std::make_pair(keyVector.get(), valueVector.get()));
+                elementSize += serializedValue.CompactLength();
+                continue;
+            }
+            elementSize += serializedValue.CompactLength();
         }
         return elementSize;
     }
@@ -525,10 +632,21 @@ private:
                 return SerializeArrayElements<OMNI_VARBINARY>(writeBuffer, bv);
                 break;
             case OMNI_ARRAY:
-                return SerializeArrayElements<OMNI_ARRAY>(writeBuffer, bv);
+                return SerializeArrayElem(writeBuffer, bv);
                 break;
+            case OMNI_ROW:
+                return SerializeStructElements(writeBuffer, bv);
+                break;
+            case OMNI_MAP:
+                return SerializeMapElements(writeBuffer, bv);
             default:
-                throw omniruntime::exception::OmniException("UNSUPPORTED_ERROR", "This type not supported yet");
+                throw omniruntime::exception::OmniException(
+                    "UNSUPPORTED_ERROR",
+                    "This type not supported yet: typeId=" +
+                        std::to_string(static_cast<int32_t>(bv->GetTypeId())) +
+                        ", encoding=" +
+                        std::to_string(static_cast<int32_t>(bv->GetEncoding())) +
+                        ", size=" + std::to_string(bv->GetSize()));
         }
     }
 
@@ -555,6 +673,42 @@ private:
                 serializedValue.TransValue(bv, index);
                 writeBuffer = serializedValue.WriteBuffer(writeBuffer);
             }
+        }
+        delete bv;
+        return writeBuffer;
+    }
+
+    uint8_t *SerializeArrayElem(uint8_t *writeBuffer, BaseVector* bv)
+    {
+        int32_t arraySize = bv->GetSize();
+        SerializedValue<BaseVector*, OMNI_ENCODING_ARRAY> serializedValue;
+        for (int32_t index = 0; index < arraySize; index++) {
+            serializedValue.TransValue(bv, index);
+            writeBuffer = serializedValue.WriteBuffer(writeBuffer);
+        }
+        delete bv;
+        return writeBuffer;
+    }
+
+    uint8_t *SerializeStructElements(uint8_t *writeBuffer, BaseVector* bv)
+    {
+        int32_t arraySize = bv->GetSize();
+        SerializedValue<std::vector<BaseVector*>, OMNI_ENCODING_STRUCT> serializedValue;
+        for (int32_t index = 0; index < arraySize; index++) {
+            serializedValue.TransValue(bv, index);
+            writeBuffer = serializedValue.WriteBuffer(writeBuffer);
+        }
+        delete bv;
+        return writeBuffer;
+    }
+
+    uint8_t *SerializeMapElements(uint8_t *writeBuffer, BaseVector* bv)
+    {
+        int32_t arraySize = bv->GetSize();
+        SerializedValue<std::pair<BaseVector*, BaseVector*>, OMNI_ENCODING_MAP> serializedValue;
+        for (int32_t index = 0; index < arraySize; index++) {
+            serializedValue.TransValue(bv, index);
+            writeBuffer = serializedValue.WriteBuffer(writeBuffer);
         }
         delete bv;
         return writeBuffer;
@@ -602,6 +756,337 @@ private:
     using DicVectorType = Vector<DictionaryContainer<T>>;
     T value;
 };
+
+/*
+ * Zero-materialization row serialization (exp-005 / P2-1): serialize one row of a complex
+ * column straight from the source vector keyed by (vector, rowIndex), instead of materializing
+ * a one-row slice tree per row (RowVector::GetValue / ArrayVector::GetValue / MapVector::GetValue
+ * in TransValue) and re-slicing inside CompactLength. Equivalence per type (source row i; null
+ * rows return PrefixLen on both paths):
+ * - ARRAY: GetValue(i) is elements->Slice(off, n) and slice element k === source element off+k
+ *   (value, null bit, nested offsets), so per-element recursion over [off, off+n) matches
+ *   CompactArrayLength(slice) / WriteBaseVectorBuffer(slice) byte for byte.
+ * - ROW: GetValue(i) fields are child->Slice(i, 1) and slice element 0 === source child row i,
+ *   so the single-element-array encoding of (child, i) matches WriteBaseVectorBuffer(childSlice)
+ *   exactly (CompactNonNegLen(1) == 1).
+ * - MAP: key/value segment recursion over [off, off+n) matches the sliced pair from GetValue(i).
+ * Scalars keep the SerializedValue path on a stack instance (no allocation), same as the legacy
+ * per-element loops in CalElementSize / SerializeArrayElements.
+ */
+namespace rowdirect {
+
+inline int32_t CompactAtRow(BaseVector *vec, int32_t rowIndex);
+inline uint8_t *WriteAtRow(BaseVector *vec, int32_t rowIndex, uint8_t *writeBuffer);
+
+using CompactAtRowFuncPtr = int32_t (*)(BaseVector *, int32_t);
+using WriteAtRowFuncPtr = uint8_t *(*)(BaseVector *, int32_t, uint8_t *);
+
+inline CompactAtRowFuncPtr ResolveCompactAtRow(BaseVector *vec);
+inline WriteAtRowFuncPtr ResolveWriteAtRow(BaseVector *vec);
+
+template <type::DataTypeId id, Encoding encoding = OMNI_FLAT>
+int32_t CompactScalarAtRow(BaseVector *vec, int32_t rowIndex)
+{
+    using T = typename NativeType<id>::type;
+    SerializedValue<T, encoding> value;
+    value.TransValue(vec, rowIndex);
+    return value.CompactLength();
+}
+
+template <type::DataTypeId id, Encoding encoding = OMNI_FLAT>
+uint8_t *WriteScalarAtRow(BaseVector *vec, int32_t rowIndex, uint8_t *writeBuffer)
+{
+    using T = typename NativeType<id>::type;
+    SerializedValue<T, encoding> value;
+    value.TransValue(vec, rowIndex);
+    return value.WriteBuffer(writeBuffer);
+}
+
+template <Encoding Enc>
+inline constexpr std::array<CompactAtRowFuncPtr, 28> CompactAtRowCenter = {
+    nullptr,
+    CompactScalarAtRow<type::OMNI_INT, Enc>,
+    CompactScalarAtRow<type::OMNI_LONG, Enc>,
+    CompactScalarAtRow<type::OMNI_DOUBLE, Enc>,
+    CompactScalarAtRow<type::OMNI_BOOLEAN, Enc>,
+    CompactScalarAtRow<type::OMNI_SHORT, Enc>,
+    CompactScalarAtRow<type::OMNI_LONG, Enc>,
+    CompactScalarAtRow<type::OMNI_DECIMAL128, Enc>,
+    CompactScalarAtRow<type::OMNI_INT, Enc>,
+    CompactScalarAtRow<type::OMNI_LONG, Enc>,
+    CompactScalarAtRow<type::OMNI_INT, Enc>,
+    CompactScalarAtRow<type::OMNI_LONG, Enc>,
+    CompactScalarAtRow<type::OMNI_LONG, Enc>,
+    nullptr,
+    nullptr,
+    CompactScalarAtRow<type::OMNI_VARCHAR, Enc>,
+    CompactScalarAtRow<type::OMNI_VARCHAR, Enc>,
+    nullptr,
+    CompactScalarAtRow<type::OMNI_BYTE, Enc>,
+    CompactScalarAtRow<type::OMNI_INT, Enc>,
+    CompactScalarAtRow<type::OMNI_VARBINARY, Enc>,
+    nullptr,
+    nullptr,
+    nullptr,
+    nullptr,
+    nullptr,
+    nullptr,
+    nullptr
+};
+
+template <Encoding Enc>
+inline constexpr std::array<WriteAtRowFuncPtr, 28> WriteAtRowCenter = {
+    nullptr,
+    WriteScalarAtRow<type::OMNI_INT, Enc>,
+    WriteScalarAtRow<type::OMNI_LONG, Enc>,
+    WriteScalarAtRow<type::OMNI_DOUBLE, Enc>,
+    WriteScalarAtRow<type::OMNI_BOOLEAN, Enc>,
+    WriteScalarAtRow<type::OMNI_SHORT, Enc>,
+    WriteScalarAtRow<type::OMNI_LONG, Enc>,
+    WriteScalarAtRow<type::OMNI_DECIMAL128, Enc>,
+    WriteScalarAtRow<type::OMNI_INT, Enc>,
+    WriteScalarAtRow<type::OMNI_LONG, Enc>,
+    WriteScalarAtRow<type::OMNI_INT, Enc>,
+    WriteScalarAtRow<type::OMNI_LONG, Enc>,
+    WriteScalarAtRow<type::OMNI_LONG, Enc>,
+    nullptr,
+    nullptr,
+    WriteScalarAtRow<type::OMNI_VARCHAR, Enc>,
+    WriteScalarAtRow<type::OMNI_VARCHAR, Enc>,
+    nullptr,
+    WriteScalarAtRow<type::OMNI_BYTE, Enc>,
+    WriteScalarAtRow<type::OMNI_INT, Enc>,
+    WriteScalarAtRow<type::OMNI_VARBINARY, Enc>,
+    nullptr,
+    nullptr,
+    nullptr,
+    nullptr,
+    nullptr,
+    nullptr,
+    nullptr
+};
+
+inline CompactAtRowFuncPtr LookupCompactFunc(Encoding enc, type::DataTypeId id)
+{
+    const decltype(CompactAtRowCenter<OMNI_FLAT>) *table = nullptr;
+    switch (enc) {
+        case OMNI_FLAT:
+            table = &CompactAtRowCenter<OMNI_FLAT>;
+            break;
+        case OMNI_DICTIONARY:
+            table = &CompactAtRowCenter<OMNI_DICTIONARY>;
+            break;
+        case OMNI_ENCODING_CONST:
+            table = &CompactAtRowCenter<OMNI_ENCODING_CONST>;
+            break;
+        default:
+            break;
+    }
+    if (table == nullptr || static_cast<size_t>(id) >= table->size() || (*table)[id] == nullptr) {
+        throw exception::OmniException("UNSUPPORTED_ERROR",
+            "rowdirect: unsupported scalar column typeId=" + std::to_string(static_cast<int>(id)) +
+            " encoding=" + std::to_string(static_cast<int>(enc)));
+    }
+    return (*table)[id];
+}
+
+inline WriteAtRowFuncPtr LookupWriteFunc(Encoding enc, type::DataTypeId id)
+{
+    const decltype(WriteAtRowCenter<OMNI_FLAT>) *table = nullptr;
+    switch (enc) {
+        case OMNI_FLAT:
+            table = &WriteAtRowCenter<OMNI_FLAT>;
+            break;
+        case OMNI_DICTIONARY:
+            table = &WriteAtRowCenter<OMNI_DICTIONARY>;
+            break;
+        case OMNI_ENCODING_CONST:
+            table = &WriteAtRowCenter<OMNI_ENCODING_CONST>;
+            break;
+        default:
+            break;
+    }
+    if (table == nullptr || static_cast<size_t>(id) >= table->size() || (*table)[id] == nullptr) {
+        throw exception::OmniException("UNSUPPORTED_ERROR",
+            "rowdirect: unsupported scalar column typeId=" + std::to_string(static_cast<int>(id)) +
+            " encoding=" + std::to_string(static_cast<int>(enc)));
+    }
+    return (*table)[id];
+}
+
+inline int32_t CompactArraySegmentAtRow(BaseVector *elements, int32_t offset, int32_t n)
+{
+    int32_t len = BaseSerialize::PrefixLen + BaseSerialize::CompactNonNegLen(n);
+    if (n <= 0) {
+        return len;
+    }
+    const auto compactElement = ResolveCompactAtRow(elements);
+    for (int32_t k = 0; k < n; ++k) {
+        len += compactElement(elements, offset + k);
+    }
+    return len;
+}
+
+inline int32_t CompactArrayAtRow(BaseVector *vector, int32_t rowIndex)
+{
+    auto *vec = static_cast<ArrayVector *>(vector);
+    if (vec->IsNull(rowIndex)) {
+        return BaseSerialize::PrefixLen;
+    }
+    int64_t offset = vec->GetOffset(rowIndex);
+    int32_t n = static_cast<int32_t>(vec->GetSize(rowIndex));
+    return CompactArraySegmentAtRow(vec->GetElementVector().get(), static_cast<int32_t>(offset), n);
+}
+
+inline int32_t CompactMapAtRow(BaseVector *vector, int32_t rowIndex)
+{
+    auto *vec = static_cast<MapVector *>(vector);
+    if (vec->IsNull(rowIndex)) {
+        return BaseSerialize::PrefixLen;
+    }
+    int64_t offset = vec->GetOffset(rowIndex);
+    int32_t n = static_cast<int32_t>(vec->GetSize(rowIndex));
+    return BaseSerialize::PrefixLen
+        + CompactArraySegmentAtRow(vec->GetKeyVector().get(), static_cast<int32_t>(offset), n)
+        + CompactArraySegmentAtRow(vec->GetValueVector().get(), static_cast<int32_t>(offset), n);
+}
+
+inline int32_t CompactRowAtRow(BaseVector *vector, int32_t rowIndex)
+{
+    auto *vec = static_cast<RowVector *>(vector);
+    if (vec->IsNull(rowIndex)) {
+        return BaseSerialize::PrefixLen;
+    }
+    int32_t childCount = vec->ChildSize();
+    // Each field is written as a single-element array (WriteBaseVectorBuffer of child->Slice(i,1)):
+    // PrefixLen + CompactNonNegLen(1) == PrefixLen + 1, then the one field element.
+    int32_t len = BaseSerialize::PrefixLen + BaseSerialize::CompactNonNegLen(childCount);
+    for (int32_t c = 0; c < childCount; ++c) {
+        len += BaseSerialize::PrefixLen + 1 + CompactAtRow(vec->ChildAt(c).get(), rowIndex);
+    }
+    return len;
+}
+
+inline uint8_t *WriteArraySegmentAtRow(BaseVector *elements, int32_t offset, int32_t n, uint8_t *writeBuffer)
+{
+    uint8_t metaSize = BaseSerialize::CompactNonNegLen(n);
+    *writeBuffer = (BaseSerialize::FIX_BIT | metaSize);
+    ++writeBuffer;
+    std::copy(reinterpret_cast<const uint8_t *>(&n), reinterpret_cast<const uint8_t *>(&n) + metaSize, writeBuffer);
+    writeBuffer += metaSize;
+    if (n <= 0) {
+        return writeBuffer;
+    }
+    const auto writeElement = ResolveWriteAtRow(elements);
+    for (int32_t k = 0; k < n; ++k) {
+        writeBuffer = writeElement(elements, offset + k, writeBuffer);
+    }
+    return writeBuffer;
+}
+
+inline uint8_t *WriteArrayAtRow(BaseVector *vector, int32_t rowIndex, uint8_t *writeBuffer)
+{
+    auto *vec = static_cast<ArrayVector *>(vector);
+    if (vec->IsNull(rowIndex)) {
+        *writeBuffer = (BaseSerialize::FIX_BIT | (0x1 << BaseSerialize::NULL_POS));
+        return writeBuffer + BaseSerialize::PrefixLen;
+    }
+    int64_t offset = vec->GetOffset(rowIndex);
+    int32_t n = static_cast<int32_t>(vec->GetSize(rowIndex));
+    return WriteArraySegmentAtRow(vec->GetElementVector().get(), static_cast<int32_t>(offset), n, writeBuffer);
+}
+
+inline uint8_t *WriteMapAtRow(BaseVector *vector, int32_t rowIndex, uint8_t *writeBuffer)
+{
+    auto *vec = static_cast<MapVector *>(vector);
+    if (vec->IsNull(rowIndex)) {
+        *writeBuffer = (BaseSerialize::FIX_BIT | (0x1 << BaseSerialize::NULL_POS));
+        return writeBuffer + BaseSerialize::PrefixLen;
+    }
+    *writeBuffer = BaseSerialize::FIX_BIT;
+    ++writeBuffer;
+    int64_t offset = vec->GetOffset(rowIndex);
+    int32_t n = static_cast<int32_t>(vec->GetSize(rowIndex));
+    writeBuffer = WriteArraySegmentAtRow(vec->GetKeyVector().get(), static_cast<int32_t>(offset), n, writeBuffer);
+    return WriteArraySegmentAtRow(vec->GetValueVector().get(), static_cast<int32_t>(offset), n, writeBuffer);
+}
+
+inline uint8_t *WriteRowAtRow(BaseVector *vector, int32_t rowIndex, uint8_t *writeBuffer)
+{
+    auto *vec = static_cast<RowVector *>(vector);
+    if (vec->IsNull(rowIndex)) {
+        *writeBuffer = (BaseSerialize::FIX_BIT | (0x1 << BaseSerialize::NULL_POS));
+        return writeBuffer + BaseSerialize::PrefixLen;
+    }
+    int32_t childCount = vec->ChildSize();
+    uint8_t metaSize = BaseSerialize::CompactNonNegLen(childCount);
+    *writeBuffer = (BaseSerialize::FIX_BIT | metaSize);
+    ++writeBuffer;
+    std::copy(reinterpret_cast<const uint8_t *>(&childCount),
+        reinterpret_cast<const uint8_t *>(&childCount) + metaSize, writeBuffer);
+    writeBuffer += metaSize;
+    for (int32_t c = 0; c < childCount; ++c) {
+        // Single-element array encoding of field c: meta byte (FIX_BIT | 1) + one count byte.
+        *writeBuffer = (BaseSerialize::FIX_BIT | 0x1);
+        ++writeBuffer;
+        *writeBuffer = 0x1;
+        ++writeBuffer;
+        writeBuffer = WriteAtRow(vec->ChildAt(c).get(), rowIndex, writeBuffer);
+    }
+    return writeBuffer;
+}
+
+inline CompactAtRowFuncPtr ResolveCompactAtRow(BaseVector *vec)
+{
+    const auto typeId = vec->GetTypeId();
+    switch (typeId) {
+        case type::OMNI_ARRAY:
+            return CompactArrayAtRow;
+        case type::OMNI_MAP:
+            return CompactMapAtRow;
+        case type::OMNI_ROW:
+            return CompactRowAtRow;
+        default:
+            return LookupCompactFunc(vec->GetEncoding(), typeId);
+    }
+}
+
+inline WriteAtRowFuncPtr ResolveWriteAtRow(BaseVector *vec)
+{
+    const auto typeId = vec->GetTypeId();
+    switch (typeId) {
+        case type::OMNI_ARRAY:
+            return WriteArrayAtRow;
+        case type::OMNI_MAP:
+            return WriteMapAtRow;
+        case type::OMNI_ROW:
+            return WriteRowAtRow;
+        default:
+            return LookupWriteFunc(vec->GetEncoding(), typeId);
+    }
+}
+
+inline int32_t CompactAtRow(BaseVector *vec, int32_t rowIndex)
+{
+    return ResolveCompactAtRow(vec)(vec, rowIndex);
+}
+
+inline uint8_t *WriteAtRow(BaseVector *vec, int32_t rowIndex, uint8_t *writeBuffer)
+{
+    return ResolveWriteAtRow(vec)(vec, rowIndex, writeBuffer);
+}
+
+// Complex columns eligible for the direct path; unexpected encodings stay on the legacy path.
+inline bool IsDirectColumn(type::DataTypeId id, Encoding enc)
+{
+    if (id != type::OMNI_ARRAY && id != type::OMNI_MAP && id != type::OMNI_ROW) {
+        return false;
+    }
+    return enc == OMNI_FLAT || enc == OMNI_ENCODING_ARRAY || enc == OMNI_ENCODING_MAP
+        || enc == OMNI_ENCODING_STRUCT;
+}
+
+} // namespace rowdirect
 }
 }
 #endif // OMNI_RUNTIME_OMNI_ROW_VALUE_H

@@ -46,6 +46,8 @@ extern void RegisterHashFunctions(const std::string &prefix);
 
 extern void RegisterCollectionFunctions(const std::string &prefix);
 
+extern void RegisterStructFunctions(const std::string &prefix);
+
 int RegisterFunctions::Register()
 {
     RegisterAllFunctions();
@@ -70,6 +72,7 @@ void RegisterFunctions::RegisterAllFunctions(const std::string &prefix)
     RegisterRegexpFunctions(prefix);
     RegisterHashFunctions(prefix);
     RegisterCollectionFunctions(prefix);
+    RegisterStructFunctions(prefix);
 }
 
 // Called from CreateProjections/ProjectionOperatorFactory so that ProjectVec can resolve

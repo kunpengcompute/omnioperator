@@ -20,10 +20,6 @@
 #ifndef NATIVE_READER_REBASEDATE_H
 #define NATIVE_READER_REBASEDATE_H
 
-#include <cstdint>
-
-namespace common {
-    int32_t rebaseGregorianToJulianDays(int32_t days);
-}
+#include "type/RebaseDate.h"
 
 #endif // NATIVE_READER_REBASEDATE_H

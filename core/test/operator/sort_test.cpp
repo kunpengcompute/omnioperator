@@ -4138,4 +4138,47 @@ TEST(NativeOmniSortTest, TestSortWithConstVectorVarchar)
     DeleteSortOperatorFactory(operatorFactory);
 }
 
+TEST(NativeOmniSortTest, TestSortDistinguishesNullConstVarcharFromEmptyString)
+{
+    constexpr int32_t dataSize = 2;
+    DataTypes sourceTypes(std::vector<DataTypePtr>({ VarcharType(10), LongType() }));
+    int32_t outputCols[] = {0, 1};
+    int32_t sortCols[] = {0, 1};
+    int32_t ascendings[] = {true, true};
+    int32_t nullFirsts[] = {false, true};
+    auto operatorFactory =
+        SortOperatorFactory::CreateSortOperatorFactory(sourceTypes, outputCols, 2, sortCols, ascendings, nullFirsts, 2);
+    auto sortOperator = CreateTestOperator(operatorFactory);
+
+    for (bool isNull : {true, false}) {
+        auto *key = new ConstVector<std::string_view>(std::string_view(), OMNI_VARCHAR, dataSize);
+        if (isNull) {
+            key->SetNulls(0, true, dataSize);
+        }
+        auto *id = new Vector<int64_t>(dataSize);
+        id->SetValue(0, isNull ? 2 : 4);
+        id->SetValue(1, isNull ? 1 : 3);
+        auto *batch = new VectorBatch(dataSize);
+        batch->Append(key);
+        batch->Append(id);
+        sortOperator->AddInput(batch);
+    }
+    sortOperator->noMoreInput();
+    VectorBatch *output = nullptr;
+    sortOperator->GetOutput(&output);
+
+    std::string expectedKeys[] = {"", "", "", ""};
+    int64_t expectedIds[] = {3, 4, 1, 2};
+    auto *expected = CreateVectorBatch(sourceTypes, 2 * dataSize, expectedKeys, expectedIds);
+    auto *expectedKey = static_cast<VarcharVector *>(expected->Get(0));
+    expectedKey->SetNull(2);
+    expectedKey->SetNull(3);
+    EXPECT_TRUE(VecBatchMatch(output, expected));
+
+    VectorHelper::FreeVecBatch(output);
+    VectorHelper::FreeVecBatch(expected);
+    omniruntime::op::Operator::DeleteOperator(sortOperator);
+    DeleteSortOperatorFactory(operatorFactory);
+}
+
 } // namespace SortTest

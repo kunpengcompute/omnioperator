@@ -10,9 +10,12 @@
 #include <limits>
 #include <cstdint>
 #include <cmath>
+#include <memory>
 #include <stack>
 
+#include "expression/expressions.h"
 #include "test/util/test_util.h"
+#include "vectorization/ExprEval.h"
 #include "vectorization/registration/Register.h"
 #include "vectorization/functions/LeastGreatest.h"
 #include "vectorization/VectorFunction.h"
@@ -661,6 +664,43 @@ TEST(LeastTest, TimestampBasic) {
 }
 
 // ==================== Decimal Tests ====================
+
+TEST(LeastTest, NestedDecimal128ThroughExprEval) {
+    link_register_functions();
+    const auto decimalType = std::make_shared<Decimal128DataType>(38, 18);
+    const Decimal128 smaller("12345678901234567890123456789012345678");
+    const Decimal128 larger("22345678901234567890123456789012345678");
+    constexpr int32_t rowCount = 3;
+    VectorBatch batch(rowCount);
+    batch.Append(CreateNumericVector<Decimal128>(OMNI_DECIMAL128,
+        {larger, smaller, smaller}, {false, true, true}));
+    batch.Append(CreateNumericVector<Decimal128>(OMNI_DECIMAL128,
+        {smaller, larger, smaller}, {false, false, true}));
+
+    using expressions::FieldExpr;
+    using expressions::FuncExpr;
+    // Match the Substrait lowering of least(a, b, a). The outer call consumes
+    // the temporary vector produced by the inner call.
+    FuncExpr expr("Least", {
+        new FuncExpr("Least", {new FieldExpr(0, decimalType), new FieldExpr(1, decimalType)}, decimalType),
+        new FieldExpr(0, decimalType)
+    }, decimalType);
+
+    ExecutionContext context;
+    context.SetResultRowSize(rowCount);
+    ExprEval evaluator(&batch, &context);
+    evaluator.VisitExpr(expr);
+    std::unique_ptr<BaseVector> result(evaluator.GetResult());
+    ASSERT_NE(result, nullptr);
+    ASSERT_EQ(result->GetTypeId(), OMNI_DECIMAL128);
+    ASSERT_EQ(result->GetSize(), rowCount);
+    const auto* values = static_cast<const Vector<Decimal128>*>(result.get());
+    EXPECT_FALSE(result->IsNull(0));
+    EXPECT_EQ(values->GetValue(0).ToString(), smaller.ToString());
+    EXPECT_FALSE(result->IsNull(1));
+    EXPECT_EQ(values->GetValue(1).ToString(), larger.ToString());
+    EXPECT_TRUE(result->IsNull(2));
+}
 
 TEST(GreatestTest, Decimal64Basic) {
     std::cout << "=== Test: DECIMAL64 greatest ===" << std::endl;
