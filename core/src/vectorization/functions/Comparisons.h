@@ -4,6 +4,7 @@
  */
 
 #pragma once
+#include <cmath>
 #include "util/compiler_util.h"
 #include "vectorization/VectorFunction.h"
 #include "../registration/SimpleFunctionRegistry.h"
@@ -233,45 +234,57 @@ public:
         auto size = context->GetResultRowSize();
         if (result == nullptr) {
             result = VectorHelper::CreateFlatVector(outputType->GetId(), size);
+        } else {
+            result->SetNulls(0, false, size);
         }
-        for (size_t i = 0; i < size; i++) {
-            if (left->IsNull(i) && right->IsNull(i)) {
-                static_cast<Vector<bool> *>(result)->SetValue(i, true);
-            } else if (left->IsNull(i) || right->IsNull(i)) {
-                static_cast<Vector<bool> *>(result)->SetValue(i, false);
+        auto *boolResult = static_cast<Vector<bool> *>(result);
+        for (int32_t i = 0; i < size; ++i) {
+            const bool leftIsNull = left->IsNull(i);
+            const bool rightIsNull = right->IsNull(i);
+            if (leftIsNull || rightIsNull) {
+                boolResult->SetValue(i, leftIsNull && rightIsNull);
             } else {
                 switch (inputTypeId) {
                     case OMNI_BOOLEAN:
-                        static_cast<Vector<bool> *>(result)->SetValue(i, VectorHelper::GetValueFromVector<bool>(left, i) == VectorHelper::GetValueFromVector<bool>(right, i));
+                        boolResult->SetValue(i, VectorHelper::GetValueFromVector<bool>(left, i) ==
+                            VectorHelper::GetValueFromVector<bool>(right, i));
                         break;
                     case OMNI_BYTE:
-                        static_cast<Vector<bool> *>(result)->SetValue(i, VectorHelper::GetValueFromVector<int8_t>(left, i) == VectorHelper::GetValueFromVector<int8_t>(right, i));
+                        boolResult->SetValue(i, VectorHelper::GetValueFromVector<int8_t>(left, i) ==
+                            VectorHelper::GetValueFromVector<int8_t>(right, i));
                         break;
                     case OMNI_SHORT:
-                        static_cast<Vector<bool> *>(result)->SetValue(i, VectorHelper::GetValueFromVector<int16_t>(left, i) == VectorHelper::GetValueFromVector<int16_t>(right, i));
+                        boolResult->SetValue(i, VectorHelper::GetValueFromVector<int16_t>(left, i) ==
+                            VectorHelper::GetValueFromVector<int16_t>(right, i));
                         break;
                     case OMNI_INT:
                     case OMNI_DATE32:
-                        static_cast<Vector<bool> *>(result)->SetValue(i, VectorHelper::GetValueFromVector<int32_t>(left, i) == VectorHelper::GetValueFromVector<int32_t>(right, i));
+                        boolResult->SetValue(i, VectorHelper::GetValueFromVector<int32_t>(left, i) ==
+                            VectorHelper::GetValueFromVector<int32_t>(right, i));
                         break;
                     case OMNI_LONG:
                     case OMNI_TIMESTAMP:
                     case OMNI_DECIMAL64:
-                        static_cast<Vector<bool> *>(result)->SetValue(i, VectorHelper::GetValueFromVector<int64_t>(left, i) == VectorHelper::GetValueFromVector<int64_t>(right, i));
+                        boolResult->SetValue(i, VectorHelper::GetValueFromVector<int64_t>(left, i) ==
+                            VectorHelper::GetValueFromVector<int64_t>(right, i));
                         break;
                     case OMNI_FLOAT:
-                        static_cast<Vector<bool> *>(result)->SetValue(i, VectorHelper::GetValueFromVector<float>(left, i) == VectorHelper::GetValueFromVector<float>(right, i));
+                        boolResult->SetValue(i, Equal<float>{}(VectorHelper::GetValueFromVector<float>(left, i),
+                            VectorHelper::GetValueFromVector<float>(right, i)));
                         break;
                     case OMNI_DOUBLE:
-                        static_cast<Vector<bool> *>(result)->SetValue(i, VectorHelper::GetValueFromVector<double>(left, i) == VectorHelper::GetValueFromVector<double>(right, i));
+                        boolResult->SetValue(i, Equal<double>{}(VectorHelper::GetValueFromVector<double>(left, i),
+                            VectorHelper::GetValueFromVector<double>(right, i)));
                         break;
                     case OMNI_CHAR:
                     case OMNI_VARCHAR:
                     case OMNI_VARBINARY:
-                        static_cast<Vector<bool> *>(result)->SetValue(i, VectorHelper::GetStringValueFromVector(left, i) == VectorHelper::GetStringValueFromVector(right, i));
+                        boolResult->SetValue(i, VectorHelper::GetStringValueFromVector(left, i) ==
+                            VectorHelper::GetStringValueFromVector(right, i));
                         break;
                     case OMNI_DECIMAL128:
-                        static_cast<Vector<bool> *>(result)->SetValue(i, VectorHelper::GetValueFromVector<Decimal128>(left, i) == VectorHelper::GetValueFromVector<Decimal128>(right, i));
+                        boolResult->SetValue(i, VectorHelper::GetValueFromVector<Decimal128>(left, i) ==
+                            VectorHelper::GetValueFromVector<Decimal128>(right, i));
                         break;
                     default: ;
                 }

@@ -5,14 +5,19 @@
 */
 
 #include <gtest/gtest.h>
+#include <limits>
 #include <vector>
 #include <string>
 #include "test/util/test_util.h"
+#include "expression/expr_verifier.h"
 #include "vectorization/registration/Register.h"
+#include "vectorization/ExprEval.h"
 #include "vectorization/VectorFunction.h"
 #include "vectorization/functions/Comparisons.h"
 #include "codegen/func_signature.h"
 #include "type/data_type.h"
+#include "vector/array_vector.h"
+#include "vector/row_vector.h"
 #include "vector/vector_helper.h"
 #include "vector/large_string_container.h"
 
@@ -333,23 +338,72 @@ TEST_F(ComparisonTest, EqualNULLSafeLong) {
 }
 
 TEST_F(ComparisonTest, EqualNULLSafeFloat) {
-    std::vector<float> left  = {1.5, 0, 2.3, 0, 0};
-    std::vector<bool> leftNulls  = {false,  true,  false, true, false};
-    std::vector<float> right = {1.5, 0, 3.4, 0, 0};
-    std::vector<bool> rightNulls = {false,  true, false,  false, true};
-    std::vector<bool> expected = {true, true, false, false, false};
-    std::vector<bool> expectedNulls = {false, false, false, false, false};
+    const auto nan = std::numeric_limits<float>::quiet_NaN();
+    std::vector<float> left = {1.5f, 0, 2.3f, 0, 0, nan, nan, -0.0f};
+    std::vector<float> right = {1.5f, 0, 3.4f, 0, 0, -nan, 1.0f, 0.0f};
+    std::vector<bool> leftNulls = {false, true, false, true, false, false, false, false};
+    std::vector<bool> rightNulls = {false, true, false, false, true, false, false, false};
+    std::vector<bool> expected = {true, true, false, false, false, true, false, true};
+    std::vector<bool> expectedNulls(expected.size(), false);
     TestComparisonOp<float, OMNI_FLOAT>("equal_null_safe", left, leftNulls, right, rightNulls, expected, expectedNulls);
 }
 
 TEST_F(ComparisonTest, EqualNULLSafeDouble) {
-    std::vector<double> left  = {1.5, 0, 2.3, 0, 0};
-    std::vector<bool> leftNulls  = {false,  true,  false, true, false};
-    std::vector<double> right = {1.5, 0, 3.4, 0, 0};
-    std::vector<bool> rightNulls = {false,  true, false,  false, true};
-    std::vector<bool> expected = {true, true, false, false, false};
-    std::vector<bool> expectedNulls = {false, false, false, false, false};
+    const auto nan = std::numeric_limits<double>::quiet_NaN();
+    std::vector<double> left = {1.5, 0, 2.3, 0, 0, nan, 1.0, 0.0};
+    std::vector<double> right = {1.5, 0, 3.4, 0, 0, -nan, nan, -0.0};
+    std::vector<bool> leftNulls = {false, true, false, true, false, false, false, false};
+    std::vector<bool> rightNulls = {false, true, false, false, true, false, false, false};
+    std::vector<bool> expected = {true, true, false, false, false, true, false, true};
+    std::vector<bool> expectedNulls(expected.size(), false);
     TestComparisonOp<double, OMNI_DOUBLE>("equal_null_safe", left, leftNulls, right, rightNulls, expected, expectedNulls);
+}
+
+TEST_F(ComparisonTest, EqualNULLSafeNestedColumns)
+{
+    using namespace omniruntime::expressions;
+    constexpr int32_t rowSize = 6;
+    const DataTypePtr arrayType = std::make_shared<ArrayType>(DoubleType());
+    std::vector<DataTypePtr> rowFields{arrayType};
+    const DataTypePtr rowType = std::make_shared<RowType>(rowFields);
+    const auto nan = std::numeric_limits<double>::quiet_NaN();
+    double left[] = {nan, 0, -0.0, 1.0};
+    double right[] = {-nan, 0, 0.0, 1.0};
+    std::vector<int32_t> offsets{0, 2, 3, 4, 4, 4, 4};
+    const DataTypes types(std::vector<DataTypePtr>{arrayType, arrayType});
+    std::unique_ptr<VectorBatch> arrays(omniruntime::TestUtil::CreateArrayVectorBatch(types, offsets, rowSize, 4,
+        left, right));
+    VectorBatch rows(rowSize);
+    for (int32_t col = 0; col < 2; ++col) {
+        auto *array = static_cast<ArrayVector *>(arrays->Get(col));
+        array->SetNull(3);
+        array->GetElementVector()->SetNull(1);
+        if (col == 1) {
+            array->GetElementVector()->SetNull(3);
+        }
+        std::vector<std::shared_ptr<BaseVector>> fields{std::shared_ptr<BaseVector>(array->Slice(0, rowSize))};
+        rows.Append(new RowVector(rowSize, fields));
+        rows.Get(col)->SetNull(5);
+    }
+    arrays->Get(0)->SetNull(4);
+    rows.Get(0)->SetNull(4);
+    for (auto *input : {arrays.get(), &rows}) {
+        const auto &type = input == &rows ? rowType : arrayType;
+        FuncExpr expr("equal_null_safe", {new FieldExpr(0, type), new FieldExpr(1, type)}, BooleanType());
+        ExprVerifier verifier;
+        ASSERT_TRUE(verifier.VisitExpr(expr)) << verifier.GetUnSupportedReason();
+        ASSERT_TRUE(verifier.IsSupportVectorization());
+        ExecutionContext context;
+        context.SetResultRowSize(rowSize);
+        ExprEval eval(input, &context);
+        eval.VisitExpr(expr);
+        std::unique_ptr<BaseVector> result(eval.GetResult());
+        const bool expected[] = {true, true, false, true, false, true};
+        for (int32_t i = 0; i < rowSize; ++i) {
+            EXPECT_FALSE(result->IsNull(i));
+            EXPECT_EQ(static_cast<Vector<bool> *>(result.get())->GetValue(i), expected[i]);
+        }
+    }
 }
 
 TEST_F(ComparisonTest, EqualNULLSafeVarchar) {
