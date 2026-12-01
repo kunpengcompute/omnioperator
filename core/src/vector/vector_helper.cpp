@@ -1259,6 +1259,9 @@ void VectorHelper::ExpandElementVector(BaseVector *elementVec, type::DataTypeId 
             vec->Expand(newSize);
             break;
         }
+        case type::OMNI_ARRAY:
+            elementVec->Expand(newSize);
+            break;
         default:
             throw OmniException("ExpandElementVector", "Unsupported element type: " + std::to_string(typeId));
     }
