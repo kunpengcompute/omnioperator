@@ -28,7 +28,7 @@ OmniOperator算子加速组网规划的环境由4台服务器组成，使用存�
 
 |硬件环境|管理/计算/存储节点|
 |--|--|
-|处理器|鲲鹏920系列处理器<br>鲲鹏950处理器<br>![](./public_sys-resources/icon-caution.gif)**须知**<br>只有支持SVE（Scalable Vector Extension，可扩展向量指令集）指令集的服务器支持在Gluten上使能OmniOperator。您可以通过**cat /proc/cpuinfo \| grep sve \| head -n 1**查询是否支持SVE指令集，如果有输出则表示支持。|
+|处理器|鲲鹏920系列处理器<br>鲲鹏950处理器<br>只有支持SVE（Scalable Vector Extension，可扩展向量指令集）指令集的服务器支持在Gluten上使能OmniOperator。您可以通过**cat /proc/cpuinfo \| grep sve \| head -n 1**查询是否支持SVE指令集，如果有输出则表示支持。|
 |内存大小|384GB（12 * 32GB）|
 |内存频率|2666MHz|
 |网络|业务网络10GE<br>管理网络1GE|
@@ -128,7 +128,7 @@ OmniOperator算子加速组网规划的环境由4台服务器组成，使用存�
       <td>boostkit-omniop-hive-3.1.0-2.0.0-aarch64.zip</td>
       <td>开源</td>
       <td>使用OmniOperator算子加速计算底座时，Hive引擎扩展包。</td>
-      <td><a href="https://gitcode.com/boostkit/boostkit-bigdata/releases/download/Kunpeng-BoostKit-25.3.0-OmniOperator-release-hive/boostkit-omniop-hive-3.1.0-2.0.0-aarch64.zip">获取链接</a></td>
+      <td><a href="https://gitcode.com/boostkit/boostkit-bigdata/releases/download/Kunpeng-BoostKit-25.3.0-OmniOperator-release-hive/boostkit-omniop-hive-3.1.0-2.0.0-aarch64.zip">Hive引擎扩展包下载</a></td>
     </tr>
     <tr>
       <td rowspan="4">4</td>
@@ -136,25 +136,25 @@ OmniOperator算子加速组网规划的环境由4台服务器组成，使用存�
       <td>Boostkit-omniruntime-gluten-2.2.0.zip</td>
       <td>开源</td>
       <td>OmniOperator算子加速软件安装包（适配Gluten、Spark 3.5.2）。</td>
-      <td><a href="https://atomgit.com/openeuler/OmniOperator/releases/download/26.1.0-OmniOperator-2.2.0-release/BoostKit-omniruntime-gluten-2.2.0.zip">获取链接</a></td>
+      <td><a href="https://atomgit.com/openeuler/OmniOperator/releases/download/26.1.0-OmniOperator-2.2.0-release/BoostKit-omniruntime-gluten-2.2.0.zip">gluten-2.2.0下载</a></td>
     </tr>
     <tr>      
       <td>Boostkit-omniruntime-gluten-2.0.0.zip</td>
       <td>开源</td>
       <td>OmniOperator算子加速软件安装包（适配Gluten、Spark 3.4.3）。</td>
-      <td><a href="https://atomgit.com/openeuler/OmniOperator/releases/download/26.0.0-OmniOperator-2.1.0-release/BoostKit-omniruntime-gluten-2.0.0.zip">获取链接</a></td>
+      <td><a href="https://atomgit.com/openeuler/OmniOperator/releases/download/26.0.0-OmniOperator-2.1.0-release/BoostKit-omniruntime-gluten-2.0.0.zip">gluten-2.0.0下载</a></td>
     </tr>
     <tr>      
       <td>Boostkit-omniruntime-gluten-1.0.0.zip</td>
       <td>开源</td>
       <td>OmniOperator算子加速软件安装包（适配Gluten、Spark 3.3.1）。</td>
-      <td><a href="https://gitcode.com/openeuler/OmniOperator/releases/download/25.3.0-OmniOperator-1.0.0-release/BoostKit-omniruntime-gluten-1.0.0.zip">获取链接</a></td>
+      <td><a href="https://gitcode.com/openeuler/OmniOperator/releases/download/25.3.0-OmniOperator-1.0.0-release/BoostKit-omniruntime-gluten-1.0.0.zip">Dependency_library_Gluten.zip下载</a></td>
     </tr>
     <tr>      
       <td>Dependency_library_Gluten.zip</td>
       <td>开源</td>
       <td>Gluten运行时所依赖的库文件。</td>
-      <td><a href="https://gitcode.com/openeuler/OmniOperator/releases/download/26.1.0-OmniOperator-2.2.0-release/Dependency_library_Gluten.zip">获取链接</a></td>
+      <td><a href="https://gitcode.com/openeuler/OmniOperator/releases/download/26.1.0-OmniOperator-2.2.0-release/Dependency_library_Gluten.zip">BoostKit-omniruntime-gluten-2.2.0.zip下载</a></td>
     </tr>
     <tr>
       <td rowspan="1">5</td>
@@ -191,40 +191,40 @@ OmniOperator算子加速组网规划的环境由4台服务器组成，使用存�
 
     **表 1** 源码编译前需要配置的软件<a id="源码编译前需要配置的软件"></a>
 
-<table border="1" cellpadding="6" cellspacing="0">
-  <thead>
-    <tr>
-      <th>名称</th>
-      <th>版本要求</th>
-      <th>获取链接</th>
-    </tr>
-  </thead>
-  <tbody>
-    <tr>
-      <td rowspan="3">GCC/G++</td>
-      <td>openEuler 20.03：7.3.0</td>
-      <td><a href="https://mirrors.tuna.tsinghua.edu.cn/gnu/gcc/gcc-7.3.0/gcc-7.3.0.tar.gz" target="_blank">获取链接</a></td>
-    </tr>
-    <tr>
-      <td>openEuler 22.03：10.3.0</td>
-      <td><a href="https://mirrors.tuna.tsinghua.edu.cn/gnu/gcc/gcc-10.3.0/gcc-10.3.0.tar.gz" target="_blank">获取链接</a></td>
-    </tr>
-    <tr>
-      <td>openEuler 24.03：12.3.0</td>
-      <td><a href="https://mirrors.tuna.tsinghua.edu.cn/gnu/gcc/gcc-12.3.0/gcc-12.3.0.tar.gz" target="_blank">获取链接</a></td>
-    </tr>
-    <tr>
-      <td>Autoconf</td>
-      <td>2.69</td>
-      <td><a href="https://ftp.gnu.org/gnu/autoconf/autoconf-2.69.tar.gz" target="_blank">获取链接</a></td>
-    </tr>
-    <tr>
-      <td>CMake</td>
-      <td>3.20.5</td>
-      <td><a href="https://github.com/Kitware/CMake/releases/download/v3.20.5/cmake-3.20.5-linux-aarch64.tar.gz" target="_blank">获取链接</a></td>
-    </tr>
-  </tbody>
-</table>
+  <table border="1" cellpadding="6" cellspacing="0">
+    <thead>
+      <tr>
+        <th>名称</th>
+        <th>版本要求</th>
+        <th>获取链接</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td rowspan="3">GCC/G++</td>
+        <td>openEuler 20.03：7.3.0</td>
+        <td><a href="https://mirrors.tuna.tsinghua.edu.cn/gnu/gcc/gcc-7.3.0/gcc-7.3.0.tar.gz" target="_blank">gcc-7.3.0.tar.gz下载</a></td>
+      </tr>
+      <tr>
+        <td>openEuler 22.03：10.3.0</td>
+        <td><a href="https://mirrors.tuna.tsinghua.edu.cn/gnu/gcc/gcc-10.3.0/gcc-10.3.0.tar.gz" target="_blank">gcc-10.3.0.tar.gz下载</a></td>
+      </tr>
+      <tr>
+        <td>openEuler 24.03：12.3.0</td>
+        <td><a href="https://mirrors.tuna.tsinghua.edu.cn/gnu/gcc/gcc-12.3.0/gcc-12.3.0.tar.gz" target="_blank">gcc-12.3.0.tar.gz下载</a></td>
+      </tr>
+      <tr>
+        <td>Autoconf</td>
+        <td>2.69</td>
+        <td><a href="https://ftp.gnu.org/gnu/autoconf/autoconf-2.69.tar.gz" target="_blank">autoconf-2.69.tar.gz下载</a></td>
+      </tr>
+      <tr>
+        <td>CMake</td>
+        <td>3.20.5</td>
+        <td><a href="https://github.com/Kitware/CMake/releases/download/v3.20.5/cmake-3.20.5-linux-aarch64.tar.gz" target="_blank">cmake-3.20.5-linux-aarch64.tar.gz下载</a></td>
+      </tr>
+    </tbody>
+  </table>
 
 1. 编译安装GCC/G++。以7.3.0版本为例。安装其他版本时，请将下文命令中的`7.3.0`替换为[**表 1** 源码编译前需要配置的软件](#源码编译前需要配置的软件)中的对应版本。
 

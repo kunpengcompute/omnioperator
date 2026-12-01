@@ -89,7 +89,7 @@ Compressed class space size: 1073741824 Address: 0x0000000100000000
 
 在Spark执行INSERT语句且只有1个数据分区的场景下，当出现50个表连续SMJ（Sort Merge Join）操作时，可能会导致SMJ算子在堆外内存耗尽时调用new来申请vector内存，从而引发core dump问题。
 
-![](figures/9A6D576E-BF4E-45C1-AFB0-1DC31EFDF3A6.png)
+![Spark单分区执行50个SMJ算子时堆外内存耗尽引发core dump的报错堆栈截图](figures/9A6D576E-BF4E-45C1-AFB0-1DC31EFDF3A6.png)
 
 **关键过程、根本原因分析**
 
@@ -110,15 +110,16 @@ Compressed class space size: 1073741824 Address: 0x0000000100000000
 
 当使用Spark OmniOperator对包含大量变长类型列（如500列）的数据进行聚合查询时，SQL查询性能可能会下降。
 
-![](figures/zh-cn_image_0000001950071221.png)
+![500列cast string to double聚合查询开启算子加速前后的耗时对比柱状图，查询性能明显下降
+](figures/zh-cn_image_0000001950071221.png)
 
 **关键过程、根本原因分析<a name="zh-cn_topic_0000001921984084_zh-cn_topic_0000001454201442_section145813300553"></a>**
 
 在对变长类型列进行聚合操作时，需通过Codegen实现字符串到双精度浮点数的类型转换。由于Codegen本身存在编译开销，SQL查询的性能将受到编译时间和算子执行时间的双重影响。当超多列需要同时进行Codegen编译时，编译开销远大于OmniOperator算子执行时间，导致整体SQL查询性能慢。
 
-![](figures/zh-cn_image_0000001922362322.png)
+![超多列Codegen编译耗时与算子执行耗时占比对比图，编译开销明显大于算子执行时间](figures/zh-cn_image_0000001922362322.png)
 
-![](figures/zh-cn_image_0000001922202730.png)
+![回退Spark开源版本前后的多列聚合查询耗时对比图，回退后查询性能明显回升](figures/zh-cn_image_0000001922202730.png)
 
 **结论、解决方案及效果<a name="zh-cn_topic_0000001921984084_section239217135912"></a>**
 
@@ -130,7 +131,7 @@ Compressed class space size: 1073741824 Address: 0x0000000100000000
 
 某些SQL包含Group By算子，Hive OmniOperator会出现Unable to create serializer "org.apache.hive.com.esotericsoftware.kryo.serializers.FieldSerializer" for class: com.huawei.boostkit.hive.OmniGroupByOperator报错。
 
-![](figures/zh-cn_image_0000002070583738.png)
+![Hive OmniOperator执行Group By算子时报Unable to create serializer错误的运行日志截图](figures/zh-cn_image_0000002070583738.png)
 
 **关键过程、根本原因分析<a name="zh-cn_topic_0000002070738706_zh-cn_topic_0000001921984084_zh-cn_topic_0000001454201442_section145813300553"></a>**
 
@@ -206,3 +207,9 @@ cmake ..   -DCMAKE_CXX_STANDARD=17   -DCMAKE_CXX_STANDARD_REQUIRED=ON   -DABSL_P
 make -j32
 make install
 ```
+
+## 修订记录
+
+| 文档版本 | 发布日期 | 修改说明 |
+| --- | --- | --- |
+| 01 | 2026-12-30 | 第一次正式发布。 |
