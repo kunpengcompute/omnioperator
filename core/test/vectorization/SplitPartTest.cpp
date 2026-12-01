@@ -8,11 +8,14 @@
  */
 
 #include <gtest/gtest.h>
+#include <limits>
 #include <string>
 #include <vector>
 #include <optional>
 
 #include "test/util/test_util.h"
+#include "util/omni_exception.h"
+#include "vectorization/functions/String.h"
 #include "vectorization/registration/Register.h"
 #include "vectorization/VectorFunction.h"
 #include "codegen/func_signature.h"
@@ -111,6 +114,55 @@ public:
         ASSERT_NO_THROW(fn->Apply(args, outputType, result, &ctx));
     }
 };
+
+TEST(SplitPartTest, SparkIntegerIndex)
+{
+    const std::vector<std::string> inputs = {
+        "a.b.", "aaa", "ab", "ab", "a..b", "", "a", "a", "a", "\xe1\x80", "\xffZ", "\xffZ"};
+    const std::vector<std::string> delimiters = {".", "aa", "", "", ".", "", ".", ".", ".", ".", "\xfe", ""};
+    const std::vector<int32_t> indices = {-1, -1, -1, 2, 2, 1, 0, 1, 1, 1, 2, 1};
+    const std::vector<std::optional<std::string>> expected = {
+        "", "a", "ab", "", "", "", std::nullopt, std::nullopt, std::nullopt, "\xef\xbf\xbd", "Z", "\xffZ"};
+    std::unique_ptr<BaseVector> input(SplitPartFunctionTestHelper::CreateStringVector(inputs));
+    std::unique_ptr<BaseVector> delimiter(SplitPartFunctionTestHelper::CreateStringVector(delimiters));
+    std::unique_ptr<BaseVector> index(VectorHelper::CreateFlatVector(OMNI_INT, indices.size()));
+    index->SetIsField(true);
+    auto *indexVector = static_cast<Vector<int32_t> *>(index.get());
+    for (size_t i = 0; i < indices.size(); ++i) {
+        indexVector->SetValue(i, indices[i]);
+    }
+    input->SetNull(6);
+    delimiter->SetNull(7);
+    index->SetNull(8);
+    BaseVector *result = nullptr;
+    SplitPartFunctionTestHelper::ExecuteSplitPart(input.get(), delimiter.get(), index.get(), result);
+    std::unique_ptr<BaseVector> resultGuard(result);
+    SplitPartFunctionTestHelper::ValidateStringResult(result, expected, inputs.size());
+}
+
+TEST(SplitPartTest, SparkInvalidIntegerIndex)
+{
+    SparkSplitPartFunction<std::string> function;
+    const std::string_view input = "a.b";
+    const std::string_view delimiter = ".";
+    std::string result;
+    for (const int32_t index : {0, std::numeric_limits<int32_t>::min()}) {
+        SCOPED_TRACE(index);
+        EXPECT_THROW(function.callNullable(result, &input, &delimiter, &index),
+            omniruntime::exception::OmniException);
+    }
+}
+
+TEST(SplitPartTest, SparkIntegerIndexStringSignatures)
+{
+    for (const auto input : {OMNI_CHAR, OMNI_VARCHAR}) {
+        for (const auto delimiter : {OMNI_CHAR, OMNI_VARCHAR}) {
+            auto signature = std::make_shared<FunctionSignature>(
+                "split_part", std::vector<DataTypeId>{input, delimiter, OMNI_INT}, OMNI_VARCHAR);
+            EXPECT_NE(VectorFunction::Find(signature), nullptr);
+        }
+    }
+}
 
 // Test basic split functionality
 TEST(SplitPartTest, BasicSplit) {

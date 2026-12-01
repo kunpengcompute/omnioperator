@@ -1494,6 +1494,111 @@ struct SplitPartFunction {
     }
 };
 
+/// Spark's INT overload follows ElementAt(StringSplitSQL(...)).
+template <typename T>
+struct SparkSplitPartFunction {
+private:
+    static size_t MalformedUtf8Length(std::string_view bytes)
+    {
+        const auto lead = static_cast<unsigned char>(bytes[0]);
+        if (lead < 0xe0 || lead > 0xf4 || bytes.size() == 1) {
+            return 1;
+        }
+        const auto second = static_cast<unsigned char>(bytes[1]);
+        if ((second & 0xc0) != 0x80 || (lead == 0xe0 && second < 0xa0) ||
+            (lead == 0xf0 && second < 0x90) || (lead == 0xf4 && second >= 0x90)) {
+            return 1;
+        }
+        const size_t width = lead < 0xf0 ? 3 : 4;
+        size_t length = 2;
+        while (length < width && length < bytes.size() &&
+            (static_cast<unsigned char>(bytes[length]) & 0xc0) == 0x80) {
+            ++length;
+        }
+        return length;
+    }
+
+    // StringSplitSQL decodes through Java String for a non-empty delimiter.
+    // Match its replacement of each malformed UTF-8 sequence with U+FFFD.
+    static std::string_view NormalizeUtf8(std::string_view bytes, std::string &normalized)
+    {
+        size_t start = 0;
+        for (size_t pos = 0; pos < bytes.size();) {
+            int width = 0;
+            const auto codePoint = Utf8FirstCodepoint(bytes.data() + pos, bytes.size() - pos, width);
+            if (codePoint >= 0 && codePoint <= 0x10ffff) {
+                pos += width;
+            } else {
+                normalized.append(bytes.substr(start, pos - start));
+                normalized.append("\xef\xbf\xbd");
+                pos += MalformedUtf8Length(bytes.substr(pos));
+                start = pos;
+            }
+        }
+        if (start == 0) {
+            return bytes;
+        }
+        normalized.append(bytes.substr(start));
+        return normalized;
+    }
+
+public:
+    ALWAYS_INLINE bool callNullable(std::string &result, const std::string_view *input,
+        const std::string_view *delimiter, const int32_t *index)
+    {
+        if (input == nullptr || delimiter == nullptr || index == nullptr) {
+            return false;
+        }
+        if (*index == 0) {
+            OMNI_THROW("Runtime Error:", "[INVALID_INDEX_OF_ZERO] The index 0 is invalid. "
+                "An index shall be either < 0 or > 0 (the first element has index 1).");
+        }
+        if (*index == std::numeric_limits<int32_t>::min()) {
+            // Spark's ElementAt checks abs(index) in INT and fails on this ordinal.
+            OMNI_THROW("Runtime Error:", "Array index out of bounds for split_part: -2147483648");
+        }
+
+        result.clear();
+        if (delimiter->empty()) {
+            // Spark StringSplitSQL treats an empty delimiter as one field.
+            if (*index == 1 || *index == -1) {
+                result.assign(*input);
+            }
+            return true;
+        }
+
+        std::string normalizedInput;
+        std::string normalizedDelimiter;
+        const auto text = NormalizeUtf8(*input, normalizedInput);
+        const auto separator = NormalizeUtf8(*delimiter, normalizedDelimiter);
+        int64_t field = *index;
+        if (field < 0) {
+            // Count forward to preserve non-overlapping matches of a literal delimiter.
+            size_t match = text.find(separator);
+            while (match != std::string_view::npos) {
+                ++field;
+                match = text.find(separator, match + separator.size());
+            }
+            field += 2; // Include the final field and convert to a one-based ordinal.
+        }
+
+        size_t start = 0;
+        while (field > 0) {
+            const size_t end = text.find(separator, start);
+            if (field == 1) {
+                result.assign(text.substr(start, end == std::string_view::npos ? end : end - start));
+                break;
+            }
+            if (end == std::string_view::npos) {
+                break;
+            }
+            start = end + separator.size();
+            --field;
+        }
+        return true;
+    }
+};
+
 
 /// translate function
 /// translate(string, match, replace) -> varchar
