@@ -50,6 +50,8 @@ TEST(FDBigInteger, DoubleToStringTest)
 {
     EXPECT_EQ(DoubleToString::DoubleToStringConverter(-1.7976931348623157E308), "-1.7976931348623157E308");
     EXPECT_EQ(DoubleToString::DoubleToStringConverter(1.23E34), "1.23E34");
+    EXPECT_EQ(DoubleToString::DoubleToStringConverter(-5.401003022090661E-284), "-5.401003022090661E-284");
+    EXPECT_EQ(DoubleToString::DoubleToStringConverter(1.0609978955E-314), "1.0609978955E-314");
     EXPECT_EQ(DoubleToString::DoubleToStringConverter(3.1415926535437834), "3.1415926535437833");
     EXPECT_EQ(DoubleToString::DoubleToStringConverter(-9.881086091829435E16), "-9.8810860918294352E16");
     EXPECT_EQ(DoubleToString::DoubleToStringConverter(37.9853125), "37.9853125");

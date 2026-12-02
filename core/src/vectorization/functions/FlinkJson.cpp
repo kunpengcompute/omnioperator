@@ -38,6 +38,70 @@ struct PathResult {
     bool lax = false;
 };
 
+// Preserve large integer tokens through RapidJSON's DOM without rounding them to double.
+// 0xff is not a valid byte in a UTF-8 string and cannot be produced by a JSON escape.
+constexpr char BIG_INTEGER_TAG = static_cast<char>(0xff);
+
+bool IsDigit(char ch)
+{
+    return ch >= '0' && ch <= '9';
+}
+
+std::string PreserveBigIntegers(std::string_view input)
+{
+    std::string rewritten;
+    size_t copied = 0;
+    for (size_t pos = 0; pos < input.size();) {
+        if (input[pos] == '"') {
+            for (++pos; pos < input.size();) {
+                char ch = input[pos++];
+                if (ch == '"' || (ch == '\\' && pos == input.size())) {
+                    break;
+                }
+                if (ch == '\\') {
+                    ++pos;
+                }
+            }
+        } else if (input[pos] == '-' || IsDigit(input[pos])) {
+            const size_t start = pos++;
+            const size_t digits = start + (input[start] == '-' ? 1 : 0);
+            while (pos < input.size() && IsDigit(input[pos])) {
+                ++pos;
+            }
+            const bool fractionOrExponent = pos < input.size() && (input[pos] == '.' ||
+                input[pos] == 'e' || input[pos] == 'E');
+            if (fractionOrExponent) {
+                while (pos < input.size() && (IsDigit(input[pos]) ||
+                    std::string_view(".eE+-").find(input[pos]) != std::string_view::npos)) {
+                    ++pos;
+                }
+            } else if (pos - digits > 18 && input[digits] != '0' &&
+                (pos == input.size() || std::string_view(" \t\r\n,]}").find(input[pos]) != std::string_view::npos)) {
+                rewritten.append(input.substr(copied, start - copied));
+                rewritten.push_back('"');
+                rewritten.push_back(BIG_INTEGER_TAG);
+                rewritten.append(input.substr(start, pos - start));
+                rewritten.push_back('"');
+                copied = pos;
+            }
+        } else {
+            ++pos;
+        }
+    }
+    if (copied != 0) {
+        rewritten.append(input.substr(copied));
+    }
+    return rewritten;
+}
+
+std::string_view BigIntegerToken(const rapidjson::Value &value)
+{
+    if (value.IsString() && value.GetStringLength() > 0 && value.GetString()[0] == BIG_INTEGER_TAG) {
+        return {value.GetString() + 1, value.GetStringLength() - 1};
+    }
+    return {};
+}
+
 std::string_view TrimPath(std::string_view path)
 {
     const auto start = path.find_first_not_of(" \t\n\r\f\v");
@@ -117,6 +181,13 @@ PathResult ResolvePath(rapidjson::Document &document, std::string_view input, st
     const auto missing = lax ? PathStatus::EMPTY : PathStatus::ERROR;
     if (path.empty() || path.front() != '$') {
         return {PathStatus::ERROR};
+    }
+    if (input.find(BIG_INTEGER_TAG) != std::string_view::npos) {
+        return {missing};
+    }
+    const auto rewritten = PreserveBigIntegers(input);
+    if (!rewritten.empty()) {
+        input = rewritten;
     }
     document.Parse<rapidjson::kParseFullPrecisionFlag | rapidjson::kParseStopWhenDoneFlag>(input.data(), input.size());
     if (document.HasParseError()) {
@@ -200,7 +271,10 @@ using JsonWriter = rapidjson::Writer<rapidjson::StringBuffer>;
 
 void WriteQueryValue(JsonWriter &writer, const rapidjson::Value &value)
 {
-    if (value.IsObject()) {
+    const auto integer = BigIntegerToken(value);
+    if (!integer.empty()) {
+        writer.RawValue(integer.data(), integer.size(), rapidjson::kNumberType);
+    } else if (value.IsObject()) {
         // Jackson keeps the first insertion position and the last value of each member.
         std::unordered_map<std::string_view, const rapidjson::Value *> members;
         for (const auto &member : value.GetObject()) {
@@ -262,7 +336,9 @@ void JsonValueFunction::Apply(std::stack<BaseVector *> &args, const type::DataTy
         rapidjson::Document parsed;
         const auto found = ResolvePath(parsed, document, path);
         std::string value;
-        if (found.status != PathStatus::FOUND || !util::FormatJsonScalar(*found.value, value)) {
+        if (found.status == PathStatus::FOUND && !BigIntegerToken(*found.value).empty()) {
+            value.assign(BigIntegerToken(*found.value));
+        } else if (found.status != PathStatus::FOUND || !util::FormatJsonScalar(*found.value, value)) {
             const bool empty = found.status == PathStatus::EMPTY || found.lax;
             int32_t behavior = 0;
             VectorHelper::GetValueFromVector(inputs[empty ? 2 : 4].get(), row, behavior);
