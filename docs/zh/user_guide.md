@@ -240,11 +240,12 @@ OmniOperator算子加速安装所需Spark引擎扩展包和OmniOperator算子加
         ```
 
 4. 配置SparkExtension。
-    1. 在管理节点创建`/opt/omni-operator/`目录作为安装OmniOperator算子加速的根目录，进入该目录。
+    1. 在管理节点创建`/opt/omni-operator/`目录作为安装OmniOperator算子加速的根目录，进入该目录，并在该目录下创建`lib`目录。
 
         ```shell
         mkdir /opt/omni-operator
         cd /opt/omni-operator
+        mkdir lib
         ```
 
     2. 从《[安装指南](installation_guide.md)》的“软件安装包获取”中获取`Dependency_library_openeuler22.03.zip`，并上传到`/opt/omni-operator`目录下，再将适用于对应操作系统的内容解压并拷贝到`/opt/omni-operator/lib`目录下。
@@ -1467,7 +1468,7 @@ OmniOperator算子加速特性支持Spark引擎，需在管理节点和所有计
     >
     >Spark 3.4.3 需获取依赖包有BoostKit-omniruntime-gluten-2.0.0.zip、Dependency_library_Gluten.zip。
     >
-    >Spark 3.5.2 需获取依赖包有BoostKit-omniruntime-gluten-3.0.0.zip、Dependency_library_Gluten.zip。
+    >Spark 3.5.2 需获取依赖包有BoostKit-omniruntime-gluten-2.2.0.zip、Dependency_library_Gluten.zip。
     >
     >以下安装步骤以Spark3.5.2为例。
 
@@ -2233,8 +2234,8 @@ OmniOperator算子加速特性支持Hive引擎，需在管理节点安装Hive引
 
 1. 安装Hive引擎，具体请参见《[安装指南](installation_guide.md)》的`环境要求`。
 2. 下载HiveExtension插件包并解压。
-    1. 从《[安装指南](installation_guide.md)》的`环境要求`下载boostkit-omniop-hive-3.1.0-2.0.0-aarch64.zip并解压，获得boostkit-omniop-spark-3.1.1-2.0.0-aarch64-openeuler.zip（NEON实现）和boostkit-omniop-spark-3.1.1-2.0.0-aarch64-openeuler-sve.zip（SVE实现）两个包， 依据机型是否支持NEON、SVE指令进行选择。
-    2. 然后解压boostkit-omniop-spark-3.1.1-2.0.0-aarch64-openeuler.zip（NEON实现）或boostkit-omniop-spark-3.1.1-2.0.0-aarch64-openeuler-sve.zip（SVE实现），获得boostkit-omniop-hive-3.1.0-2.0.0-aarch64.jar并上传至集群管理节点。
+    1. 从《[安装指南](installation_guide.md)》的`环境要求`下载boostkit-omniop-hive-3.1.0-2.0.0-aarch64.zip并解压，获得boostkit-omniop-hive-3.1.0-2.0.0-aarch64-openeuler.zip（NEON实现）和boostkit-omniop-hive-3.1.0-2.0.0-aarch64-openeuler-sve.zip（SVE实现）两个包， 依据机型是否支持NEON、SVE指令进行选择。
+    2. 然后解压boostkit-omniop-hive-3.1.0-2.0.0-aarch64-openeuler.zip（NEON实现）或boostkit-omniop-hive-3.1.0-2.0.0-aarch64-openeuler-sve.zip（SVE实现），获得boostkit-omniop-hive-3.1.0-2.0.0-aarch64.jar并上传至集群管理节点。
 
 3. 安装openEuler操作系统的HiveExtension依赖。
 
