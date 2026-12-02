@@ -221,7 +221,7 @@ TEST(IsDecimalTest, ConstEncoding) {
     delete result;
 }
 
-// Non-null numeric input -> true; NULL numeric row -> false. Output never NULL.
+// Flink passes the primitive default value to IS_DECIMAL for a NULL integer.
 TEST(IsDecimalTest, NumericInput) {
     std::vector<int32_t> in = {123, -7, 0};
     BaseVector* input = CreateIntVector(in);
@@ -233,7 +233,7 @@ TEST(IsDecimalTest, NumericInput) {
     ASSERT_NE(resultVec, nullptr);
     ExpectAllNotNull(result, in.size());
     EXPECT_TRUE(resultVec->GetValue(0));
-    EXPECT_FALSE(resultVec->GetValue(1));  // NULL numeric -> false
+    EXPECT_TRUE(resultVec->GetValue(1));
     EXPECT_TRUE(resultVec->GetValue(2));
     delete result;
 }

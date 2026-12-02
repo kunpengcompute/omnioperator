@@ -14,7 +14,7 @@
 namespace omniruntime::vectorization {
 
 /// Registers IS_DECIMAL for VARCHAR/CHAR (Java Double.parseDouble grammar) and
-/// numeric input types (always true for non-null, matching Flink instanceof-numeric).
+/// numeric input types (true for primitives and false for DECIMAL, matching Flink codegen).
 /// Registration name: "is_decimal" (lowercase, no prefix — Path B convention).
 void RegisterIsDecimalFunction(const std::string &name);
 

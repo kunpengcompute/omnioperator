@@ -1262,42 +1262,6 @@ struct LPadFunction : public PadFunctionBase<true, T> {};
 template <typename T>
 struct RPadFunction : public PadFunctionBase<false, T> {};
 
-/// Flink LPAD/RPAD (SqlFunctionUtils.lpad/rpad). Same pad/truncate body as Spark, but:
-///   - size < 0            -> NULL   (Spark pad returns '')
-///   - padString empty     -> NULL   (Spark pad returns '')
-///   - size == 0           -> ''
-/// size is counted in Unicode characters, matching PadFunctionBase.
-template <bool lpad, typename T>
-struct FlinkPadFunctionBase {
-    ALWAYS_INLINE bool call(std::string &result, const std::string_view &string,
-        const int64_t &size, const std::string_view &padString)
-    {
-        if (size < 0 || padString.empty()) {
-            return false;
-        }
-        if (static_cast<size_t>(size) > pad_detail::kPadMaxSize) {
-            result.clear();
-            return true;
-        }
-        return pad_detail::ComputePad<lpad>(result, string, size, padString);
-    }
-
-    ALWAYS_INLINE bool callNullable(std::string &result, const std::string_view *string,
-        const int64_t *size, const std::string_view *padString)
-    {
-        if (string == nullptr || size == nullptr || padString == nullptr) {
-            return false;
-        }
-        return call(result, *string, *size, *padString);
-    }
-};
-
-template <typename T>
-struct FlinkLPadFunction : public FlinkPadFunctionBase<true, T> {};
-
-template <typename T>
-struct FlinkRPadFunction : public FlinkPadFunctionBase<false, T> {};
-
 /// overlay function
 /// overlay(input, replace, pos, len) -> varchar
 /// Replaces len characters of input starting at 1-based position pos with replace.

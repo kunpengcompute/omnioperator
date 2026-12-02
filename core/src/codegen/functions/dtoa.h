@@ -39,7 +39,7 @@ public:
 
     void Resize(int size)
     {
-        nWords = size;
+        length = size;
     }
 
     /**
@@ -305,7 +305,8 @@ private:
 
     void MulAddMe(int iv, int addend);
 
-    int data[MAX_DATA_LENGTH]{0};
+    static constexpr std::size_t MAX_BIG_INTEGER_WORDS = 40;
+    int data[MAX_BIG_INTEGER_WORDS]{0};
     int offset = 0;
     int nWords = 0;
     int length = 0;

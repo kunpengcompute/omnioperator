@@ -17,12 +17,12 @@
  */
 
 #include "JsonString.h"
+#include "codegen/functions/dtoa.h"
 #include "vector/vector.h"
 #include "type/data_type.h"
 #include "util/type_util.h"
 #include <cmath>
 #include <cstdio>
-#include <sstream>
 #include <string>
 
 namespace omniruntime::vectorization {
@@ -86,7 +86,9 @@ void JsonStringFunction::appendToJson(BaseVector *vec, int32_t row, const DataTy
         }
         case OMNI_FLOAT: {
             float v = getValueFromVector<float>(vec, row);
-            out.append(formatDouble(static_cast<double>(v)));
+            out.append(std::isfinite(v)
+                ? codegen::function::DoubleToString::FloatToStringConverter(v)
+                : formatDouble(v));
             break;
         }
         case OMNI_DOUBLE: {
@@ -249,19 +251,14 @@ void JsonStringFunction::escapeJsonString(const std::string_view &s, std::string
 
 std::string JsonStringFunction::formatDouble(double v) const
 {
-    // Match ToJsonFunction's behavior: default ostringstream precision (6 significant
-    // digits) already produces compact output ("3.14", "1.5", "1" for 1.0). We guard
-    // NaN/Inf explicitly since JSON has no literal for them and the default stream
-    // output ("nan"/"inf") would produce invalid JSON.
+    // Jackson uses Java's double rendering and quotes non-finite values.
     if (std::isnan(v)) {
         return "\"NaN\"";
     }
     if (std::isinf(v)) {
         return v > 0 ? "\"Infinity\"" : "\"-Infinity\"";
     }
-    std::ostringstream oss;
-    oss << v;
-    return oss.str();
+    return codegen::function::DoubleToString::DoubleToStringConverter(v);
 }
 
 template <typename T>

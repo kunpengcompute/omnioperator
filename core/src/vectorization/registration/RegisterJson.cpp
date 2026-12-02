@@ -11,6 +11,7 @@
  #include "../functions/GetJsonObject.h"
  #include "../functions/IsJson.h"
  #include "../functions/JsonExists.h"
+ #include "../functions/FlinkJson.h"
  #include "../functions/JsonString.h"
  #include "RegistrationHelpers.h"
  
@@ -83,6 +84,18 @@
      VectorFunction::RegisterVectorFunction(prefix + "json_exists",
          {OMNI_CHAR, OMNI_VARCHAR, OMNI_VARCHAR}, OMNI_BOOLEAN, jsonExistsFunc);
 
+     // JSONParser expands ON EMPTY / ON ERROR and the wrapper to explicit arguments.
+     auto jsonValue = std::make_shared<JsonValueFunction>();
+     for (auto documentType : {OMNI_VARCHAR, OMNI_CHAR}) {
+         for (auto pathType : {OMNI_CHAR, OMNI_VARCHAR}) {
+             VectorFunction::RegisterVectorFunction(prefix + "json_value",
+                 {documentType, pathType, OMNI_INT, OMNI_VARCHAR, OMNI_INT, OMNI_VARCHAR}, OMNI_VARCHAR, jsonValue);
+             RegisterFunction<JsonQueryFunction, std::string, std::string_view, std::string_view, int32_t,
+                 int32_t, int32_t>(prefix + "json_query",
+                 {documentType, pathType, OMNI_INT, OMNI_INT, OMNI_INT}, OMNI_VARCHAR);
+         }
+     }
+
      // json_string: Flink SQL JSON_STRING(value). Serializes a scalar or composite value
      // into a JSON string. NULL input -> NULL output. Same instance handles all registered
      // input types (dispatch happens inside Apply via the vector's type id).
@@ -104,4 +117,3 @@
      VectorFunction::RegisterVectorFunction(prefix + "json_string", {OMNI_ROW}, OMNI_VARCHAR, jsonStringFunc);
  }
  }
- 

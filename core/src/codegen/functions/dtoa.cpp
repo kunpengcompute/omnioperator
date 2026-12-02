@@ -169,7 +169,7 @@ FDBigInteger FDBigInteger::Mul(int i)
     if (nWords == 0) {
         return *this;
     }
-    int r[MAX_DATA_LENGTH]{0};
+    int r[MAX_BIG_INTEGER_WORDS]{0};
     Mul(data, nWords, i, r);
     return {r, offset, nWords + 1};
 }
@@ -183,7 +183,7 @@ FDBigInteger FDBigInteger::LeftShift(int shift)
     int bitCount = shift & 0x1f;
     if (isImmutable) {
         if (bitCount == 0) {
-            int newData[MAX_DATA_LENGTH]{0};
+            int newData[MAX_BIG_INTEGER_WORDS]{0};
             int count = nWords * static_cast<int>(sizeof(int));
             memcpy(newData, data, count);
             return {newData, offset + wordCount, nWords};
@@ -192,7 +192,7 @@ FDBigInteger FDBigInteger::LeftShift(int shift)
             int idx = nWords - 1;
             int prev = data[idx];
             int hi = Unsigned32RightShift(prev, antiCount);
-            int result[MAX_DATA_LENGTH]{0};
+            int result[MAX_BIG_INTEGER_WORDS]{0};
             int tmpLen = 0;
             if (hi != 0) {
                 tmpLen = nWords + 1;
@@ -225,7 +225,7 @@ FDBigInteger FDBigInteger::LeftShift(int shift)
                 int idx = nWords - 1;
                 int prev = data[idx];
                 int hi = Unsigned32RightShift(prev, antiCount);
-                int src[MAX_DATA_LENGTH]{0};
+                int src[MAX_BIG_INTEGER_WORDS]{0};
                 memcpy(src, data, nWords * sizeof(int));
                 if (hi != 0) {
                     if (nWords == DataSize()) {
@@ -297,7 +297,7 @@ int FDBigInteger::AddAndCmp(const FDBigInteger &x, const FDBigInteger &y)
             return -1;
         }
         // here sum.nWords == nWords
-        Unsigned64RightShift(top, 32);
+        top = Unsigned64RightShift(top, 32);
         long v = (data[nWords - 1] & LONG_MASK);
         if (v < top) {
             return -1;
@@ -315,7 +315,7 @@ FDBigInteger FDBigInteger::MulBy10()
         return *this;
     }
     if (isImmutable) {
-        int res[MAX_DATA_LENGTH]{0};
+        int res[MAX_BIG_INTEGER_WORDS]{0};
         res[nWords] = MulAndCarryBy10(data, nWords, res);
         return {res, offset, nWords + 1};
     } else {
@@ -430,7 +430,7 @@ FDBigInteger FDBigInteger::ValueOfMulPow52(long value, int p5, int p2)
             }
         } else {
             FDBigInteger pow5 = Big5Pow(p5);
-            int r[MAX_DATA_LENGTH]{0};
+            int r[MAX_BIG_INTEGER_WORDS]{0};
             int len = 0;
             if (v1 == 0) {
                 len = pow5.nWords + 1 + ((p2 != 0) ? 1 : 0);
@@ -611,7 +611,7 @@ FDBigInteger FDBigInteger::Add(const FDBigInteger &other)
         small = *this;
         smallLen = tSize;
     }
-    int r[MAX_DATA_LENGTH]{0};
+    int r[MAX_BIG_INTEGER_WORDS]{0};
     int i = 0;
     long carry = 0L;
     for (; i < smallLen; i++) {
@@ -644,7 +644,7 @@ long FDBigInteger::MulDiffMe(long q, FDBigInteger &s)
             }
         } else {
             deltaSize = -deltaSize;
-            int rd[MAX_DATA_LENGTH]{0};
+            int rd[MAX_BIG_INTEGER_WORDS]{0};
             int sIndex = 0;
             int rIndex = 0;
             int *sd = s.data;
@@ -682,7 +682,7 @@ FDBigInteger FDBigInteger::Mul(FDBigInteger other)
     if (other.Size() == 1) {
         return Mul(other.data[0]);
     }
-    int r[MAX_DATA_LENGTH]{0};
+    int r[MAX_BIG_INTEGER_WORDS]{0};
     Mul(data, nWords, other.data, other.nWords, r);
     return {r, offset + other.offset, nWords + other.nWords};
 }
@@ -918,8 +918,8 @@ void DoubleToString::Dtoa(int binExp, long fractBits, int nSignificantBits, bool
                 low = false;
             }
             while (!low && !high) {
-                b = 10 * (b % s);
                 q = b / s;
+                b = 10 * (b % s);
                 bool overflow = __builtin_mul_overflow(m, 10, &m);
                 if (!overflow) {
                     low = (b < m);

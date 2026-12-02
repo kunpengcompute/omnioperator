@@ -3,13 +3,12 @@
  * Description: IS_DECIMAL function implementation.
  *   IS_DECIMAL(string) -> boolean.
  *   Returns true if string can be parsed to a valid numeric, otherwise false.
- *   NULL input returns false (output is NOT null); empty string -> false.
+ *   NULL and empty strings return false.
  *   Aligned with Flink SqlFunctionUtils.isDecimal, which reduces to whether the
  *   string is accepted by Java Double.parseDouble (covers Integer/Long/Double).
  *
- * Uses Path B (VectorFunction) so NULL input rows can be mapped to a non-NULL
- * `false` output (Flink semantics), which the SimpleFunction default null
- * propagation (NULL in -> NULL out) cannot express.
+ * Uses VectorFunction because the result is never NULL. The result for a NULL
+ * operand depends on how Flink codegen represents that operand's type.
  *
  * The parser is hand-written to match Java Double.parseDouble (used by Flink
  * SqlFunctionUtils.isDecimal via isInteger || isLong || isDouble). Differences
@@ -161,14 +160,16 @@ public:
         result = VectorHelper::CreateFlatVector(outputType->GetId(), rowSize);
         auto *resultVec = static_cast<Vector<bool> *>(result);
 
-        // Flink semantics: numeric input -> true (isDecimal: instanceof numeric),
-        // except NULL input -> false. String input parsed as Java Double. Output never NULL.
-        const bool numericInput = IsNumericType(inputVec->GetTypeId());
+        // Flink codegen passes primitive numeric values even for NULL rows. It passes
+        // DecimalData for DECIMAL, which isDecimal(Object) does not recognize.
+        const auto type = inputVec->GetTypeId();
+        const bool numericInput = IsNumericType(type);
+        const bool primitiveNumeric = numericInput && type != OMNI_DECIMAL64 && type != OMNI_DECIMAL128;
 
         for (int32_t row = 0; row < rowSize; ++row) {
             bool value = false;
             if (numericInput) {
-                value = !inputVec->IsNull(row);
+                value = primitiveNumeric;
             } else if (!inputVec->IsNull(row)) {
                 std::string_view s = GetStringValueFromVector(inputVec, row);
                 // Flink semantics: empty string -> false
@@ -210,7 +211,7 @@ void RegisterIsDecimalFunction(const std::string &name)
     // String input types (CHAR/VARCHAR): parse as numeric per Java Double.parseDouble grammar.
     VectorFunction::RegisterVectorFunction(name, {OMNI_VARCHAR}, OMNI_BOOLEAN, isDecimalFunction);
     VectorFunction::RegisterVectorFunction(name, {OMNI_CHAR}, OMNI_BOOLEAN, isDecimalFunction);
-    // Numeric input types (Flink OperandTypes.NUMERIC): non-null -> true.
+    // Numeric input types accepted by Flink's operand checker.
     VectorFunction::RegisterVectorFunction(name, {OMNI_BYTE}, OMNI_BOOLEAN, isDecimalFunction);
     VectorFunction::RegisterVectorFunction(name, {OMNI_SHORT}, OMNI_BOOLEAN, isDecimalFunction);
     VectorFunction::RegisterVectorFunction(name, {OMNI_INT}, OMNI_BOOLEAN, isDecimalFunction);
