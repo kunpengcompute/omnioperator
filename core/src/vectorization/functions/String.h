@@ -2371,6 +2371,23 @@ inline bool EncodeUtf16(std::string& result, const std::string_view& input)
 
 } // namespace encode_detail
 
+// Flink binary casts measure the target length in bytes. Fixed targets are zero-padded.
+template <typename T>
+struct FlinkBinaryCastFunction {
+    ALWAYS_INLINE bool call(std::string& result, const std::string_view& input, int32_t length, int32_t fixedLength)
+    {
+        if (length < 0) {
+            return false;
+        }
+        const auto width = static_cast<size_t>(length);
+        result.assign(input.substr(0, width));
+        if (fixedLength != 0) {
+            result.resize(width, '\0');
+        }
+        return true;
+    }
+};
+
 template <typename T>
 struct EncodeFunction {
     ALWAYS_INLINE bool call(std::string& result, const std::string_view& input,
