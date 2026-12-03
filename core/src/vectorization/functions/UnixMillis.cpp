@@ -25,6 +25,7 @@ namespace {
 class UnixMillisFunction : public VectorFunction {
 public:
     // Popped arguments stay owned by the caller.
+    bool ReleasesInputs() const override { return false; }
 
     void Apply(std::stack<BaseVector *> &args, const DataTypePtr &outputType, BaseVector *&result,
         op::ExecutionContext *context) const override

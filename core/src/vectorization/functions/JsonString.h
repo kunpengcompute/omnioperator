@@ -36,6 +36,7 @@ public:
         BaseVector *&result, ExecutionContext *context) const override;
 
     // Popped arguments stay owned by the caller.
+    bool ReleasesInputs() const override { return false; }
 
     // --- Public serialization helpers (shared with JsonObjectFunction) ---
     // Recursively serialize vec[row] (logical type `type`) as JSON text appended to `out`.

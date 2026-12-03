@@ -26,6 +26,7 @@ public:
         ExecutionContext *context) const override;
 
     // Popped arguments stay owned by the caller.
+    bool ReleasesInputs() const override { return false; }
 
 private:
     void appendToJson(BaseVector *vec, int32_t row, const DataType *type, std::string &out) const;

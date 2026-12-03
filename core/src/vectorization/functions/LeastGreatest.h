@@ -46,6 +46,7 @@ public:
         ExecutionContext *context) const override;
 
     // Popped arguments stay owned by the caller.
+    bool ReleasesInputs() const override { return false; }
 
 private:
     /// Arity of the resolved signature: Apply() must pop exactly this many vectors off the
