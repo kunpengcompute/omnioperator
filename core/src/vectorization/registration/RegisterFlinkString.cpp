@@ -225,6 +225,13 @@ void RegisterFlinkStringFunctions(const std::string &prefix)
     RegisterFunction<FlinkReplaceFunction, std::string, std::string_view, std::string_view, std::string_view>(
         prefix + "flink_replace", {OMNI_VARCHAR, OMNI_VARCHAR, OMNI_VARCHAR}, OMNI_VARCHAR);
 
+    RegisterFunction<FlinkBinaryCastFunction, std::string, std::string_view, int32_t, int32_t>(
+        prefix + "flink_binary_cast", {OMNI_VARBINARY, OMNI_INT, OMNI_INT}, OMNI_VARBINARY);
+    RegisterFunction<FlinkBinaryCastFunction, std::string, std::string_view, int32_t, int32_t>(
+        prefix + "flink_binary_cast", {OMNI_VARCHAR, OMNI_INT, OMNI_INT}, OMNI_VARBINARY);
+    RegisterFunction<FlinkBinaryCastFunction, std::string, std::string_view, int32_t, int32_t>(
+        prefix + "flink_binary_cast", {OMNI_CHAR, OMNI_INT, OMNI_INT}, OMNI_VARBINARY);
+
     // Flink SUBSTRING/SUBSTR (BinaryStringDataUtil.substringSQL): a negative length yields
     // NULL and an out-of-range negative position yields an empty string, where Spark yields
     // an empty string and a prefix respectively.
