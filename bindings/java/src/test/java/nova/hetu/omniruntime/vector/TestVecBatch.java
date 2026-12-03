@@ -6,6 +6,9 @@ package nova.hetu.omniruntime.vector;
 
 import static org.testng.Assert.assertEquals;
 
+import nova.hetu.omniruntime.type.ArrayDataType;
+import nova.hetu.omniruntime.type.DoubleDataType;
+
 import org.testng.annotations.Test;
 
 import java.util.ArrayList;
@@ -17,6 +20,25 @@ import java.util.List;
  * @since 2021-6-23
  */
 public class TestVecBatch {
+    @Test
+    public void testFindGroupStartsForArrayKeys() {
+        try (ArrayVec keys = new ArrayVec(new ArrayDataType(DoubleDataType.DOUBLE), 8, true)) {
+            DoubleVec elements = new DoubleVec(6);
+            keys.addElements(elements);
+            elements.setNull(0);
+            elements.setNull(1);
+            elements.set(2, -0.0);
+            elements.set(3, 0.0);
+            elements.set(4, Double.NaN);
+            elements.set(5, Double.longBitsToDouble(0x7ff8000000000001L));
+            keys.setNull(0);
+            keys.setNull(1);
+            keys.addOffsets(new int[]{0, 0, 0, 1, 2, 3, 4, 5, 6});
+
+            assertEquals(VecBatch.findGroupStarts(new long[]{keys.getNativeVector()}, 8), new int[]{0, 2, 4, 6});
+        }
+    }
+
     /**
      * test new vec batch
      */

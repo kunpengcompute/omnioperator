@@ -177,6 +177,9 @@ JNIEXPORT void JNICALL Java_nova_hetu_omniruntime_memory_MemoryManager_memoryRec
 JNIEXPORT jlong JNICALL Java_nova_hetu_omniruntime_vector_VecBatch_newVectorBatchNative(JNIEnv *, jclass, jlongArray,
     jint);
 
+JNIEXPORT jintArray JNICALL Java_nova_hetu_omniruntime_vector_VecBatch_findGroupStarts(JNIEnv *, jclass, jlongArray,
+    jint);
+
 /*
  * Class:     nova_hetu_omniruntime_vector_VecBatch
  * Method:    newMixedBatchNative
