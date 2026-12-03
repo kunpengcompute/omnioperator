@@ -7,6 +7,7 @@
 #pragma once
 
 #include <cstdlib>
+#include <limits>
 #include <functional>
 #include <string>
 #include <type_traits>
@@ -238,6 +239,20 @@ public:
     }
 
 protected:
+    static void CheckRequestedCapacity(int32_t requested)
+    {
+        if (UNLIKELY(requested < 0)) {
+            throw OmniException("OPERATOR_RUNTIME_ERROR", "Negative vector capacity");
+        }
+    }
+
+    static int32_t ExpandedCapacity(int32_t current, int32_t requested)
+    {
+        const auto doubled = static_cast<int64_t>(current) * 2;
+        return doubled <= std::numeric_limits<int32_t>::max()
+            ? std::max(static_cast<int32_t>(doubled), requested) : requested;
+    }
+
     bool isField_ = false;
     friend class unsafe::UnsafeBaseVector;
     int32_t size;
@@ -516,6 +531,7 @@ public:
 
     ALWAYS_INLINE void Expand(int32_t needCapacity)
     {
+        CheckRequestedCapacity(needCapacity);
         if(needCapacity <= size){
             return;
         }
@@ -525,23 +541,20 @@ public:
             return;
         }
 
-        int32_t newCapacity = std::max(capacity * 2, needCapacity);
-        int32_t oldSize = size;
-        auto oldValuesBuffer = valuesBuffer;
-        auto oldValues = values;
+        const int32_t newCapacity = ExpandedCapacity(capacity, needCapacity);
+        auto newValuesBuffer = std::make_shared<AlignedBuffer<RAW_DATA_TYPE>>(newCapacity);
+        if (values != nullptr) {
+            memcpy(newValuesBuffer->GetBuffer(), values, size * sizeof(RAW_DATA_TYPE));
+        }
 
-        valuesBuffer = std::make_shared<AlignedBuffer<RAW_DATA_TYPE>>(newCapacity);
+        auto newNullsBuffer = std::make_shared<NullsBuffer>(newCapacity);
+        if (nullsBuffer != nullptr) {
+            newNullsBuffer->SetNulls(0, nullsBuffer.get(), size);
+        }
+
+        valuesBuffer = std::move(newValuesBuffer);
         values = valuesBuffer->GetBuffer();
-
-        if (oldValues != nullptr) {
-            memcpy(values, oldValues, oldSize * sizeof(RAW_DATA_TYPE));
-        }
-
-        auto oldNullsBuffer = nullsBuffer;
-        nullsBuffer = std::make_shared<NullsBuffer>(newCapacity);
-        if (oldNullsBuffer != nullptr) {
-            nullsBuffer->SetNulls(0, oldNullsBuffer.get(), oldSize);
-        }
+        nullsBuffer = std::move(newNullsBuffer);
         capacity = newCapacity;
         size = needCapacity;
     }
@@ -854,27 +867,28 @@ public:
 
     ALWAYS_INLINE void Expand(int32_t needCapacity)
     {
+        CheckRequestedCapacity(needCapacity);
         if(needCapacity <= this->size){
             return;
         }
 
         if (needCapacity <= this->capacity) {
-            this->size = needCapacity;
             container->Expand(needCapacity);
+            this->size = needCapacity;
             return;
         }
 
-        int32_t newCapacity = std::max(this->capacity * 2, needCapacity);
+        int32_t newCapacity = ExpandedCapacity(this->capacity, needCapacity);
         int32_t oldSize = this->size;
 
-        auto oldNullsBuffer = this->nullsBuffer;
-        this->nullsBuffer = std::make_shared<NullsBuffer>(newCapacity);
-        if (oldNullsBuffer != nullptr) {
-            this->nullsBuffer->SetNulls(0, oldNullsBuffer.get(), oldSize);
+        auto newNullsBuffer = std::make_shared<NullsBuffer>(newCapacity);
+        if (this->nullsBuffer != nullptr) {
+            newNullsBuffer->SetNulls(0, this->nullsBuffer.get(), oldSize);
         }
+        container->Expand(needCapacity);
+        this->nullsBuffer = std::move(newNullsBuffer);
         this->capacity = newCapacity;
         this->size = needCapacity;
-        container->Expand(needCapacity);
     }
 
     void Reserve(int32_t suggestedCapacity, bool copyNulls, bool copyValues) override

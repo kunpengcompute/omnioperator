@@ -306,7 +306,7 @@ TEST(omni_row, fill_buffer_and_deserial_to_vector)
     }
 
     for (int32_t i = 0; i < vecBatch->GetRowCount(); ++i) {
-        parser->ParseOneRow(rows[i].row, vecs, i);
+        parser->ParseOneRow(rows[i].row, rows[i].length, vecs, i);
     }
 
     // after parse, result should be the same as vecbatch
@@ -406,7 +406,7 @@ TEST(omni_row, fill_bool_buffer_and_deserial_to_vector)
     }
 
     for (int32_t i = 0; i < vecBatch->GetRowCount(); ++i) {
-        parser->ParseOneRow(rows[i].row, vecs, i);
+        parser->ParseOneRow(rows[i].row, rows[i].length, vecs, i);
     }
 
     // after parse, result should be the same as vecbatch
@@ -506,7 +506,7 @@ TEST(omni_row, fill_buffer_and_deserial_to_map_vector)
     }
 
     for (int32_t i = 0; i < vecBatch->GetRowCount(); ++i) {
-        parser->ParseOneRow(rows[i].row, vecs, i);
+        parser->ParseOneRow(rows[i].row, rows[i].length, vecs, i);
     }
 
     // after parse, result should be the same as vecbatch
@@ -608,7 +608,7 @@ TEST(omni_row, array_byte_yarn_missing_tinyints_roundtrip_wide_row)
     for (int32_t i = 0; i < 4; ++i) {
         vecs[i] = result->Get(i);
     }
-    parser->ParseOneRow(rows[0].row, vecs, 0);
+    parser->ParseOneRow(rows[0].row, rows[0].length, vecs, 0);
 
     EXPECT_TRUE(VecBatchMatch(result, vecBatch));
     auto *outSet = static_cast<vec::ArrayVector *>(result->Get(2));

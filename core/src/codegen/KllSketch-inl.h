@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <numeric>
 #include <queue>
 #include "util/omni_exception.h"
@@ -91,8 +92,15 @@ CompressResult generalCompress(uint32_t k, uint8_t numLevelsIn, T* items, uint32
             currentItemCount -= halfAdjPop;
             inLevels[level + 1] -= halfAdjPop;
             if (level == currentNumLevels - 1) {
+                if (currentNumLevels == kMaxLevel) {
+                    throw exception::OmniException("UNSUPPORTED_ERROR", "KLL level count exceeds supported range");
+                }
                 ++currentNumLevels;
-                targetItemCount += levelCapacity(k, currentNumLevels, 0);
+                const auto addedCapacity = levelCapacity(k, currentNumLevels, 0);
+                if (addedCapacity > std::numeric_limits<uint32_t>::max() - targetItemCount) {
+                    throw exception::OmniException("UNSUPPORTED_ERROR", "KLL capacity exceeds uint32_t");
+                }
+                targetItemCount += addedCapacity;
             }
         }
     }
@@ -112,16 +120,64 @@ void writeVector(const std::vector<T, A>& data, char* out, size_t& offset) {
     offset += bytes;
 }
 template <typename T>
-void read(const char* data, size_t& offset, T& out) {
-    out = *reinterpret_cast<const T*>(data + offset);
+void read(const char* data, size_t length, size_t& offset, T& out) {
+    if (data == nullptr || offset > length || sizeof(T) > length - offset) {
+        throw exception::OmniException("UNSUPPORTED_ERROR", "Truncated KLL partial state");
+    }
+    memcpy(&out, data + offset, sizeof(T));
     offset += sizeof(T);
 }
+
 template <typename T>
-void readVector(const char* data, size_t& offset, std::vector<T>& out) {
-    size_t size;
-    read(data, offset, size);
-    out.resize(size);
-    if (size) { memcpy(out.data(), data + offset, sizeof(T) * size); offset += sizeof(T) * size; }
+void readVector(const char* data, size_t length, size_t& offset, size_t maxCount, std::vector<T>& out) {
+    size_t count;
+    read(data, length, offset, count);
+    if (count > maxCount || count > (length - offset) / sizeof(T)) {
+        throw exception::OmniException("UNSUPPORTED_ERROR", "Invalid KLL vector length");
+    }
+    out.resize(count);
+    if (count != 0) {
+        const auto bytes = sizeof(T) * count;
+        memcpy(out.data(), data + offset, bytes);
+        offset += bytes;
+    }
+}
+
+template <typename T>
+View<T> readView(const char* data, size_t length, std::vector<T>& items, std::vector<uint32_t>& levels) {
+    size_t offset = 0;
+    int16_t version;
+    read(data, length, offset, version);
+    if (version != kVersion) {
+        throw exception::OmniException("UNSUPPORTED_ERROR", "KLL unsupported version");
+    }
+    uint32_t k;
+    size_t count;
+    T minValue, maxValue;
+    read(data, length, offset, k);
+    read(data, length, offset, count);
+    read(data, length, offset, minValue);
+    read(data, length, offset, maxValue);
+    readVector(data, length, offset, std::numeric_limits<uint32_t>::max(), items);
+    readVector(data, length, offset, kMaxLevel + 1, levels);
+    if (k == 0 || levels.size() < 2 || levels.back() != items.size() ||
+        !std::is_sorted(levels.begin(), levels.end())) {
+        throw exception::OmniException("UNSUPPORTED_ERROR", "Invalid KLL level layout");
+    }
+
+    size_t remaining = count;
+    for (size_t i = 0; i + 1 < levels.size(); ++i) {
+        const uint64_t weight = uint64_t{1} << i;
+        const auto entries = levels[i + 1] - levels[i];
+        if (entries > remaining / weight) {
+            throw exception::OmniException("UNSUPPORTED_ERROR", "Invalid KLL sample count");
+        }
+        remaining -= entries * weight;
+    }
+    if (remaining != 0) {
+        throw exception::OmniException("UNSUPPORTED_ERROR", "Invalid KLL sample count");
+    }
+    return {k, count, minValue, maxValue, items.data(), items.size(), levels.data(), levels.size()};
 }
 
 }  // namespace detail
@@ -174,8 +230,11 @@ uint32_t KllSketch<T, A, C>::insertPosition() {
     if (levels_[0] == 0) {
         const uint8_t level = findLevelToCompact();
         if (level == numLevels() - 1) {
-            int delta = static_cast<int>(detail::computeTotalCapacity(k_, numLevels())) - static_cast<int>(items_.size());
-            if (delta > 0) { shiftItems(static_cast<uint32_t>(delta)); return --levels_[0]; }
+            const auto capacity = detail::computeTotalCapacity(k_, numLevels());
+            if (capacity > items_.size()) {
+                shiftItems(static_cast<uint32_t>(capacity - items_.size()));
+                return --levels_[0];
+            }
             addEmptyTopLevelToCompletelyFullSketch();
         }
         const uint32_t rawBeg = levels_[level], rawLim = levels_[level + 1];
@@ -214,6 +273,9 @@ int KllSketch<T, A, C>::findLevelToCompact() const {
 
 template <typename T, typename A, typename C>
 void KllSketch<T, A, C>::addEmptyTopLevelToCompletelyFullSketch() {
+    if (numLevels() == detail::kMaxLevel) {
+        throw exception::OmniException("UNSUPPORTED_ERROR", "KLL level count exceeds supported range");
+    }
     const uint32_t deltaCap = detail::levelCapacity(k_, numLevels() + 1, 0);
     shiftItems(deltaCap);
     levels_.push_back(levels_.back());
@@ -222,6 +284,10 @@ void KllSketch<T, A, C>::addEmptyTopLevelToCompletelyFullSketch() {
 template <typename T, typename A, typename C>
 void KllSketch<T, A, C>::shiftItems(uint32_t delta) {
     size_t oldTotal = items_.size();
+    const auto maxCapacity = std::numeric_limits<uint32_t>::max();
+    if (oldTotal > maxCapacity || delta > maxCapacity - oldTotal) {
+        throw exception::OmniException("UNSUPPORTED_ERROR", "KLL capacity exceeds uint32_t");
+    }
     items_.resize(oldTotal + delta);
     std::move_backward(items_.begin(), items_.begin() + oldTotal, items_.end());
     for (auto& lv : levels_) lv += delta;
@@ -320,20 +386,29 @@ void KllSketch<T, A, C>::mergeViews(const detail::View<T>* views, size_t numView
     for (size_t i = 0; i < numViews; ++i) {
         const auto& other = views[i];
         if (other.n == 0) continue;
+        if (other.n > std::numeric_limits<size_t>::max() - newN) {
+            throw exception::OmniException("UNSUPPORTED_ERROR", "KLL merged sample count exceeds size_t");
+        }
         if (newN == 0) { minValue_ = other.minValue; maxValue_ = other.maxValue; }
         else { minValue_ = std::min(minValue_, other.minValue, C()); maxValue_ = std::max(maxValue_, other.maxValue, C()); }
         newN += other.n;
     }
     if (newN == n_) return;
-    size_t extra = 0;
-    for (size_t i = 0; i < numViews; ++i) extra += views[i].safeLevelSize(0);
-    items_.reserve(items_.size() + extra);
+    size_t reserved = items_.size();
+    for (size_t i = 0; i < numViews; ++i) {
+        const auto extra = views[i].safeLevelSize(0);
+        if (extra > items_.max_size() - reserved) {
+            throw exception::OmniException("UNSUPPORTED_ERROR", "KLL retained item count exceeds allocator range");
+        }
+        reserved += extra;
+    }
+    items_.reserve(reserved);
     for (size_t i = 0; i < numViews; ++i) {
         const auto& other = views[i];
         if (other.n == 0) continue;
         for (uint32_t j = other.levelsData[0]; j < other.levelsData[1]; ++j) doInsert(other.itemsData[j]);
     }
-    uint32_t tmpNumItems = getNumRetained();
+    uint64_t tmpNumItems = getNumRetained();
     uint8_t provisionalNumLevels = numLevels();
     for (size_t i = 0; i < numViews; ++i) {
         const auto& other = views[i];
@@ -343,9 +418,12 @@ void KllSketch<T, A, C>::mergeViews(const detail::View<T>* views, size_t numView
         }
     }
     if (tmpNumItems > getNumRetained()) {
+        if (tmpNumItems > std::numeric_limits<uint32_t>::max()) {
+            throw exception::OmniException("UNSUPPORTED_ERROR", "KLL retained item count exceeds uint32_t");
+        }
         std::vector<T, A> workbuf(tmpNumItems, allocator_);
         const uint8_t ub = 1 + detail::floorLog2(newN, 1);
-        const size_t workLevelsSize = ub + 2;
+        const size_t workLevelsSize = std::max(ub, provisionalNumLevels) + 2;
         std::vector<uint32_t, AllocU32> worklevels(workLevelsSize, 0, AllocU32(allocator_));
         std::vector<uint32_t, AllocU32> outlevels(workLevelsSize, 0, AllocU32(allocator_));
         worklevels[0] = 0;
@@ -372,14 +450,16 @@ void KllSketch<T, A, C>::mergeViews(const detail::View<T>* views, size_t numView
         }
         auto result = detail::generalCompress<T, C>(k_, provisionalNumLevels, workbuf.data(),
             worklevels.data(), outlevels.data(), isLevelZeroSorted_, randomBit_);
+        if (result.finalNumItems > result.finalCapacity) {
+            throw exception::OmniException("UNSUPPORTED_ERROR", "Invalid KLL compression capacity");
+        }
         items_.resize(result.finalCapacity);
         uint32_t freeSpaceAtBottom = result.finalCapacity - result.finalNumItems;
         std::move(workbuf.data() + outlevels[0], workbuf.data() + outlevels[0] + result.finalNumItems,
             items_.data() + freeSpaceAtBottom);
         levels_.resize(result.finalNumLevels + 1);
-        int32_t offset = static_cast<int32_t>(freeSpaceAtBottom) - static_cast<int32_t>(outlevels[0]);
         for (size_t lvl = 0; lvl < levels_.size(); ++lvl)
-            levels_[lvl] = outlevels[lvl] + offset;
+            levels_[lvl] = freeSpaceAtBottom + (outlevels[lvl] - outlevels[0]);
     }
     n_ = newN;
 }
@@ -391,19 +471,11 @@ void KllSketch<T, A, C>::merge(const KllSketch<T, A, C>& other) {
 }
 
 template <typename T, typename A, typename C>
-void KllSketch<T, A, C>::mergeDeserialized(const char* data) {
-    size_t i = 0;
-    int16_t version;
-    detail::read(data, i, version);
-    if (version != detail::kVersion)
-        throw omniruntime::exception::OmniException("UNSUPPORTED_ERROR", "KLL unsupported version");
-    uint32_t kk; size_t nn; T minV, maxV;
-    detail::read(data, i, kk); detail::read(data, i, nn);
-    detail::read(data, i, minV); detail::read(data, i, maxV);
-    std::vector<T> items; std::vector<uint32_t> lvls;
-    detail::readVector(data, i, items); detail::readVector(data, i, lvls);
-    detail::View<T> v{kk, nn, minV, maxV, items.data(), items.size(), lvls.data(), lvls.size()};
-    mergeViews(&v, 1);
+void KllSketch<T, A, C>::mergeDeserialized(const char* data, size_t length) {
+    std::vector<T> items;
+    std::vector<uint32_t> levels;
+    const auto view = detail::readView(data, length, items, levels);
+    mergeViews(&view, 1);
 }
 
 template <typename T, typename A, typename C>
@@ -416,10 +488,12 @@ template <typename T, typename A, typename C>
 KllSketch<T, A, C> KllSketch<T, A, C>::fromView(const detail::View<T>& view, const A& allocator, uint32_t seed) {
     KllSketch<T, A, C> ans(allocator, seed);
     ans.k_ = view.k; ans.n_ = view.n; ans.minValue_ = view.minValue; ans.maxValue_ = view.maxValue;
-    ans.items_.assign(view.itemsData, view.itemsData + view.itemsSize);
+    if (view.itemsSize != 0) {
+        ans.items_.assign(view.itemsData, view.itemsData + view.itemsSize);
+    }
     ans.levels_.assign(view.levelsData, view.levelsData + view.levelsSize);
-    ans.isLevelZeroSorted_ = std::is_sorted(ans.items_.data() + ans.levels_[0],
-        ans.items_.data() + ans.levels_[1], C());
+    ans.isLevelZeroSorted_ = view.itemsSize == 0 ||
+        std::is_sorted(ans.items_.data() + ans.levels_[0], ans.items_.data() + ans.levels_[1], C());
     return ans;
 }
 
@@ -442,18 +516,11 @@ void KllSketch<T, A, C>::serialize(char* out) const {
 }
 
 template <typename T, typename A, typename C>
-KllSketch<T, A, C> KllSketch<T, A, C>::deserialize(const char* data, const A& allocator, uint32_t seed) {
-    size_t i = 0;
-    int16_t version; detail::read(data, i, version);
-    if (version != detail::kVersion)
-        throw omniruntime::exception::OmniException("UNSUPPORTED_ERROR", "KLL unsupported version");
-    uint32_t kk; size_t nn; T minV, maxV;
-    detail::read(data, i, kk); detail::read(data, i, nn);
-    detail::read(data, i, minV); detail::read(data, i, maxV);
-    std::vector<T> items; std::vector<uint32_t> lvls;
-    detail::readVector(data, i, items); detail::readVector(data, i, lvls);
-    detail::View<T> v{kk, nn, minV, maxV, items.data(), items.size(), lvls.data(), lvls.size()};
-    return fromView(v, allocator, seed);
+KllSketch<T, A, C> KllSketch<T, A, C>::deserialize(const char* data, size_t length, const A& allocator,
+    uint32_t seed) {
+    std::vector<T> items;
+    std::vector<uint32_t> levels;
+    return fromView(detail::readView(data, length, items, levels), allocator, seed);
 }
 
 template <typename T, typename A, typename C>

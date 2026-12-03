@@ -93,7 +93,7 @@ ArrayVector *ArrayVector::Slice(int positionOffset, int length, bool isCopy)
             size);
         throw OmniException("OPERATOR_RUNTIME_ERROR", message);
     }
-    auto sliced = new ArrayVector(length);
+    auto sliced = std::make_unique<ArrayVector>(length);
     sliced->isSliced = true;
     int32_t startOffset = GetOffset(positionOffset);
     for (int i = 0; i < length; ++i) {
@@ -105,7 +105,7 @@ ArrayVector *ArrayVector::Slice(int positionOffset, int length, bool isCopy)
         }
     }
     sliced->SetElementVector(std::shared_ptr<BaseVector>(GetElementVector()->Slice(startOffset, sliced->GetOffset(length), isCopy)));
-    return sliced;
+    return sliced.release();
 }
 
 /* *
@@ -158,6 +158,7 @@ ArrayVector *ArrayVector::CopyPositions(const int *positions, int positionOffset
 
 void ArrayVector::Expand(int32_t needCapacity)
 {
+    CheckRequestedCapacity(needCapacity);
     if (needCapacity <= size) {
         return;
     }
@@ -167,29 +168,21 @@ void ArrayVector::Expand(int32_t needCapacity)
         return;
     }
 
-    int32_t newCapacity = std::max(capacity * 2, needCapacity);
-    int32_t oldSize = size;
+    const int32_t newCapacity = ExpandedCapacity(capacity, needCapacity);
+    auto newOffsetsBuffer = std::make_shared<AlignedBuffer<int64_t>>(static_cast<size_t>(newCapacity) + 1, true);
+    if (offsetsBuffer != nullptr) {
+        const auto oldOffsetBytes = (static_cast<size_t>(size) + 1) * sizeof(int64_t);
+        memcpy(newOffsetsBuffer->GetBuffer(), offsetsBuffer->GetBuffer(), oldOffsetBytes);
+    }
 
-    auto oldOffsetsBuffer = offsetsBuffer;
-    offsetsBuffer = std::make_shared<AlignedBuffer<int64_t>>(newCapacity + 1, true);
+    auto newNullsBuffer = std::make_shared<NullsBuffer>(newCapacity);
+    if (nullsBuffer != nullptr) {
+        newNullsBuffer->SetNulls(0, nullsBuffer.get(), size);
+    }
+
+    offsetsBuffer = std::move(newOffsetsBuffer);
     offsets = offsetsBuffer->GetBuffer();
-
-    if (oldOffsetsBuffer != nullptr) {
-        memcpy(
-                offsets,
-                oldOffsetsBuffer->GetBuffer(),
-                (oldSize + 1) * sizeof(int64_t)
-        );
-    }
-
-    auto oldNullsBuffer = nullsBuffer;
-    nullsBuffer = std::make_shared<NullsBuffer>(newCapacity);
-    if (oldNullsBuffer != nullptr) {
-        nullsBuffer->SetNulls(0, oldNullsBuffer.get(), oldSize);
-    } else {
-        nullsBuffer->SetNulls(0, false, newCapacity);
-    }
-
+    nullsBuffer = std::move(newNullsBuffer);
     capacity = newCapacity;
     size = needCapacity;
 }

@@ -3352,7 +3352,7 @@ VectorBatch *HashAggregationOperator::GetOutputFromDiskWithoutAgg(VectorBatch *o
                 }
             } else if (fixedInt64 != nullptr) {
                 if (keyRef.size > 0) {
-                    auto key = static_cast<int64_t>(std::stoi(keyRef.ToString()));
+                    auto key = static_cast<int64_t>(std::stoll(keyRef.ToString()));
                     fixedInt64->ParseKeyToCols(key, groupOutputVectors, groupColNum, rowIdx);
                 } else {
                     fixedInt64->ParseNull(0, groupOutputVectors, groupColNum, rowIdx);

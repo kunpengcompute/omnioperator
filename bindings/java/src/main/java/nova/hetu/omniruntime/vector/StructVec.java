@@ -91,8 +91,11 @@ public class StructVec extends ComplexVec {
     }
 
     public void setChild(int index, Vec vec) {
-        children[index] = vec;
+        if (index < 0 || index >= children.length) {
+            throw new ArrayIndexOutOfBoundsException(index);
+        }
         setChildNative(this.nativeVector, index, vec.nativeVector);
+        children[index] = vec;
     }
 
     public void addChild(Vec addedVec) {

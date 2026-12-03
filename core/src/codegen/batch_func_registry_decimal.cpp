@@ -58,7 +58,9 @@ std::vector<Function> BatchDecimalFunctionRegistry::GetFunctions()
         Function(reinterpret_cast<void *>(BatchDecimal64Compare), BATCH_DECIMAL64_COMPARE_STR, {}, paramTypes64,
             OMNI_INT),
         Function(reinterpret_cast<void *>(BatchAbsDecimal64), ABS_FN_STR, {}, { OMNI_DECIMAL64 }, OMNI_DECIMAL64,
-            INPUT_DATA),
+            INPUT_DATA, true),
+        Function(reinterpret_cast<void *>(BatchAbsDecimal64RetNull), "batch_abs_null", {}, { OMNI_DECIMAL64 },
+            OMNI_DECIMAL64, INPUT_DATA_AND_OVERFLOW_NULL),
 
         Function(reinterpret_cast<void *>(BatchRoundDecimal128), ROUND_FN_STR, {}, { OMNI_DECIMAL128, OMNI_INT },
             OMNI_DECIMAL64, INPUT_DATA, true),

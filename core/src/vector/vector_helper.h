@@ -20,6 +20,7 @@ namespace omniruntime::vec {
 class VectorHelper {
 public:
     static RowBatch *TransRowBatchFromVectorBatch(VectorBatch *vecBatch);
+    static RowBatch *TransRowBatchFromVectorBatch(VectorBatch *vecBatch, bool transferOnGet);
     static BaseVector *CreateStringDictionary(const int32_t *values, int32_t valueSize,
         Vector<LargeStringContainer<std::string_view>> *vector, bool valueAsNullifyIndices = false);
     static BaseVector *CreateVector(int32_t vectorEncodingId, int32_t dataTypeId, int32_t size,

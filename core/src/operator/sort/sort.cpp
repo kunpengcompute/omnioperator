@@ -117,8 +117,8 @@ int32_t SortOperator::AddInput(VectorBatch *vecBatch)
         ResetInputVecBatch();
         return 0;
     }
-    totalRowCount += rowCount;
     pagesIndex->AddVecBatch(vecBatch);
+    totalRowCount += rowCount;
     ResetInputVecBatch();
     if (operatorConfig.GetSpillConfig()->NeedSpill(pagesIndex.get())) {
         auto result = SpillToDisk();

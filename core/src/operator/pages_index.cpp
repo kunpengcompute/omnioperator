@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include "vector/vector.h"
 #include "vector/array_vector.h"
 #include "vector/map_vector.h"
@@ -71,8 +72,13 @@ __attribute__((noinline)) void VectorSwap(int64_t *values, uint64_t *addresses, 
 
 void PagesIndex::AddVecBatch(omniruntime::vec::VectorBatch *vecBatch)
 {
+    const auto batchRows = vecBatch->GetRowCount();
+    if (UNLIKELY(batchRows < 0 || static_cast<uint32_t>(batchRows) >
+        static_cast<uint32_t>(std::numeric_limits<int32_t>::max()) - rowCount)) {
+        throw exception::OmniException("OPERATOR_RUNTIME_ERROR", "Sort row count exceeds int32_t");
+    }
     inputVecBatches.emplace_back(vecBatch);
-    rowCount += vecBatch->GetRowCount();
+    rowCount += batchRows;
 }
 
 void PagesIndex::Prepare()
@@ -132,9 +138,13 @@ void PagesIndex::PrepareRadixSort(const bool ascending, const bool nullsFirst, c
 
     const size_t vecBatchCount = inputVecBatches.size();
     const uint32_t columnCount = this->typesCount;
+    if (UNLIKELY(vecBatchCount > size_t{1} + std::numeric_limits<uint16_t>::max())) {
+        throw exception::OmniException("OPERATOR_RUNTIME_ERROR", "Radix sort batch index exceeds uint16_t");
+    }
+    totalNullCount = 0;
     std::fill(hasDictionaries.begin(), hasDictionaries.end(), false);
     std::fill(hasNulls.begin(), hasNulls.end(), false);
-    this->columns = new BaseVector **[columnCount];
+    this->columns = new BaseVector **[columnCount]{};
     for (uint32_t colIdx = 0; colIdx < columnCount; ++colIdx) {
         this->columns[colIdx] = new BaseVector *[vecBatchCount];
     }
@@ -167,10 +177,20 @@ void PagesIndex::PrepareRadixSort(const bool ascending, const bool nullsFirst, c
             }
         }
         // __builtin_clzl(static_cast<uint64_t>(tmp)) gets number of leading zeros in tmp
-        radixValueWidth = LONG_NBYTES - __builtin_clzl(static_cast<uint64_t>(tmp)) / CHAR_BIT;
+        radixValueWidth = tmp == 0 ? 1 :
+            LONG_NBYTES - __builtin_clzl(static_cast<uint64_t>(tmp)) / CHAR_BIT;
         hasNegative = tmp < 0;
     }
+    if (UNLIKELY(totalNullCount > rowCount)) {
+        throw exception::OmniException("OPERATOR_RUNTIME_ERROR", "Radix sort null count exceeds row count");
+    }
     radixRowWidth = radixValueWidth + INT_NBYTES + SHORT_NBYTES;
+    // The extra row accommodates full-width value stores for shortened LONG keys.
+    const uint64_t paddedBytes = (static_cast<uint64_t>(rowCount) + 1) * radixRowWidth;
+    if (UNLIKELY(paddedBytes > std::numeric_limits<uint32_t>::max() || paddedBytes > radixComboRow.max_size())) {
+        throw exception::OmniException("OPERATOR_RUNTIME_ERROR", "Radix sort byte size exceeds offset range");
+    }
+    radixComboRow.resize(static_cast<size_t>(paddedBytes), 0);
     const bool hasNull = (totalNullCount != 0);
     if (!hasNull && !hasNegative) {
         FillRadixDataChunk<typeId, false, false>(sortCol, nullsFirst);
@@ -188,7 +208,6 @@ ALWAYS_INLINE void PagesIndex::FillRadixDataChunk(const int32_t sortCol, const b
 {
     using T = typename NativeType<typeId>::type;
     static constexpr uint8_t signFlipMask = 128;
-    this->radixComboRow.resize((this->rowCount + 1) * this->radixRowWidth, 0);
     static constexpr uint32_t signByte = sizeof(T) - 1;
     uint8_t *rowPtr =
         (hasNull && nullsFirst) ? radixComboRow.data() + totalNullCount * radixRowWidth : radixComboRow.data();
@@ -1951,7 +1970,10 @@ void PagesIndex::SortInplace(int32_t sortAscending, int32_t sortNullFirst, int32
 void PagesIndex::SortWithRadixSort(const int32_t *sortCols, const int32_t *sortAscendings,
     const int32_t *sortNullFirsts, int32_t sortColCount, int32_t from, int32_t to)
 {
-    std::vector<Data_type> tempBlock(rowCount * radixRowWidth);
+    if (rowCount == totalNullCount) {
+        return;
+    }
+    std::vector<Data_type> tempBlock(radixComboRow.size() - radixRowWidth);
     uint32_t offset = sortNullFirsts[0] ? totalNullCount * radixRowWidth : 0;
     if (sortAscendings[0]) {
         RadixSortMSD<true>(radixComboRow.data() + offset, tempBlock.data() + offset, rowCount - totalNullCount,

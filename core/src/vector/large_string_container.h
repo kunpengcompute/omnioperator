@@ -46,9 +46,11 @@ public:
     void ResetForReuse(int32_t rowCount);
 
 private:
-    char *GetBufferWithSpace(uint32_t needCapacityInBytes);
+    char *GetBufferWithSpace(size_t needCapacityInBytes,
+        std::unique_ptr<LargeStringBuffer> *previousBuffer = nullptr);
 
-    char *ExpandBufferToCapacity(size_t toCapacityInBytes);
+    char *ExpandBufferToCapacity(size_t toCapacityInBytes,
+        std::unique_ptr<LargeStringBuffer> *previousBuffer = nullptr);
 
     friend class unsafe::UnsafeStringContainer;
 

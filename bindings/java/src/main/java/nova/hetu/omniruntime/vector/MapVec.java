@@ -95,13 +95,13 @@ public class MapVec extends ComplexVec {
     }
 
     public void AddKeys(Vec keys){
-        this.keyVec = keys;
         AddKeysNative(this.nativeVector, keys.nativeVector);
+        this.keyVec = keys;
     }
 
     public void AddValues(Vec values){
-        this.valueVec = values;
         AddValuesNative(this.nativeVector, values.nativeVector);
+        this.valueVec = values;
     }
 
     public void AddOffsets(int[] offsets){

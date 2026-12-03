@@ -3,6 +3,7 @@
  * Description: JNI Operator Operations Source File
  */
 
+#include <stdexcept>
 #include <vector>
 #include "securec.h"
 #include "vector/vector_batch.h"
@@ -144,7 +145,7 @@ static jobject TransformFromRow(JNIEnv *env, RowBatch &result)
     int32_t rowCount = result.GetRowCount();
     jobjectArray resultArray = env->NewObjectArray(rowCount, rowCls, nullptr);
     for (int32_t i = 0; i < rowCount; ++i) {
-        RowInfo *row = result.Get(i);
+        const RowInfo *row = result.BorrowRow(i);
         jobject rowObject = env->NewObject(rowCls, rowInitMethodId, reinterpret_cast<long>(row->row), row->length);
         env->SetObjectArrayElement(resultArray, i, rowObject);
         env->DeleteLocalRef(rowObject);
@@ -281,61 +282,80 @@ JNIEXPORT void JNICALL Java_nova_hetu_omniruntime_vector_RowBatch_freeRowBatchNa
 JNIEXPORT jlong JNICALL Java_nova_hetu_omniruntime_vector_RowBatch_newRowBatchNative(JNIEnv *env, jclass jcls,
     jobjectArray rows, jint rowCount)
 {
+    JNI_METHOD_START
+    if (rows == nullptr || rowCount < 0 || rowCount > env->GetArrayLength(rows)) {
+        throw std::invalid_argument("Invalid row batch length");
+    }
     jclass rowClass = env->FindClass("nova/hetu/omniruntime/vector/Row");
-
+    if (rowClass == nullptr) {
+        return 0;
+    }
     jfieldID rowAddrId = env->GetFieldID(rowClass, "nativeRow", "J");
-    jfieldID lengthId = env->GetFieldID(rowClass, "length", "I");
+    jfieldID lengthId = rowAddrId == nullptr ? nullptr : env->GetFieldID(rowClass, "length", "I");
+    env->DeleteLocalRef(rowClass);
+    if (lengthId == nullptr) {
+        return 0;
+    }
 
-    auto *rowBatch = new RowBatch(rowCount);
-
-    for (int i = 0; i < rowCount; ++i) {
+    auto rowBatch = std::make_unique<RowBatch>(rowCount);
+    for (int32_t i = 0; i < rowCount; ++i) {
         auto obj = env->GetObjectArrayElement(rows, i);
+        if (env->ExceptionCheck()) {
+            return 0;
+        }
+        if (obj == nullptr) {
+            throw std::invalid_argument("Missing row in row batch");
+        }
         auto rowAddr = env->GetLongField(obj, rowAddrId);
         auto length = env->GetIntField(obj, lengthId);
-        rowBatch->SetRow(i, new RowInfo((uint8_t *)(rowAddr), length));
+        env->DeleteLocalRef(obj);
+        rowBatch->SetRow(i, std::make_unique<RowInfo>(reinterpret_cast<uint8_t *>(rowAddr), length));
     }
-    return reinterpret_cast<jlong>(rowBatch);
+    return reinterpret_cast<jlong>(rowBatch.release());
+    JNI_METHOD_END(0)
 }
 
 JNIEXPORT jlong JNICALL Java_nova_hetu_omniruntime_vector_RowBatch_transFromVectorBatch(JNIEnv *env, jclass jcls,
     jlong vectorBatch)
 {
+    JNI_METHOD_START
     auto *vecBatch = reinterpret_cast<VectorBatch *>(vectorBatch);
-    int32_t vecCount = vecBatch->GetVectorCount();
-    std::vector<type::DataTypeId> typeIds;
-    std::vector<Encoding> encodings;
-    for (int i = 0; i < vecCount; i++) {
-        BaseVector *vector = vecBatch->Get(i);
-        typeIds.push_back(vector->GetTypeId());
-        encodings.push_back(vector->GetEncoding());
-    }
-
-    auto rowBuffer = std::make_unique<RowBuffer>(typeIds, encodings, typeIds.size() - 1);
-
-    auto rowBatch = std::make_unique<RowBatch>(vecBatch->GetRowCount(), typeIds);
-    for (int32_t i = 0; i < vecBatch->GetRowCount(); ++i) {
-        // 1.get value from vector batch
-        rowBuffer->TransValueFromVectorBatch(vecBatch, i);
-
-        // 2.generate one buffer of one row
-        auto oneRowLen = rowBuffer->FillBuffer();
-
-        // 3.set one row
-        rowBatch->SetRow(i, new RowInfo(rowBuffer->TakeRowBuffer(), oneRowLen, true));
-    }
-    return reinterpret_cast<jlong>(rowBatch.release());
+    return reinterpret_cast<jlong>(VectorHelper::TransRowBatchFromVectorBatch(vecBatch, false));
+    JNI_METHOD_END(0)
 }
 
 JNIEXPORT jlong JNICALL Java_nova_hetu_omniruntime_vector_serialize_OmniRowDeserializer_newOmniRowDeserializer(
     JNIEnv *env, jclass jcls, jintArray typeArray, jlongArray vecArray)
 {
-    jboolean isCopy = false;
-    auto *types = env->GetIntArrayElements(typeArray, &isCopy);
-    auto *vecs = env->GetLongArrayElements(vecArray, &isCopy);
-    auto len = env->GetArrayLength(typeArray);
-    auto *parser = new RowParser((type::DataTypeId *)types, vecs, len);
-    env->ReleaseIntArrayElements(typeArray, types, 0);
-    return reinterpret_cast<intptr_t>(parser);
+    JNI_METHOD_START
+    if (typeArray == nullptr || vecArray == nullptr || env->GetArrayLength(typeArray) != env->GetArrayLength(vecArray)) {
+        throw std::invalid_argument("Row deserializer types and vectors must have the same length");
+    }
+    const auto len = env->GetArrayLength(typeArray);
+    std::vector<jint> types(len);
+    std::vector<jlong> handles(len);
+    if (len != 0) {
+        env->GetIntArrayRegion(typeArray, 0, len, types.data());
+        if (env->ExceptionCheck()) {
+            return 0;
+        }
+        env->GetLongArrayRegion(vecArray, 0, len, handles.data());
+        if (env->ExceptionCheck()) {
+            return 0;
+        }
+    }
+    std::vector<type::DataTypeId> typeIds;
+    typeIds.reserve(len);
+    std::vector<BaseVector *> vectors(len);
+    for (jsize i = 0; i < len; ++i) {
+        if (types[i] < type::OMNI_NONE || types[i] > type::OMNI_ROW) {
+            throw std::invalid_argument("Unsupported OmniRow type");
+        }
+        typeIds.push_back(static_cast<type::DataTypeId>(types[i]));
+        vectors[i] = reinterpret_cast<BaseVector *>(handles[i]);
+    }
+    return reinterpret_cast<jlong>(new RowParser(typeIds, std::move(vectors)));
+    JNI_METHOD_END(0)
 }
 
 JNIEXPORT void JNICALL Java_nova_hetu_omniruntime_vector_serialize_OmniRowDeserializer_freeOmniRowDeserializer(
@@ -348,30 +368,44 @@ JNIEXPORT void JNICALL Java_nova_hetu_omniruntime_vector_serialize_OmniRowDeseri
 JNIEXPORT void JNICALL Java_nova_hetu_omniruntime_vector_serialize_OmniRowDeserializer_parseOneRow(JNIEnv *env,
     jclass jcls, jlong parserAddr, jbyteArray bytes, jint rowIndex)
 {
-    jboolean isCopy = false;
-    auto *row = env->GetByteArrayElements(bytes, &isCopy);
+    JNI_METHOD_START
+    if (bytes == nullptr) {
+        throw std::invalid_argument("Missing OmniRow bytes");
+    }
+    const auto length = env->GetArrayLength(bytes);
     auto *parser = reinterpret_cast<RowParser *>(parserAddr);
-    parser->ParseOnRow(reinterpret_cast<uint8_t *>(row), rowIndex);
-    env->ReleaseByteArrayElements(bytes, row, 0);
+    if (length == 0) {
+        parser->ParseOnRow(nullptr, 0, rowIndex);
+        return;
+    }
+    auto *row = env->GetByteArrayElements(bytes, nullptr);
+    if (row == nullptr) {
+        return;
+    }
+    auto release = [env, bytes](jbyte *data) { env->ReleaseByteArrayElements(bytes, data, JNI_ABORT); };
+    std::unique_ptr<jbyte, decltype(release)> pinned(row, release);
+    parser->ParseOnRow(reinterpret_cast<uint8_t *>(row), length, rowIndex);
+    JNI_METHOD_END()
 }
 
 JNIEXPORT void JNICALL Java_nova_hetu_omniruntime_vector_serialize_OmniRowDeserializer_parseOneRowByAddr(JNIEnv *env,
     jclass jcls, jlong parserAddr, jlong rowAddr, jint rowIndex)
 {
+    JNI_METHOD_START
     auto *parser = reinterpret_cast<RowParser *>(parserAddr);
     auto *row = reinterpret_cast<uint8_t *>(rowAddr);
     if (row != nullptr) {
         parser->ParseOnRow(row, rowIndex);
     }
+    JNI_METHOD_END()
 }
 
 JNIEXPORT void JNICALL Java_nova_hetu_omniruntime_vector_serialize_OmniRowDeserializer_parseAllRow(JNIEnv *env,
     jclass jcls, jlong parserAddr, jlong rowBatchAddr)
 {
+    JNI_METHOD_START
     auto *parser = reinterpret_cast<RowParser *>(parserAddr);
     auto *rowBatch = reinterpret_cast<RowBatch *>(rowBatchAddr);
-
-    for (int i = 0; i < rowBatch->GetRowCount(); ++i) {
-        parser->ParseOnRow(rowBatch->Get(i)->row, i);
-    }
+    parser->ParseRowBatch(*rowBatch);
+    JNI_METHOD_END()
 }

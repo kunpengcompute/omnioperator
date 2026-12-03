@@ -406,8 +406,5 @@ TEST(LikeTest, EscapeThreeArg_InvalidEscapeLength) {
     ASSERT_THROW(LikeFunctionTestHelper::ExecuteLike3(strVec, patternVec, escapeVec, resultVec),
         omniruntime::exception::OmniException);
 
-    delete resultVec;
-    delete strVec;
-    delete patternVec;
-    delete escapeVec;
+    EXPECT_EQ(resultVec, nullptr);
 }
