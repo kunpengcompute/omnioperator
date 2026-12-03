@@ -37,17 +37,7 @@ private:
     /// Set boolean value to result vector
     static void SetBooleanValueToVector(BaseVector* vec, int32_t row, bool value);
 
-    /// Main implementation: match str against LIKE pattern (% _ escape)
-    void ApplyLike(BaseVector* strVec, BaseVector* patternVec, BaseVector*& result,
-                   const DataTypePtr& outputType) const;
-
-    void ApplyLikeWithEscape(BaseVector* strVec, BaseVector* patternVec, BaseVector* escapeVec, BaseVector*& result,
-                             const DataTypePtr& outputType) const;
-
-    /// Convert LIKE pattern to regex string; then match str (full match) via std::regex
-    bool MatchLike(const std::string_view& str, const std::string_view& pattern) const;
-    bool MatchLike(const std::string_view& str, const std::string_view& pattern,
-                   const std::string_view& escapeSeq) const;
+    static void ApplyLike(BaseVector* strVec, BaseVector* patternVec, BaseVector* escapeVec, BaseVector* result);
 };
 
 }  // namespace omniruntime::vectorization

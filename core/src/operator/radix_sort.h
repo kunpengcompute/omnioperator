@@ -34,12 +34,12 @@ void RadixSortLSD(const DataPtr_type &dataPtr, const DataPtr_type &tempPtr, cons
         const DataPtr_type targetPtr = swap ? dataPtr : tempPtr;
         const uint32_t offset = r;
         // starting with from-th row
-        DataPtr_type offsetPtr = sourcePtr + offset;
+        DataPtr_type offsetPtr = sourcePtr;
         for (uint32_t i = 0; i < len; ++i) {
             if constexpr (sortAscending) {
-                ++counts[*offsetPtr];
+                ++counts[offsetPtr[offset]];
             } else {
-                ++counts[VALUES_PER_RADIX - 1 - *offsetPtr];
+                ++counts[VALUES_PER_RADIX - 1 - offsetPtr[offset]];
             }
             offsetPtr += rowWidth;
         }
@@ -54,20 +54,13 @@ void RadixSortLSD(const DataPtr_type &dataPtr, const DataPtr_type &tempPtr, cons
             continue;
         }
 
-        // starting with the last row
-        DataPtr_type rowPtr = sourcePtr + (len - 1) * rowWidth;
-        if constexpr (sortAscending) {
-            for (uint32_t i = 0; i < len; ++i) {
-                uint32_t &radixOffset = --counts[*(rowPtr + offset)];
-                std::copy_n(rowPtr, rowWidth, targetPtr + radixOffset * rowWidth);
-                rowPtr -= rowWidth;
-            }
-        } else {
-            for (uint32_t i = 0; i < len; ++i) {
-                uint32_t &radixOffset = --counts[VALUES_PER_RADIX - 1 - *(rowPtr + offset)];
-                std::copy_n(rowPtr, rowWidth, targetPtr + radixOffset * rowWidth);
-                rowPtr -= rowWidth;
-            }
+        // Fill each bucket in reverse input order to keep LSD passes stable.
+        for (uint32_t remaining = len; remaining != 0; --remaining) {
+            const auto rowPtr = sourcePtr + (remaining - 1) * rowWidth;
+            const auto value = rowPtr[offset];
+            const auto bucket = sortAscending ? value : VALUES_PER_RADIX - 1 - value;
+            const uint32_t radixOffset = --counts[bucket];
+            std::copy_n(rowPtr, rowWidth, targetPtr + radixOffset * rowWidth);
         }
         swap = !swap;
     }
@@ -88,15 +81,15 @@ void RadixSortMSD(const DataPtr_type origPtr, const DataPtr_type tempPtr, const 
     const DataPtr_type targetPtr = swap ? origPtr : tempPtr;
     // Collect locations
     const uint32_t msdOffset = sortingSize - 1;
-    DataPtr_type offsetPtr = sourcePtr + msdOffset;
+    DataPtr_type offsetPtr = sourcePtr;
     if constexpr (sortAscending) {
         for (uint32_t i = 0; i < len; ++i) {
-            ++counts[*offsetPtr];
+            ++counts[offsetPtr[msdOffset]];
             offsetPtr += rowWidth;
         }
     } else {
         for (uint32_t i = 0; i < len; ++i) {
-            ++counts[VALUES_PER_RADIX - 1 - *offsetPtr];
+            ++counts[VALUES_PER_RADIX - 1 - offsetPtr[msdOffset]];
             offsetPtr += rowWidth;
         }
     }

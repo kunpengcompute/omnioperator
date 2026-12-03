@@ -3,6 +3,9 @@
  * Description: JNI Operator Factory Source File
  */
 
+#include <charconv>
+#include <stdexcept>
+#include <type_traits>
 #include "jni_operator_factory.h"
 #include "operator/operator_factory.h"
 #include "operator/sort/sort.h"
@@ -44,14 +47,107 @@ using namespace omniruntime::op;
 using namespace omniruntime::expressions;
 using namespace std;
 
-void GetColumnsFromExpressions(JNIEnv *env, jobjectArray &jExpressions, int32_t *columns, int32_t length)
+static jsize RequiredArrayLength(JNIEnv *env, jarray array)
 {
-    for (int32_t i = 0; i < length; i++) {
-        auto jSortCol = static_cast<jstring>(env->GetObjectArrayElement(jExpressions, i));
-        const char *columnString = env->GetStringUTFChars(jSortCol, JNI_FALSE);
-        columns[i] = std::stoi(columnString + 1);
-        env->ReleaseStringUTFChars(jSortCol, columnString);
+    if (array == nullptr) {
+        throw std::invalid_argument("Missing factory argument array");
     }
+    return env->GetArrayLength(array);
+}
+
+static std::string ReadFactoryString(JNIEnv *env, jstring value)
+{
+    if (value == nullptr) {
+        throw std::invalid_argument("Missing factory argument string");
+    }
+    const char *chars = env->GetStringUTFChars(value, nullptr);
+    if (chars == nullptr) {
+        throw std::runtime_error("Could not acquire JNI string");
+    }
+    auto release = [env, value](const char *data) { env->ReleaseStringUTFChars(value, data); };
+    std::unique_ptr<const char, decltype(release)> pinned(chars, release);
+    return std::string(chars);
+}
+
+static std::string ReadFactoryString(JNIEnv *env, jobjectArray array, jsize index, bool optional = false)
+{
+    auto entry = static_cast<jstring>(env->GetObjectArrayElement(array, index));
+    auto release = [env](jobject value) { env->DeleteLocalRef(value); };
+    std::unique_ptr<std::remove_pointer_t<jstring>, decltype(release)> local(entry, release);
+    return optional && entry == nullptr && !env->ExceptionCheck() ? std::string() : ReadFactoryString(env, entry);
+}
+
+static std::vector<int32_t> GetColumnsFromExpressions(JNIEnv *env, jobjectArray expressions)
+{
+    const auto length = RequiredArrayLength(env, expressions);
+    std::vector<int32_t> columns(length);
+    for (jsize i = 0; i < length; ++i) {
+        const auto reference = ReadFactoryString(env, expressions, i);
+        if (reference.size() < 2 || reference.front() != '#') {
+            throw std::invalid_argument("Expected column reference #<index>");
+        }
+        const auto end = reference.data() + reference.size();
+        auto parsed = std::from_chars(reference.data() + 1, end, columns[i]);
+        if (parsed.ec != std::errc{} || parsed.ptr != end || columns[i] < 0) {
+            throw std::invalid_argument("Invalid column reference");
+        }
+    }
+    return columns;
+}
+
+template <typename Array, typename Element>
+static std::vector<Element> ReadFactoryArray(JNIEnv *env, Array array,
+    void (JNIEnv::*readRegion)(Array, jsize, jsize, Element *), jsize expectedLength = -1)
+{
+    const auto length = RequiredArrayLength(env, array);
+    if (expectedLength >= 0 && length != expectedLength) {
+        throw std::invalid_argument("Inconsistent factory argument lengths");
+    }
+    std::vector<Element> values(length);
+    if (length != 0) {
+        (env->*readRegion)(array, 0, length, values.data());
+        if (env->ExceptionCheck()) {
+            throw std::runtime_error("Could not read JNI factory array");
+        }
+    }
+    return values;
+}
+
+static std::vector<jint> ReadFactoryInts(JNIEnv *env, jintArray array, jsize expectedLength = -1)
+{
+    return ReadFactoryArray(env, array, &JNIEnv::GetIntArrayRegion, expectedLength);
+}
+
+static std::vector<uint32_t> ReadAggregationInts(JNIEnv *env, jintArray array)
+{
+    const auto values = ReadFactoryInts(env, array);
+    return std::vector<uint32_t>(values.begin(), values.end());
+}
+
+static std::vector<bool> ReadFactoryBools(JNIEnv *env, jbooleanArray array)
+{
+    const auto values = ReadFactoryArray(env, array, &JNIEnv::GetBooleanArrayRegion);
+    return std::vector<bool>(values.begin(), values.end());
+}
+
+static void CheckColumnIndices(const std::vector<int32_t> &columns, int32_t size)
+{
+    for (auto column : columns) {
+        if (column < 0 || column >= size) {
+            throw std::invalid_argument("Column index exceeds the source schema");
+        }
+    }
+}
+
+static size_t RequiredAggregationInputs(const std::vector<uint32_t> &functions, const std::vector<bool> &inputRaws)
+{
+    size_t count = 0;
+    for (size_t i = 0; i < functions.size(); ++i) {
+        if (functions[i] != OMNI_AGGREGATION_TYPE_COUNT_ALL || !inputRaws[i]) {
+            ++count;
+        }
+    }
+    return count;
 }
 
 void GetExpressions(JNIEnv *env, jobjectArray jExpressions, std::string *expressions, int32_t expressionCount)
@@ -78,75 +174,110 @@ void GetExprsFromJson(const string *keysArr, jint keyCount, std::vector<omnirunt
     }
 }
 
-void GetExprsFromJson(std::vector<string> &keysArr, jint keyCount,
-    std::vector<omniruntime::expressions::Expr *> &expressions)
+struct FactoryExpressionList {
+    std::vector<Expr *> keys;
+
+    ~FactoryExpressionList()
+    {
+        Expr::DeleteExprs(keys);
+    }
+};
+
+struct AggregationExpressions {
+    FactoryExpressionList groups;
+    std::vector<std::vector<Expr *>> inputs;
+    std::vector<Expr *> filters;
+
+    ~AggregationExpressions()
+    {
+        Expr::DeleteExprs(inputs);
+        Expr::DeleteExprs(filters);
+    }
+};
+
+static Expr *ParseFactoryExpression(const nlohmann::json &json)
 {
-    for (int32_t i = 0; i < keyCount; i++) {
-        auto jsonExpression = nlohmann::json::parse(keysArr.at(i));
-        auto expression = JSONParser::ParseJSON(jsonExpression);
-        if (expression == nullptr) {
-            Expr::DeleteExprs(expressions);
-            throw omniruntime::exception::OmniException("EXPRESSION_NOT_SUPPORT",
-                "The expression is not supported yet: " + jsonExpression.dump());
-        }
-        expressions.push_back(expression);
+    auto *expr = JSONParser::ParseJSON(json);
+    if (expr == nullptr) {
+        throw omniruntime::exception::OmniException("EXPRESSION_NOT_SUPPORT",
+            "The expression is not supported yet: " + json.dump());
+    }
+    return expr;
+}
+
+static void ReadFactoryExpressions(JNIEnv *env, jobjectArray array, FactoryExpressionList &expressions)
+{
+    const auto count = RequiredArrayLength(env, array);
+    expressions.keys.resize(count);
+    for (jsize i = 0; i < count; ++i) {
+        expressions.keys[i] = ParseFactoryExpression(nlohmann::json::parse(ReadFactoryString(env, array, i)));
     }
 }
 
-void GetFilterExprsFromJson(std::string *keysArr, jint keyCount,
-    std::vector<omniruntime::expressions::Expr *> &expressions)
+static void ReadAggregationExpressions(JNIEnv *env, jobjectArray groups, jobjectArray inputs, jobjectArray filters,
+    size_t functionCount, AggregationExpressions &result)
 {
-    for (int32_t i = 0; i < keyCount; i++) {
-        if (keysArr[i].empty()) {
-            expressions.push_back(nullptr);
+    const auto inputCount = RequiredArrayLength(env, inputs);
+    const auto filterCount = RequiredArrayLength(env, filters);
+    ReadFactoryExpressions(env, groups, result.groups);
+    result.inputs.resize(inputCount);
+    for (jsize i = 0; i < inputCount; ++i) {
+        auto items = nlohmann::json::parse(ReadFactoryString(env, inputs, i));
+        auto &expressions = result.inputs[i];
+        expressions.resize(items.size(), nullptr);
+        size_t index = 0;
+        for (const auto &item : items) {
+            // JsonUtils encodes each expression as a string inside the array.
+            expressions[index++] = ParseFactoryExpression(nlohmann::json::parse(item.get<std::string>()));
+        }
+    }
+    if (filterCount == 0) {
+        return;
+    }
+    result.filters.resize(functionCount, nullptr);
+    for (jsize i = 0; i < filterCount; ++i) {
+        const auto filter = ReadFactoryString(env, filters, i, true);
+        if (filter.empty()) {
             continue;
         }
-        auto jsonExpression = nlohmann::json::parse(keysArr[i]);
-        auto expression = JSONParser::ParseJSON(jsonExpression);
-        expressions.push_back(expression);
+        if (static_cast<size_t>(i) >= functionCount) {
+            throw std::invalid_argument("Aggregation filter has no corresponding function");
+        }
+        result.filters[i] = ParseFactoryExpression(nlohmann::json::parse(filter));
     }
 }
 
-void GetBoolVector(JNIEnv *env, jbooleanArray booleanArray, std::vector<bool> &output)
-{
-    auto length = static_cast<int32_t>(env->GetArrayLength(booleanArray));
-    auto bools = env->GetBooleanArrayElements(booleanArray, JNI_FALSE);
-    for (int32_t i = 0; i < length; i++) {
-        output.push_back(bools[i]);
+struct AggregationFactoryArguments {
+    AggregationFactoryArguments(JNIEnv *env, jobjectArray groups, jobjectArray inputs, jobjectArray filters,
+        jstring sourceType, jintArray functionIds, jintArray masks, jobjectArray outputType,
+        jbooleanArray rawFlags, jbooleanArray partialFlags, jstring operatorConfig)
+        : sourceTypes(Deserialize(ReadFactoryString(env, sourceType).c_str())),
+          config(OperatorConfig::DeserializeOperatorConfig(ReadFactoryString(env, operatorConfig))),
+          functions(ReadAggregationInts(env, functionIds)), maskColumns(ReadAggregationInts(env, masks)),
+          inputRaws(ReadFactoryBools(env, rawFlags)), outputPartials(ReadFactoryBools(env, partialFlags))
+    {
+        const auto count = functions.size();
+        if (maskColumns.size() != count || inputRaws.size() != count || outputPartials.size() != count ||
+            static_cast<size_t>(RequiredArrayLength(env, outputType)) != count ||
+            static_cast<size_t>(RequiredArrayLength(env, inputs)) < RequiredAggregationInputs(functions, inputRaws)) {
+            throw std::invalid_argument("Inconsistent expression aggregation argument lengths");
+        }
+        outputTypes.reserve(count);
+        for (size_t i = 0; i < count; ++i) {
+            outputTypes.push_back(Deserialize(ReadFactoryString(env, outputType, static_cast<jsize>(i)).c_str()));
+        }
+        ReadAggregationExpressions(env, groups, inputs, filters, count, expressions);
     }
-    env->ReleaseBooleanArrayElements(booleanArray, bools, 0);
-}
 
-void GetIntVector(JNIEnv *env, jintArray intArray, std::vector<uint32_t> &output)
-{
-    auto length = static_cast<int32_t>(env->GetArrayLength(intArray));
-    auto ptr = env->GetIntArrayElements(intArray, JNI_FALSE);
-    for (int32_t i = 0; i < length; i++) {
-        output.push_back(ptr[i]);
-    }
-    env->ReleaseIntArrayElements(intArray, ptr, 0);
-}
-
-
-void GetDataTypesVector(JNIEnv *env, jobjectArray jSourceType, std::vector<DataTypes> &output)
-{
-    auto len = static_cast<int32_t>(env->GetArrayLength(jSourceType));
-    for (int i = 0; i < len; ++i) {
-        auto str = static_cast<jstring>(env->GetObjectArrayElement(jSourceType, i));
-        auto sourceTypesCharPtr = env->GetStringUTFChars(str, JNI_FALSE);
-        auto dataTypes = Deserialize(sourceTypesCharPtr);
-        env->ReleaseStringUTFChars(str, sourceTypesCharPtr);
-        output.push_back(dataTypes);
-    }
-}
-
-void DeserializeJsonToArray(const char *str, std::vector<string> &arr)
-{
-    auto result = nlohmann::json::parse(str);
-    for (auto &json : result) {
-        arr.push_back(json);
-    }
-}
+    DataTypes sourceTypes;
+    OperatorConfig config;
+    std::vector<uint32_t> functions;
+    std::vector<uint32_t> maskColumns;
+    std::vector<bool> inputRaws;
+    std::vector<bool> outputPartials;
+    std::vector<DataTypes> outputTypes;
+    AggregationExpressions expressions;
+};
 
 /*
  * Class:     nova_hetu_omniruntime_operator_OmniOperatorFactory
@@ -179,58 +310,34 @@ Java_nova_hetu_omniruntime_operator_aggregator_OmniHashAggregationOperatorFactor
     jstring jAggType, jintArray jAggFuncType, jintArray jMaskCols, jstring jOutPutTye, jboolean inputRaw,
     jboolean outputPartial, jstring jOperatorConfig)
 {
-    // groupby channel and id
-    auto groupByNum = static_cast<size_t>(env->GetArrayLength(jGroupByChannel));
-    int32_t groupByCols[groupByNum];
-    GetColumnsFromExpressions(env, jGroupByChannel, groupByCols, static_cast<int32_t>(groupByNum));
-    auto groupByTypesCharPtr = env->GetStringUTFChars(jGroupByType, JNI_FALSE);
-    auto aggInputChannelNum = static_cast<size_t>(env->GetArrayLength(jAggChannel));
-    int32_t aggCols[aggInputChannelNum];
-    GetColumnsFromExpressions(env, jAggChannel, aggCols, static_cast<int32_t>(aggInputChannelNum));
-    auto aggTypesCharPtr = env->GetStringUTFChars(jAggType, JNI_FALSE);
-    jint *aggFuncTypes = env->GetIntArrayElements(jAggFuncType, JNI_FALSE);
-    jint *maskColumns = env->GetIntArrayElements(jMaskCols, JNI_FALSE);
-    auto outTypesCharPtr = env->GetStringUTFChars(jOutPutTye, JNI_FALSE);
-
-    auto groupByDataTypes = Deserialize(groupByTypesCharPtr);
-    auto aggDataTypes = Deserialize(aggTypesCharPtr);
-    auto outDataTypes = Deserialize(outTypesCharPtr);
-    env->ReleaseStringUTFChars(jGroupByType, groupByTypesCharPtr);
-    env->ReleaseStringUTFChars(jAggType, aggTypesCharPtr);
-    env->ReleaseStringUTFChars(jOutPutTye, outTypesCharPtr);
-
-    auto operatorConfigChars = env->GetStringUTFChars(jOperatorConfig, JNI_FALSE);
-    auto operatorConfig = OperatorConfig::DeserializeOperatorConfig(operatorConfigChars);
-    env->ReleaseStringUTFChars(jOperatorConfig, operatorConfigChars);
-
-    auto aggNum = static_cast<size_t>(env->GetArrayLength(jAggFuncType));
-
-    std::vector<uint32_t> groupByColVector = std::vector<uint32_t>(reinterpret_cast<uint32_t *>(groupByCols),
-        reinterpret_cast<uint32_t *>(groupByCols) + groupByNum);
-    std::vector<uint32_t> aggColVector = std::vector<uint32_t>(reinterpret_cast<uint32_t *>(aggCols),
-        reinterpret_cast<uint32_t *>(aggCols) + aggInputChannelNum);
-    std::vector<uint32_t> aggFuncTypeVector = std::vector<uint32_t>(reinterpret_cast<uint32_t *>(aggFuncTypes),
-        reinterpret_cast<uint32_t *>(aggFuncTypes) + aggNum);
-    std::vector<uint32_t> maskColumnVector = std::vector<uint32_t>(reinterpret_cast<uint32_t *>(maskColumns),
-        reinterpret_cast<uint32_t *>(maskColumns) + aggNum);
-
-    auto aggColVectorWrap = AggregatorUtil::WrapWithVector(aggColVector);
-    auto aggInputTypesWrap = AggregatorUtil::WrapWithVector(aggDataTypes);
-    auto aggOutputTypesWrap = AggregatorUtil::WrapWithVector(outDataTypes);
-    auto inputRawsWrap = std::vector<bool>(aggFuncTypeVector.size(), inputRaw);
-    auto outputPartialsWrap = std::vector<bool>(aggFuncTypeVector.size(), outputPartial);
-
-    HashAggregationOperatorFactory *nativeOperatorFactory = nullptr;
     JNI_METHOD_START
-    nativeOperatorFactory =
-        new HashAggregationOperatorFactory(groupByColVector, groupByDataTypes, aggColVectorWrap, aggInputTypesWrap,
-        aggOutputTypesWrap, aggFuncTypeVector, maskColumnVector, inputRawsWrap, outputPartialsWrap, operatorConfig);
-    JNI_METHOD_END(0L)
-    nativeOperatorFactory->Init();
+    const auto groups = GetColumnsFromExpressions(env, jGroupByChannel);
+    const auto inputs = GetColumnsFromExpressions(env, jAggChannel);
+    auto groupTypes = Deserialize(ReadFactoryString(env, jGroupByType).c_str());
+    auto inputTypes = Deserialize(ReadFactoryString(env, jAggType).c_str());
+    auto outputTypes = Deserialize(ReadFactoryString(env, jOutPutTye).c_str());
+    auto config = OperatorConfig::DeserializeOperatorConfig(ReadFactoryString(env, jOperatorConfig).c_str());
 
-    env->ReleaseIntArrayElements(jAggFuncType, aggFuncTypes, 0);
-    env->ReleaseIntArrayElements(jMaskCols, maskColumns, 0);
-    return reinterpret_cast<intptr_t>(static_cast<void *>(nativeOperatorFactory));
+    std::vector<uint32_t> groupColumns(groups.begin(), groups.end());
+    std::vector<uint32_t> inputColumns(inputs.begin(), inputs.end());
+    auto functions = ReadAggregationInts(env, jAggFuncType);
+    auto maskColumns = ReadAggregationInts(env, jMaskCols);
+    std::vector<bool> inputRaws(functions.size(), inputRaw);
+    std::vector<bool> outputPartials(functions.size(), outputPartial);
+    const auto requiredInputs = RequiredAggregationInputs(functions, inputRaws);
+    if (groups.size() != static_cast<size_t>(groupTypes.GetSize()) || requiredInputs > inputs.size() ||
+        requiredInputs > static_cast<size_t>(inputTypes.GetSize()) || maskColumns.size() != functions.size() ||
+        static_cast<size_t>(outputTypes.GetSize()) != functions.size()) {
+        throw std::invalid_argument("Inconsistent grouped aggregation argument lengths");
+    }
+    auto inputColumnsByFunction = AggregatorUtil::WrapWithVector(inputColumns);
+    auto inputTypesByFunction = AggregatorUtil::WrapWithVector(inputTypes);
+    auto outputTypesByFunction = AggregatorUtil::WrapWithVector(outputTypes);
+    auto factory = std::make_unique<HashAggregationOperatorFactory>(groupColumns, groupTypes, inputColumnsByFunction,
+        inputTypesByFunction, outputTypesByFunction, functions, maskColumns, inputRaws, outputPartials, config);
+    factory->Init();
+    return reinterpret_cast<jlong>(factory.release());
+    JNI_METHOD_END(0L)
 }
 
 /*
@@ -241,43 +348,28 @@ Java_nova_hetu_omniruntime_operator_aggregator_OmniAggregationOperatorFactory_cr
     JNIEnv *env, jclass jObj, jstring jSourceTypes, jintArray jAggFuncTypes, jintArray jAggInputCols,
     jintArray jMaskCols, jstring jAggOutputTypes, jboolean inputRaw, jboolean outputPartial)
 {
-    auto sourceTypesCharPtr = env->GetStringUTFChars(jSourceTypes, JNI_FALSE);
-    auto sourceTypes = Deserialize(sourceTypesCharPtr);
-    env->ReleaseStringUTFChars(jSourceTypes, sourceTypesCharPtr);
-
-    auto aggFuncTypes = env->GetIntArrayElements(jAggFuncTypes, JNI_FALSE);
-    auto aggInputCols = env->GetIntArrayElements(jAggInputCols, JNI_FALSE);
-    auto maskCols = env->GetIntArrayElements(jMaskCols, JNI_FALSE);
-    auto aggOutputTypesCharPtr = env->GetStringUTFChars(jAggOutputTypes, JNI_FALSE);
-    auto aggOutputTypes = Deserialize(aggOutputTypesCharPtr);
-    env->ReleaseStringUTFChars(jAggOutputTypes, aggOutputTypesCharPtr);
-
-    auto aggInputColsCount = static_cast<size_t>(env->GetArrayLength(jAggInputCols));
-    auto aggCount = static_cast<size_t>(aggOutputTypes.GetSize());
-
-    std::vector<uint32_t> aggInputColsVector = vector<uint32_t>(reinterpret_cast<uint32_t *>(aggInputCols),
-        reinterpret_cast<uint32_t *>(aggInputCols) + aggInputColsCount);
-    std::vector<uint32_t> maskColsVector = std::vector<uint32_t>(reinterpret_cast<uint32_t *>(maskCols),
-        reinterpret_cast<uint32_t *>(maskCols) + aggCount);
-    std::vector<uint32_t> aggFuncTypesVector = std::vector<uint32_t>(reinterpret_cast<uint32_t *>(aggFuncTypes),
-        reinterpret_cast<uint32_t *>(aggFuncTypes) + aggCount);
-
-    auto aggInputColsVectorWrap = AggregatorUtil::WrapWithVector(aggInputColsVector);
-    auto aggOutputTypesWrap = AggregatorUtil::WrapWithVector(aggOutputTypes);
-    auto inputRawWrap = std::vector<bool>(aggFuncTypesVector.size(), inputRaw);
-    auto outputPartialWrap = std::vector<bool>(aggFuncTypesVector.size(), outputPartial);
-
-    AggregationOperatorFactory *nativeOperatorFactory = nullptr;
     JNI_METHOD_START
-    nativeOperatorFactory = new AggregationOperatorFactory(sourceTypes, aggFuncTypesVector, aggInputColsVectorWrap,
-        maskColsVector, aggOutputTypesWrap, inputRawWrap, outputPartialWrap);
-    JNI_METHOD_END(0L)
-    nativeOperatorFactory->Init();
+    auto sourceTypes = Deserialize(ReadFactoryString(env, jSourceTypes).c_str());
+    auto outputTypes = Deserialize(ReadFactoryString(env, jAggOutputTypes).c_str());
+    const auto inputs = ReadFactoryInts(env, jAggInputCols);
+    CheckColumnIndices(inputs, sourceTypes.GetSize());
 
-    env->ReleaseIntArrayElements(jAggFuncTypes, aggFuncTypes, 0);
-    env->ReleaseIntArrayElements(jAggInputCols, aggInputCols, 0);
-    env->ReleaseIntArrayElements(jMaskCols, maskCols, 0);
-    return reinterpret_cast<intptr_t>(static_cast<void *>(nativeOperatorFactory));
+    std::vector<uint32_t> inputColumns(inputs.begin(), inputs.end());
+    auto functions = ReadAggregationInts(env, jAggFuncTypes);
+    auto maskColumns = ReadAggregationInts(env, jMaskCols);
+    std::vector<bool> inputRaws(functions.size(), inputRaw);
+    std::vector<bool> outputPartials(functions.size(), outputPartial);
+    if (RequiredAggregationInputs(functions, inputRaws) > inputs.size() || maskColumns.size() != functions.size() ||
+        static_cast<size_t>(outputTypes.GetSize()) != functions.size()) {
+        throw std::invalid_argument("Inconsistent aggregation argument lengths");
+    }
+    auto inputColumnsByFunction = AggregatorUtil::WrapWithVector(inputColumns);
+    auto outputTypesByFunction = AggregatorUtil::WrapWithVector(outputTypes);
+    auto factory = std::make_unique<AggregationOperatorFactory>(sourceTypes, functions, inputColumnsByFunction,
+        maskColumns, outputTypesByFunction, inputRaws, outputPartials);
+    factory->Init();
+    return reinterpret_cast<jlong>(factory.release());
+    JNI_METHOD_END(0L)
 }
 
 /*
@@ -289,32 +381,20 @@ JNIEXPORT jlong JNICALL Java_nova_hetu_omniruntime_operator_sort_OmniSortOperato
     JNIEnv *env, jclass jObj, jstring jSourceTypes, jintArray jOutputCols, jobjectArray jSortCols,
     jintArray jAscendings, jintArray jNullFirsts, jstring jOperatorConfig)
 {
-    auto sourceTypesCharPtr = env->GetStringUTFChars(jSourceTypes, JNI_FALSE);
-    jint *outputColsArr = env->GetIntArrayElements(jOutputCols, JNI_FALSE);
-    auto outputColsCount = env->GetArrayLength(jOutputCols);
-    auto sortColsCount = env->GetArrayLength(jSortCols);
-    int32_t sortColsArr[sortColsCount];
-    GetColumnsFromExpressions(env, jSortCols, sortColsArr, sortColsCount);
-    jint *ascendingsArr = env->GetIntArrayElements(jAscendings, JNI_FALSE);
-    jint *nullFirstsArr = env->GetIntArrayElements(jNullFirsts, JNI_FALSE);
-
-    auto sourceDataTypes = Deserialize(sourceTypesCharPtr);
-    env->ReleaseStringUTFChars(jSourceTypes, sourceTypesCharPtr);
-
-    auto operatorConfigChars = env->GetStringUTFChars(jOperatorConfig, JNI_FALSE);
-    auto operatorConfig = OperatorConfig::DeserializeOperatorConfig(operatorConfigChars);
-    env->ReleaseStringUTFChars(jOperatorConfig, operatorConfigChars);
-
-    SortOperatorFactory *sortOperatorFactory = nullptr;
     JNI_METHOD_START
-    sortOperatorFactory = SortOperatorFactory::CreateSortOperatorFactory(sourceDataTypes, outputColsArr,
-        outputColsCount, sortColsArr, ascendingsArr, nullFirstsArr, sortColsCount, operatorConfig);
+    auto sourceTypes = Deserialize(ReadFactoryString(env, jSourceTypes).c_str());
+    auto output = ReadFactoryInts(env, jOutputCols);
+    auto keys = GetColumnsFromExpressions(env, jSortCols);
+    const auto keyCount = static_cast<jsize>(keys.size());
+    auto ascending = ReadFactoryInts(env, jAscendings, keyCount);
+    auto nullsFirst = ReadFactoryInts(env, jNullFirsts, keyCount);
+    CheckColumnIndices(output, sourceTypes.GetSize());
+    CheckColumnIndices(keys, sourceTypes.GetSize());
+    auto config = OperatorConfig::DeserializeOperatorConfig(ReadFactoryString(env, jOperatorConfig).c_str());
+    auto *factory = new SortOperatorFactory(sourceTypes, std::move(output), std::move(keys),
+        std::move(ascending), std::move(nullsFirst), std::move(config));
+    return reinterpret_cast<jlong>(factory);
     JNI_METHOD_END(0L)
-
-    env->ReleaseIntArrayElements(jOutputCols, outputColsArr, 0);
-    env->ReleaseIntArrayElements(jAscendings, ascendingsArr, 0);
-    env->ReleaseIntArrayElements(jNullFirsts, nullFirstsArr, 0);
-    return reinterpret_cast<intptr_t>(static_cast<void *>(sortOperatorFactory));
 }
 
 JNIEXPORT jlong JNICALL
@@ -394,25 +474,17 @@ JNIEXPORT jlong JNICALL
 Java_nova_hetu_omniruntime_operator_topn_OmniTopNOperatorFactory_createTopNOperatorFactory(JNIEnv *env, jclass jObj,
     jstring jSourceTypes, jint jN, jint jOffset, jobjectArray jSortCols, jintArray jSortAsc, jintArray jSortNullFirsts)
 {
-    auto sourceTypesCharPtr = env->GetStringUTFChars(jSourceTypes, JNI_FALSE);
-    jint sortColCount = env->GetArrayLength(jSortCols);
-    int32_t sortColsArr[sortColCount];
-    GetColumnsFromExpressions(env, jSortCols, sortColsArr, sortColCount);
-    jint *sortAsc = env->GetIntArrayElements(jSortAsc, JNI_FALSE);
-    jint *sortNullFirsts = env->GetIntArrayElements(jSortNullFirsts, JNI_FALSE);
-
-    auto sourceTypes = Deserialize(sourceTypesCharPtr);
-    env->ReleaseStringUTFChars(jSourceTypes, sourceTypesCharPtr);
-
-    TopNOperatorFactory *topNOperatorFactory = nullptr;
     JNI_METHOD_START
-    topNOperatorFactory =
-        new TopNOperatorFactory(sourceTypes, jN, jOffset, sortColsArr, sortAsc, sortNullFirsts, sortColCount);
+    auto sourceTypes = Deserialize(ReadFactoryString(env, jSourceTypes).c_str());
+    auto keys = GetColumnsFromExpressions(env, jSortCols);
+    const auto keyCount = static_cast<jsize>(keys.size());
+    auto ascending = ReadFactoryInts(env, jSortAsc, keyCount);
+    auto nullsFirst = ReadFactoryInts(env, jSortNullFirsts, keyCount);
+    CheckColumnIndices(keys, sourceTypes.GetSize());
+    auto *factory = new TopNOperatorFactory(sourceTypes, jN, jOffset, std::move(keys), std::move(ascending),
+        std::move(nullsFirst), keyCount);
+    return reinterpret_cast<jlong>(factory);
     JNI_METHOD_END(0L)
-
-    env->ReleaseIntArrayElements(jSortAsc, sortAsc, 0);
-    env->ReleaseIntArrayElements(jSortNullFirsts, sortNullFirsts, 0);
-    return reinterpret_cast<intptr_t>(static_cast<void *>(topNOperatorFactory));
 }
 
 static bool CheckExpressionSupported(bool skipVerify, Expr *filterExpr)
@@ -692,39 +764,22 @@ Java_nova_hetu_omniruntime_operator_sort_OmniSortWithExprOperatorFactory_createS
     jclass jObj, jstring jSourceTypes, jintArray jOutputCols, jobjectArray jSortKeys, jintArray jAscendings,
     jintArray jNullFirsts, jstring jOperatorConfig)
 {
-    auto sourceTypesChars = env->GetStringUTFChars(jSourceTypes, JNI_FALSE);
-    jint *outputCols = env->GetIntArrayElements(jOutputCols, JNI_FALSE);
-    auto outputColsCount = env->GetArrayLength(jOutputCols);
-    auto sortKeysCount = env->GetArrayLength(jSortKeys);
-    std::string sortKeysArr[sortKeysCount];
-    GetExpressions(env, jSortKeys, sortKeysArr, sortKeysCount);
-    jint *ascendings = env->GetIntArrayElements(jAscendings, JNI_FALSE);
-    jint *nullFirsts = env->GetIntArrayElements(jNullFirsts, JNI_FALSE);
-
-    auto sourceDataTypes = Deserialize(sourceTypesChars);
-    env->ReleaseStringUTFChars(jSourceTypes, sourceTypesChars);
-
-    auto operatorConfigChars = env->GetStringUTFChars(jOperatorConfig, JNI_FALSE);
-    auto operatorConfig = OperatorConfig::DeserializeOperatorConfig(operatorConfigChars);
-    env->ReleaseStringUTFChars(jOperatorConfig, operatorConfigChars);
-
-    std::vector<omniruntime::expressions::Expr *> sortKeyExprArr;
     JNI_METHOD_START
-    // parse the expressions
-    GetExprsFromJson(sortKeysArr, sortKeysCount, sortKeyExprArr);
+    auto sourceTypes = Deserialize(ReadFactoryString(env, jSourceTypes).c_str());
+    auto output = ReadFactoryInts(env, jOutputCols);
+    const auto keyCount = RequiredArrayLength(env, jSortKeys);
+    auto ascending = ReadFactoryInts(env, jAscendings, keyCount);
+    auto nullsFirst = ReadFactoryInts(env, jNullFirsts, keyCount);
+    auto config = OperatorConfig::DeserializeOperatorConfig(ReadFactoryString(env, jOperatorConfig));
+    FactoryExpressionList expressions;
+    ReadFactoryExpressions(env, jSortKeys, expressions);
+    int32_t empty = 0;
+    auto *factory = SortWithExprOperatorFactory::CreateSortWithExprOperatorFactory(sourceTypes,
+        output.empty() ? &empty : output.data(), output.size(), expressions.keys,
+        ascending.empty() ? &empty : ascending.data(), nullsFirst.empty() ? &empty : nullsFirst.data(),
+        keyCount, config);
+    return reinterpret_cast<jlong>(factory);
     JNI_METHOD_END(0L)
-
-    SortWithExprOperatorFactory *operatorFactory = nullptr;
-    JNI_METHOD_START
-    operatorFactory = SortWithExprOperatorFactory::CreateSortWithExprOperatorFactory(sourceDataTypes, outputCols,
-        outputColsCount, sortKeyExprArr, ascendings, nullFirsts, sortKeysCount, operatorConfig);
-    JNI_METHOD_END_WITH_EXPRS_RELEASE(0L, sortKeyExprArr)
-    Expr::DeleteExprs(sortKeyExprArr);
-
-    env->ReleaseIntArrayElements(jOutputCols, outputCols, 0);
-    env->ReleaseIntArrayElements(jAscendings, ascendings, 0);
-    env->ReleaseIntArrayElements(jNullFirsts, nullFirsts, 0);
-    return reinterpret_cast<intptr_t>(static_cast<void *>(operatorFactory));
 }
 
 JNIEXPORT jlong JNICALL
@@ -963,85 +1018,15 @@ Java_nova_hetu_omniruntime_operator_aggregator_OmniHashAggregationWithExprOperat
     jstring jSourceType, jintArray jAggFuncType, jintArray jMaskCols, jobjectArray jOutputType,
     jbooleanArray jInputRaws, jbooleanArray jOutputPartials, jstring jOperatorConfig)
 {
-    // groupby channel and id
-    auto groupByNum = static_cast<int32_t>(env->GetArrayLength(jGroupByChannel));
-    std::string groupByKeys[groupByNum];
-    GetExpressions(env, jGroupByChannel, groupByKeys, groupByNum);
-
-    auto aggChannelsLength = static_cast<int32_t>(env->GetArrayLength(jAggChannels));
-    std::vector<vector<string>> aggKeysVector;
-    std::vector<int> aggColsNums;
-    for (int i = 0; i < aggChannelsLength; ++i) {
-        auto jAggChannel = static_cast<jstring>(env->GetObjectArrayElement(jAggChannels, i));
-        auto aggChannelCharPtr = env->GetStringUTFChars(jAggChannel, JNI_FALSE);
-        std::vector<string> expressions;
-        DeserializeJsonToArray(aggChannelCharPtr, expressions);
-        aggKeysVector.push_back(expressions);
-        aggColsNums.push_back(expressions.size());
-    }
-
-    // parse string expression
-    auto sourceTypesCharPtr = env->GetStringUTFChars(jSourceType, JNI_FALSE);
-    auto sourceDataTypes = Deserialize(sourceTypesCharPtr);
-
-    std::vector<DataTypes> outDataTypes;
-    GetDataTypesVector(env, jOutputType, outDataTypes);
-
-    std::vector<uint32_t> aggFuncTypes;
-    GetIntVector(env, jAggFuncType, aggFuncTypes);
-
-    auto aggFilterCount = env->GetArrayLength(jAggChannelsFilter);
-    std::string aggFilterArr[aggFilterCount];
-    GetExpressions(env, jAggChannelsFilter, aggFilterArr, aggFilterCount);
-
-    std::vector<uint32_t> maskColumns;
-    GetIntVector(env, jMaskCols, maskColumns);
-
-    std::vector<bool> inputRaws;
-    GetBoolVector(env, jInputRaws, inputRaws);
-    std::vector<bool> outputPartials;
-    GetBoolVector(env, jOutputPartials, outputPartials);
-
-    auto operatorConfigChars = env->GetStringUTFChars(jOperatorConfig, JNI_FALSE);
-    auto operatorConfig = OperatorConfig::DeserializeOperatorConfig(operatorConfigChars);
-    env->ReleaseStringUTFChars(jOperatorConfig, operatorConfigChars);
-
-    std::vector<omniruntime::expressions::Expr *> groupByKeysExprs;
     JNI_METHOD_START
-    // parse the expressions
-    GetExprsFromJson(groupByKeys, groupByNum, groupByKeysExprs);
+    AggregationFactoryArguments args(env, jGroupByChannel, jAggChannels, jAggChannelsFilter, jSourceType,
+        jAggFuncType, jMaskCols, jOutputType, jInputRaws, jOutputPartials, jOperatorConfig);
+    auto &expressions = args.expressions;
+    auto *factory = new HashAggregationWithExprOperatorFactory(expressions.groups.keys, expressions.groups.keys.size(),
+        expressions.inputs, expressions.filters, args.sourceTypes, args.outputTypes, args.functions, args.maskColumns,
+        args.inputRaws, args.outputPartials, args.config);
+    return reinterpret_cast<jlong>(factory);
     JNI_METHOD_END(0L)
-
-    std::vector<std::vector<omniruntime::expressions::Expr *>> aggKeysExprsVector;
-    for (int i = 0; i < aggChannelsLength; ++i) {
-        std::vector<omniruntime::expressions::Expr *> aggKeysExprs;
-        JNI_METHOD_START
-        // parse the expressions
-        GetExprsFromJson(aggKeysVector.at(i), aggColsNums.at(i), aggKeysExprs);
-        JNI_METHOD_END(0L)
-        aggKeysExprsVector.push_back(aggKeysExprs);
-    }
-
-    // parse the filter expressions
-    auto aggChannelsFilterLength = static_cast<int32_t>(env->GetArrayLength(jAggChannelsFilter));
-    std::vector<omniruntime::expressions::Expr *> aggFilterExprs;
-    JNI_METHOD_START
-    // parse the expressions
-    GetFilterExprsFromJson(aggFilterArr, aggChannelsFilterLength, aggFilterExprs);
-    JNI_METHOD_END_WITH_THREE_EXPRS(0L, groupByKeysExprs, aggKeysExprsVector, aggFilterExprs)
-
-    HashAggregationWithExprOperatorFactory *nativeOperatorFactory = nullptr;
-    JNI_METHOD_START
-    nativeOperatorFactory =
-        new HashAggregationWithExprOperatorFactory(groupByKeysExprs, groupByNum, aggKeysExprsVector, aggFilterExprs,
-        sourceDataTypes, outDataTypes, aggFuncTypes, maskColumns, inputRaws, outputPartials, operatorConfig);
-    JNI_METHOD_END_WITH_THREE_EXPRS(0L, groupByKeysExprs, aggKeysExprsVector, aggFilterExprs)
-
-    Expr::DeleteExprs(groupByKeysExprs);
-    Expr::DeleteExprs(aggKeysExprsVector);
-    Expr::DeleteExprs(aggFilterExprs);
-
-    return reinterpret_cast<intptr_t>(static_cast<void *>(nativeOperatorFactory));
 }
 
 JNIEXPORT jlong JNICALL
@@ -1050,85 +1035,15 @@ Java_nova_hetu_omniruntime_operator_aggregator_OmniAggregationWithExprOperatorFa
     jstring jSourceType, jintArray jAggFuncType, jintArray jMaskCols, jobjectArray jOutputType,
     jbooleanArray jInputRaws, jbooleanArray jOutputPartials, jstring jOperatorConfig)
 {
-    // groupby channel and id
-    auto groupByNum = static_cast<int32_t>(env->GetArrayLength(jGroupByChannel));
-    std::string groupByKeys[groupByNum];
-    GetExpressions(env, jGroupByChannel, groupByKeys, groupByNum);
-
-    auto aggChannelsLength = static_cast<int32_t>(env->GetArrayLength(jAggChannels));
-    std::vector<std::vector<string>> aggKeysVector;
-    std::vector<int> aggColsNums;
-    for (int i = 0; i < aggChannelsLength; ++i) {
-        auto jAggChannel = static_cast<jstring>(env->GetObjectArrayElement(jAggChannels, i));
-        auto aggChannelCharPtr = env->GetStringUTFChars(jAggChannel, JNI_FALSE);
-        std::vector<string> expressions;
-        DeserializeJsonToArray(aggChannelCharPtr, expressions);
-        aggKeysVector.push_back(expressions);
-        aggColsNums.push_back(expressions.size());
-
-        env->ReleaseStringUTFChars(jAggChannel, aggChannelCharPtr);
-    }
-
-    auto sourceTypesCharPtr = env->GetStringUTFChars(jSourceType, JNI_FALSE);
-    auto sourceDataTypes = Deserialize(sourceTypesCharPtr);
-
-    std::vector<DataTypes> outDataTypes;
-    GetDataTypesVector(env, jOutputType, outDataTypes);
-
-    std::vector<uint32_t> aggFuncTypes;
-    GetIntVector(env, jAggFuncType, aggFuncTypes);
-    std::vector<uint32_t> maskColumns;
-    GetIntVector(env, jMaskCols, maskColumns);
-
-    auto aggFilterCount = env->GetArrayLength(jAggChannelsFilter);
-    std::string aggFilterArr[aggFilterCount];
-    GetExpressions(env, jAggChannelsFilter, aggFilterArr, aggFilterCount);
-
-    std::vector<bool> inputRaws;
-    GetBoolVector(env, jInputRaws, inputRaws);
-    std::vector<bool> outputPartials;
-    GetBoolVector(env, jOutputPartials, outputPartials);
-
-    auto operatorConfigChars = env->GetStringUTFChars(jOperatorConfig, JNI_FALSE);
-    auto operatorConfig = OperatorConfig::DeserializeOperatorConfig(operatorConfigChars);
-    auto overflowConfig = operatorConfig.GetOverflowConfig();
-    auto isStatisticalAggregate = operatorConfig.IsStatisticalAggregate();
-    env->ReleaseStringUTFChars(jOperatorConfig, operatorConfigChars);
-
-    std::vector<omniruntime::expressions::Expr *> groupByKeysExprs;
     JNI_METHOD_START
-    // parse the expressions
-    GetExprsFromJson(groupByKeys, groupByNum, groupByKeysExprs);
+    AggregationFactoryArguments args(env, jGroupByChannel, jAggChannels, jAggChannelsFilter, jSourceType,
+        jAggFuncType, jMaskCols, jOutputType, jInputRaws, jOutputPartials, jOperatorConfig);
+    auto &expressions = args.expressions;
+    auto *factory = new AggregationWithExprOperatorFactory(expressions.groups.keys, expressions.groups.keys.size(),
+        expressions.inputs, args.sourceTypes, args.outputTypes, args.functions, expressions.filters, args.maskColumns,
+        args.inputRaws, args.outputPartials, args.config.GetOverflowConfig(), args.config.IsStatisticalAggregate());
+    return reinterpret_cast<jlong>(factory);
     JNI_METHOD_END(0L)
-
-    std::vector<vector<omniruntime::expressions::Expr *>> aggKeysExprsVector;
-    for (int i = 0; i < aggChannelsLength; ++i) {
-        std::vector<omniruntime::expressions::Expr *> aggKeysExprs;
-        JNI_METHOD_START
-        // parse the expressions
-        GetExprsFromJson(aggKeysVector.at(i), aggColsNums.at(i), aggKeysExprs);
-        JNI_METHOD_END(0L)
-        aggKeysExprsVector.push_back(aggKeysExprs);
-    }
-    // parse the filter expressions
-    auto aggChannelsFilterLength = static_cast<int32_t>(env->GetArrayLength(jAggChannelsFilter));
-    std::vector<omniruntime::expressions::Expr *> aggFilterExprs;
-    JNI_METHOD_START
-    // parse the expressions
-    GetFilterExprsFromJson(aggFilterArr, aggChannelsFilterLength, aggFilterExprs);
-    JNI_METHOD_END_WITH_THREE_EXPRS(0L, groupByKeysExprs, aggKeysExprsVector, aggFilterExprs)
-    AggregationWithExprOperatorFactory *nativeOperatorFactory = nullptr;
-    JNI_METHOD_START
-    nativeOperatorFactory = new AggregationWithExprOperatorFactory(groupByKeysExprs, groupByNum, aggKeysExprsVector,
-        sourceDataTypes, outDataTypes, aggFuncTypes, aggFilterExprs, maskColumns, inputRaws, outputPartials,
-        overflowConfig, isStatisticalAggregate);
-    JNI_METHOD_END_WITH_THREE_EXPRS(0L, groupByKeysExprs, aggKeysExprsVector, aggFilterExprs)
-
-    Expr::DeleteExprs(groupByKeysExprs);
-    Expr::DeleteExprs(aggKeysExprsVector);
-    Expr::DeleteExprs(aggFilterExprs);
-
-    return reinterpret_cast<intptr_t>(static_cast<void *>(nativeOperatorFactory));
 }
 
 
@@ -1137,39 +1052,20 @@ Java_nova_hetu_omniruntime_operator_topn_OmniTopNWithExprOperatorFactory_createT
     jclass jObj, jstring jSourceTypes, jint jN, jint jOffset, jobjectArray jSortKeys, jintArray jSortAsc,
     jintArray jSortNullFirsts, jstring jOperatorConfig)
 {
-    auto sourceTypesCharPtr = env->GetStringUTFChars(jSourceTypes, JNI_FALSE);
-    jint sortKeyCount = env->GetArrayLength(jSortKeys);
-    std::string sortKeysArr[sortKeyCount];
-    GetExpressions(env, jSortKeys, sortKeysArr, sortKeyCount);
-
-    jint *sortAsc = env->GetIntArrayElements(jSortAsc, JNI_FALSE);
-    jint *sortNullFirsts = env->GetIntArrayElements(jSortNullFirsts, JNI_FALSE);
-    auto limit = (int32_t)jN;
-    auto offset = static_cast<int32_t>(jOffset);
-    auto sourceDataTypes = Deserialize(sourceTypesCharPtr);
-    env->ReleaseStringUTFChars(jSourceTypes, sourceTypesCharPtr);
-
-    auto operatorConfigChars = env->GetStringUTFChars(jOperatorConfig, JNI_FALSE);
-    auto operatorConfig = OperatorConfig::DeserializeOperatorConfig(operatorConfigChars);
-    auto overflowConfig = operatorConfig.GetOverflowConfig();
-    env->ReleaseStringUTFChars(jOperatorConfig, operatorConfigChars);
-
-    std::vector<omniruntime::expressions::Expr *> sortKeyExprArr;
     JNI_METHOD_START
-    // parse the expressions
-    GetExprsFromJson(sortKeysArr, sortKeyCount, sortKeyExprArr);
+    auto sourceTypes = Deserialize(ReadFactoryString(env, jSourceTypes).c_str());
+    const auto keyCount = RequiredArrayLength(env, jSortKeys);
+    auto ascending = ReadFactoryInts(env, jSortAsc, keyCount);
+    auto nullsFirst = ReadFactoryInts(env, jSortNullFirsts, keyCount);
+    auto config = OperatorConfig::DeserializeOperatorConfig(ReadFactoryString(env, jOperatorConfig));
+    FactoryExpressionList expressions;
+    ReadFactoryExpressions(env, jSortKeys, expressions);
+    int32_t empty = 0;
+    auto *factory = new TopNWithExprOperatorFactory(sourceTypes, jN, jOffset, expressions.keys,
+        ascending.empty() ? &empty : ascending.data(), nullsFirst.empty() ? &empty : nullsFirst.data(),
+        keyCount, config.GetOverflowConfig());
+    return reinterpret_cast<jlong>(factory);
     JNI_METHOD_END(0L)
-
-    TopNWithExprOperatorFactory *topNWithExprOperatorFactory = nullptr;
-    JNI_METHOD_START
-    topNWithExprOperatorFactory = new TopNWithExprOperatorFactory(sourceDataTypes, limit, offset, sortKeyExprArr,
-        sortAsc, sortNullFirsts, sortKeyCount, overflowConfig);
-    JNI_METHOD_END_WITH_EXPRS_RELEASE(0L, sortKeyExprArr)
-    Expr::DeleteExprs(sortKeyExprArr);
-
-    env->ReleaseIntArrayElements(jSortAsc, sortAsc, 0);
-    env->ReleaseIntArrayElements(jSortNullFirsts, sortNullFirsts, 0);
-    return reinterpret_cast<intptr_t>(topNWithExprOperatorFactory);
 }
 
 JNIEXPORT void JNICALL Java_nova_hetu_omniruntime_operator_OmniOperatorFactory_closeNativeOperatorFactory(JNIEnv *env,

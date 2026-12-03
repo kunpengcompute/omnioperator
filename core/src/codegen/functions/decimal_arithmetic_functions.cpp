@@ -47,9 +47,26 @@ extern "C" DLLEXPORT int32_t Decimal64Compare(int64_t x, int32_t xPrecision, int
     return left.SetScale(xScale).Compare(right.SetScale(yScale));
 }
 
-extern "C" DLLEXPORT int64_t AbsDecimal64(int64_t x, int32_t xPrecision, int32_t xScale, bool isNull,
+extern "C" DLLEXPORT int64_t AbsDecimal64(int64_t contextPtr, int64_t x, int32_t xPrecision, int32_t xScale,
+    bool isNull, int32_t outPrecision, int32_t outScale)
+{
+    if (isNull) {
+        return 0;
+    }
+    if (UNLIKELY(x == INT64_MIN)) {
+        SetError(contextPtr, DECIMAL_OVERFLOW);
+        return 0;
+    }
+    return std::abs(x);
+}
+
+extern "C" DLLEXPORT int64_t AbsDecimal64RetNull(bool *isNull, int64_t x, int32_t xPrecision, int32_t xScale,
     int32_t outPrecision, int32_t outScale)
 {
+    if (UNLIKELY(x == INT64_MIN)) {
+        *isNull = true;
+        return 0;
+    }
     return std::abs(x);
 }
 

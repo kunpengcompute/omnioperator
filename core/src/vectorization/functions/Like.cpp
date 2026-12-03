@@ -7,7 +7,9 @@
 #include "vector/vector.h"
 #include "util/utf8_util.h"
 #include <codecvt>
-#include <regex>
+#include <locale>
+#include <memory>
+#include <optional>
 
 namespace omniruntime::vectorization {
 using namespace omniruntime::type;
@@ -21,18 +23,12 @@ constexpr char kLikeWildcardOne = '_';
 constexpr char kDefaultEscapeBytes[] = "\\";
 constexpr std::string_view kDefaultLikeEscape(kDefaultEscapeBytes, 1);
 
-static std::wstring ToWideString(const std::string& s) {
-    std::wstring_convert<std::codecvt_utf8<wchar_t>> convert;
-    return convert.from_bytes(s);
-}
-
-/// Escape a single char for regex (if special). Append to out.
-static void AppendRegexEscaped(char c, std::string& out) {
-    if (c == '\\' || c == '.' || c == '^' || c == '$' || c == '[' || c == ']' ||
-        c == '(' || c == ')' || c == '*' || c == '+' || c == '?' || c == '{' || c == '}' || c == '|') {
-        out += '\\';
+static std::wstring ToWideString(std::string_view text) {
+    if (text.empty()) {
+        return {};
     }
-    out += c;
+    std::wstring_convert<std::codecvt_utf8<wchar_t>> convert;
+    return convert.from_bytes(text.data(), text.data() + text.size());
 }
 
 /// Spark / Substrait may pass ESCAPE as CHAR(n): '/' padded with trailing ASCII spaces — trim before validation.
@@ -56,57 +52,78 @@ static bool ValidateSingleCharEscape(std::string_view esc, std::string_view& out
     return true;
 }
 
-static int32_t Utf8LiteralLenAfterEscape(const char* p, size_t remaining) {
-    if (remaining == 0) {
-        return 0;
+enum class LikeTokenKind { Literal, One, Many };
+
+struct LikeToken {
+    LikeTokenKind kind;
+    wchar_t value;
+};
+
+static std::vector<LikeToken> PrepareLikePattern(std::string_view pattern, std::string_view escape) {
+    const auto wide = ToWideString(pattern);
+    const auto escapeChar = ToWideString(escape);
+    std::vector<LikeToken> tokens;
+    tokens.reserve(wide.size());
+    for (size_t i = 0; i < wide.size(); ++i) {
+        const auto ch = wide[i];
+        if (!escapeChar.empty() && ch == escapeChar.front()) {
+            // An escape at the end is a literal escape character.
+            const auto literal = i + 1 < wide.size() ? wide[++i] : ch;
+            tokens.push_back({LikeTokenKind::Literal, literal});
+        } else if (ch == kLikeWildcardMany) {
+            if (tokens.empty() || tokens.back().kind != LikeTokenKind::Many) {
+                tokens.push_back({LikeTokenKind::Many, 0});
+            }
+        } else if (ch == kLikeWildcardOne) {
+            tokens.push_back({LikeTokenKind::One, 0});
+        } else {
+            tokens.push_back({LikeTokenKind::Literal, ch});
+        }
     }
-    int32_t len = omniruntime::Utf8Util::LengthOfCodePoint(*p);
-    if (len < 1) {
-        return 1;
-    }
-    if (static_cast<size_t>(len) > remaining) {
-        return static_cast<int32_t>(remaining);
-    }
-    return len;
+    return tokens;
 }
 
-/// Convert SQL LIKE pattern to regex string. % -> .*, _ -> ., escape + next char -> literal.
-static std::string LikePatternToRegex(const std::string_view& pattern, const std::string_view& escapeSeq) {
-    std::string regexStr;
-    regexStr.reserve(pattern.size() * 2 + 4);
-    regexStr += '^';
-    size_t i = 0;
-    while (i < pattern.size()) {
-        if (!escapeSeq.empty() && i + escapeSeq.size() <= pattern.size() &&
-            pattern.compare(i, escapeSeq.size(), escapeSeq) == 0) {
-            if (i + escapeSeq.size() >= pattern.size()) {
-                for (size_t j = 0; j < escapeSeq.size(); ++j) {
-                    AppendRegexEscaped(pattern[i + j], regexStr);
-                }
-                i += escapeSeq.size();
+static bool MatchesWildcard(wchar_t ch) {
+    // Match the line-terminator behavior of the previous wide ECMAScript dot.
+    return ch != L'\n' && ch != L'\r' && ch != L'\u2028' && ch != L'\u2029';
+}
+
+static bool MatchLike(std::string_view input, const std::vector<LikeToken>& tokens) {
+    const auto text = ToWideString(input);
+    size_t rowPos = 0;
+    size_t tokenPos = 0;
+    size_t lastPercent = std::wstring_view::npos;
+    size_t percentEnd = 0;
+    // Only the most recent percent needs to be extended. Each extension consumes
+    // one more character and retries at most the remaining pattern, O(text * pattern).
+    while (rowPos < text.size()) {
+        if (tokenPos < tokens.size()) {
+            const auto& token = tokens[tokenPos];
+            if (token.kind == LikeTokenKind::Many) {
+                lastPercent = tokenPos++;
+                percentEnd = rowPos;
                 continue;
             }
-            i += escapeSeq.size();
-            int32_t litLen = Utf8LiteralLenAfterEscape(pattern.data() + i, pattern.size() - i);
-            for (int32_t k = 0; k < litLen; ++k) {
-                AppendRegexEscaped(pattern[i + static_cast<size_t>(k)], regexStr);
+            const auto ch = text[rowPos];
+            if (token.kind == LikeTokenKind::One ? MatchesWildcard(ch) : ch == token.value) {
+                ++rowPos;
+                ++tokenPos;
+                continue;
             }
-            i += static_cast<size_t>(litLen);
-            continue;
         }
-        char c = pattern[i];
-        if (c == kLikeWildcardMany) {
-            regexStr += ".*";
-        } else if (c == kLikeWildcardOne) {
-            regexStr += '.';
-        } else {
-            AppendRegexEscaped(c, regexStr);
+        if (lastPercent == std::wstring_view::npos || percentEnd == text.size() ||
+            !MatchesWildcard(text[percentEnd])) {
+            return false;
         }
-        ++i;
+        rowPos = ++percentEnd;
+        tokenPos = lastPercent + 1;
     }
-    regexStr += '$';
-    return regexStr;
+    while (tokenPos < tokens.size() && tokens[tokenPos].kind == LikeTokenKind::Many) {
+        ++tokenPos;
+    }
+    return tokenPos == tokens.size();
 }
+
 }  // namespace
 
 void LikeFunction::Apply(std::stack<BaseVector*>& args, const DataTypePtr& outputType,
@@ -117,153 +134,59 @@ void LikeFunction::Apply(std::stack<BaseVector*>& args, const DataTypePtr& outpu
     if (args.size() < static_cast<size_t>(argumentCount_)) {
         OMNI_THROW("Like function Error", "LIKE requires {} arguments; got {}", argumentCount_, args.size());
     }
+    std::unique_ptr<BaseVector> escape;
     if (argumentCount_ == 3) {
-        BaseVector* escapeVec = args.top();
+        escape.reset(args.top());
         args.pop();
-        BaseVector* patternVec = args.top();
-        args.pop();
-        BaseVector* strVec = args.top();
-        args.pop();
-        ApplyLikeWithEscape(strVec, patternVec, escapeVec, result, outputType);
-        delete escapeVec;
-        delete patternVec;
-        delete strVec;
-        return;
     }
-    BaseVector* patternVec = args.top();
+    std::unique_ptr<BaseVector> pattern(args.top());
     args.pop();
-    BaseVector* strVec = args.top();
+    std::unique_ptr<BaseVector> input(args.top());
     args.pop();
-    ApplyLike(strVec, patternVec, result, outputType);
-
-    delete patternVec;
-    delete strVec;
+    std::unique_ptr<BaseVector> output(VectorHelper::CreateFlatVector(outputType->GetId(), input->GetSize()));
+    ApplyLike(input.get(), pattern.get(), escape.get(), output.get());
+    result = output.release();
 }
 
-void LikeFunction::ApplyLike(BaseVector* strVec, BaseVector* patternVec, BaseVector*& result,
-                             const DataTypePtr& outputType) const {
-    int32_t size = strVec->GetSize();
-    result = VectorHelper::CreateFlatVector(outputType->GetId(), size);
-
-    if (patternVec->GetEncoding() == OMNI_ENCODING_CONST) {
-        std::string_view patternSv = reinterpret_cast<ConstVector<std::string_view>*>(patternVec)->GetConstValue();
-        for (int32_t row = 0; row < size; ++row) {
-            if (strVec->IsNull(row)) {
-                result->SetNull(row);
-                continue;
-            }
-            std::string_view str = GetStringValueFromVector(strVec, row);
-            bool matches = MatchLike(str, patternSv);
-            SetBooleanValueToVector(result, row, matches);
-        }
-    } else {
-        for (int32_t row = 0; row < size; ++row) {
-            if (strVec->IsNull(row) || patternVec->IsNull(row)) {
-                result->SetNull(row);
-                continue;
-            }
-            std::string_view str = GetStringValueFromVector(strVec, row);
-            std::string_view patternSv = GetStringValueFromVector(patternVec, row);
-            bool matches = MatchLike(str, patternSv);
-            SetBooleanValueToVector(result, row, matches);
-        }
-    }
-}
-
-void LikeFunction::ApplyLikeWithEscape(BaseVector* strVec, BaseVector* patternVec, BaseVector* escapeVec,
-                                       BaseVector*& result, const DataTypePtr& outputType) const {
-    int32_t size = strVec->GetSize();
-    result = VectorHelper::CreateFlatVector(outputType->GetId(), size);
-
-    if (patternVec->GetEncoding() == OMNI_ENCODING_CONST && patternVec->IsNull(0)) {
+void LikeFunction::ApplyLike(BaseVector* strVec, BaseVector* patternVec, BaseVector* escapeVec, BaseVector* result) {
+    const int32_t size = strVec->GetSize();
+    const bool constantInput = strVec->GetEncoding() == OMNI_ENCODING_CONST;
+    const bool constantPattern = patternVec->GetEncoding() == OMNI_ENCODING_CONST;
+    const bool constantEscape = escapeVec == nullptr || escapeVec->GetEncoding() == OMNI_ENCODING_CONST;
+    if ((constantPattern && patternVec->IsNull(0)) ||
+        (escapeVec != nullptr && constantEscape && escapeVec->IsNull(0))) {
         for (int32_t row = 0; row < size; ++row) {
             result->SetNull(row);
         }
         return;
     }
 
-    std::optional<std::string_view> constEscape;
-    if (escapeVec->GetEncoding() == OMNI_ENCODING_CONST) {
-        if (escapeVec->IsNull(0)) {
-            for (int32_t row = 0; row < size; ++row) {
-                result->SetNull(row);
-            }
-            return;
+    std::string_view escape = kDefaultLikeEscape;
+    if (constantEscape && escapeVec != nullptr &&
+        !ValidateSingleCharEscape(GetStringValueFromVector(escapeVec, 0), escape)) {
+        OMNI_THROW("Like function Error", "Escape string must be a single character");
+    }
+
+    std::optional<std::vector<LikeToken>> prepared;
+    for (int32_t row = 0; row < size; ++row) {
+        if (strVec->IsNull(constantInput ? 0 : row) || (!constantPattern && patternVec->IsNull(row)) ||
+            (!constantEscape && escapeVec->IsNull(row))) {
+            result->SetNull(row);
+            continue;
         }
-        std::string_view esc = reinterpret_cast<ConstVector<std::string_view>*>(escapeVec)->GetConstValue();
-        std::string_view escSeq;
-        if (!ValidateSingleCharEscape(esc, escSeq)) {
+        if (!constantEscape && !ValidateSingleCharEscape(GetStringValueFromVector(escapeVec, row), escape)) {
             OMNI_THROW("Like function Error", "Escape string must be a single character");
         }
-        constEscape = escSeq;
-    }
-
-    if (patternVec->GetEncoding() == OMNI_ENCODING_CONST) {
-        std::string_view patternSv = reinterpret_cast<ConstVector<std::string_view>*>(patternVec)->GetConstValue();
-        for (int32_t row = 0; row < size; ++row) {
-            if (strVec->IsNull(row) || patternVec->IsNull(row)) {
-                result->SetNull(row);
-                continue;
+        const auto input = GetStringValueFromVector(strVec, row);
+        const auto pattern = GetStringValueFromVector(patternVec, row);
+        if (constantPattern && constantEscape) {
+            if (!prepared) {
+                prepared.emplace(PrepareLikePattern(pattern, escape));
             }
-            std::string_view str = GetStringValueFromVector(strVec, row);
-            std::string_view escSeq;
-            if (constEscape.has_value()) {
-                escSeq = *constEscape;
-            } else {
-                if (escapeVec->IsNull(row)) {
-                    result->SetNull(row);
-                    continue;
-                }
-                std::string_view esc = GetStringValueFromVector(escapeVec, row);
-                if (!ValidateSingleCharEscape(esc, escSeq)) {
-                    OMNI_THROW("Like function Error", "Escape string must be a single character");
-                }
-            }
-            bool matches = MatchLike(str, patternSv, escSeq);
-            SetBooleanValueToVector(result, row, matches);
+            SetBooleanValueToVector(result, row, MatchLike(input, *prepared));
+        } else {
+            SetBooleanValueToVector(result, row, MatchLike(input, PrepareLikePattern(pattern, escape)));
         }
-    } else {
-        for (int32_t row = 0; row < size; ++row) {
-            if (strVec->IsNull(row) || patternVec->IsNull(row)) {
-                result->SetNull(row);
-                continue;
-            }
-            std::string_view escSeq;
-            if (constEscape.has_value()) {
-                escSeq = *constEscape;
-            } else {
-                if (escapeVec->IsNull(row)) {
-                    result->SetNull(row);
-                    continue;
-                }
-                std::string_view esc = GetStringValueFromVector(escapeVec, row);
-                if (!ValidateSingleCharEscape(esc, escSeq)) {
-                    OMNI_THROW("Like function Error", "Escape string must be a single character");
-                }
-            }
-            std::string_view str = GetStringValueFromVector(strVec, row);
-            std::string_view patternSv = GetStringValueFromVector(patternVec, row);
-            bool matches = MatchLike(str, patternSv, escSeq);
-            SetBooleanValueToVector(result, row, matches);
-        }
-    }
-}
-
-bool LikeFunction::MatchLike(const std::string_view& str, const std::string_view& pattern) const {
-    return MatchLike(str, pattern, kDefaultLikeEscape);
-}
-
-bool LikeFunction::MatchLike(const std::string_view& str, const std::string_view& pattern,
-                             const std::string_view& escapeSeq) const {
-    std::string strCopy(str);
-    std::string regexStr = LikePatternToRegex(pattern, escapeSeq);
-    try {
-        std::wstring wRegex = ToWideString(regexStr);
-        std::wstring wStr = ToWideString(strCopy);
-        std::wregex re(wRegex);
-        return std::regex_match(wStr, re);
-    } catch (const std::regex_error& e) {
-        OMNI_THROW("Like regex Error: ", e.what());
     }
 }
 

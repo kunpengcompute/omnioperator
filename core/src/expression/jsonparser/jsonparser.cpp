@@ -15,17 +15,38 @@ using namespace omniruntime::type;
 
 using Json = nlohmann::json;
 
+static bool ReadJsonTypeId(const Json &expr, const char *key, DataTypeId &typeId)
+{
+    const auto value = expr.find(key);
+    if (value == expr.end() || !value->is_number_integer() ||
+        (!value->is_number_unsigned() && value->get<int64_t>() < 0)) {
+        return false;
+    }
+    const auto id = value->get<uint64_t>();
+    if (id > OMNI_OPAQUE || (id > OMNI_MULTISET && id < OMNI_ARRAY)) {
+        return false;
+    }
+    typeId = static_cast<DataTypeId>(id);
+    return true;
+}
+
 Expr *JSONParser::ParseJSONFieldRef(const Json &jsonExpr)
 {
     if (!jsonExpr.is_object() || !jsonExpr.contains("dataType") || !jsonExpr.contains("colVal")) {
         return nullptr;
     }
 
-    auto typeId = static_cast<DataTypeId>(jsonExpr["dataType"].get<int32_t>());
+    DataTypeId typeId;
+    if (!ReadJsonTypeId(jsonExpr, "dataType", typeId)) {
+        return nullptr;
+    }
     DataTypePtr retType;
     if (jsonExpr.find("input") != jsonExpr.end()) {
         int ordinal = jsonExpr["ordinal"].get<int32_t>();
         auto input = ParseJSONFieldRef(jsonExpr["input"]);
+        if (input == nullptr) {
+            return nullptr;
+        }
         retType = std::make_shared<DataType>(typeId);
         return new FieldExpr(-1, std::move(retType), ordinal, input);
     }
@@ -59,7 +80,10 @@ Expr *JSONParser::ParseJSONFieldRef(const Json &jsonExpr)
 
 Expr *JSONParser::ParseJSONLiteral(const Json &jsonExpr)
 {
-    auto typeId = static_cast<DataTypeId>(jsonExpr["dataType"].get<int32_t>());
+    DataTypeId typeId;
+    if (!ReadJsonTypeId(jsonExpr, "dataType", typeId)) {
+        return nullptr;
+    }
     // Null check on Literals
     if (jsonExpr["isNull"].get<bool>()) {
         LiteralExpr *expr = nullptr;
@@ -522,7 +546,10 @@ Expr *CreateJsonValueDefaultExpr(const Json &defaultValueJson)
         return CreateNullableVarcharLiteral();
     }
 
-    auto typeId = static_cast<DataTypeId>(defaultValueJson["dataType"].get<int32_t>());
+    DataTypeId typeId;
+    if (!ReadJsonTypeId(defaultValueJson, "dataType", typeId)) {
+        return nullptr;
+    }
     switch (typeId) {
         case OMNI_CHAR:
         case OMNI_VARCHAR:
@@ -709,7 +736,10 @@ bool BuildJsonQueryArguments(const Json &jsonExpr, std::vector<Expr *> *args)
 Expr *JSONParser::ParseJSONFunc(const Json &jsonExpr)
 {
     string funcName = jsonExpr["function_name"];
-    auto retTypeId = static_cast<DataTypeId>(jsonExpr["returnType"].get<int32_t>());
+    DataTypeId retTypeId;
+    if (!ReadJsonTypeId(jsonExpr, "returnType", retTypeId)) {
+        return nullptr;
+    }
     std::vector<Expr *> args;
     DataTypePtr retType;
     int32_t width = INT32_MAX;

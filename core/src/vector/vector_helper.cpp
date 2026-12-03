@@ -7,6 +7,11 @@ namespace omniruntime::vec {
 
 RowBatch *VectorHelper::TransRowBatchFromVectorBatch(VectorBatch *vecBatch)
 {
+    return TransRowBatchFromVectorBatch(vecBatch, true);
+}
+
+RowBatch *VectorHelper::TransRowBatchFromVectorBatch(VectorBatch *vecBatch, bool transferOnGet)
+{
     int32_t vecCount = vecBatch->GetVectorCount();
     std::vector<type::DataTypeId> typeIds;
     std::vector<Encoding> encodings;
@@ -15,20 +20,21 @@ RowBatch *VectorHelper::TransRowBatchFromVectorBatch(VectorBatch *vecBatch)
         encodings.push_back(vecBatch->Get(i)->GetEncoding());
     }
 
-    auto rowBuffer = std::make_unique<RowBuffer>(typeIds, encodings, typeIds.size() - 1);
-
-    auto rowBatch = new RowBatch(vecBatch->GetRowCount());
+    RowBuffer rowBuffer(typeIds, encodings, vecCount - 1);
+    auto rowBatch = std::make_unique<RowBatch>(vecBatch->GetRowCount(), transferOnGet);
+    rowBatch->SetTypes(std::move(typeIds));
     for (int32_t i = 0; i < vecBatch->GetRowCount(); ++i) {
         // 1.get value from vector batch
-        rowBuffer->TransValueFromVectorBatch(vecBatch, i);
+        rowBuffer.TransValueFromVectorBatch(vecBatch, i);
 
         // 2.generate one buffer of one row
-        auto oneRowLen = rowBuffer->FillBuffer();
-
-        // 3.set one row
-        rowBatch->SetRow(i, new RowInfo(rowBuffer->TakeRowBuffer(), oneRowLen, true));
+        auto row = std::make_unique<RowInfo>();
+        row->length = rowBuffer.FillBuffer();
+        row->row = rowBuffer.TakeRowBuffer();
+        row->ownsRow = true;
+        rowBatch->SetRow(i, std::move(row));
     }
-    return rowBatch;
+    return rowBatch.release();
 }
 
 BaseVector *VectorHelper::CreateStringDictionary(const int32_t *values, int32_t valueSize,

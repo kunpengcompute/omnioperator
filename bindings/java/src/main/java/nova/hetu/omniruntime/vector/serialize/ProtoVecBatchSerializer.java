@@ -5,7 +5,6 @@
 package nova.hetu.omniruntime.vector.serialize;
 
 import com.google.protobuf.ByteString;
-import com.google.protobuf.InvalidProtocolBufferException;
 
 import nova.hetu.omniruntime.type.CharDataType;
 import nova.hetu.omniruntime.type.DataType;
@@ -288,92 +287,191 @@ public class ProtoVecBatchSerializer implements VecBatchSerializer {
         }
         int vecCount = protoVecBatch.getVecCount();
         int rowCount = protoVecBatch.getRowCount();
+        if (vecCount != protoVecBatch.getVectorsCount() || rowCount < 0) {
+            throw invalidBatch("inconsistent batch dimensions");
+        }
         Vec[] vecs = new Vec[vecCount];
         try {
             for (int i = 0; i < vecCount; i++) {
-                vecs[i] = buildVec(protoVecBatch.getVectors(i));
-            }
-        } catch (Exception e) {
-            for (Vec v : vecs) {
-                if (v == null) {
-                    continue;
+                VecBatchSerde.Vec column = protoVecBatch.getVectors(i);
+                if (column.getSize() != rowCount) {
+                    throw invalidBatch("column size differs from batch row count");
                 }
-                v.close();
+                vecs[i] = buildVec(column);
+            }
+            return new VecBatch(vecs, rowCount);
+        } catch (RuntimeException | Error failure) {
+            closeAfterFailure(failure, vecs);
+            throw failure;
+        }
+    }
+
+    private static OmniRuntimeException invalidBatch(String reason) {
+        return new OmniRuntimeException(OmniErrorType.OMNI_INNER_ERROR, "deserialize failed. " + reason);
+    }
+
+    private static void closeAfterFailure(Throwable failure, Vec... vectors) {
+        for (Vec vector : vectors) {
+            if (vector != null) {
+                try {
+                    vector.close();
+                } catch (RuntimeException | Error cleanupFailure) {
+                    failure.addSuppressed(cleanupFailure);
+                }
             }
         }
+    }
 
-        return new VecBatch(vecs, rowCount);
+    private static void requireLength(ByteString bytes, long expected, String field) {
+        if (bytes.size() != expected) {
+            throw invalidBatch("incorrect " + field + " length");
+        }
+    }
+
+    private static byte[] checkedBytes(ByteString bytes, OmniBuffer target, String field) {
+        if (!bytes.isEmpty() && (target == null || bytes.size() > target.getCapacity())) {
+            throw invalidBatch(field + " exceeds destination capacity");
+        }
+        return bytes.toByteArray();
+    }
+
+    private static long checkOffsets(ByteString bytes, int size, int payloadSize, boolean stringOffsets) {
+        int width = stringOffsets ? Integer.BYTES : Long.BYTES;
+        requireLength(bytes, ((long) size + 1) * width, "offsets");
+        ByteBuffer offsets = bytes.asReadOnlyByteBuffer().order(ByteOrder.LITTLE_ENDIAN);
+        long previous = 0;
+        for (int i = 0; i <= size; i++) {
+            long next = stringOffsets ? offsets.getInt() : offsets.getLong();
+            // The writer rebases string offsets. Array and map offsets index the serialized child vectors.
+            if (next < previous || next > payloadSize || (stringOffsets && i == 0 && next != 0)) {
+                throw invalidBatch("offsets are outside the payload");
+            }
+            previous = next;
+        }
+        return previous;
     }
 
     private Vec buildVec(VecBatchSerde.Vec protoVec) {
-        VecBatchSerde.DataTypeExt protoTypeExt = protoVec.getTypeExt();
-        VecEncoding vecEncoding = VecEncoding.values()[protoVec.getVecEncoding().getEncodingId()];
-        VecBatchSerde.DataTypeExt.DataTypeId dataTypeId = protoTypeExt.getId();
-        int vecSize = protoVec.getSize();
-        Vec vec;
-        switch (vecEncoding) {
-            case OMNI_VEC_ENCODING_FLAT:
-                vec = createFlatVec(vecSize, dataTypeId, protoVec);
-                vec.setValuesBuf(protoVec.getValues().toByteArray());
-                vec.setNullsBuf(protoVec.getNulls().toByteArray());
-                return vec;
-            case OMNI_VEC_ENCODING_CONTAINER:
-                int vecCount = protoVec.getSubVectorsCount();
-                long[] subVecAddresses = new long[vecCount];
-                DataType[] subDataTypes = new DataType[vecCount];
-                for (int i = 0; i < vecCount; i++) {
-                    Vec subVec = buildVec(protoVec.getSubVectors(i));
-                    subVecAddresses[i] = subVec.getNativeVector();
-                    subDataTypes[i] = subVec.getType();
-                }
-                return new ContainerVec(vecCount, vecSize, subVecAddresses, subDataTypes);
-            case OMNI_ENCODING_ARRAY:
-                Vec elementVec = buildVec(protoVec.getSubVectors(0));
-                DataType child = elementVec.getType();
-                ArrayDataType arrayDataType = new ArrayDataType(child);
-
-                ArrayVec arrayVec = new ArrayVec(arrayDataType, vecSize);
-                arrayVec.addElements(elementVec);
-                arrayVec.setNullsBuf(protoVec.getNulls().toByteArray());
-                arrayVec.setOffsetsBuf(protoVec.getOffsets().toByteArray());
-                return arrayVec;
-            case OMNI_ENCODING_STRUCT:
-                int fieldCount = protoVec.getSubVectorsCount();
-                Vec[] fieldVectors = new Vec[fieldCount];
-                DataType[] fieldTypes = new DataType[fieldCount];
-
-                for (int i = 0; i < fieldCount; i++) {
-                    fieldVectors[i] = buildVec(protoVec.getSubVectors(i));
-                    fieldTypes[i] = fieldVectors[i].getType();
-                }
-
-                StructDataType structDataType = new StructDataType(fieldTypes);
-                StructVec structVec = new StructVec(structDataType, vecSize);
-
-                for (int i = 0; i < fieldCount; i++) {
-                    structVec.setChild(i, fieldVectors[i]);
-                }
-                structVec.setNullsBuf(protoVec.getNulls().toByteArray());
-                return structVec;
-            case OMNI_ENCODING_MAP:
-                if (protoVec.getSubVectorsCount() != 2) {
-                    throw new IllegalStateException("MapVec must have exactly two subVectors");
-                }
-                Vec keyVec = buildVec(protoVec.getSubVectors(0));
-                Vec valueVec = buildVec(protoVec.getSubVectors(1));
-                DataType keyType = keyVec.getType();
-                DataType valueType = valueVec.getType();
-                MapDataType mapDataType = new MapDataType(keyType, valueType);
-
-                MapVec mapVec = new MapVec(mapDataType, vecSize);
-                mapVec.AddKeys(keyVec);
-                mapVec.AddValues(valueVec);
-                mapVec.setNullsBuf(protoVec.getNulls().toByteArray());
-                mapVec.setOffsetsBuf(protoVec.getOffsets().toByteArray());
-                return mapVec;
-            default:
-                throw new IllegalStateException("Unexpected encoding: " + vecEncoding);
+        int encodingId = protoVec.getVecEncoding().getEncodingId();
+        VecEncoding[] encodings = VecEncoding.values();
+        int size = protoVec.getSize();
+        if (encodingId < 0 || encodingId >= encodings.length || size < 0 || size > Integer.MAX_VALUE - 7) {
+            throw invalidBatch("invalid vector encoding or size");
         }
+        requireLength(protoVec.getNulls(), (size + 7L) / 8, "null bitmap");
+        VecEncoding encoding = encodings[encodingId];
+        if (encoding != VecEncoding.OMNI_VEC_ENCODING_FLAT) {
+            return buildComplexVec(protoVec, encoding, size);
+        }
+        if (protoVec.getSubVectorsCount() != 0) {
+            throw invalidBatch("flat vector has child vectors");
+        }
+        Vec vec = createFlatVec(size, protoVec.getTypeExt().getId(), protoVec);
+        try {
+            if (vec instanceof VarcharVec) {
+                VarcharVec strings = (VarcharVec) vec;
+                strings.setOffsetsBuf(checkedBytes(protoVec.getOffsets(), strings.getOffsetsBuf(), "offsets"));
+            }
+            if (!protoVec.getValues().isEmpty()) {
+                vec.setValuesBuf(checkedBytes(protoVec.getValues(), vec.getValuesBuf(), "values"));
+            }
+            vec.setNullsBuf(checkedBytes(protoVec.getNulls(), vec.getValueNullsBuf(), "null bitmap"));
+            return vec;
+        } catch (RuntimeException | Error failure) {
+            closeAfterFailure(failure, vec);
+            throw failure;
+        }
+    }
+
+    private Vec buildComplexVec(VecBatchSerde.Vec protoVec, VecEncoding encoding, int size) {
+        int childCount = protoVec.getSubVectorsCount();
+        long minimumChildSize = size;
+        if (encoding == VecEncoding.OMNI_ENCODING_ARRAY || encoding == VecEncoding.OMNI_ENCODING_MAP) {
+            int expected = encoding == VecEncoding.OMNI_ENCODING_ARRAY ? 1 : 2;
+            if (childCount != expected) {
+                throw invalidBatch("incorrect number of array or map children");
+            }
+            minimumChildSize = checkOffsets(protoVec.getOffsets(), size, Integer.MAX_VALUE, false);
+        } else {
+            requireLength(protoVec.getOffsets(), 0, "offsets");
+            if (encoding == VecEncoding.OMNI_VEC_ENCODING_CONTAINER) {
+                if ((long) childCount * Long.BYTES > Integer.MAX_VALUE) {
+                    throw invalidBatch("container handle slots exceed destination capacity");
+                }
+            } else if (encoding != VecEncoding.OMNI_ENCODING_STRUCT) {
+                throw invalidBatch("unsupported vector encoding " + encoding);
+            }
+        }
+        // Historical container values hold raw handles. Reconstruct them from the child messages.
+        if (encoding != VecEncoding.OMNI_VEC_ENCODING_CONTAINER) {
+            requireLength(protoVec.getValues(), 0, "values");
+        }
+
+        Vec[] children = new Vec[childCount];
+        DataType[] types = new DataType[childCount];
+        Vec parent = null;
+        try {
+            for (int i = 0; i < childCount; i++) {
+                VecBatchSerde.Vec child = protoVec.getSubVectors(i);
+                if (child.getSize() < minimumChildSize) {
+                    throw invalidBatch("vector child is shorter than the parent layout requires");
+                }
+                children[i] = buildVec(child);
+                types[i] = children[i].getType();
+            }
+
+            switch (encoding) {
+                case OMNI_ENCODING_ARRAY: {
+                    ArrayVec array = new ArrayVec(new ArrayDataType(types[0]), size, true);
+                    parent = array;
+                    array.setOffsetsBuf(checkedBytes(protoVec.getOffsets(), array.getOffsetsBuf(), "offsets"));
+                    array.addElements(children[0]);
+                    children[0] = null;
+                    break;
+                }
+                case OMNI_ENCODING_MAP: {
+                    MapVec map = new MapVec(new MapDataType(types[0], types[1]), size, true);
+                    parent = map;
+                    map.setOffsetsBuf(checkedBytes(protoVec.getOffsets(), map.getOffsetsBuf(), "offsets"));
+                    map.AddKeys(children[0]);
+                    children[0] = null;
+                    map.AddValues(children[1]);
+                    children[1] = null;
+                    break;
+                }
+                case OMNI_ENCODING_STRUCT: {
+                    StructVec struct = new StructVec(new StructDataType(types), size, true);
+                    parent = struct;
+                    for (int i = 0; i < childCount; i++) {
+                        struct.setChild(i, children[i]);
+                        children[i] = null;
+                    }
+                    break;
+                }
+                case OMNI_VEC_ENCODING_CONTAINER: {
+                    ContainerVec container = new ContainerVec(childCount, size, new long[0], types);
+                    parent = container;
+                    for (int i = 0; i < childCount; i++) {
+                        container.set(i, children[i].getNativeVector());
+                        children[i] = null;
+                    }
+                    return container; // Preserve the existing container null handling.
+                }
+                default:
+                    throw invalidBatch("unsupported vector encoding " + encoding);
+            }
+            parent.setNullsBuf(checkedBytes(protoVec.getNulls(), parent.getValueNullsBuf(), "null bitmap"));
+            return parent;
+        } catch (RuntimeException | Error failure) {
+            closeAfterFailure(failure, parent);
+            closeAfterFailure(failure, children);
+            throw failure;
+        }
+    }
+
+    private static void checkFixedWidth(VecBatchSerde.Vec protoVec, int width) {
+        requireLength(protoVec.getOffsets(), 0, "flat vector offsets");
+        requireLength(protoVec.getValues(), (long) protoVec.getSize() * width, "values");
     }
 
     private Vec createFlatVec(int vecSize, VecBatchSerde.DataTypeExt.DataTypeId dataTypeId,
@@ -381,46 +479,52 @@ public class ProtoVecBatchSerializer implements VecBatchSerializer {
         Vec vec;
         switch (dataTypeId) {
             case OMNI_BYTE:
+                checkFixedWidth(protoVec, Byte.BYTES);
                 vec = new ByteVec(vecSize);
                 break;
             case OMNI_INT:
             case OMNI_DATE32:
+                checkFixedWidth(protoVec, Integer.BYTES);
                 vec = new IntVec(vecSize);
                 break;
             case OMNI_LONG:
             case OMNI_TIMESTAMP:
             case OMNI_DATE64:
             case OMNI_DECIMAL64:
+                checkFixedWidth(protoVec, Long.BYTES);
                 vec = new LongVec(vecSize);
                 break;
             case OMNI_SHORT:
+                checkFixedWidth(protoVec, Short.BYTES);
                 vec = new ShortVec(vecSize);
                 break;
             case OMNI_BOOLEAN:
+                checkFixedWidth(protoVec, Byte.BYTES);
                 vec = new BooleanVec(vecSize);
                 break;
             case OMNI_FLOAT:
+                checkFixedWidth(protoVec, Float.BYTES);
                 vec = new FloatVec(vecSize);
                 break;
             case OMNI_DOUBLE:
+                checkFixedWidth(protoVec, Double.BYTES);
                 vec = new DoubleVec(vecSize);
                 break;
             case OMNI_VARBINARY:
             case OMNI_VARCHAR:
             case OMNI_CHAR:
-                VarcharVec varcharVec = new VarcharVec(protoVec.getValues().size(), vecSize);
-                varcharVec.setOffsetsBuf(protoVec.getOffsets().toByteArray());
-                vec = varcharVec;
+                int valueBytes = protoVec.getValues().size();
+                if (checkOffsets(protoVec.getOffsets(), vecSize, valueBytes, true) != valueBytes) {
+                    throw invalidBatch("string offsets do not span the values");
+                }
+                vec = new VarcharVec(valueBytes, vecSize);
                 break;
             case OMNI_DECIMAL128:
+                checkFixedWidth(protoVec, 2 * Long.BYTES);
                 vec = new Decimal128Vec(vecSize);
                 break;
-            case OMNI_TIME32:
-            case OMNI_TIME64:
-            case OMNI_INTERVAL_DAY_TIME:
-            case OMNI_INTERVAL_MONTHS:
             default:
-                throw new IllegalStateException("Unexpected data type: " + protoVec.getTypeExt().getId());
+                throw invalidBatch("unsupported flat vector type " + dataTypeId);
         }
         return vec;
     }

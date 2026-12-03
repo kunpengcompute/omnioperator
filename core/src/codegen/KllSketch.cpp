@@ -4,6 +4,7 @@
  * Used by ApproxPercentile for approximate quantile sketch sizing and level layout.
  */
 #include "KllSketch.h"
+#include <limits>
 #include <mutex>
 
 namespace omniruntime {
@@ -27,8 +28,11 @@ uint32_t kFromEpsilon(double eps) {
     const double ratio = kKllFormulaBase / eps;
     const double logRatio = std::log(ratio);
     const double exponent = kKllFormulaCoeff * logRatio;
-    const double kFloat = std::exp(exponent);
-    return static_cast<uint32_t>(std::ceil(kFloat));
+    const double kFloat = std::ceil(std::exp(exponent));
+    if (kFloat > std::numeric_limits<uint32_t>::max()) {
+        throw exception::OmniException("UNSUPPORTED_ERROR", "KLL accuracy exceeds the supported capacity");
+    }
+    return static_cast<uint32_t>(kFloat);
 }
 
 namespace detail {
@@ -64,21 +68,24 @@ uint32_t levelCapacity(uint32_t k, uint8_t numLevels, uint8_t height) {
 }
 
 uint32_t computeTotalCapacity(uint32_t k, uint8_t numLevels) {
-    uint32_t acc = 0;
-    uint8_t h = 0;
-    while (h < numLevels) {
-        acc += levelCapacity(k, numLevels, h);
-        ++h;
+    uint64_t capacity = 0;
+    for (uint8_t h = 0; h < numLevels; ++h) {
+        capacity += levelCapacity(k, numLevels, h);
     }
-    return acc;
+    if (capacity > std::numeric_limits<uint32_t>::max()) {
+        throw exception::OmniException("UNSUPPORTED_ERROR", "KLL capacity exceeds uint32_t");
+    }
+    return static_cast<uint32_t>(capacity);
 }
 
 uint8_t floorLog2(uint64_t p, uint64_t q) {
     uint8_t result = 0;
-    uint64_t q2 = q;
-    while (p >= q2) {
-        q2 <<= 1;
+    while (q != 0 && p >= q) {
         ++result;
+        if (q > p / 2) {
+            break;
+        }
+        q *= 2;
     }
     return result;
 }

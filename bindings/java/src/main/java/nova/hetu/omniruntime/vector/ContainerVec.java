@@ -33,11 +33,27 @@ public class ContainerVec extends FixedWidthVec {
      * @param dataTypes the data type of this vector
      */
     public ContainerVec(int vectorCount, int positionCount, long[] vectorAddresses, DataType[] dataTypes) {
-        super(vectorCount * BYTES, positionCount, OMNI_VEC_ENCODING_CONTAINER, ContainerDataType.CONTAINER);
+        super(checkedCapacityInBytes(vectorCount, vectorAddresses, dataTypes), positionCount,
+                OMNI_VEC_ENCODING_CONTAINER, ContainerDataType.CONTAINER);
         this.positionCount = positionCount;
         this.dataTypes = dataTypes;
-        setDataTypesNative(getNativeVector(), DataTypeSerializer.serialize(dataTypes));
-        put(vectorAddresses, 0, 0, vectorAddresses.length);
+        try {
+            setDataTypesNative(getNativeVector(), DataTypeSerializer.serialize(dataTypes));
+        } catch (RuntimeException | Error failure) {
+            close();
+            throw failure;
+        }
+        if (vectorAddresses.length != 0) {
+            put(vectorAddresses, 0, 0, vectorAddresses.length);
+        }
+    }
+
+    private static int checkedCapacityInBytes(int vectorCount, long[] vectorAddresses, DataType[] dataTypes) {
+        if (vectorCount < 0 || vectorCount > Integer.MAX_VALUE / BYTES
+                || vectorAddresses.length > vectorCount || dataTypes.length > vectorCount) {
+            throw new IllegalArgumentException("Invalid container vector slot count");
+        }
+        return vectorCount * BYTES;
     }
 
     /**

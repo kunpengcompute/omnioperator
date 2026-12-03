@@ -60,7 +60,9 @@ extern "C" DLLEXPORT void BatchRoundDecimal64WithoutRound(int64_t contextPtr, in
 extern "C" DLLEXPORT void BatchDecimal64Compare(int64_t *x, int32_t xPrecision, int32_t xScale, int64_t *y,
     int32_t yPrecision, int32_t yScale, int32_t *output, int32_t rowCnt);
 
-extern "C" DLLEXPORT void BatchAbsDecimal64(int64_t *x, int32_t xPrecision, int32_t xScale, bool *isNull,
+extern "C" DLLEXPORT void BatchAbsDecimal64(int64_t contextPtr, int64_t *x, int32_t xPrecision, int32_t xScale,
+    bool *isNull, int64_t *output, int32_t outPrecision, int32_t outScale, int32_t rowCnt);
+extern "C" DLLEXPORT void BatchAbsDecimal64RetNull(bool *isNull, int64_t *x, int32_t xPrecision, int32_t xScale,
     int64_t *output, int32_t outPrecision, int32_t outScale, int32_t rowCnt);
 
 extern "C" DLLEXPORT void BatchLessThanDecimal64(int64_t *left, int32_t xPrecision, int32_t xScale, int64_t *right,

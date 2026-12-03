@@ -4,6 +4,9 @@
  */
 #include "jni_vector.h"
 #include <cstdint>
+#include <limits>
+#include <stdexcept>
+#include <vector>
 #include "memory/memory_pool.h"
 #include "vector/vector_batch.h"
 #include "vector/unsafe_vector.h"
@@ -23,6 +26,17 @@ using namespace omniruntime::mem;
 static ALWAYS_INLINE BaseVector *TransformVector(long vectorAddr)
 {
     return reinterpret_cast<BaseVector *>(vectorAddr);
+}
+
+static void CheckVectorRange(BaseVector *vector, int32_t start, int32_t length)
+{
+    if (vector == nullptr || start < 0 || length < 0) {
+        throw omniruntime::exception::OmniException("OPERATOR_RUNTIME_ERROR", "Invalid vector range");
+    }
+    const auto size = vector->GetSize();
+    if (start > size || length > size - start) {
+        throw omniruntime::exception::OmniException("OPERATOR_RUNTIME_ERROR", "Range exceeds vector size");
+    }
 }
 
 #ifdef TRACE
@@ -82,6 +96,7 @@ JNIEXPORT jlong JNICALL Java_nova_hetu_omniruntime_vector_Vec_sliceVectorNative(
     BaseVector *nativeVector = TransformVector(jNativeVector);
     BaseVector *sliceVector = nullptr;
     JNI_METHOD_START
+    CheckVectorRange(nativeVector, jStartIndex, jLength);
     sliceVector = VectorHelper::SliceVector(nativeVector, jStartIndex, jLength);
     JNI_METHOD_END(0)
 #ifdef TRACE
@@ -94,12 +109,29 @@ JNIEXPORT jlong JNICALL Java_nova_hetu_omniruntime_vector_Vec_copyPositionsNativ
     jlong jNativeVector, jintArray jPositions, jint jOffset, jint jLength)
 {
     BaseVector *nativeVector = TransformVector(jNativeVector);
-    jint positionArray[jLength];
-    env->GetIntArrayRegion(jPositions, jOffset, jLength, positionArray);
-    jint *positions = positionArray;
     BaseVector *copyVector = nullptr;
     JNI_METHOD_START
-    copyVector = VectorHelper::CopyPositionsVector(nativeVector, reinterpret_cast<int *>(positions), 0, jLength);
+    if (jPositions == nullptr || jOffset < 0 || jLength < 0 || jOffset > env->GetArrayLength(jPositions) ||
+        jLength > env->GetArrayLength(jPositions) - jOffset) {
+        throw omniruntime::exception::OmniException("OPERATOR_RUNTIME_ERROR", "Invalid positions array range");
+    }
+    CheckVectorRange(nativeVector, 0, 0);
+    // Complex vectors require a non-null positions pointer even for an empty selection.
+    jint empty = 0;
+    std::vector<jint> positions(jLength);
+    if (jLength != 0) {
+        env->GetIntArrayRegion(jPositions, jOffset, jLength, positions.data());
+        if (env->ExceptionCheck()) {
+            return 0;
+        }
+        const auto size = nativeVector->GetSize();
+        for (auto position : positions) {
+            if (position < 0 || position >= size) {
+                throw omniruntime::exception::OmniException("OPERATOR_RUNTIME_ERROR", "Position exceeds vector size");
+            }
+        }
+    }
+    copyVector = VectorHelper::CopyPositionsVector(nativeVector, jLength == 0 ? &empty : positions.data(), 0, jLength);
     JNI_METHOD_END(0)
 #ifdef TRACE
     RecordStack(copyVector, env);
@@ -176,10 +208,16 @@ JNIEXPORT jint JNICALL Java_nova_hetu_omniruntime_vector_ContainerVec_getPositio
 JNIEXPORT void JNICALL Java_nova_hetu_omniruntime_vector_ContainerVec_setDataTypesNative(JNIEnv *env, jclass jcls,
     jlong jNativeVector, jstring dataTypes)
 {
-    ContainerVector *containerVec = reinterpret_cast<ContainerVector *>(jNativeVector);
-    auto dataTypeString = env->GetStringUTFChars(dataTypes, JNI_FALSE);
-    containerVec->SetDataTypes(omniruntime::type::Deserialize(dataTypeString).Get());
-    env->ReleaseStringUTFChars(dataTypes, dataTypeString);
+    JNI_METHOD_START
+    auto *containerVec = reinterpret_cast<ContainerVector *>(jNativeVector);
+    auto *chars = env->GetStringUTFChars(dataTypes, nullptr);
+    if (chars == nullptr) {
+        return;
+    }
+    auto release = [env, dataTypes](const char *value) { env->ReleaseStringUTFChars(dataTypes, value); };
+    std::unique_ptr<const char, decltype(release)> pinned(chars, release);
+    containerVec->SetDataTypes(omniruntime::type::Deserialize(chars).Get());
+    JNI_METHOD_END()
 }
 
 JNIEXPORT jstring JNICALL Java_nova_hetu_omniruntime_vector_ContainerVec_getDataTypesNative(JNIEnv *env, jclass jcls,
@@ -190,13 +228,55 @@ JNIEXPORT jstring JNICALL Java_nova_hetu_omniruntime_vector_ContainerVec_getData
     return env->NewStringUTF(Serialize(DataTypes).data());
 }
 
+static DataTypeId AppendStorageType(DataTypeId id)
+{
+    using namespace omniruntime::type;
+    switch (id) {
+        case OMNI_DATE32:
+            return OMNI_INT;
+        case OMNI_TIMESTAMP:
+        case OMNI_DATE64:
+        case OMNI_DECIMAL64:
+            return OMNI_LONG;
+        case OMNI_VARBINARY:
+        case OMNI_CHAR:
+            return OMNI_VARCHAR;
+        default:
+            return id;
+    }
+}
+
 JNIEXPORT void JNICALL Java_nova_hetu_omniruntime_vector_Vec_appendVectorNative(JNIEnv *env, jclass jcls,
     jlong jNativeVectorDest, jint jOffSet, jlong jNativeVectorSrc, jint jLength)
 {
     BaseVector *nativeVectorSrc = TransformVector(jNativeVectorSrc);
     BaseVector *nativeVectorDest = TransformVector(jNativeVectorDest);
     JNI_METHOD_START
-    VectorHelper::AppendVector(nativeVectorDest, (int32_t)jOffSet, nativeVectorSrc, (int32_t)jLength);
+    CheckVectorRange(nativeVectorSrc, 0, jLength);
+    CheckVectorRange(nativeVectorDest, jOffSet, 0);
+    if (jLength == 0) {
+        return;
+    }
+    const auto srcEncoding = nativeVectorSrc->GetEncoding();
+    const auto destEncoding = nativeVectorDest->GetEncoding();
+    if (AppendStorageType(nativeVectorSrc->GetTypeId()) != AppendStorageType(nativeVectorDest->GetTypeId()) ||
+        (destEncoding == OMNI_FLAT ? srcEncoding != OMNI_FLAT && srcEncoding != OMNI_DICTIONARY :
+            destEncoding != srcEncoding || destEncoding == OMNI_DICTIONARY || destEncoding == OMNI_ENCODING_CONST)) {
+        throw std::invalid_argument("Incompatible vector types or encodings for append");
+    }
+    switch (destEncoding) {
+        case OMNI_ENCODING_ARRAY:
+        case OMNI_ENCODING_MAP:
+        case OMNI_ENCODING_STRUCT:
+            // Complex vectors can grow when appending at their logical end.
+            if (jLength >= std::numeric_limits<int32_t>::max() - jOffSet) {
+                throw std::invalid_argument("Complex vector append size exceeds the offset range");
+            }
+            break;
+        default:
+            CheckVectorRange(nativeVectorDest, jOffSet, jLength);
+    }
+    VectorHelper::AppendVector(nativeVectorDest, jOffSet, nativeVectorSrc, jLength);
     JNI_METHOD_END()
 }
 
@@ -272,14 +352,26 @@ JNIEXPORT void JNICALL Java_nova_hetu_omniruntime_memory_MemoryManager_memoryRec
 JNIEXPORT jlong JNICALL Java_nova_hetu_omniruntime_vector_VecBatch_newVectorBatchNative(JNIEnv *env, jclass jcls,
     jlongArray jVectorAddresses, jint rRowCount)
 {
-    jlong *vecAddresses = env->GetLongArrayElements(jVectorAddresses, JNI_FALSE);
-    jsize vecCount = env->GetArrayLength(jVectorAddresses);
-    VectorBatch *vecBatch = new VectorBatch(rRowCount);
-    for (int i = 0; i < vecCount; ++i) {
-        vecBatch->Append(reinterpret_cast<BaseVector *>(vecAddresses[i]));
+    JNI_METHOD_START
+    if (jVectorAddresses == nullptr || rRowCount < 0) {
+        throw std::invalid_argument("Invalid vector batch dimensions");
     }
-    env->ReleaseLongArrayElements(jVectorAddresses, vecAddresses, JNI_ABORT);
-    return reinterpret_cast<uintptr_t>(reinterpret_cast<void *>(vecBatch));
+    const auto vecCount = env->GetArrayLength(jVectorAddresses);
+    std::vector<jlong> addresses(vecCount);
+    if (vecCount != 0) {
+        env->GetLongArrayRegion(jVectorAddresses, 0, vecCount, addresses.data());
+        if (env->ExceptionCheck()) {
+            return 0;
+        }
+    }
+    auto vecBatch = std::make_unique<VectorBatch>(rRowCount);
+    // Allocate all slots before transferring any vector to the batch.
+    vecBatch->ResizeVectorCount(vecCount);
+    for (jsize i = 0; i < vecCount; ++i) {
+        vecBatch->SetVector(i, reinterpret_cast<BaseVector *>(addresses[i]));
+    }
+    return reinterpret_cast<jlong>(vecBatch.release());
+    JNI_METHOD_END(0)
 }
 
 JNIEXPORT jlong JNICALL Java_nova_hetu_omniruntime_vector_VecBatch_newMixedBatchNative(JNIEnv *env, jclass jcls,
@@ -437,26 +529,58 @@ JNIEXPORT jlong JNICALL Java_nova_hetu_omniruntime_vector_MapVec_getSizeNative
     return nativeVector->GetSize(rowId);
 }
 
+// Java retains ownership until the parent accepts the child, including when the
+// shared_ptr control block allocation throws.
+struct JavaChildDeleter {
+    bool adopted = false;
+
+    void operator()(BaseVector *child) const {
+        if (adopted) {
+            delete child;
+        }
+    }
+};
+
+template <typename Attach>
+static void AttachJavaChild(jlong childAddr, Attach attach)
+{
+    auto child = std::shared_ptr<BaseVector>(reinterpret_cast<BaseVector *>(childAddr), JavaChildDeleter{});
+    attach(child);
+    std::get_deleter<JavaChildDeleter>(child)->adopted = true;
+}
+
 JNIEXPORT void JNICALL Java_nova_hetu_omniruntime_vector_StructVec_setChildNative
 (JNIEnv *env, jclass jcls, jlong rowVecAddr, jint index, jlong vecAddr)
 {
+    JNI_METHOD_START
+    if (index < 0) {
+        throw std::invalid_argument("Invalid struct child index");
+    }
     auto rowVec = reinterpret_cast<RowVector *>(rowVecAddr);
-    auto vec =  reinterpret_cast<BaseVector *>(vecAddr);
-    rowVec->Set(index, vec);
+    AttachJavaChild(vecAddr, [rowVec, index](const std::shared_ptr<BaseVector> &child) {
+        auto &children = rowVec->Children();
+        if (static_cast<size_t>(index) >= children.size()) {
+            children.resize(static_cast<size_t>(index) + 1);
+        }
+        children[index] = child;
+    });
+    JNI_METHOD_END()
 }
 
 JNIEXPORT void JNICALL Java_nova_hetu_omniruntime_vector_MapVec_AddKeysNative
 (JNIEnv *env, jclass jcls, jlong mapVecAddr, jlong keysAddr) {
+    JNI_METHOD_START
     auto mapVec = reinterpret_cast<MapVector *>(mapVecAddr);
-    auto keys =  reinterpret_cast<BaseVector *>(keysAddr);
-    mapVec->AddKeys(keys);
+    AttachJavaChild(keysAddr, [mapVec](const std::shared_ptr<BaseVector> &child) { mapVec->SetKeyVector(child); });
+    JNI_METHOD_END()
 }
 
 JNIEXPORT void JNICALL Java_nova_hetu_omniruntime_vector_MapVec_AddValuesNative
   (JNIEnv *env, jclass jcls, jlong mapVecAddr, jlong valuesAddr) {
+    JNI_METHOD_START
     auto mapVec = reinterpret_cast<MapVector *>(mapVecAddr);
-    auto values =  reinterpret_cast<BaseVector *>(valuesAddr);
-    mapVec->AddValues(values);
+    AttachJavaChild(valuesAddr, [mapVec](const std::shared_ptr<BaseVector> &child) { mapVec->SetValueVector(child); });
+    JNI_METHOD_END()
 }
 
 JNIEXPORT void JNICALL Java_nova_hetu_omniruntime_vector_MapVec_AddOffsetsNative
@@ -691,9 +815,12 @@ extern "C"
 JNIEXPORT void JNICALL Java_nova_hetu_omniruntime_vector_ArrayVec_addElementsNative(JNIEnv *env, jclass jcls, jlong arrayVecAddr,
     jlong elementsAddr)
 {
+    JNI_METHOD_START
     auto arrayVec = reinterpret_cast<ArrayVector *>(arrayVecAddr);
-    auto elements = reinterpret_cast<BaseVector *>(elementsAddr);
-    arrayVec->SetElementVectorFromRaw(elements);
+    AttachJavaChild(elementsAddr, [arrayVec](const std::shared_ptr<BaseVector> &child) {
+        arrayVec->SetElementVector(child);
+    });
+    JNI_METHOD_END()
 }
 
 extern "C"

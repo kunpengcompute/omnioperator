@@ -7,6 +7,7 @@
 #define OMNI_RUNTIME_STRING_UTIL_H
 
 #include <iostream>
+#include <limits>
 #include <string>
 #include <memory>
 #include <locale>
@@ -91,13 +92,28 @@ public:
         return str;
     }
 
+    static inline bool CheckConcatLength(int32_t left, int64_t middle, int32_t right, bool *hasErr, int32_t *outLen)
+    {
+        const int64_t length = left + middle + right;
+        // ArenaAllocatorMalloc takes int32_t and callers reserve one extra byte.
+        if (left < 0 || middle < 0 || right < 0 || length >= std::numeric_limits<int32_t>::max()) {
+            *hasErr = true;
+            *outLen = 0;
+            return false;
+        }
+        *outLen = static_cast<int32_t>(length);
+        return true;
+    }
+
     static inline const char *ConcatCharDiffWidths(int64_t contextPtr, const char *ap, int32_t aWidth, int32_t apLen,
         const char *bp, int32_t bpLen, bool *hasErr, int32_t *outLen)
     {
-        int32_t aPaddingCount = bpLen > 0 ? aWidth - omniruntime::Utf8Util::CountCodePoints(ap, apLen) : 0;
-        *outLen = apLen + aPaddingCount + bpLen;
-        if (*outLen <= 0) {
-            *outLen = 0;
+        const auto characters = apLen > 0 && bpLen > 0 ? omniruntime::Utf8Util::CountCodePoints(ap, apLen) : 0;
+        const int64_t aPaddingCount = bpLen > 0 ? static_cast<int64_t>(aWidth) - characters : 0;
+        if (!CheckConcatLength(apLen, aPaddingCount, bpLen, hasErr, outLen)) {
+            return nullptr;
+        }
+        if (*outLen == 0) {
             return reinterpret_cast<const char *>(EMPTY);
         }
 
@@ -113,9 +129,10 @@ public:
     static inline const char *ConcatStrDiffWidths(int64_t contextPtr, const char *ap, int32_t apLen, const char *bp,
         int32_t bpLen, bool *hasErr, int32_t *outLen)
     {
-        *outLen = apLen + bpLen;
-        if (*outLen <= 0) {
-            *outLen = 0;
+        if (!CheckConcatLength(apLen, 0, bpLen, hasErr, outLen)) {
+            return nullptr;
+        }
+        if (*outLen == 0) {
             return reinterpret_cast<const char *>(EMPTY);
         }
         // allocate one more byte is mainly for memcpy, when the copy source and destination are
@@ -129,9 +146,10 @@ public:
     static inline const char *ConcatWsStrDiffWidths(int64_t contextPtr, const char *separator, int32_t separatorLen,
         const char *ap, int32_t apLen, const char *bp, int32_t bpLen, bool *hasErr, int32_t *outLen)
     {
-        *outLen = apLen + separatorLen + bpLen;
-        if (*outLen <= 0) {
-            *outLen = 0;
+        if (!CheckConcatLength(apLen, separatorLen, bpLen, hasErr, outLen)) {
+            return nullptr;
+        }
+        if (*outLen == 0) {
             return reinterpret_cast<const char *>(EMPTY);
         }
         auto ret = ArenaAllocatorMalloc(contextPtr, *outLen + 1);

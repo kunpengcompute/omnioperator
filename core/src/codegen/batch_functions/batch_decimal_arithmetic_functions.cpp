@@ -165,11 +165,31 @@ extern "C" DLLEXPORT void BatchDecimal64Compare(int64_t *x, int32_t xPrecision, 
     }
 }
 
-extern "C" DLLEXPORT void BatchAbsDecimal64(int64_t *x, int32_t xPrecision, int32_t xScale, bool *isNull,
+extern "C" DLLEXPORT void BatchAbsDecimal64(int64_t contextPtr, int64_t *x, int32_t xPrecision, int32_t xScale,
+    bool *isNull, int64_t *output, int32_t outPrecision, int32_t outScale, int32_t rowCnt)
+{
+    for (int32_t i = 0; i < rowCnt; ++i) {
+        if (isNull[i]) {
+            output[i] = 0;
+        } else if (UNLIKELY(x[i] == INT64_MIN)) {
+            SetError(contextPtr, DECIMAL_OVERFLOW);
+            output[i] = 0;
+        } else {
+            output[i] = std::abs(x[i]);
+        }
+    }
+}
+
+extern "C" DLLEXPORT void BatchAbsDecimal64RetNull(bool *isNull, int64_t *x, int32_t xPrecision, int32_t xScale,
     int64_t *output, int32_t outPrecision, int32_t outScale, int32_t rowCnt)
 {
-    for (int i = 0; i < rowCnt; i++) {
-        output[i] = std::abs(x[i]);
+    for (int32_t i = 0; i < rowCnt; ++i) {
+        if (UNLIKELY(x[i] == INT64_MIN)) {
+            isNull[i] = true;
+            output[i] = 0;
+        } else {
+            output[i] = std::abs(x[i]);
+        }
     }
 }
 

@@ -298,7 +298,9 @@ std::vector<Function> DecimalFunctionRegistry::GetFunctions()
         Function(reinterpret_cast<void *>(AbsDecimal128), DecimalAbsFnStr(), {}, { OMNI_DECIMAL128 }, retType128,
             INPUT_DATA),
         Function(reinterpret_cast<void *>(AbsDecimal64), DecimalAbsFnStr(), {}, { OMNI_DECIMAL64 }, OMNI_DECIMAL64,
-            INPUT_DATA),
+            INPUT_DATA, true),
+        Function(reinterpret_cast<void *>(AbsDecimal64RetNull), "abs_null", {}, { OMNI_DECIMAL64 }, OMNI_DECIMAL64,
+            INPUT_DATA_AND_OVERFLOW_NULL),
 
         Function(reinterpret_cast<void *>(RoundDecimal128), DecimalRoundFnStr(), {}, { OMNI_DECIMAL128, OMNI_INT },
             retType128, INPUT_DATA, true),

@@ -68,10 +68,10 @@ struct KllSketch {
     uint32_t k() const { return k_; }
     size_t serializedByteSize() const;
     void serialize(char* out) const;
-    static KllSketch deserialize(const char* data, const Allocator& alloc = Allocator(), uint32_t seed = 0u);
+    static KllSketch deserialize(const char* data, size_t length, const Allocator& alloc = Allocator(), uint32_t seed = 0u);
     static KllSketch fromRepeatedValue(T value, size_t count, uint32_t k = kDefaultK,
         const Allocator& alloc = Allocator(), uint32_t seed = 0u);
-    void mergeDeserialized(const char* data);
+    void mergeDeserialized(const char* data, size_t length);
     void mergeViews(const detail::View<T>* views, size_t numViews);
     detail::View<T> toView() const;
     static KllSketch fromView(const detail::View<T>& view, const Allocator& alloc, uint32_t seed);

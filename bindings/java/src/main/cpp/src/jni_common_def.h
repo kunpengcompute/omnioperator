@@ -28,7 +28,9 @@
     }                                                       \
     catch (const std::exception &e)                         \
     {                                                       \
-        env->ThrowNew(omniRuntimeExceptionClass, e.what()); \
+        if (!env->ExceptionCheck()) {                       \
+            env->ThrowNew(omniRuntimeExceptionClass, e.what()); \
+        }                                                   \
         return fallBackExpr;                                \
     }                                                       \
     // macro end

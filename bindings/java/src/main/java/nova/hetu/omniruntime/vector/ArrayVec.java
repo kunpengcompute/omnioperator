@@ -138,8 +138,8 @@ public class ArrayVec extends ComplexVec {
     }
 
     public void addElements(Vec elements) {
-        this.elementVec = elements;
         addElementsNative(this.nativeVector, elements.nativeVector);
+        this.elementVec = elements;
     }
 
     public void addOffsets(int[] offsets) {

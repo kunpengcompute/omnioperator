@@ -6,6 +6,7 @@
 #ifndef OMNI_RUNTIME_OMNI_ROW_VALUE_H
 #define OMNI_RUNTIME_OMNI_ROW_VALUE_H
 
+#include <limits>
 #include "vector.h"
 #include "omni_row.h"
 #include "array_vector.h"
@@ -53,6 +54,14 @@ template<>
 struct TypeTraits<std::vector<BaseVector*>> {
     using type = RowVector;
 };
+
+inline int32_t CheckCompactRowLength(int64_t length)
+{
+    if (UNLIKELY(length > std::numeric_limits<int32_t>::max())) {
+        throw exception::OmniException("OPERATOR_RUNTIME_ERROR", "Serialized OmniRow length exceeds int32_t");
+    }
+    return static_cast<int32_t>(length);
+}
 
 class BaseSerialize {
 public:
@@ -148,13 +157,24 @@ public:
 
 protected:
     bool isNull = false;
+    bool ownsNestedValue = false;
 };
 
 template <typename T, Encoding encoding = OMNI_FLAT> class SerializedValue : public BaseSerialize {
 public:
+    SerializedValue() = default;
+    SerializedValue(const SerializedValue &) = delete;
+    SerializedValue &operator=(const SerializedValue &) = delete;
+
+    ~SerializedValue() override
+    {
+        ReleaseNestedValue();
+    }
+
     // set value from vector row
     void TransValue(BaseVector *baseVector, int32_t rowIndex)
     {
+        ReleaseNestedValue();
         if constexpr (encoding == OMNI_ENCODING_CONST) {
             // ConstVector: NullsBuffer has only 1 element, must check index 0 (not rowIndex).
             // The constant value is the same for every row in the batch.
@@ -168,16 +188,19 @@ public:
             SetNull();
         } else {
             isNull = false;
-            if constexpr (encoding == OMNI_FLAT) {
+            if constexpr (std::is_same_v<T, BaseVector*>) {
+                value = static_cast<ArrayVector *>(baseVector)->GetValue(rowIndex);
+                ownsNestedValue = true;
+            } else if constexpr (std::is_same_v<T, std::pair<BaseVector*, BaseVector*>>) {
+                value = static_cast<MapVector *>(baseVector)->GetValue(rowIndex);
+                ownsNestedValue = true;
+            } else if constexpr (std::is_same_v<T, std::vector<BaseVector*>>) {
+                value = static_cast<RowVector *>(baseVector)->GetValue(rowIndex);
+                ownsNestedValue = true;
+            } else if constexpr (encoding == OMNI_FLAT) {
                 value = reinterpret_cast<VectorType *>(baseVector)->GetValue(rowIndex);
             } else if constexpr (encoding == OMNI_DICTIONARY) {
                 value = reinterpret_cast<DicVectorType *>(baseVector)->GetValue(rowIndex);
-            } else if constexpr (encoding == OMNI_ENCODING_ARRAY) {
-                value = reinterpret_cast<ArrayVector *>(baseVector)->GetValue(rowIndex);
-            } else if constexpr (encoding == OMNI_ENCODING_MAP) {
-                value = reinterpret_cast<MapVector *>(baseVector)->GetValue(rowIndex);
-            } else if constexpr (encoding == OMNI_ENCODING_STRUCT) {
-                value = reinterpret_cast<RowVector *>(baseVector)->GetValue(rowIndex);
             } else {
                 // OMNI_ENCODING_CONTAINER is only used for the agg avg partial in olk. row shuffle is not supported.
                 std::string message = "encoding type " + std::to_string(static_cast<int>(encoding)) + " is not supported for omni row";
@@ -189,6 +212,7 @@ public:
     // set value from row
     void SetValue(T setValue)
     {
+        ReleaseNestedValue();
         isNull = false;
         value = setValue;
     }
@@ -206,7 +230,10 @@ public:
         if constexpr (std::is_same_v<T, std::string_view>) {
             // for varchar
             uint8_t rowLenSize = CalMetaSize();
-            return PrefixLen + rowLenSize + value.length();
+            if (UNLIKELY(value.length() > static_cast<size_t>(std::numeric_limits<int32_t>::max()))) {
+                throw exception::OmniException("OPERATOR_RUNTIME_ERROR", "Serialized OmniRow string exceeds int32_t");
+            }
+            return CheckCompactRowLength(static_cast<int64_t>(PrefixLen) + rowLenSize + value.length());
         } else if constexpr (std::is_same_v<T, BaseVector*>) {
             return CompactArrayLength(value);
         } else if constexpr (std::is_same_v<T, std::pair<BaseVector*, BaseVector*>>) {
@@ -224,12 +251,12 @@ public:
      */
     int32_t CompactArrayLength(BaseVector* bv)
     {
-        if (isNull) {
+        if (isNull || bv == nullptr) {
             return PrefixLen;
         }
         int32_t arraySize = bv->GetSize();
         uint8_t arrayMetaSize = CompactNonNegLen(arraySize);
-        return PrefixLen + arrayMetaSize + CompactBaseVectorLength(bv);
+        return CheckCompactRowLength(static_cast<int64_t>(PrefixLen) + arrayMetaSize + CompactBaseVectorLength(bv));
     }
 
     /**
@@ -240,7 +267,8 @@ public:
         if (isNull) {
             return PrefixLen;
         }
-        return PrefixLen + CompactArrayLength(value.first) + CompactArrayLength(value.second);
+        return CheckCompactRowLength(static_cast<int64_t>(PrefixLen) + CompactArrayLength(value.first) +
+            CompactArrayLength(value.second));
     }
 
     int32_t CompactStructLength()
@@ -251,7 +279,7 @@ public:
         uint8_t structMetaSize = CompactNonNegLen(value.size());
         int32_t total_length = PrefixLen + structMetaSize;
         for (auto i = 0; i < value.size(); i++) {
-            total_length += CompactArrayLength(value[i]);
+            total_length = CheckCompactRowLength(static_cast<int64_t>(total_length) + CompactArrayLength(value[i]));
         }
         return total_length;
     }
@@ -311,7 +339,7 @@ public:
     template <DataTypeId id>
     int32_t CalElementSize(BaseVector* bv)
     {
-        int32_t elementSize = 0;
+        int64_t elementSize = 0;
         int32_t arraySize = bv->GetSize();
         using elementT = typename NativeType<id>::type;
         if (bv->GetEncoding() == OMNI_DICTIONARY) {
@@ -333,7 +361,7 @@ public:
                 elementSize += serializedValue.CompactLength();
             }
         }
-        return elementSize;
+        return CheckCompactRowLength(elementSize);
     }
 
     /* *
@@ -379,12 +407,10 @@ public:
     {
         if constexpr (std::is_same_v<T, std::string_view>) {
             return WriteVarcharBuffer(writeBuffer);
-        } else if constexpr (std::is_same_v<T, BaseVector*>) {
-            return WriteArrayBuffer(writeBuffer);
-        } else if constexpr (std::is_same_v<T, std::pair<BaseVector*, BaseVector*>>) {
-            return WriteMapBuffer(writeBuffer);
-        } else if constexpr (std::is_same_v<T, std::vector<BaseVector*>>) {
-            return WriteStructBuffer(writeBuffer);
+        } else if constexpr (std::is_same_v<T, BaseVector*> ||
+            std::is_same_v<T, std::pair<BaseVector*, BaseVector*>> ||
+            std::is_same_v<T, std::vector<BaseVector*>>) {
+            return WriteNestedBuffer(writeBuffer);
         } else {
             if (isNull) {
                 *writeBuffer = (FIX_BIT | (0x1 << NULL_POS));
@@ -419,6 +445,50 @@ public:
     }
 
 private:
+    uint8_t *WriteNestedBuffer(uint8_t *writeBuffer)
+    {
+        try {
+            if constexpr (std::is_same_v<T, BaseVector*>) {
+                writeBuffer = WriteArrayBuffer(writeBuffer);
+            } else if constexpr (std::is_same_v<T, std::pair<BaseVector*, BaseVector*>>) {
+                writeBuffer = WriteMapBuffer(writeBuffer);
+            } else {
+                writeBuffer = WriteStructBuffer(writeBuffer);
+            }
+        } catch (...) {
+            ReleaseNestedValue();
+            throw;
+        }
+        ReleaseNestedValue();
+        return writeBuffer;
+    }
+
+    void ReleaseNestedValue()
+    {
+        if constexpr (std::is_same_v<T, BaseVector*> ||
+            std::is_same_v<T, std::pair<BaseVector*, BaseVector*>> ||
+            std::is_same_v<T, std::vector<BaseVector*>>) {
+            if (!ownsNestedValue) {
+                return;
+            }
+            if constexpr (std::is_same_v<T, BaseVector*>) {
+                delete value;
+                value = nullptr;
+            } else if constexpr (std::is_same_v<T, std::pair<BaseVector*, BaseVector*>>) {
+                delete value.first;
+                delete value.second;
+                value = {};
+            } else {
+                for (auto *child : value) {
+                    delete child;
+                }
+                value.clear();
+            }
+            ownsNestedValue = false;
+            isNull = true;
+        }
+    }
+
     uint8_t *WriteFixValueNoNullBuffer(uint8_t *writeBuffer)
     {
         auto tmp = value;
@@ -450,8 +520,10 @@ private:
         ++writeBuffer;
         std::copy(reinterpret_cast<uint8_t *>(&len), reinterpret_cast<uint8_t *>(&len) + rowLenSize, writeBuffer);
         writeBuffer += rowLenSize;
-        std::copy(reinterpret_cast<const uint8_t *>(value.data()),
-            reinterpret_cast<const uint8_t *>(value.data()) + value.size(), writeBuffer);
+        if (!value.empty()) {
+            std::copy(reinterpret_cast<const uint8_t *>(value.data()),
+                reinterpret_cast<const uint8_t *>(value.data()) + value.size(), writeBuffer);
+        }
 #ifdef DEBUG
         LogDebug("row write str value: offset in writebuffer is %d\n", 1 + rowLenSize + value.size());
 #endif
@@ -556,7 +628,6 @@ private:
                 writeBuffer = serializedValue.WriteBuffer(writeBuffer);
             }
         }
-        delete bv;
         return writeBuffer;
     }
 
