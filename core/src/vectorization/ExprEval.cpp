@@ -223,27 +223,27 @@ void ExprEval::Visit(const LiteralExpr &e)
         switch (e.dataType->GetId()) {
             case OMNI_INT:
             case OMNI_DATE32:
-                constVec = new ConstVector(e.intVal, typeId, rowCount);
+                constVec = new ConstVector<int32_t>(e.intVal, typeId, rowCount);
                 break;
             case OMNI_SHORT:
-                constVec = new ConstVector(e.shortVal, typeId, rowCount);
+                constVec = new ConstVector<int16_t>(e.shortVal, typeId, rowCount);
                 break;
             case OMNI_BYTE:
-                constVec = new ConstVector(e.byteVal, typeId, rowCount);
+                constVec = new ConstVector<int8_t>(e.byteVal, typeId, rowCount);
                 break;
             case OMNI_LONG:
             case OMNI_TIMESTAMP:
             case OMNI_DECIMAL64:
-                constVec = new ConstVector(e.longVal, typeId, rowCount);
+                constVec = new ConstVector<int64_t>(e.longVal, typeId, rowCount);
                 break;
             case OMNI_DOUBLE:
-                constVec = new ConstVector(e.doubleVal, typeId, rowCount);
+                constVec = new ConstVector<double>(e.doubleVal, typeId, rowCount);
                 break;
             case OMNI_FLOAT:
-                constVec = new ConstVector(e.floatVal, typeId, rowCount);
+                constVec = new ConstVector<float>(e.floatVal, typeId, rowCount);
                 break;
             case OMNI_BOOLEAN:
-                constVec = new ConstVector(e.boolVal, typeId, rowCount);
+                constVec = new ConstVector<bool>(e.boolVal, typeId, rowCount);
                 break;
             case OMNI_DECIMAL128: {
                 Decimal128 decimal128(*e.stringVal);
@@ -253,7 +253,7 @@ void ExprEval::Visit(const LiteralExpr &e)
             case OMNI_VARCHAR:
             case OMNI_CHAR:
             case OMNI_VARBINARY:
-                constVec = new ConstVector(std::string_view(*e.stringVal), typeId, rowCount);
+                constVec = new ConstVector<std::string_view>(std::string_view(*e.stringVal), typeId, rowCount);
                 break;
             case OMNI_STRING_VIEW:
 #ifdef STRINGVIEW_ENABLE

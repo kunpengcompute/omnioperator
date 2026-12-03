@@ -10,11 +10,8 @@
 #include <string>
 #include <string_view>
 #include <cstdint>
-#include <cmath>
-#include <charconv>
 #include <limits>
 #include <cctype>
-#include <iostream>
 
 namespace omniruntime::vectorization {
 
@@ -29,8 +26,8 @@ struct ConvFunction {
         if (input.empty()) {
             return false;
         }
-        if (fromBase < kMinBase || fromBase > kMaxBase ||
-            std::abs(toBase) < kMinBase || std::abs(toBase) > kMaxBase) {
+        if (fromBase < kMinBase || fromBase > kMaxBase || toBase < -kMaxBase ||
+            toBase > kMaxBase || (toBase > -kMinBase && toBase < kMinBase)) {
             return false;
         }
         return true;
@@ -49,17 +46,39 @@ struct ConvFunction {
 
     static uint64_t toUnsigned(const std::string_view &input, int32_t start, int32_t fromBase)
     {
-        uint64_t unsignedValue = 0;
-        auto fromStatus = std::from_chars(
-            input.data() + start,
-            input.data() + input.size(),
-            unsignedValue,
-            fromBase);
-        if (fromStatus.ec == std::errc::invalid_argument) {
+        const char *p = input.data() + start;
+        const char *end = input.data() + input.size();
+        if (p >= end) {
             return 0;
         }
-        if (fromStatus.ec == std::errc::result_out_of_range) {
-            return kMaxUnsignedInt64;
+        const auto base = static_cast<uint32_t>(fromBase);
+        uint64_t unsignedValue = 0;
+        bool any = false;
+        while (p < end) {
+            const unsigned char uc = static_cast<unsigned char>(*p);
+            int digit = -1;
+            if (uc >= '0' && uc <= '9') {
+                digit = static_cast<int>(uc - '0');
+            } else if (uc >= 'a' && uc <= 'z') {
+                digit = static_cast<int>(uc - 'a' + 10);
+            } else if (uc >= 'A' && uc <= 'Z') {
+                digit = static_cast<int>(uc - 'A' + 10);
+            } else {
+                break;
+            }
+            if (digit >= fromBase) {
+                break;
+            }
+            any = true;
+            const auto ud = static_cast<uint64_t>(digit);
+            if (unsignedValue > (std::numeric_limits<uint64_t>::max() - ud) / static_cast<uint64_t>(base)) {
+                return kMaxUnsignedInt64;
+            }
+            unsignedValue = unsignedValue * static_cast<uint64_t>(base) + ud;
+            ++p;
+        }
+        if (!any) {
+            return 0;
         }
         return unsignedValue;
     }
@@ -71,70 +90,21 @@ struct ConvFunction {
         }
     }
 
-    static std::pair<int64_t, int32_t> getSignedValueAndResultSize(
-        uint64_t unsignedValue,
-        bool isNegativeInput,
-        int32_t toBase)
+    static void unsignedMagnitudeToBaseRightAligned(char *outEnd, uint64_t u, int base, char *&outBegin)
     {
-        auto isMinInt64Num =
-            unsignedValue == static_cast<uint64_t>(std::numeric_limits<int64_t>::min());
-        int64_t signedValue;
-        int64_t absValue;
-        if (isMinInt64Num) {
-            signedValue = static_cast<int64_t>(unsignedValue);
-            absValue = std::numeric_limits<int64_t>::max();
-        } else if (!isNegativeInput) {
-            signedValue = static_cast<int64_t>(unsignedValue);
-            absValue = std::abs(signedValue);
-        } else {
-            signedValue = -std::abs(static_cast<int64_t>(unsignedValue));
-            absValue = std::abs(signedValue);
+        char *p = outEnd;
+        if (u == 0) {
+            *--p = '0';
+            outBegin = p;
+            return;
         }
-        int32_t resultSize =
-            static_cast<int32_t>(std::floor(std::log(absValue) / std::log(-toBase))) + 1;
-        if (signedValue < 0) {
-            ++resultSize;
+        const auto b = static_cast<uint32_t>(base);
+        while (u > 0) {
+            const int d = static_cast<int>(u % b);
+            u /= b;
+            *--p = static_cast<char>(d < 10 ? '0' + d : 'a' + (d - 10));
         }
-        return std::make_pair(signedValue, resultSize);
-    }
-
-    static std::pair<uint64_t, int32_t> getUnsignedValueAndResultSize(
-        uint64_t unsignedInput,
-        bool isNegativeInput,
-        int32_t toBase)
-    {
-        uint64_t unsignedValue = unsignedInput;
-        if (isNegativeInput) {
-            int64_t negativeInput = -std::abs(static_cast<int64_t>(unsignedValue));
-            unsignedValue = static_cast<uint64_t>(negativeInput);
-        }
-        int32_t resultSize =
-            static_cast<int32_t>(std::floor(std::log(unsignedValue) / std::log(toBase))) + 1;
-        return std::make_pair(unsignedValue, resultSize);
-    }
-
-    static void toCharsSigned(
-        std::string &result,
-        int64_t signedValue,
-        int32_t toBase,
-        int32_t resultSize)
-    {
-        result.resize(resultSize);
-        auto toStatus = std::to_chars(
-            result.data(), result.data() + result.size(), signedValue, -toBase);
-        result.resize(toStatus.ptr - result.data());
-    }
-
-    static void toCharsUnsigned(
-        std::string &result,
-        uint64_t unsignedValue,
-        int32_t toBase,
-        int32_t resultSize)
-    {
-        result.resize(resultSize);
-        auto toStatus = std::to_chars(
-            result.data(), result.data() + result.size(), unsignedValue, std::abs(toBase));
-        result.resize(toStatus.ptr - result.data());
+        outBegin = p;
     }
 
     ALWAYS_INLINE bool call(
@@ -157,23 +127,31 @@ struct ConvFunction {
             ++i;
         }
 
-        uint64_t unsignedInput = toUnsigned(input, i, fromBase);
-        if (unsignedInput == 0) {
+        uint64_t value = toUnsigned(input, i, fromBase);
+        if (value == 0) {
             result = "0";
             return true;
         }
 
-        if (toBase < 0) {
-            auto [signedValue, resultSize] =
-                getSignedValueAndResultSize(unsignedInput, isNegativeInput, toBase);
-            toCharsSigned(result, signedValue, toBase, resultSize);
-        } else {
-            auto [unsignedValue, resultSize] =
-                getUnsignedValueAndResultSize(unsignedInput, isNegativeInput, toBase);
-            toCharsUnsigned(result, unsignedValue, toBase, resultSize);
+        if (isNegativeInput && static_cast<int64_t>(value) > 0) {
+            value = uint64_t{0} - value;
+        }
+        const bool negative = toBase < 0 && static_cast<int64_t>(value) < 0;
+        if (negative) {
+            value = uint64_t{0} - value;
         }
 
-        if (std::abs(toBase) > 10) {
+        const int base = toBase < 0 ? -toBase : toBase;
+        // A 64-bit value has at most 64 binary digits, plus an optional sign.
+        char digits[std::numeric_limits<uint64_t>::digits + 1];
+        char *const end = digits + sizeof(digits);
+        char *begin = end;
+        unsignedMagnitudeToBaseRightAligned(end, value, base, begin);
+        if (negative) {
+            *--begin = '-';
+        }
+        result.assign(begin, end);
+        if (base > 10) {
             toUpperCase(result.data(), static_cast<int32_t>(result.size()));
         }
         return true;

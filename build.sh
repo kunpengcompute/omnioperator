@@ -57,6 +57,27 @@ case "$1" in
     tar --owner root --group root -zcvf $TARGZ_NAME.tar.gz $TARGZ_NAME
     zip $ZIP_NAME.zip $TARGZ_NAME.tar.gz
     ;;
+  svepackage)
+    setup_dependencies package
+
+    echo "-- Package without test, with sve"
+    cd ${CWD} && build release:java --exclude-test --enable-sve
+
+    cd $CWD/bindings/java && mvn clean install -Domni.home=$OMNI_HOME -DskipTests
+    cd $CWD/core/src/udf/java && mvn clean install -DskipTests
+
+    cd $CWD
+    # clean environment
+    [ -d "$TARGZ_NAME" ] && rm -rf $TARGZ_NAME
+    [ -f "$TARGZ_NAME.tar.gz" ] && rm -rf $TARGZ_NAME.tar.gz
+    [ -f "$ZIP_NAME.zip" ] && rm -rf $ZIP_NAME.zip
+
+    cp -r $OMNI_HOME/lib $TARGZ_NAME
+    cp $CWD/bindings/java/target/*-aarch64.jar $TARGZ_NAME
+    cp $CWD/core/src/udf/java/target/*-aarch64.jar $TARGZ_NAME
+    tar --owner root --group root -zcvf $TARGZ_NAME.tar.gz $TARGZ_NAME
+    zip $ZIP_NAME.zip $TARGZ_NAME.tar.gz
+    ;;
   release)
     setup_dependencies release
 
