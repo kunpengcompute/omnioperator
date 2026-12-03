@@ -47,6 +47,30 @@ endif (CCACHE_FOUND)
 find_package(re2 REQUIRED)
 find_package(fmt REQUIRED)
 
+option(OMNI_SUBOP_ENABLED "Enable OmniSubOperator micro-operators" OFF)
+option(OMNI_BUILD_MD5_SUBOP_SMOKE "Build focused MD5 SubOp runtime smoke" OFF)
+option(
+    OMNI_REQUIRE_SUBOP_ISAL_MD5
+    "Fail configure when OMNI_SUBOP_ENABLED=ON but the SubOp package carries no ISA-L MD5"
+    OFF)
+message(STATUS "Option Enable OmniSubOperator: ${OMNI_SUBOP_ENABLED}")
+if(OMNI_SUBOP_ENABLED)
+    add_definitions(-DOMNI_SUBOP_ENABLED)
+    find_package(omni_suboperator CONFIG REQUIRED)
+    if(OMNI_REQUIRE_SUBOP_ISAL_MD5 AND NOT OMNI_SUBOP_ISAL_CRYPTO_ENABLED)
+        # The package is the only place that knows whether its MD5 kernel has
+        # the ISA-L path. Without this check a scalar-only deployment looks
+        # exactly like a working one until a profile shows the wrong frames.
+        message(
+            FATAL_ERROR
+                "OMNI_REQUIRE_SUBOP_ISAL_MD5=ON but the installed "
+                "omni_suboperator package reports OMNI_SUBOP_ISAL_CRYPTO_ENABLED=OFF. "
+                "Rebuild and reinstall OmniSubOperator with "
+                "-DOMNI_SUBOP_ENABLE_ISAL_CRYPTO_MD5=ON, or configure this build with "
+                "-DOMNI_REQUIRE_SUBOP_ISAL_MD5=OFF to accept a scalar MD5 path.")
+    endif()
+endif()
+
 option(SVEHT "Enable SVE32 vectorized join hash tables" ON)
 option(OMNI_SVEHT32_HASH_AGG "Enable SVE32 vectorized hash table-based hash aggregation" ON)
 option(SVEHTMISSES "Enable SVE hash aggregation miss optimization" ON)
