@@ -18,6 +18,39 @@ void RegisterSplitIndex(const std::string &prefix);
 void RegisterCountChar(const std::string &prefix);
 
 namespace {
+template <int32_t Bits, typename T>
+struct FlinkFixedShaFunction {
+    bool call(std::string &result, std::string_view input)
+    {
+        return Sha2HexStringFunction<T>().callNullable(result, &input, &BitsValue);
+    }
+
+private:
+    static constexpr int32_t BitsValue = Bits;
+};
+
+template <typename T> using FlinkSha224Function = FlinkFixedShaFunction<224, T>;
+template <typename T> using FlinkSha256Function = FlinkFixedShaFunction<256, T>;
+template <typename T> using FlinkSha384Function = FlinkFixedShaFunction<384, T>;
+template <typename T> using FlinkSha512Function = FlinkFixedShaFunction<512, T>;
+
+template <typename T>
+struct FlinkSha2Function {
+    template <typename Length>
+    bool call(std::string &result, std::string_view input, Length length)
+    {
+        // Flink's dynamic form requests SHA-<length> from MessageDigest, including SHA-1.
+        if (length == 1) {
+            return Sha1HexStringFunction<T>().callNullable(result, &input);
+        }
+        if (length == 224 || length == 256 || length == 384 || length == 512) {
+            const auto bits = static_cast<int32_t>(length);
+            return Sha2HexStringFunction<T>().callNullable(result, &input, &bits);
+        }
+        OMNI_THROW("SHA2", "Algorithm SHA-" + std::to_string(length) + " is not available");
+    }
+};
+
 template <typename T>
 struct FlinkAsciiFunction {
     void call(int32_t &result, const std::string_view &input)
@@ -186,6 +219,30 @@ private:
 
 void RegisterFlinkStringFunctions(const std::string &prefix)
 {
+    for (auto input : {OMNI_VARCHAR, OMNI_CHAR}) {
+        for (auto output : {OMNI_VARCHAR, OMNI_CHAR}) {
+            RegisterFunction<Md5Function, std::string, std::string_view>(prefix + "flink_md5", {input}, output);
+            RegisterFunction<Sha1HexStringFunction, std::string, std::string_view>(
+                prefix + "flink_sha1", {input}, output);
+            RegisterFunction<FlinkSha224Function, std::string, std::string_view>(
+                prefix + "flink_sha224", {input}, output);
+            RegisterFunction<FlinkSha256Function, std::string, std::string_view>(
+                prefix + "flink_sha256", {input}, output);
+            RegisterFunction<FlinkSha384Function, std::string, std::string_view>(
+                prefix + "flink_sha384", {input}, output);
+            RegisterFunction<FlinkSha512Function, std::string, std::string_view>(
+                prefix + "flink_sha512", {input}, output);
+        }
+        const auto name = prefix + "flink_sha2";
+        RegisterFunction<FlinkSha2Function, std::string, std::string_view, int8_t>(
+            name, {input, OMNI_BYTE}, OMNI_VARCHAR);
+        RegisterFunction<FlinkSha2Function, std::string, std::string_view, int16_t>(
+            name, {input, OMNI_SHORT}, OMNI_VARCHAR);
+        RegisterFunction<FlinkSha2Function, std::string, std::string_view, int32_t>(
+            name, {input, OMNI_INT}, OMNI_VARCHAR);
+        RegisterFunction<FlinkSha2Function, std::string, std::string_view, int64_t>(
+            name, {input, OMNI_LONG}, OMNI_VARCHAR);
+    }
     RegisterFunction<FlinkAsciiFunction, int32_t, std::string_view>(
         prefix + "flink_ascii", {OMNI_VARCHAR}, OMNI_INT);
     RegisterFunction<FlinkCharWidthFunction, std::string, std::string_view, int32_t>(
