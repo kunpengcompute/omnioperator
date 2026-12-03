@@ -1738,6 +1738,8 @@ TEST(NativeOmniSortTest, TestSortSpillWithInvalidConfig)
     DeleteSortOperatorFactory(operatorFactory1);
 
     SparkSpillConfig spillConfig2("/", UINT64_MAX, 5);
+    // no disk has this much free space
+    spillConfig2.SetDiskReserveBytes(UINT64_MAX);
     OperatorConfig operatorConfig2(spillConfig2);
     auto operatorFactory2 = SortOperatorFactory::CreateSortOperatorFactory(sourceTypes, outputCols, sourceTypesSize,
         sortCols, ascendings, nullFirsts, sourceTypesSize, operatorConfig2);

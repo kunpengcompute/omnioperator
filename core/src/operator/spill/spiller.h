@@ -99,9 +99,9 @@ class Spiller {
 public:
     Spiller(const type::DataTypes &dataTypes, const std::vector<int32_t> &sortCols,
         const std::vector<SortOrder> &sortOrders, const std::string &spillPath, uint64_t maxSpillBytes,
-        uint64_t writeBufferSize = 0, bool isSpillCompressEnabled = false)
+        uint64_t writeBufferSize = 0, bool isSpillCompressEnabled = false, uint64_t diskReserveBytes = 0)
         : dataTypes(dataTypes), sortCols(sortCols), sortOrders(sortOrders), writeBufferSize(writeBufferSize),
-          isSpillCompressEnabled(isSpillCompressEnabled)
+          isSpillCompressEnabled(isSpillCompressEnabled), diskReserveBytes(diskReserveBytes)
     {
         dirPaths.emplace_back(spillPath);
         int32_t dataTypeCount = dataTypes.GetSize();
@@ -113,9 +113,14 @@ public:
         spillTracker = GetRootSpillTracker().CreateSpillTracker(maxSpillBytes);
     }
 
+    Spiller(const Spiller &) = delete;
+
+    Spiller &operator=(const Spiller &) = delete;
+
     ~Spiller()
     {
         spillFiles.clear();
+        delete spillTracker;
     }
 
     ErrorCode Spill(PagesIndex *pagesIndex, bool canInplaceSort, bool canRadixSort, Operator* op);
@@ -127,15 +132,22 @@ public:
         return spillFiles;
     }
 
+    // the merger deletes the spill tracker, so the spiller no longer owns it once the merger is created
     SpillMerger *CreateSpillMerger(const std::vector<SpillFileInfo> &spillFiles, bool isSpillCompressEnabled)
     {
         auto merger = SpillMerger::Create(dataTypes, sortCols, sortOrders, spillTracker, spillFiles, isSpillCompressEnabled);
+        if (merger != nullptr) {
+            spillTracker = nullptr;
+        }
         return merger;
     }
 
     SpillMerger *CreateSpillMerger(const std::vector<SpillFileInfo> &spillFiles, bool spillCompressEnabled, bool comapreWithHashVal)
     {
         auto merger = SpillMerger::Create(dataTypes, sortCols, sortOrders, spillTracker, spillFiles, spillCompressEnabled, comapreWithHashVal);
+        if (merger != nullptr) {
+            spillTracker = nullptr;
+        }
         return merger;
     }
 
@@ -162,6 +174,8 @@ public:
     bool isSpillCompressEnable() const;
 
 private:
+    bool IsDiskSpaceNotEnough(uint64_t bytes);
+
     uint64_t CollectVecBatchSize(vec::VectorBatch *vectorBatch);
 
     template <typename T> uint64_t CollectVectorSize(vec::BaseVector *vector);
@@ -186,6 +200,8 @@ private:
     SpillTracker *spillTracker = nullptr;
     uint64_t writeBufferSize = 0;
     bool isSpillCompressEnabled = false;
+    uint64_t diskReserveBytes = 0;
+    uint64_t bytesSinceDiskCheck = 0;
 };
 }
 }

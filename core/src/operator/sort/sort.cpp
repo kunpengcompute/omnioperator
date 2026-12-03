@@ -57,8 +57,9 @@ SortOperatorFactory *SortOperatorFactory::CreateSortOperatorFactory(std::shared_
     const config::QueryConfig &queryConfig)
 {
     auto spillConfig =  SparkSpillConfig(planNode->CanSpill(queryConfig) & queryConfig.orderBySpillEnabled(),
-        queryConfig.SpillDir(), queryConfig.SpillDirDiskReserveSize(), queryConfig.SpillSortRowThreshold(),
+        queryConfig.SpillDir(), queryConfig.maxSpillBytes(), queryConfig.SpillSortRowThreshold(),
         queryConfig.SpillMemFraction(), queryConfig.SpillWriteBufferSize(), queryConfig.SpillEnableCompress());
+    spillConfig.SetDiskReserveBytes(queryConfig.SpillDirDiskReserveSize());
     auto dataTypes = planNode->GetSourceTypes();
     auto outputCols = planNode->GetOutputCols();
     auto sortCols = planNode->GetSortCols();
@@ -205,7 +206,8 @@ ErrorCode SortOperator::SpillToDisk()
             sortOrders.emplace_back(sortOrder);
         }
         spiller = new Spiller(sourceTypes, sortCols, sortOrders, spillConfig->GetSpillPath(),
-            spillConfig->GetMaxSpillBytes(), spillConfig->GetWriteBufferSize(), spillConfig->IsSpillCompressEnabled());
+            spillConfig->GetMaxSpillBytes(), spillConfig->GetWriteBufferSize(), spillConfig->IsSpillCompressEnabled(),
+            spillConfig->GetDiskReserveBytes());
         hasSpill = true;
     }
 

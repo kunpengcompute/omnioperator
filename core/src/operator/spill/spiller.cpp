@@ -8,6 +8,8 @@
 #include <cstring>
 #include <sys/stat.h>
 #include "vector/unsafe_vector.h"
+#include "operator/config/operator_config.h"
+#include "util/debug.h"
 #include "spiller.h"
 
 namespace omniruntime {
@@ -20,6 +22,27 @@ static int32_t SPILL_TEMPLATE_SIZE = static_cast<int32_t>(SPILL_TEMPLATE.size())
 // When PID and TID is converted into a character string, the maximum length is 10.
 constexpr int PID_LENGTH = 10;
 constexpr int TID_LENGTH = 10;
+// statfs is called once every this many spilled bytes
+constexpr uint64_t DISK_CHECK_BYTES_INTERVAL = 64UL * (1 << 20);
+
+bool Spiller::IsDiskSpaceNotEnough(uint64_t bytes)
+{
+    if (diskReserveBytes == 0) {
+        return false;
+    }
+    bytesSinceDiskCheck += bytes;
+    if (bytesSinceDiskCheck < DISK_CHECK_BYTES_INTERVAL) {
+        return false;
+    }
+    bytesSinceDiskCheck = 0;
+    uint64_t availableDiskSize = 0;
+    if (OperatorConfig::HasEnoughDiskSpace(dirPaths[0], diskReserveBytes, &availableDiskSize)) {
+        return false;
+    }
+    LogError("The available size %llu of the spill disk %s is smaller than the disk reserve size %llu.",
+        availableDiskSize, dirPaths[0].c_str(), diskReserveBytes);
+    return true;
+}
 
 ErrorCode Spiller::Spill(AggregationSort *aggregationSort, Operator* op, bool comapreWithHashVal)
 {
@@ -57,6 +80,10 @@ ErrorCode Spiller::Spill(AggregationSort *aggregationSort, Operator* op, bool co
         } else if (spillTracker->CheckIfExceedAndReserve(vecBatchSize)) {
             spillFiles.emplace_back(writer->GetSpillFileInfo());
             return ErrorCode::EXCEED_SPILL_THRESHOLD;
+        }
+        if (IsDiskSpaceNotEnough(vecBatchSize)) {
+            spillFiles.emplace_back(writer->GetSpillFileInfo());
+            return ErrorCode::DISK_SPACE_NOT_ENOUGH;
         }
 
         int64_t cpuTimeStartNs = ThreadCpuNanos();
@@ -120,6 +147,10 @@ ErrorCode Spiller::Spill(PagesIndex *pagesIndex, bool canInplaceSort, bool canRa
         } else if (spillTracker->CheckIfExceedAndReserve(vecBatchSize)) {
             spillFiles.emplace_back(writer->GetSpillFileInfo());
             return ErrorCode::EXCEED_SPILL_THRESHOLD;
+        }
+        if (IsDiskSpaceNotEnough(vecBatchSize)) {
+            spillFiles.emplace_back(writer->GetSpillFileInfo());
+            return ErrorCode::DISK_SPACE_NOT_ENOUGH;
         }
 
         int64_t cpuTimeStartNs = ThreadCpuNanos();

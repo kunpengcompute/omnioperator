@@ -5,6 +5,8 @@
 #ifndef __WINDOW_H__
 #define __WINDOW_H__
 
+#include <deque>
+#include <string>
 #include <vector>
 #include "plannode/planNode.h"
 #include "operator/operator.h"
@@ -214,6 +216,31 @@ private:
     OperatorConfig operatorConfig;
 };
 
+// a value copied out of a spilled row, the row itself is gone once the spill merger moves on
+struct StreamValue {
+    bool isNull = true;
+    std::string data;
+};
+
+// an output row of lead waiting for the value of a following row
+struct StreamLeadRow {
+    int32_t outputRow;
+    // the partition position of the target row, or the non-null count reaching it when nulls are ignored
+    int64_t target;
+    StreamValue defaultValue;
+};
+
+struct StreamFunctionState {
+    // nth_value: rows (or non-null rows) seen; lead/lag ignoring nulls: non-null rows seen
+    int64_t count = 0;
+    int64_t nthOffset = 0;
+    bool hasNthValue = false;
+    StreamValue nthValue;
+    // lag: the previous values (or previous non-null values) that can still be referenced
+    std::deque<StreamValue> history;
+    std::deque<StreamLeadRow> pendingRows;
+};
+
 class WindowOperator : public Operator {
 public:
     WindowOperator(const type::DataTypes &sourceTypes, std::vector<int32_t> &outputCols, int32_t outputColsCount,
@@ -291,12 +318,36 @@ private:
     void GetOutputFromDisk(VectorBatch **outputVecBatch);
     void Sort();
     void PaddingPartitionVecBatch(vec::VectorBatch *partitionVecBatch, int32_t rowIdx);
+    void PaddingPartitionColumn(vec::BaseVector *partitionVector, int32_t rowIdx, int32_t colIdx);
     template <typename T> void PaddingPartitionVector(vec::BaseVector *groupedVector, int32_t rowIdx, int32_t colIdx);
     void WindowOperator::PaddingPartitionArrayVector(vec::BaseVector *groupedVector, int32_t rowIdx, int32_t colIdx);
     void WindowOperator::PaddingPartitionRowVector(vec::BaseVector *groupedVector, int32_t rowIdx, int32_t colIdx);
     bool ProcessNextWindowPartition();
     bool IsSamePartition(VectorBatch *lastBatch, int32_t lastIdx);
-    vec::VectorBatch* createSpillVectorBatch(int32_t rowCnt, int32_t offset);
+    bool IsSameValue(vec::BaseVector *lastVector, int32_t lastIdx, int32_t columnId);
+
+    // stream the window functions over the sorted spill data without materializing the whole partition
+    bool CanStreamFromDisk();
+    bool CanStreamFunction(int32_t functionIdx);
+    bool IsStreamPeerPending(int32_t functionIdx);
+    void InitStreamOutput();
+    vec::VectorBatch *GetStreamOutputFromDisk();
+    void StartStreamPartition();
+    void UpdateStreamGroupKey();
+    bool IsSameStreamKey(const int32_t *cols, int32_t colCount);
+    void ProcessStreamRow(vec::VectorBatch *outputVecBatch, int32_t rowIdx);
+    void ProcessStreamLag(int32_t functionIdx, vec::BaseVector *column, int32_t rowIdx);
+    void ProcessStreamLead(int32_t functionIdx, vec::BaseVector *column, int32_t rowIdx);
+    void ProcessStreamNthValue(int32_t functionIdx, vec::BaseVector *column, int32_t rowIdx);
+    void ProcessStreamNtile(int32_t functionIdx, vec::BaseVector *column, int32_t rowIdx);
+    void FinishStreamPeerGroup(vec::VectorBatch *outputVecBatch, int32_t groupStart, int32_t groupEnd);
+    void FinishStreamPartition(vec::VectorBatch *outputVecBatch);
+    void ReadStreamValue(int32_t channel, StreamValue &value);
+    void WriteStreamValue(int32_t functionIdx, vec::BaseVector *column, int32_t rowIdx, const StreamValue &value);
+    std::vector<int32_t> GetStreamWrittenRowCounts(int32_t rowCount, int32_t peerGroupStart);
+    int32_t GetStreamResolvedRowCount(int32_t rowCount);
+    void CarryStreamRows(std::unique_ptr<vec::VectorBatch> &output, const DataTypes &dataTypes, int32_t carryStart,
+        int32_t rowCount, int32_t capacity);
 
     bool hasPrepare = false;
     size_t totalRowCount = 0;
@@ -315,8 +366,22 @@ private:
     int32_t partitionOutputted = 0;
     size_t maxRowCountPerVecBatch = 0;
     uint64_t spilledBytes = 0;
-    vec::VectorBatch *spillOutBatch = nullptr;
-    int32_t spillBatchOffset = 0;
+
+    // for stream output from disk
+    bool isStreamOutput = false;
+    bool hasStreamPeerPending = false;
+    size_t spillRowCountRead = 0;
+    bool hasStreamGroup = false;
+    int64_t streamPartitionRowCount = 0;
+    int64_t streamRank = 0;
+    int64_t streamDenseRank = 0;
+    // key values of the first row of the current peer group, indexed by source column
+    std::vector<std::unique_ptr<vec::BaseVector>> streamGroupKeys;
+    std::vector<StreamFunctionState> streamStates;
+    // rows whose lead results are not known yet, returned with a later batch
+    std::unique_ptr<vec::VectorBatch> streamCarryBatch;
+    int32_t streamCarryRowCount = 0;
+    int32_t streamCarryCapacity = 0;
 };
 
 int32_t FindGroupEnd(PagesIndex *pagesIndex, PagesHashStrategy *pagesHashStrategy, int32_t startPosition);

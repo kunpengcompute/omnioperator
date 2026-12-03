@@ -15,7 +15,7 @@ static std::unordered_map<ErrorCode, std::pair<std::string, std::string>> errorM
         { ErrorCode::MKDIR_FAILED, { "MKDIR_FAILED", "Create spill directory failed." } },
         { ErrorCode::DISK_STAT_FAILED, { "DISK_STAT_FAILED", "Get disk space failed." } },
         { ErrorCode::DISK_SPACE_NOT_ENOUGH,{ "DISK_SPACE_NOT_ENOUGH", "The disk available size is smaller "
-            "than the max spill size." } },
+            "than the disk reserve size." } },
         { ErrorCode::MKSTEMP_FAILED, { "MKSTEMP_FAILED", "Create template file failed." } },
         { ErrorCode::UNLINK_FAILED, { "UNLINK_FAILED", "Unlink file failed." } },
         { ErrorCode::WRITE_FAILED, { "WRITE_FAILED", "Write data to file failed." } },

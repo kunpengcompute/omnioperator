@@ -216,6 +216,25 @@ void AggregateWindowFunction::ResetAccumulator()
     }
 }
 
+void AggregateWindowFunction::StreamReset()
+{
+    windowIndex = nullptr;
+    currentStart = 0;
+    ResetAccumulator();
+}
+
+void AggregateWindowFunction::StreamAccumulate(VectorBatch *inputVecBatchForAgg, BaseVector *argumentVector,
+    int32_t rowIdx)
+{
+    inputVecBatchForAgg->SetVector(0, argumentVector);
+    aggregator->ProcessGroup(aggregateState, inputVecBatchForAgg, rowIdx, 1);
+}
+
+void AggregateWindowFunction::StreamEvaluate(BaseVector *column, int32_t index)
+{
+    EvaluateFinal(aggregator, column, index);
+}
+
 void AggregateWindowFunction::EvaluateFinal(unique_ptr<omniruntime::op::Aggregator> &pAggregator, BaseVector *pColumn,
     int32_t index) const
 {

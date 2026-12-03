@@ -2901,6 +2901,8 @@ TEST(NativeOmniWindowOperatorTest, testWindowSpillWithInvalidConfig)
     rmdir("/opt/+-ab23");
 
     SparkSpillConfig spillConfig3("/", UINT64_MAX, 5);
+    // no disk has this much free space
+    spillConfig3.SetDiskReserveBytes(UINT64_MAX);
     OperatorConfig operatorConfig3(spillConfig3);
     auto operatorFactory3 = WindowOperatorFactory::CreateWindowOperatorFactory(sourceTypes, outputCols, 4,
         windowFunctionTypes, 1, partitionCols, 1, preGroupedCols, 0, sortCols, ascendings, nullFirsts, 1,
@@ -3231,6 +3233,507 @@ TEST(NativeOmniWindowOperatorTest, testWindowSpillWithAggregationPartitionWithNu
     delete operatorFactory;
     VectorHelper::FreeVecBatch(expectVecBatch);
     VectorHelper::FreeVecBatch(outputVecBatch);
+}
+
+TEST(NativeOmniWindowOperatorTest, testWindowSpillStreamRangeFrameWithoutPartition)
+{
+    // construct input data, order by column 0 has duplicated values
+    DataTypes sourceTypes(std::vector<DataTypePtr>({ LongType(), LongType() }));
+    int64_t data0[DATA_SIZE] = {3, 1, 2, 1, 3, 2};
+    int64_t data1[DATA_SIZE] = {30, 10, 20, 11, 31, 21};
+    VectorBatch *vecBatch = CreateVectorBatch(sourceTypes, DATA_SIZE, data0, data1);
+
+    int32_t outputCols[2] = {0, 1};
+    int32_t sortCols[1] = {0};
+    int32_t ascendings[1] = {true};
+    int32_t nullFirsts[1] = {false};
+    int32_t windowFunctionTypes[4] = {OMNI_AGGREGATION_TYPE_SUM, OMNI_AGGREGATION_TYPE_AVG, OMNI_WINDOW_TYPE_RANK,
+        OMNI_AGGREGATION_TYPE_COUNT_ALL};
+    int32_t windowFrameTypes[4] = {OMNI_FRAME_TYPE_RANGE, OMNI_FRAME_TYPE_RANGE, OMNI_FRAME_TYPE_ROWS,
+        OMNI_FRAME_TYPE_RANGE};
+    int32_t windowFrameStartTypes[4] = {OMNI_FRAME_BOUND_UNBOUNDED_PRECEDING, OMNI_FRAME_BOUND_UNBOUNDED_PRECEDING,
+        OMNI_FRAME_BOUND_UNBOUNDED_PRECEDING, OMNI_FRAME_BOUND_UNBOUNDED_PRECEDING};
+    int32_t windowFrameStartChannels[4] = {-1, -1, -1, -1};
+    int32_t windowFrameEndTypes[4] = {OMNI_FRAME_BOUND_CURRENT_ROW, OMNI_FRAME_BOUND_CURRENT_ROW,
+        OMNI_FRAME_BOUND_CURRENT_ROW, OMNI_FRAME_BOUND_CURRENT_ROW};
+    int32_t windowFrameEndChannels[4] = {-1, -1, -1, -1};
+    int32_t partitionCols[0] = {};
+    int32_t preGroupedCols[0] = {};
+
+    int32_t preSortedChannelPrefix = 0;
+    int32_t expectedPositions = 10000;
+
+    DataTypes allTypes(std::vector<DataTypePtr>({ LongType(), LongType(), LongType(), DoubleType(), LongType(),
+        LongType() }));
+    int32_t argumentChannels[4] = {1, 1, 0, 0};
+
+    SparkSpillConfig spillConfig(GenerateSpillPath(), MAX_SPILL_BYTES, 5);
+    OperatorConfig operatorConfig(spillConfig);
+    WindowOperatorFactory *operatorFactory = WindowOperatorFactory::CreateWindowOperatorFactory(sourceTypes, outputCols,
+        2, windowFunctionTypes, 4, partitionCols, 0, preGroupedCols, 0, sortCols, ascendings, nullFirsts, 1,
+        preSortedChannelPrefix, expectedPositions, allTypes, argumentChannels, 4, windowFrameTypes,
+        windowFrameStartTypes, windowFrameStartChannels, windowFrameEndTypes, windowFrameEndChannels, operatorConfig);
+    WindowOperator *windowOperator = dynamic_cast<WindowOperator *>(CreateTestOperator(operatorFactory));
+
+    windowOperator->AddInput(vecBatch);
+    VectorBatch *outputVecBatch = nullptr;
+    windowOperator->GetOutput(&outputVecBatch);
+
+    // rows with the same order by value are peers and share the range frame result
+    DataTypes expectTypes(std::vector<DataTypePtr>({ LongType(), LongType(), LongType(), DoubleType(), LongType(),
+        LongType() }));
+    int64_t expectData0[DATA_SIZE] = {1, 1, 2, 2, 3, 3};
+    int64_t expectData1[DATA_SIZE] = {10, 11, 20, 21, 30, 31};
+    int64_t expectData2[DATA_SIZE] = {21, 21, 62, 62, 123, 123};
+    double expectData3[DATA_SIZE] = {10.5, 10.5, 15.5, 15.5, 20.5, 20.5};
+    int64_t expectData4[DATA_SIZE] = {1, 1, 3, 3, 5, 5};
+    int64_t expectData5[DATA_SIZE] = {2, 2, 4, 4, 6, 6};
+    VectorBatch *expectVecBatch = CreateVectorBatch(expectTypes, DATA_SIZE, expectData0, expectData1, expectData2,
+        expectData3, expectData4, expectData5);
+
+    EXPECT_GT(windowOperator->GetSpilledBytes(), 0);
+    EXPECT_TRUE(VecBatchMatchIgnoreOrder(outputVecBatch, expectVecBatch));
+
+    omniruntime::op::Operator::DeleteOperator(windowOperator);
+    delete operatorFactory;
+    VectorHelper::FreeVecBatch(expectVecBatch);
+    VectorHelper::FreeVecBatch(outputVecBatch);
+}
+
+TEST(NativeOmniWindowOperatorTest, testWindowSpillStreamDistributionWithoutPartition)
+{
+    // order by column 0 has duplicated values, peers have the same value in column 1
+    DataTypes sourceTypes(std::vector<DataTypePtr>({ LongType(), LongType() }));
+    int64_t data0[DATA_SIZE] = {3, 1, 2, 1, 3, 2};
+    int64_t data1[DATA_SIZE] = {30, 10, 20, 10, 30, 20};
+    VectorBatch *vecBatch = CreateVectorBatch(sourceTypes, DATA_SIZE, data0, data1);
+
+    int32_t outputCols[2] = {0, 1};
+    int32_t sortCols[1] = {0};
+    int32_t ascendings[1] = {true};
+    int32_t nullFirsts[1] = {false};
+    int32_t windowFunctionTypes[5] = {OMNI_WINDOW_TYPE_CUME_DIST, OMNI_WINDOW_TYPE_PERCENT_RANK,
+        OMNI_WINDOW_TYPE_NTILE, OMNI_WINDOW_TYPE_NTH_VALUE, OMNI_WINDOW_TYPE_NTH_VALUE};
+    int32_t windowFrameTypes[5] = {OMNI_FRAME_TYPE_RANGE, OMNI_FRAME_TYPE_RANGE, OMNI_FRAME_TYPE_RANGE,
+        OMNI_FRAME_TYPE_RANGE, OMNI_FRAME_TYPE_RANGE};
+    int32_t windowFrameStartTypes[5] = {OMNI_FRAME_BOUND_UNBOUNDED_PRECEDING, OMNI_FRAME_BOUND_UNBOUNDED_PRECEDING,
+        OMNI_FRAME_BOUND_UNBOUNDED_PRECEDING, OMNI_FRAME_BOUND_UNBOUNDED_PRECEDING,
+        OMNI_FRAME_BOUND_UNBOUNDED_PRECEDING};
+    int32_t windowFrameStartChannels[5] = {-1, -1, 3, -1, -1};
+    int32_t windowFrameEndTypes[5] = {OMNI_FRAME_BOUND_CURRENT_ROW, OMNI_FRAME_BOUND_CURRENT_ROW,
+        OMNI_FRAME_BOUND_CURRENT_ROW, OMNI_FRAME_BOUND_CURRENT_ROW, OMNI_FRAME_BOUND_CURRENT_ROW};
+    int32_t windowFrameEndChannels[5] = {-1, -1, -1, -1, -1};
+    WindowFunctionOptions windowFunctionOptions[5];
+    windowFunctionOptions[3].nthValueOffset = 2;
+    windowFunctionOptions[4].nthValueOffset = 3;
+    int32_t partitionCols[0] = {};
+    int32_t preGroupedCols[0] = {};
+
+    int32_t preSortedChannelPrefix = 0;
+    int32_t expectedPositions = 10000;
+
+    DataTypes allTypes(std::vector<DataTypePtr>({ LongType(), LongType(), DoubleType(), DoubleType(), LongType(),
+        LongType(), LongType() }));
+    int32_t argumentChannels[5] = {-1, -1, -1, 1, 1};
+
+    SparkSpillConfig spillConfig(GenerateSpillPath(), MAX_SPILL_BYTES, 5);
+    OperatorConfig operatorConfig(spillConfig);
+    WindowOperatorFactory *operatorFactory = WindowOperatorFactory::CreateWindowOperatorFactory(sourceTypes, outputCols,
+        2, windowFunctionTypes, 5, partitionCols, 0, preGroupedCols, 0, sortCols, ascendings, nullFirsts, 1,
+        preSortedChannelPrefix, expectedPositions, allTypes, argumentChannels, 5, windowFrameTypes,
+        windowFrameStartTypes, windowFrameStartChannels, windowFrameEndTypes, windowFrameEndChannels, operatorConfig,
+        windowFunctionOptions);
+    WindowOperator *windowOperator = dynamic_cast<WindowOperator *>(CreateTestOperator(operatorFactory));
+
+    windowOperator->AddInput(vecBatch);
+    VectorBatch *outputVecBatch = nullptr;
+    windowOperator->GetOutput(&outputVecBatch);
+
+    DataTypes expectTypes(std::vector<DataTypePtr>({ LongType(), LongType(), DoubleType(), DoubleType(), LongType(),
+        LongType(), LongType() }));
+    int64_t expectData0[DATA_SIZE] = {1, 1, 2, 2, 3, 3};
+    int64_t expectData1[DATA_SIZE] = {10, 10, 20, 20, 30, 30};
+    double expectCumeDist[DATA_SIZE] = {2.0 / 6.0, 2.0 / 6.0, 4.0 / 6.0, 4.0 / 6.0, 1.0, 1.0};
+    double expectPercentRank[DATA_SIZE] = {0.0, 0.0, 2.0 / 5.0, 2.0 / 5.0, 4.0 / 5.0, 4.0 / 5.0};
+    int64_t expectNtile[DATA_SIZE] = {1, 1, 2, 2, 3, 3};
+    int64_t expectNthValue2[DATA_SIZE] = {10, 10, 10, 10, 10, 10};
+    int64_t expectNthValue3[DATA_SIZE] = {0, 0, 20, 20, 20, 20};
+    VectorBatch *expectVecBatch = CreateVectorBatch(expectTypes, DATA_SIZE, expectData0, expectData1,
+        expectCumeDist, expectPercentRank, expectNtile, expectNthValue2, expectNthValue3);
+    expectVecBatch->Get(6)->SetNull(0);
+    expectVecBatch->Get(6)->SetNull(1);
+
+    EXPECT_GT(windowOperator->GetSpilledBytes(), 0);
+    EXPECT_TRUE(VecBatchMatchIgnoreOrder(outputVecBatch, expectVecBatch));
+
+    omniruntime::op::Operator::DeleteOperator(windowOperator);
+    delete operatorFactory;
+    VectorHelper::FreeVecBatch(expectVecBatch);
+    VectorHelper::FreeVecBatch(outputVecBatch);
+}
+
+TEST(NativeOmniWindowOperatorTest, testWindowSpillStreamNtileWithoutPartition)
+{
+    DataTypes sourceTypes(std::vector<DataTypePtr>({ LongType(), LongType() }));
+    int64_t data0[DATA_SIZE] = {5, 3, 1, 0, 2, 4};
+    int64_t data1[DATA_SIZE] = {50, 30, 10, 0, 20, 40};
+    VectorBatch *vecBatch = CreateVectorBatch(sourceTypes, DATA_SIZE, data0, data1);
+
+    int32_t outputCols[2] = {0, 1};
+    int32_t sortCols[1] = {0};
+    int32_t ascendings[1] = {true};
+    int32_t nullFirsts[1] = {false};
+    int32_t windowFunctionTypes[2] = {OMNI_WINDOW_TYPE_NTILE, OMNI_WINDOW_TYPE_NTILE};
+    int32_t windowFrameTypes[2] = {OMNI_FRAME_TYPE_ROWS, OMNI_FRAME_TYPE_ROWS};
+    int32_t windowFrameStartTypes[2] = {OMNI_FRAME_BOUND_UNBOUNDED_PRECEDING, OMNI_FRAME_BOUND_UNBOUNDED_PRECEDING};
+    int32_t windowFrameStartChannels[2] = {4, 10};
+    int32_t windowFrameEndTypes[2] = {OMNI_FRAME_BOUND_UNBOUNDED_FOLLOWING, OMNI_FRAME_BOUND_UNBOUNDED_FOLLOWING};
+    int32_t windowFrameEndChannels[2] = {-1, -1};
+    int32_t partitionCols[0] = {};
+    int32_t preGroupedCols[0] = {};
+
+    int32_t preSortedChannelPrefix = 0;
+    int32_t expectedPositions = 10000;
+
+    DataTypes allTypes(std::vector<DataTypePtr>({ LongType(), LongType(), LongType(), LongType() }));
+    int32_t argumentChannels[2] = {-1, -1};
+
+    SparkSpillConfig spillConfig(GenerateSpillPath(), MAX_SPILL_BYTES, 5);
+    OperatorConfig operatorConfig(spillConfig);
+    WindowOperatorFactory *operatorFactory = WindowOperatorFactory::CreateWindowOperatorFactory(sourceTypes, outputCols,
+        2, windowFunctionTypes, 2, partitionCols, 0, preGroupedCols, 0, sortCols, ascendings, nullFirsts, 1,
+        preSortedChannelPrefix, expectedPositions, allTypes, argumentChannels, 2, windowFrameTypes,
+        windowFrameStartTypes, windowFrameStartChannels, windowFrameEndTypes, windowFrameEndChannels, operatorConfig);
+    WindowOperator *windowOperator = dynamic_cast<WindowOperator *>(CreateTestOperator(operatorFactory));
+
+    windowOperator->AddInput(vecBatch);
+    VectorBatch *outputVecBatch = nullptr;
+    windowOperator->GetOutput(&outputVecBatch);
+
+    // 6 rows in 4 buckets: the first 2 buckets get an extra row
+    DataTypes expectTypes(std::vector<DataTypePtr>({ LongType(), LongType(), LongType(), LongType() }));
+    int64_t expectData0[DATA_SIZE] = {0, 1, 2, 3, 4, 5};
+    int64_t expectData1[DATA_SIZE] = {0, 10, 20, 30, 40, 50};
+    int64_t expectNtile4[DATA_SIZE] = {1, 1, 2, 2, 3, 4};
+    int64_t expectNtile10[DATA_SIZE] = {1, 2, 3, 4, 5, 6};
+    VectorBatch *expectVecBatch =
+        CreateVectorBatch(expectTypes, DATA_SIZE, expectData0, expectData1, expectNtile4, expectNtile10);
+
+    EXPECT_GT(windowOperator->GetSpilledBytes(), 0);
+    EXPECT_TRUE(VecBatchMatchIgnoreOrder(outputVecBatch, expectVecBatch));
+
+    omniruntime::op::Operator::DeleteOperator(windowOperator);
+    delete operatorFactory;
+    VectorHelper::FreeVecBatch(expectVecBatch);
+    VectorHelper::FreeVecBatch(outputVecBatch);
+}
+
+TEST(NativeOmniWindowOperatorTest, testWindowSpillStreamNthValueRowsFrame)
+{
+    DataTypes sourceTypes(std::vector<DataTypePtr>({ IntType(), VarcharType(20) }));
+    int32_t data0[DATA_SIZE] = {3, 1, 5, 0, 4, 2};
+    std::string data1[DATA_SIZE] = {"y", "x", "", "", "z", ""};
+    VectorBatch *vecBatch = CreateVectorBatch(sourceTypes, DATA_SIZE, data0, data1);
+    vecBatch->Get(1)->SetNull(2);
+    vecBatch->Get(1)->SetNull(3);
+    vecBatch->Get(1)->SetNull(5);
+
+    int32_t outputCols[2] = {0, 1};
+    int32_t sortCols[1] = {0};
+    int32_t ascendings[1] = {true};
+    int32_t nullFirsts[1] = {false};
+    int32_t windowFunctionTypes[3] = {OMNI_WINDOW_TYPE_NTH_VALUE, OMNI_WINDOW_TYPE_NTH_VALUE,
+        OMNI_WINDOW_TYPE_NTH_VALUE};
+    int32_t windowFrameTypes[3] = {OMNI_FRAME_TYPE_ROWS, OMNI_FRAME_TYPE_ROWS, OMNI_FRAME_TYPE_ROWS};
+    int32_t windowFrameStartTypes[3] = {OMNI_FRAME_BOUND_UNBOUNDED_PRECEDING, OMNI_FRAME_BOUND_UNBOUNDED_PRECEDING,
+        OMNI_FRAME_BOUND_UNBOUNDED_PRECEDING};
+    int32_t windowFrameStartChannels[3] = {-1, -1, -1};
+    int32_t windowFrameEndTypes[3] = {OMNI_FRAME_BOUND_CURRENT_ROW, OMNI_FRAME_BOUND_CURRENT_ROW,
+        OMNI_FRAME_BOUND_CURRENT_ROW};
+    int32_t windowFrameEndChannels[3] = {-1, -1, -1};
+    WindowFunctionOptions windowFunctionOptions[3];
+    windowFunctionOptions[0].nthValueOffset = 2;
+    windowFunctionOptions[1].nthValueOffset = 2;
+    windowFunctionOptions[1].flags = WindowFunctionOptions::IGNORE_NULLS;
+    windowFunctionOptions[2].nthValueOffset = 1;
+    windowFunctionOptions[2].flags = WindowFunctionOptions::IGNORE_NULLS;
+    int32_t partitionCols[0] = {};
+    int32_t preGroupedCols[0] = {};
+
+    int32_t preSortedChannelPrefix = 0;
+    int32_t expectedPositions = 10000;
+
+    DataTypes allTypes(std::vector<DataTypePtr>({ IntType(), VarcharType(20), VarcharType(20), VarcharType(20),
+        VarcharType(20) }));
+    int32_t argumentChannels[3] = {1, 1, 1};
+
+    SparkSpillConfig spillConfig(GenerateSpillPath(), MAX_SPILL_BYTES, 5);
+    OperatorConfig operatorConfig(spillConfig);
+    WindowOperatorFactory *operatorFactory = WindowOperatorFactory::CreateWindowOperatorFactory(sourceTypes, outputCols,
+        2, windowFunctionTypes, 3, partitionCols, 0, preGroupedCols, 0, sortCols, ascendings, nullFirsts, 1,
+        preSortedChannelPrefix, expectedPositions, allTypes, argumentChannels, 3, windowFrameTypes,
+        windowFrameStartTypes, windowFrameStartChannels, windowFrameEndTypes, windowFrameEndChannels, operatorConfig,
+        windowFunctionOptions);
+    WindowOperator *windowOperator = dynamic_cast<WindowOperator *>(CreateTestOperator(operatorFactory));
+
+    windowOperator->AddInput(vecBatch);
+    VectorBatch *outputVecBatch = nullptr;
+    windowOperator->GetOutput(&outputVecBatch);
+
+    // sorted values: null, x, null, y, z, null
+    DataTypes expectTypes(std::vector<DataTypePtr>({ IntType(), VarcharType(20), VarcharType(20), VarcharType(20),
+        VarcharType(20) }));
+    int32_t expectData0[DATA_SIZE] = {0, 1, 2, 3, 4, 5};
+    std::string expectData1[DATA_SIZE] = {"", "x", "", "y", "z", ""};
+    std::string expectNth2[DATA_SIZE] = {"", "x", "x", "x", "x", "x"};
+    std::string expectNth2IgnoreNulls[DATA_SIZE] = {"", "", "", "y", "y", "y"};
+    std::string expectNth1IgnoreNulls[DATA_SIZE] = {"", "x", "x", "x", "x", "x"};
+    VectorBatch *expectVecBatch = CreateVectorBatch(expectTypes, DATA_SIZE, expectData0, expectData1, expectNth2,
+        expectNth2IgnoreNulls, expectNth1IgnoreNulls);
+    expectVecBatch->Get(1)->SetNull(0);
+    expectVecBatch->Get(1)->SetNull(2);
+    expectVecBatch->Get(1)->SetNull(5);
+    expectVecBatch->Get(2)->SetNull(0);
+    expectVecBatch->Get(3)->SetNull(0);
+    expectVecBatch->Get(3)->SetNull(1);
+    expectVecBatch->Get(3)->SetNull(2);
+    expectVecBatch->Get(4)->SetNull(0);
+
+    EXPECT_GT(windowOperator->GetSpilledBytes(), 0);
+    EXPECT_TRUE(VecBatchMatchIgnoreOrder(outputVecBatch, expectVecBatch));
+
+    omniruntime::op::Operator::DeleteOperator(windowOperator);
+    delete operatorFactory;
+    VectorHelper::FreeVecBatch(expectVecBatch);
+    VectorHelper::FreeVecBatch(outputVecBatch);
+}
+
+TEST(NativeOmniWindowOperatorTest, testWindowSpillStreamLeadLag)
+{
+    DataTypes sourceTypes(std::vector<DataTypePtr>({ IntType(), LongType(), LongType() }));
+    int32_t data0[DATA_SIZE] = {5, 3, 1, 0, 2, 4};
+    int64_t data1[DATA_SIZE] = {0, 20, 10, 0, 0, 30};
+    int64_t data2[DATA_SIZE] = {-6, -4, -2, -1, -3, -5};
+    VectorBatch *vecBatch = CreateVectorBatch(sourceTypes, DATA_SIZE, data0, data1, data2);
+    vecBatch->Get(1)->SetNull(0);
+    vecBatch->Get(1)->SetNull(3);
+    vecBatch->Get(1)->SetNull(4);
+
+    int32_t outputCols[2] = {0, 1};
+    int32_t sortCols[1] = {0};
+    int32_t ascendings[1] = {true};
+    int32_t nullFirsts[1] = {false};
+    int32_t windowFunctionTypes[6] = {OMNI_WINDOW_TYPE_LEAD, OMNI_WINDOW_TYPE_LAG, OMNI_WINDOW_TYPE_LEAD,
+        OMNI_WINDOW_TYPE_LAG, OMNI_WINDOW_TYPE_LEAD, OMNI_WINDOW_TYPE_LAG};
+    int32_t windowFrameTypes[6] = {OMNI_FRAME_TYPE_ROWS, OMNI_FRAME_TYPE_ROWS, OMNI_FRAME_TYPE_ROWS,
+        OMNI_FRAME_TYPE_ROWS, OMNI_FRAME_TYPE_ROWS, OMNI_FRAME_TYPE_ROWS};
+    int32_t windowFrameStartTypes[6] = {OMNI_FRAME_BOUND_UNBOUNDED_PRECEDING, OMNI_FRAME_BOUND_UNBOUNDED_PRECEDING,
+        OMNI_FRAME_BOUND_UNBOUNDED_PRECEDING, OMNI_FRAME_BOUND_UNBOUNDED_PRECEDING,
+        OMNI_FRAME_BOUND_UNBOUNDED_PRECEDING, OMNI_FRAME_BOUND_UNBOUNDED_PRECEDING};
+    // the offsets
+    int32_t windowFrameStartChannels[6] = {2, 2, 1, 1, 1, 1};
+    int32_t windowFrameEndTypes[6] = {OMNI_FRAME_BOUND_UNBOUNDED_FOLLOWING, OMNI_FRAME_BOUND_UNBOUNDED_FOLLOWING,
+        OMNI_FRAME_BOUND_UNBOUNDED_FOLLOWING, OMNI_FRAME_BOUND_UNBOUNDED_FOLLOWING,
+        OMNI_FRAME_BOUND_UNBOUNDED_FOLLOWING, OMNI_FRAME_BOUND_UNBOUNDED_FOLLOWING};
+    // the default value channels
+    int32_t windowFrameEndChannels[6] = {2, 2, -1, -1, -1, -1};
+    WindowFunctionOptions windowFunctionOptions[6];
+    windowFunctionOptions[4].flags = WindowFunctionOptions::IGNORE_NULLS;
+    windowFunctionOptions[5].flags = WindowFunctionOptions::IGNORE_NULLS;
+    int32_t partitionCols[0] = {};
+    int32_t preGroupedCols[0] = {};
+
+    int32_t preSortedChannelPrefix = 0;
+    int32_t expectedPositions = 10000;
+
+    DataTypes allTypes(std::vector<DataTypePtr>({ IntType(), LongType(), LongType(), LongType(), LongType(),
+        LongType(), LongType(), LongType(), LongType() }));
+    int32_t argumentChannels[6] = {1, 1, 1, 1, 1, 1};
+
+    SparkSpillConfig spillConfig(GenerateSpillPath(), MAX_SPILL_BYTES, 5);
+    OperatorConfig operatorConfig(spillConfig);
+    WindowOperatorFactory *operatorFactory = WindowOperatorFactory::CreateWindowOperatorFactory(sourceTypes, outputCols,
+        2, windowFunctionTypes, 6, partitionCols, 0, preGroupedCols, 0, sortCols, ascendings, nullFirsts, 1,
+        preSortedChannelPrefix, expectedPositions, allTypes, argumentChannels, 6, windowFrameTypes,
+        windowFrameStartTypes, windowFrameStartChannels, windowFrameEndTypes, windowFrameEndChannels, operatorConfig,
+        windowFunctionOptions);
+    WindowOperator *windowOperator = dynamic_cast<WindowOperator *>(CreateTestOperator(operatorFactory));
+
+    windowOperator->AddInput(vecBatch);
+    VectorBatch *outputVecBatch = nullptr;
+    windowOperator->GetOutput(&outputVecBatch);
+
+    // sorted values: null, 10, null, 20, 30, null, sorted defaults: -1 ... -6
+    DataTypes expectTypes(std::vector<DataTypePtr>({ IntType(), LongType(), LongType(), LongType(), LongType(),
+        LongType(), LongType(), LongType() }));
+    int32_t expectData0[DATA_SIZE] = {0, 1, 2, 3, 4, 5};
+    int64_t expectData1[DATA_SIZE] = {0, 10, 0, 20, 30, 0};
+    int64_t expectLead2[DATA_SIZE] = {0, 20, 30, 0, -5, -6};
+    int64_t expectLag2[DATA_SIZE] = {-1, -2, 0, 10, 0, 20};
+    int64_t expectLead1[DATA_SIZE] = {10, 0, 20, 30, 0, 0};
+    int64_t expectLag1[DATA_SIZE] = {0, 0, 10, 0, 20, 30};
+    int64_t expectLeadIgnoreNulls[DATA_SIZE] = {10, 20, 20, 30, 0, 0};
+    int64_t expectLagIgnoreNulls[DATA_SIZE] = {0, 0, 10, 10, 20, 30};
+    VectorBatch *expectVecBatch = CreateVectorBatch(expectTypes, DATA_SIZE, expectData0, expectData1, expectLead2,
+        expectLag2, expectLead1, expectLag1, expectLeadIgnoreNulls, expectLagIgnoreNulls);
+    expectVecBatch->Get(1)->SetNull(0);
+    expectVecBatch->Get(1)->SetNull(2);
+    expectVecBatch->Get(1)->SetNull(5);
+    expectVecBatch->Get(2)->SetNull(0);
+    expectVecBatch->Get(2)->SetNull(3);
+    expectVecBatch->Get(3)->SetNull(2);
+    expectVecBatch->Get(3)->SetNull(4);
+    expectVecBatch->Get(4)->SetNull(1);
+    expectVecBatch->Get(4)->SetNull(4);
+    expectVecBatch->Get(4)->SetNull(5);
+    expectVecBatch->Get(5)->SetNull(0);
+    expectVecBatch->Get(5)->SetNull(1);
+    expectVecBatch->Get(5)->SetNull(3);
+    expectVecBatch->Get(6)->SetNull(4);
+    expectVecBatch->Get(6)->SetNull(5);
+    expectVecBatch->Get(7)->SetNull(0);
+    expectVecBatch->Get(7)->SetNull(1);
+
+    EXPECT_GT(windowOperator->GetSpilledBytes(), 0);
+    EXPECT_TRUE(VecBatchMatchIgnoreOrder(outputVecBatch, expectVecBatch));
+
+    omniruntime::op::Operator::DeleteOperator(windowOperator);
+    delete operatorFactory;
+    VectorHelper::FreeVecBatch(expectVecBatch);
+    VectorHelper::FreeVecBatch(outputVecBatch);
+}
+
+// the input spans several output batches, rows waiting for lead are carried over to the next batch
+TEST(NativeOmniWindowOperatorTest, testWindowSpillStreamLeadLagAcrossBatches)
+{
+    const int32_t rowCount = 50000;
+    const int32_t rowsPerInput = 5000;
+    std::vector<std::string> values(rowCount);
+    std::vector<bool> isNull(rowCount);
+    for (int32_t i = 0; i < rowCount; i++) {
+        values[i] = std::to_string(i);
+        isNull[i] = i % 3 == 0;
+    }
+
+    DataTypes sourceTypes(std::vector<DataTypePtr>({ LongType(), VarcharType(20) }));
+    int32_t outputCols[1] = {0};
+    int32_t sortCols[1] = {0};
+    int32_t ascendings[1] = {true};
+    int32_t nullFirsts[1] = {false};
+    int32_t windowFunctionTypes[6] = {OMNI_WINDOW_TYPE_LEAD, OMNI_WINDOW_TYPE_LEAD, OMNI_WINDOW_TYPE_LAG,
+        OMNI_WINDOW_TYPE_NTH_VALUE, OMNI_WINDOW_TYPE_ROW_NUMBER, OMNI_WINDOW_TYPE_CUME_DIST};
+    int32_t windowFrameTypes[6] = {OMNI_FRAME_TYPE_ROWS, OMNI_FRAME_TYPE_ROWS, OMNI_FRAME_TYPE_ROWS,
+        OMNI_FRAME_TYPE_RANGE, OMNI_FRAME_TYPE_ROWS, OMNI_FRAME_TYPE_RANGE};
+    int32_t windowFrameStartTypes[6] = {OMNI_FRAME_BOUND_UNBOUNDED_PRECEDING, OMNI_FRAME_BOUND_UNBOUNDED_PRECEDING,
+        OMNI_FRAME_BOUND_UNBOUNDED_PRECEDING, OMNI_FRAME_BOUND_UNBOUNDED_PRECEDING,
+        OMNI_FRAME_BOUND_UNBOUNDED_PRECEDING, OMNI_FRAME_BOUND_UNBOUNDED_PRECEDING};
+    int32_t windowFrameStartChannels[6] = {3, 2, 2, -1, -1, -1};
+    int32_t windowFrameEndTypes[6] = {OMNI_FRAME_BOUND_UNBOUNDED_FOLLOWING, OMNI_FRAME_BOUND_UNBOUNDED_FOLLOWING,
+        OMNI_FRAME_BOUND_UNBOUNDED_FOLLOWING, OMNI_FRAME_BOUND_CURRENT_ROW, OMNI_FRAME_BOUND_CURRENT_ROW,
+        OMNI_FRAME_BOUND_CURRENT_ROW};
+    int32_t windowFrameEndChannels[6] = {-1, -1, -1, -1, -1, -1};
+    WindowFunctionOptions windowFunctionOptions[6];
+    windowFunctionOptions[1].flags = WindowFunctionOptions::IGNORE_NULLS;
+    windowFunctionOptions[2].flags = WindowFunctionOptions::IGNORE_NULLS;
+    windowFunctionOptions[3].nthValueOffset = 2;
+    windowFunctionOptions[3].flags = WindowFunctionOptions::IGNORE_NULLS;
+    int32_t partitionCols[0] = {};
+    int32_t preGroupedCols[0] = {};
+
+    int32_t preSortedChannelPrefix = 0;
+    int32_t expectedPositions = 10000;
+
+    DataTypes allTypes(std::vector<DataTypePtr>({ LongType(), VarcharType(20), VarcharType(20), VarcharType(20),
+        VarcharType(20), VarcharType(20), LongType(), DoubleType() }));
+    int32_t argumentChannels[6] = {1, 1, 1, 1, -1, -1};
+
+    SparkSpillConfig spillConfig(GenerateSpillPath(), MAX_SPILL_BYTES, 5);
+    OperatorConfig operatorConfig(spillConfig);
+    WindowOperatorFactory *operatorFactory = WindowOperatorFactory::CreateWindowOperatorFactory(sourceTypes, outputCols,
+        1, windowFunctionTypes, 6, partitionCols, 0, preGroupedCols, 0, sortCols, ascendings, nullFirsts, 1,
+        preSortedChannelPrefix, expectedPositions, allTypes, argumentChannels, 6, windowFrameTypes,
+        windowFrameStartTypes, windowFrameStartChannels, windowFrameEndTypes, windowFrameEndChannels, operatorConfig,
+        windowFunctionOptions);
+    WindowOperator *windowOperator = dynamic_cast<WindowOperator *>(CreateTestOperator(operatorFactory));
+
+    // feed the rows in descending order, every input batch is spilled
+    for (int32_t start = 0; start < rowCount; start += rowsPerInput) {
+        auto *vecBatch = new VectorBatch(rowsPerInput);
+        auto *keys = new Vector<int64_t>(rowsPerInput);
+        auto *strings = new Vector<LargeStringContainer<std::string_view>>(rowsPerInput);
+        for (int32_t j = 0; j < rowsPerInput; j++) {
+            int32_t row = rowCount - 1 - (start + j);
+            keys->SetValue(j, row);
+            if (isNull[row]) {
+                strings->SetNull(j);
+            } else {
+                strings->SetValue(j, std::string_view(values[row]));
+            }
+        }
+        vecBatch->Append(keys);
+        vecBatch->Append(strings);
+        windowOperator->AddInput(vecBatch);
+    }
+
+    std::vector<VectorBatch *> outputs;
+    while (windowOperator->GetStatus() == OMNI_STATUS_NORMAL) {
+        VectorBatch *outputVecBatch = nullptr;
+        windowOperator->GetOutput(&outputVecBatch);
+        if (outputVecBatch != nullptr) {
+            outputs.push_back(outputVecBatch);
+        }
+    }
+
+    // the row referenced by lead/lag, or -1 if there is none
+    auto targetRow = [&isNull, rowCount](int32_t row, int32_t offset, bool ignoreNulls, bool isLag) {
+        int32_t step = isLag ? -1 : 1;
+        if (!ignoreNulls) {
+            int32_t target = row + step * offset;
+            return target >= 0 && target < rowCount ? target : -1;
+        }
+        int32_t remaining = offset;
+        for (int32_t target = row + step; target >= 0 && target < rowCount; target += step) {
+            if (!isNull[target] && --remaining == 0) {
+                return target;
+            }
+        }
+        return -1;
+    };
+    auto isExpectedValue = [&values, &isNull](BaseVector *column, int32_t index, int32_t target) {
+        if (target < 0 || isNull[target]) {
+            return column->IsNull(index);
+        }
+        auto value = static_cast<Vector<LargeStringContainer<std::string_view>> *>(column)->GetValue(index);
+        return !column->IsNull(index) && std::string(value) == values[target];
+    };
+
+    EXPECT_GT(windowOperator->GetSpilledBytes(), 0);
+    EXPECT_GT(outputs.size(), 1U);
+    int32_t expectRow = 0;
+    for (auto *output : outputs) {
+        for (int32_t i = 0; i < output->GetRowCount(); i++, expectRow++) {
+            ASSERT_LT(expectRow, rowCount);
+            auto row = static_cast<int32_t>(static_cast<Vector<int64_t> *>(output->Get(0))->GetValue(i));
+            ASSERT_EQ(row, expectRow);
+            EXPECT_TRUE(isExpectedValue(output->Get(1), i, targetRow(row, 3, false, false))) << "lead at " << row;
+            EXPECT_TRUE(isExpectedValue(output->Get(2), i, targetRow(row, 2, true, false)))
+                << "lead ignore nulls at " << row;
+            EXPECT_TRUE(isExpectedValue(output->Get(3), i, targetRow(row, 2, true, true)))
+                << "lag ignore nulls at " << row;
+            // the second non-null value is in row 2
+            EXPECT_TRUE(isExpectedValue(output->Get(4), i, row >= 2 ? 2 : -1)) << "nth_value at " << row;
+            EXPECT_EQ(static_cast<Vector<int64_t> *>(output->Get(5))->GetValue(i), row + 1);
+            EXPECT_DOUBLE_EQ(static_cast<Vector<double> *>(output->Get(6))->GetValue(i),
+                static_cast<double>(row + 1) / static_cast<double>(rowCount));
+        }
+    }
+    EXPECT_EQ(expectRow, rowCount);
+
+    omniruntime::op::Operator::DeleteOperator(windowOperator);
+    delete operatorFactory;
+    for (auto *output : outputs) {
+        VectorHelper::FreeVecBatch(output);
+    }
 }
 
 TEST(NativeOmniWindowOperatorTest, testWindowSpillWithRowNumberAndRankPartition)

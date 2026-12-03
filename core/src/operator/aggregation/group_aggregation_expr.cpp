@@ -142,8 +142,9 @@ HashAggregationWithExprOperatorFactory *HashAggregationWithExprOperatorFactory::
                               ? new OverflowConfig(OVERFLOW_CONFIG_NULL)
                               : new OverflowConfig(OVERFLOW_CONFIG_EXCEPTION);
     auto spillConfig = new SparkSpillConfig(queryConfig.aggregationSpillEnabled(), queryConfig.SpillDir(),
-        queryConfig.SpillDirDiskReserveSize(), queryConfig.SpillHashAggRowThreshold(),
+        queryConfig.maxSpillBytes(), queryConfig.SpillHashAggRowThreshold(),
         queryConfig.memFraction(), queryConfig.SpillWriteBufferSize(), queryConfig.SpillEnableCompress());
+    spillConfig->SetDiskReserveBytes(queryConfig.SpillDirDiskReserveSize());
     auto operatorConfig = std::make_shared<OperatorConfig>(spillConfig, overflowConfig);
 
     return new HashAggregationWithExprOperatorFactory(groupByKeys, groupByNum, aggsKeys, aggFilters, *sourceDataTypes,

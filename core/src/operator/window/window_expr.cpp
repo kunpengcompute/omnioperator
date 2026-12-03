@@ -184,6 +184,7 @@ WindowWithExprOperatorFactory *WindowWithExprOperatorFactory::CreateWindowWithEx
                                                       queryConfig.memFraction(), queryConfig.SpillWriteBufferSize(),
                                                       queryConfig.SpillEnableCompress())
                                : new SpillConfig();
+    spillConfig->SetDiskReserveBytes(queryConfig.SpillDirDiskReserveSize());
     OverflowConfig *overflowConfig = queryConfig.IsOverFlowASNull()? new OverflowConfig(OVERFLOW_CONFIG_NULL) : new OverflowConfig(OVERFLOW_CONFIG_EXCEPTION);
     OperatorConfig config(spillConfig, overflowConfig);
 

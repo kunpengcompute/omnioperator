@@ -33,8 +33,9 @@ SortWithExprOperatorFactory* SortWithExprOperatorFactory::CreateSortWithExprOper
     auto sortNullFirsts = const_cast<int32_t*>(planNode->GetNullFirsts().data());
     auto expressionCount = static_cast<int32_t>(sortExpressions.size());
     auto spillConfig = new SparkSpillConfig(planNode->CanSpill(queryConfig) & queryConfig.orderBySpillEnabled(),
-        queryConfig.SpillDir(), queryConfig.SpillDirDiskReserveSize(), queryConfig.SpillSortRowThreshold(),
+        queryConfig.SpillDir(), queryConfig.maxSpillBytes(), queryConfig.SpillSortRowThreshold(),
         queryConfig.SpillMemFraction(), queryConfig.SpillWriteBufferSize(), queryConfig.SpillEnableCompress());
+    spillConfig->SetDiskReserveBytes(queryConfig.SpillDirDiskReserveSize());
     auto overflowConfig = queryConfig.IsOverFlowASNull() == true ? new OverflowConfig(OVERFLOW_CONFIG_NULL)
                                                                  : new OverflowConfig(OVERFLOW_CONFIG_EXCEPTION);
     auto pOperatorFactory = new SortWithExprOperatorFactory(*sourceTypes, outputCols, outputColsCount, sortExpressions,
