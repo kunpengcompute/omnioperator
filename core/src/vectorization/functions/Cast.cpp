@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <limits>
 #include <cstring>
+#include <memory>
 #include <type/Conversions.h>
 #include "codegen/functions/dtoa.h"
 #include "type/tz/TimeZoneMap.h"
@@ -29,18 +30,20 @@ const tz::TimeZone *GetTimeZoneFromConfig(const config::QueryConfig &config)
 
 void CastFunction::Apply(std::stack<BaseVector *> &args, const DataTypePtr &outputType, 
     BaseVector *&result, ExecutionContext *context) const {
-    const_cast<CastFunction *>(this)->hooks_ = std::make_shared<CastHooks>(context->queryConfig());
-    auto input = args.top();
+    std::unique_ptr<BaseVector> input(args.top());
     args.pop();
-    DispatchCast(input, result, context);
+    if (toType_->GetId() != OMNI_TIMESTAMP) {
+        const_cast<CastFunction *>(this)->hooks_ = std::make_shared<CastHooks>(context->queryConfig());
+    }
+    DispatchCast(input.get(), result, context);
     if (result != nullptr &&
         (toType_->GetId() == OMNI_DECIMAL64 || toType_->GetId() == OMNI_DECIMAL128)) {
         VectorHelper::SetVectorDataType(result, toType_.get());
     }
     // Clean up input argument if it's not being used as the result
     // (same type cast or string-to-binary sets result = inputArg)
-    if (input != result) {
-        delete input;
+    if (input.get() == result) {
+        input.release();
     }
 }
 
@@ -963,6 +966,9 @@ void CastFunction::CastToString(BaseVector* input, BaseVector*& result, Executio
         case OMNI_DECIMAL128:
             CastDecimal128ToString(input, result, context);
             break;
+        case OMNI_MAP:
+            CastMapToString(input, result);
+            break;
         case OMNI_CHAR:
         case OMNI_VARCHAR:
         case OMNI_VARBINARY:
@@ -972,6 +978,46 @@ void CastFunction::CastToString(BaseVector* input, BaseVector*& result, Executio
         default:
             OMNI_THROW("Cast function Error", "Unsupported cast to string from " + TypeUtil::TypeToString(fromType_->GetId()));
     }
+}
+
+void CastFunction::CastMapToString(BaseVector *input, BaseVector *&result) const
+{
+    auto *mapType = dynamic_cast<const MapType *>(fromType_.get());
+    OMNI_CHECK(mapType != nullptr && mapType->Key()->GetId() == OMNI_VARCHAR &&
+        mapType->Value()->GetId() == OMNI_VARCHAR,
+        "Only MAP<VARCHAR, VARCHAR> can be cast to VARCHAR");
+
+    auto *map = dynamic_cast<MapVector *>(input);
+    OMNI_CHECK(map != nullptr, "Expected a MapVector for MAP to VARCHAR cast");
+    const auto keys = map->GetKeyVector();
+    const auto values = map->GetValueVector();
+    const auto rowSize = map->GetSize();
+    auto output = std::make_unique<Vector<LargeStringContainer<std::string_view>>>(rowSize);
+    std::string text;
+    for (int32_t row = 0; row < rowSize; ++row) {
+        if (map->IsNull(row)) {
+            output->SetNull(row);
+            continue;
+        }
+        text.assign("{");
+        const auto start = static_cast<int32_t>(map->GetOffset(row));
+        const auto end = static_cast<int32_t>(map->GetOffset(row + 1));
+        for (auto entry = start; entry < end; ++entry) {
+            if (entry != start) {
+                text.append(", ");
+            }
+            text.append(VectorHelper::GetStringValueFromVector(keys.get(), entry));
+            text.append(" -> ");
+            if (values->IsNull(entry)) {
+                text.append("null");
+            } else {
+                text.append(VectorHelper::GetStringValueFromVector(values.get(), entry));
+            }
+        }
+        text.push_back('}');
+        output->SetValue(row, std::string_view(text));
+    }
+    result = output.release();
 }
 
 template<typename T>
@@ -1198,6 +1244,58 @@ void CastFunction::CastToDate(BaseVector* input, BaseVector*& result, ExecutionC
 
 void CastFunction::CastToTimestamp(BaseVector* input, BaseVector*& result, ExecutionContext* context) const {
     const auto size = context->GetResultRowSize();
+    const auto fromId = fromType_->GetId();
+    if (fromId == OMNI_CHAR || fromId == OMNI_VARCHAR) {
+        std::unique_ptr<Vector<int64_t>> output(
+            static_cast<Vector<int64_t> *>(VectorHelper::CreateFlatVector(OMNI_TIMESTAMP, size)));
+        if (size == 0) {
+            result = output.release();
+            return;
+        }
+
+        const CastHooks hooks(context->queryConfig());
+        auto parse = [&](int32_t row) {
+            const auto value = VectorHelper::GetStringValueFromVector(input, row);
+            auto parsed = hooks.castStringToTimestamp(value);
+            if (throwOnFailure_ && parsed.hasError()) {
+                OMNI_USER_FAIL("CAST_INVALID_INPUT: cannot cast '{}' to TIMESTAMP: {}",
+                    value, parsed.error().message());
+            }
+            return parsed;
+        };
+
+        if (input->GetEncoding() == OMNI_ENCODING_CONST) {
+            if (input->IsNull(0)) {
+                output->SetNulls(0, true, size);
+                result = output.release();
+                return;
+            }
+            const auto parsed = parse(0);
+            if (parsed.hasError()) {
+                output->SetNulls(0, true, size);
+            } else {
+                for (int32_t row = 0; row < size; ++row) {
+                    output->SetValue(row, parsed.value());
+                }
+            }
+        } else {
+            for (int32_t row = 0; row < size; ++row) {
+                if (input->IsNull(row)) {
+                    output->SetNull(row);
+                    continue;
+                }
+                const auto parsed = parse(row);
+                if (parsed.hasError()) {
+                    output->SetNull(row);
+                } else {
+                    output->SetValue(row, parsed.value());
+                }
+            }
+        }
+        result = output.release();
+        return;
+    }
+
     result = VectorHelper::CreateFlatVector(OMNI_TIMESTAMP, size);
     const tz::TimeZone *timeZone = fromType_->GetId() == OMNI_DATE32
         ? GetTimeZoneFromConfig(context->queryConfig())
@@ -1214,22 +1312,6 @@ void CastFunction::CastToTimestamp(BaseVector* input, BaseVector*& result, Execu
                     timestamp.toGMT(*timeZone);
                 }
                 timestampValue = timestamp.toMicros();
-                break;
-            }
-            case OMNI_CHAR:
-            case OMNI_VARCHAR:
-            {
-                if (input->IsNull(0)) {
-                    result->SetNulls(0, true, size);
-                    return;
-                }
-                const auto str = static_cast<ConstVector<std::string_view> *>(input)->GetConstValue();
-                const auto resultValue = hooks_->castStringToTimestamp(str);
-                if (resultValue.hasError()) {
-                    result->SetNulls(0, true, size);
-                    return;
-                }
-                timestampValue = resultValue.value();
                 break;
             }
             default:
@@ -1255,18 +1337,6 @@ void CastFunction::CastToTimestamp(BaseVector* input, BaseVector*& result, Execu
                         timestamp.toGMT(*timeZone);
                     }
                     timestampValue = timestamp.toMicros();
-                    break;
-                }
-                case OMNI_CHAR:
-                case OMNI_VARCHAR:
-                {
-                    const auto str = VectorHelper::GetStringValueFromVector(input, row);
-                    const auto resultValue = hooks_->castStringToTimestamp(str);
-                    if (resultValue.hasError()) {
-                        result->SetNull(row);
-                        continue;
-                    }
-                    timestampValue = resultValue.value();
                     break;
                 }
                 default:

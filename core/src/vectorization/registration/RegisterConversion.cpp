@@ -149,5 +149,7 @@ void RegisterConversionFunctions(const std::string &prefix)
     VectorFunction::RegisterVectorFunction("CAST", {OMNI_TIMESTAMP}, OMNI_VARCHAR, castFunction);
     VectorFunction::RegisterVectorFunction("CAST", {OMNI_VARCHAR}, OMNI_DATE32, castFunction);
     VectorFunction::RegisterVectorFunction("CAST", {OMNI_VARCHAR}, OMNI_TIMESTAMP, castFunction);
+    VectorFunction::RegisterVectorFunction("spark_cast_string_to_timestamp_throw", {OMNI_VARCHAR}, OMNI_TIMESTAMP,
+        std::make_shared<CastFunction>(omniruntime::type::VarcharType(), omniruntime::type::TimestampType(), true));
 }
 }

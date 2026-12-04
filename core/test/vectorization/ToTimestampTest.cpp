@@ -8,6 +8,7 @@
 #include <vector>
 #include <cmath>
 #include <limits>
+#include <memory>
 #include <string>
 #include <string_view>
 
@@ -841,4 +842,31 @@ TEST(ToTimestampTest, CastVarcharToTimestampTimeOnlyAndZulu) {
     EXPECT_EQ(typed->GetValue(1), typed->GetValue(0));
     EXPECT_TRUE(result->IsNull(2));
     delete result;
+}
+
+TEST(ToTimestampTest, AnsiCastVarcharToTimestamp) {
+    const auto signature = std::make_shared<FunctionSignature>(
+        "spark_cast_string_to_timestamp_throw", std::vector<DataTypeId>{OMNI_VARCHAR}, OMNI_TIMESTAMP);
+    const auto function = VectorFunction::Find(signature);
+    ASSERT_NE(function, nullptr);
+
+    ExecutionContext context;
+    context.SetResultRowSize(2);
+    auto *input = ToTimestampTestHelper::CreateStringVector({"1970-01-01 08:00:01.123456+08:00", "invalid"});
+    input->SetNull(1);
+    std::stack<BaseVector *> args;
+    args.push(input);
+    BaseVector *result = nullptr;
+    ASSERT_NO_THROW(function->Apply(args, TimestampType(), result, &context));
+    std::unique_ptr<BaseVector> output(result);
+    auto *timestamps = dynamic_cast<Vector<int64_t> *>(output.get());
+    ASSERT_NE(timestamps, nullptr);
+    EXPECT_EQ(timestamps->GetValue(0), 1'123'456);
+    EXPECT_TRUE(timestamps->IsNull(1));
+
+    result = nullptr;
+    args.push(ToTimestampTestHelper::CreateStringVector({"1970-01-01 00:00:00Z", "invalid"}));
+    EXPECT_THROW(function->Apply(args, TimestampType(), result, &context), exception::OmniException);
+    args.push(new ConstVector<std::string_view>("invalid", OMNI_VARCHAR, 2));
+    EXPECT_THROW(function->Apply(args, TimestampType(), result, &context), exception::OmniException);
 }
