@@ -516,7 +516,7 @@ void ExprEval::Visit(const BinaryExpr &e)
     e.right->Accept(*this);
 
     auto vectorFunction = e.vectorFunction;
-    if (e.arithmeticOp != ArithmeticOp::INVALID && e.evalMode != ArithmeticEvalMode::LEGACY) {
+    if (e.SupportsCheckedArithmeticVectorization()) {
         if (e.checkedArithmeticVectorFunction == nullptr) {
             e.checkedArithmeticVectorFunction = CreateBinaryArithmeticFunction(
                 e.arithmeticOp, e.evalMode, e.left->dataType, e.right->dataType, e.dataType);
