@@ -10,6 +10,7 @@
 #include <chrono>
 #include <cmath>
 #include <string>
+#include <thread>
 #include <unordered_map>
 
 #include "test/util/test_util.h"
@@ -82,7 +83,8 @@ protected:
         RegisterFunctions::Register();
     }
 
-    // The returned instance has already called initialize() which caches the current time-of-day.
+    // Streaming semantics: initialize() only captures the session timezone; the time-of-day is
+    // read on every call().
     static std::unique_ptr<VectorFunction> CreateVectorFunction(
         const std::unordered_map<std::string, std::string> &configValues = {})
     {
@@ -147,31 +149,37 @@ TEST_F(LocalTimeTest, BasicLocalTime)
     delete result;
 }
 
-// Merged: ConstantResultAcrossRows + LargeBatch + NonNullableResult
-TEST_F(LocalTimeTest, ConstantAndNonNullResult)
+// Merged: ConstantResultAcrossRows + LargeBatch + NonNullableResult.
+// Streaming semantics: rows are not required to be identical; every row must be a valid,
+// fresh time-of-day close to the execution window.
+TEST_F(LocalTimeTest, NonNullResultAcrossLargeBatch)
 {
-    std::cout << "=== Test: localtime constant and non-null result across large batch ===" << std::endl;
+    std::cout << "=== Test: localtime non-null result across large batch (streaming) ===" << std::endl;
 
+    int64_t beforeMillis = GetCurrentMillisSinceMidnight();
     int32_t rowSize = 1000;
     BaseVector *result = nullptr;
     ExecuteLocalTime(rowSize, result);
+    int64_t afterMillis = GetCurrentMillisSinceMidnight();
 
     ASSERT_NE(result, nullptr) << "Result is null";
     auto *resultVector = static_cast<Vector<int64_t> *>(result);
     ASSERT_NE(resultVector, nullptr) << "Result vector is null";
 
-    EXPECT_FALSE(resultVector->IsNull(0));
-    int64_t firstValue = resultVector->GetValue(0);
-
     for (int32_t i = 0; i < rowSize; ++i) {
         EXPECT_FALSE(resultVector->IsNull(i)) << "localtime should never return NULL - row " << i;
         if (!resultVector->IsNull(i)) {
-            EXPECT_EQ(resultVector->GetValue(i), firstValue)
-                << "All rows should have the same localtime value, but row " << i << " differs";
+            int64_t actual = resultVector->GetValue(i);
+            EXPECT_GE(actual, 0) << "localtime should be >= 0 - row " << i;
+            EXPECT_LT(actual, MILLIS_PER_DAY) << "localtime should be < MILLIS_PER_DAY - row " << i;
+            int64_t minDist = std::min(CircularDistanceMillis(actual, beforeMillis),
+                                       CircularDistanceMillis(actual, afterMillis));
+            EXPECT_LE(minDist, kMillisTolerance)
+                << "localtime row " << i << " (" << actual << ") is outside the batch window";
         }
     }
 
-    std::cout << "Large batch (" << rowSize << " rows): all rows = " << firstValue << " millis since midnight"
+    std::cout << "Large batch (" << rowSize << " rows) completed in [" << beforeMillis << ", " << afterMillis << "]"
               << std::endl;
 
     delete result;
@@ -228,7 +236,7 @@ TEST_F(LocalTimeTest, DirectStructTest)
 
     int64_t afterMillis = GetCurrentMillisSinceMidnight();
 
-    // First call - get the cached value
+    // First call - read a fresh value
     int64_t result1 = 0;
     vectorization::Status status1 = fn.call(result1);
     EXPECT_TRUE(status1.ok()) << "call() should return OK status";
@@ -249,11 +257,16 @@ TEST_F(LocalTimeTest, DirectStructTest)
         << "localtime (" << result1 << ") should be within " << kMillisTolerance
         << " millis of system local time. Before=" << beforeMillis << ", After=" << afterMillis;
 
-    // Second call - should return the same cached value (batch-mode semantic)
+    // Second call - streaming semantic: fresh, valid time-of-day around the second read.
+    int64_t afterSecondMillis = GetCurrentMillisSinceMidnight();
     int64_t result2 = 0;
     vectorization::Status status2 = fn.call(result2);
     EXPECT_TRUE(status2.ok()) << "Second call() should return OK status";
-    EXPECT_EQ(result2, result1) << "call() should return the same cached value on repeated calls";
+    EXPECT_GE(result2, 0) << "localtime should be >= 0";
+    EXPECT_LT(result2, MILLIS_PER_DAY) << "localtime should be < MILLIS_PER_DAY";
+    int64_t minDist2 = std::min(CircularDistanceMillis(result2, beforeMillis),
+                                CircularDistanceMillis(result2, afterSecondMillis));
+    EXPECT_LE(minDist2, kMillisTolerance) << "Second localtime value is outside the test window";
 }
 
 // Merged: UsesSessionTimezone + UsesSessionTimezoneShanghai (+ new UTC zero-offset)
@@ -337,13 +350,16 @@ TEST_F(LocalTimeTest, EmptyBatch)
     delete result;
 }
 
-// New: multi-batch reuse. The same vector function instance is applied to two batches;
+// New: multi-batch reuse. Streaming semantics: reusing the same function instance across
+// batches must read a fresh time-of-day each time, not replay a cached value.
 TEST_F(LocalTimeTest, MultiBatchReuse)
 {
-    std::cout << "=== Test: localtime multi-batch reuse returns same cached value ===" << std::endl;
+    std::cout << "=== Test: localtime multi-batch reuse reads fresh clock ===" << std::endl;
 
     auto vectorFunction = CreateVectorFunction();
     ASSERT_NE(vectorFunction, nullptr) << "Function localtime creation failed";
+
+    int64_t beforeMillis = GetCurrentMillisSinceMidnight();
 
     // First batch
     int32_t rowSize1 = 3;
@@ -358,26 +374,35 @@ TEST_F(LocalTimeTest, MultiBatchReuse)
     EXPECT_GE(firstBatchValue, 0) << "First batch localtime should be >= 0";
     EXPECT_LT(firstBatchValue, MILLIS_PER_DAY) << "First batch localtime should be < MILLIS_PER_DAY";
 
+    // Let the wall clock advance so a cached implementation would be detectable.
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+
     // Second batch (reusing the same function instance)
     int32_t rowSize2 = 4;
     BaseVector *result2 = nullptr;
     ApplyLocalTime(vectorFunction.get(), rowSize2, result2);
+    int64_t afterMillis = GetCurrentMillisSinceMidnight();
     ASSERT_NE(result2, nullptr) << "Second batch result is null";
     auto *resultVector2 = static_cast<Vector<int64_t> *>(result2);
     ASSERT_NE(resultVector2, nullptr) << "Second batch result vector is null";
 
-    // All rows in both batches must share the same cached value
+    int64_t secondBatchValue = resultVector2->GetValue(0);
+    EXPECT_GE(secondBatchValue, 0) << "Second batch localtime should be >= 0";
+    EXPECT_LT(secondBatchValue, MILLIS_PER_DAY) << "Second batch localtime should be < MILLIS_PER_DAY";
+
     for (int32_t i = 0; i < rowSize1; ++i) {
-        EXPECT_EQ(resultVector1->GetValue(i), firstBatchValue)
-            << "First batch row " << i << " should match cached value";
+        int64_t v = resultVector1->GetValue(i);
+        int64_t d = std::min(CircularDistanceMillis(v, beforeMillis), CircularDistanceMillis(v, afterMillis));
+        EXPECT_LE(d, kMillisTolerance) << "First batch row " << i << " outside the test window";
     }
     for (int32_t i = 0; i < rowSize2; ++i) {
-        EXPECT_EQ(resultVector2->GetValue(i), firstBatchValue)
-            << "Second batch row " << i << " should return the same cached value as the first batch";
+        int64_t v = resultVector2->GetValue(i);
+        int64_t d = std::min(CircularDistanceMillis(v, beforeMillis), CircularDistanceMillis(v, afterMillis));
+        EXPECT_LE(d, kMillisTolerance) << "Second batch row " << i << " outside the test window";
     }
 
-    std::cout << "Both batches returned identical cached value: " << firstBatchValue << " millis since midnight"
-              << std::endl;
+    std::cout << "First batch: " << firstBatchValue << ", second batch: " << secondBatchValue
+              << " millis since midnight" << std::endl;
 
     delete result1;
     delete result2;

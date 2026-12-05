@@ -110,7 +110,9 @@ void RegisterDatetimeFunctions(const std::string &prefix)
 
     RegisterConvertTzFunction(prefix + "convert_tz");
 
-    RegisterFunction<CurrentTimestampFunction, int64_t>(prefix + "current_timestamp", {}, OMNI_LONG); //因为codgen有同名函数，所以不能加前缀
+    // Same name as the codegen scalar function, so no prefix. Streaming semantics: the value is
+    // re-evaluated on every call (mirrors Flink CurrentTimePointCallGen(isStreaming=true)).
+    RegisterFunction<CurrentTimestampFunction, int64_t>(prefix + "current_timestamp", {}, OMNI_LONG);
 
     RegisterTimeFunction(prefix + "time");
 

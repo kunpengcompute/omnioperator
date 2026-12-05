@@ -179,9 +179,9 @@ TEST_F(CurrentRowTimestampTest, PerRecordEvaluation)
         << "Delta " << delta << " ms unexpectedly large for a " << PER_RECORD_SLEEP_MILLIS << " ms sleep";
 }
 
-TEST_F(CurrentRowTimestampTest, DiffersFromCurrentTimestampCaching)
+TEST_F(CurrentRowTimestampTest, BothReadFreshClock)
 {
-    std::cout << "=== Test: current_row_timestamp differs from current_timestamp caching ===" << std::endl;
+    std::cout << "=== Test: current_timestamp and current_row_timestamp both read fresh clock ===" << std::endl;
 
     std::vector<DataTypeId> inputTypes;
     std::unordered_map<std::string, std::string> configValues;
@@ -215,23 +215,23 @@ TEST_F(CurrentRowTimestampTest, DiffersFromCurrentTimestampCaching)
     ASSERT_TRUE(ctFn.call(ct2).ok());
     ASSERT_TRUE(crtFn.call(crt2).ok());
 
-    std::cout << "current_timestamp        second call: " << ct2 << " millis (cached)" << std::endl;
+    std::cout << "current_timestamp        second call: " << ct2 << " millis (fresh)" << std::endl;
     std::cout << "current_row_timestamp    second call: " << crt2 << " millis (fresh)" << std::endl;
     std::cout << "current_timestamp        delta: " << (ct2 - ct1) << " millis" << std::endl;
     std::cout << "current_row_timestamp    delta: " << (crt2 - crt1) << " millis" << std::endl;
 
-    // CurrentTimestampFunction: cached -> second call equals first call
-    EXPECT_EQ(ct2, ct1)
-        << "CurrentTimestampFunction should return the SAME cached value on both calls";
+    // Streaming semantics: both functions re-read the clock, so both must advance after the sleep.
+    int64_t ctDelta = ct2 - ct1;
+    EXPECT_GE(ctDelta, PER_RECORD_MIN_DELTA_MILLIS)
+        << "CurrentTimestampFunction should read fresh clock (delta >= "
+        << PER_RECORD_MIN_DELTA_MILLIS << " ms after a " << PER_RECORD_SLEEP_MILLIS
+        << " ms sleep). Delta=" << ctDelta << " suggests it returned a cached value.";
 
-    // CurrentRowTimestampFunction: fresh read -> second call strictly greater
-    EXPECT_GE(crt2, crt1) << "CurrentRowTimestampFunction second call should be >= first call";
     int64_t crtDelta = crt2 - crt1;
     EXPECT_GE(crtDelta, PER_RECORD_MIN_DELTA_MILLIS)
         << "CurrentRowTimestampFunction should read fresh clock (delta >= "
         << PER_RECORD_MIN_DELTA_MILLIS << " ms after a " << PER_RECORD_SLEEP_MILLIS
-        << " ms sleep). Delta=" << crtDelta
-        << " suggests it returned a cached value like CurrentTimestampFunction.";
+        << " ms sleep). Delta=" << crtDelta << " suggests it returned a cached value.";
 }
 
 // current_row_timestamp returns UTC millis regardless of session timezone (TIMESTAMP_LTZ semantics).
