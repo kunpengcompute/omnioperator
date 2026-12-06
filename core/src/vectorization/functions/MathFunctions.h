@@ -99,6 +99,15 @@ namespace omniruntime::vectorization {
     };
 
     template <typename T>
+    struct FlinkAtan2Function {
+        ALWAYS_INLINE Status call(T &result, const T &y, const T &x)
+        {
+            result = std::atan2(y, x);
+            return Status::OK();
+        }
+    };
+
+    template <typename T>
     struct CotFunction {
         ALWAYS_INLINE void call(double &result, double a) {
             result = 1 / std::tan(a);
@@ -243,6 +252,15 @@ namespace omniruntime::vectorization {
             } else {
                result = (a == 0) ? 0 : (a > 0) ? 1 : -1;
             }
+            return Status::OK();
+        }
+    };
+
+    template <typename T>
+    struct FlinkSignFunction {
+        ALWAYS_INLINE Status call(T &result, const T &value)
+        {
+            result = value == 0 || std::isnan(value) ? value : std::copysign(T{1}, value);
             return Status::OK();
         }
     };

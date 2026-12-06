@@ -115,6 +115,8 @@ void RegisterMathFunctions(const std::string &prefix)
     RegisterFunction<AtanFunction, double, double>(prefix + "atan", {OMNI_DOUBLE}, OMNI_DOUBLE);
     RegisterFunction<AtanhFunction, double, double>(prefix + "atanh", {OMNI_DOUBLE}, OMNI_DOUBLE);
     RegisterFunction<Atan2Function, double, double, double>(prefix + "atan2", {OMNI_DOUBLE, OMNI_DOUBLE}, OMNI_DOUBLE);
+    RegisterFunction<FlinkAtan2Function, double, double, double>(
+        prefix + "flink_atan2", {OMNI_DOUBLE, OMNI_DOUBLE}, OMNI_DOUBLE);
     RegisterFunction<CotFunction, double, double>(prefix + "cot", {OMNI_DOUBLE}, OMNI_DOUBLE);
     RegisterFunction<CosFunction, double, double>(prefix + "cos", {OMNI_DOUBLE}, OMNI_DOUBLE);
     RegisterFunction<CoshFunction, double, double>(prefix + "cosh", {OMNI_DOUBLE}, OMNI_DOUBLE);
@@ -128,6 +130,7 @@ void RegisterMathFunctions(const std::string &prefix)
     RegisterFunction<SignFunction, int32_t, int32_t>(prefix + "sign", {OMNI_INT}, OMNI_INT);
     RegisterFunction<SignFunction, int64_t, int64_t>(prefix + "sign", {OMNI_LONG}, OMNI_LONG);
     RegisterFunction<SignFunction, double, double>(prefix + "sign", {OMNI_DOUBLE}, OMNI_DOUBLE);
+    RegisterFunction<FlinkSignFunction, double, double>(prefix + "flink_sign", {OMNI_DOUBLE}, OMNI_DOUBLE);
     RegisterFunction<SinhFunction, double, double>(prefix + "sinh", {OMNI_DOUBLE}, OMNI_DOUBLE);
     RegisterFunction<TanhFunction, double, double>(prefix + "tanh", {OMNI_DOUBLE}, OMNI_DOUBLE);
     RegisterFunction<HypotFunction, double, double, double>(prefix + "hypot", {OMNI_DOUBLE, OMNI_DOUBLE}, OMNI_DOUBLE);

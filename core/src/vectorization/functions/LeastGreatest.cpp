@@ -18,8 +18,15 @@ namespace omniruntime::vectorization {
 // Helper function for comparing values with NaN handling (Spark SQL semantics)
 // In Spark, NaN is considered greater than any other value
 template<CompareMode Mode, typename T>
-static bool shouldReplace(const T &newVal, const T &currentVal) {
+static bool shouldReplace(const T &newVal, const T &currentVal, bool flinkSemantics) {
     if constexpr (std::is_floating_point_v<T>) {
+        // Java Float/Double.compareTo orders negative zero before positive zero.
+        if (flinkSemantics && newVal == 0 && currentVal == 0) {
+            if constexpr (Mode == CompareMode::GREATEST) {
+                return std::signbit(currentVal) && !std::signbit(newVal);
+            }
+            return std::signbit(newVal) && !std::signbit(currentVal);
+        }
         // NaN handling: NaN is considered greater than any other value
         bool newIsNan = std::isnan(newVal);
         bool currentIsNan = std::isnan(currentVal);
@@ -143,7 +150,7 @@ void LeastGreatestFunction<Mode>::CompareNumeric(const std::vector<BaseVector *>
                 if (!hasNonNull) {
                     bestValue = value;
                     hasNonNull = true;
-                } else if (shouldReplace<Mode, T>(value, bestValue)) {
+                } else if (shouldReplace<Mode, T>(value, bestValue, propagateNull_)) {
                     bestValue = value;
                 }
             }
