@@ -78,7 +78,8 @@ namespace omniruntime::reader {
 
     public:
         OmniStructColumnReader(const ::orc::Type& type, ::orc::StripeStreams& stipe,
-            common::JulianGregorianRebase *julianPtr, const std::string &writerZone, int64_t rawOffsetMicros);
+            common::JulianGregorianRebase *julianPtr, const std::string &writerZone, int64_t rawOffsetMicros,
+            bool rebaseGregorianToJulian, int64_t lmtRemainderMicros, int64_t lmtUntilMicros);
 
         uint64_t skip(uint64_t numValues) override;
 
@@ -129,7 +130,8 @@ namespace omniruntime::reader {
 
     public:
         OmniMapColumnReader(const orc::Type& type, orc::StripeStreams& stipe,
-                            common::JulianGregorianRebase *julianPtr, const std::string &writerZone, int64_t rawOffsetMicros);
+                            common::JulianGregorianRebase *julianPtr, const std::string &writerZone, int64_t rawOffsetMicros,
+                            bool rebaseGregorianToJulian, int64_t lmtRemainderMicros, int64_t lmtUntilMicros);
 
         uint64_t skip(uint64_t numValues) override;
 
@@ -166,7 +168,8 @@ namespace omniruntime::reader {
 
     public:
         OmniListColumnReader(const orc::Type& type, orc::StripeStreams& stripe,
-                             common::JulianGregorianRebase *julianPtr, const std::string &writerZone, int64_t rawOffsetMicros);
+                             common::JulianGregorianRebase *julianPtr, const std::string &writerZone, int64_t rawOffsetMicros,
+                             bool rebaseGregorianToJulian, int64_t lmtRemainderMicros, int64_t lmtUntilMicros);
 
         uint64_t skip(uint64_t numValues) override;
 
@@ -267,12 +270,18 @@ namespace omniruntime::reader {
         const bool useSparkInstantConvention;
         const int64_t tzOffsetMicros;
         const omniruntime::tz::TimeZone *sessionZone;
+        const bool rebaseGregorianToJulian;
+        const int64_t sessionRawOffsetMicros;
+        const int64_t lmtRemainderMicros;
+        const int64_t lmtUntilMicros;
 
     public:
         OmniTimestampColumnReader(const ::orc::Type& type,
                                 ::orc::StripeStreams& stripe,
                                 bool isInstantType, common::JulianGregorianRebase *julianPtr,
-                                const std::string &writerZone, int64_t rawOffsetMicros);
+                                const std::string &writerZone, int64_t rawOffsetMicros,
+                                bool rebaseGregorianToJulian, int64_t lmtRemainderMicros,
+                                int64_t lmtUntilMicros);
         ~OmniTimestampColumnReader() override;
 
         uint64_t skip(uint64_t numValues) override;
@@ -570,7 +579,10 @@ namespace omniruntime::reader {
     std::unique_ptr<::orc::ColumnReader> omniBuildReader(const ::orc::Type& type,
                                                     ::orc::StripeStreams& stripe,
                                                     common::JulianGregorianRebase *julianPtr,
-                                                    const std::string &writerZone, int64_t rawOffsetMicros = 0);
+                                                    const std::string &writerZone, int64_t rawOffsetMicros = 0,
+                                                    bool rebaseGregorianToJulian = false,
+                                                    int64_t lmtRemainderMicros = 0,
+                                                    int64_t lmtUntilMicros = 0);
 
     void scaleInt128(::orc::Int128& value, uint32_t scale, uint32_t currentScale);
 
