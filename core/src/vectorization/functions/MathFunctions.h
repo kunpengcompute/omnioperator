@@ -317,6 +317,15 @@ namespace omniruntime::vectorization {
     };
 
     template <typename T>
+    struct FlinkDegreesFunction {
+        ALWAYS_INLINE Status call(T &result, const T &radians)
+        {
+            result = radians * (180.0 / M_PI);
+            return Status::OK();
+        }
+    };
+
+    template <typename T>
     struct RadiansFunction {
         template <typename TInput>
         ALWAYS_INLINE Status call(TInput &result, const TInput &a)
