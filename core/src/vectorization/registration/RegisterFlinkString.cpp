@@ -10,6 +10,8 @@
 
 #include <optional>
 #include <string>
+#include <unicode/locid.h>
+#include <unicode/unistr.h>
 #include "../functions/String.h"
 #include "RegistrationHelpers.h"
 
@@ -18,6 +20,38 @@ void RegisterSplitIndex(const std::string &prefix);
 void RegisterCountChar(const std::string &prefix);
 
 namespace {
+template <bool Upper, typename T>
+struct FlinkCaseFunction {
+    void call(std::string &result, std::string_view input, std::string_view language)
+    {
+        if (language.empty() && IsAsciiString(input)) {
+            if constexpr (Upper) {
+                UpperFunction<T>().call(result, input);
+            } else {
+                LowerFunction<T>().call(result, input);
+            }
+            return;
+        }
+
+        const icu::Locale locale = language.empty() ? icu::Locale::getRoot() : icu::Locale(std::string(language).c_str());
+        auto text = icu::UnicodeString::fromUTF8(icu::StringPiece(input.data(), static_cast<int32_t>(input.size())));
+        if constexpr (Upper) {
+            text.toUpper(locale);
+        } else {
+            text.toLower(locale);
+        }
+        OMNI_CHECK(!text.isBogus(), "Flink Unicode case conversion failed");
+        result.clear();
+        text.toUTF8String(result);
+    }
+};
+
+template <typename T>
+using FlinkUpperFunction = FlinkCaseFunction<true, T>;
+
+template <typename T>
+using FlinkLowerFunction = FlinkCaseFunction<false, T>;
+
 template <int32_t Bits, typename T>
 struct FlinkFixedShaFunction {
     bool call(std::string &result, std::string_view input)
@@ -243,6 +277,18 @@ void RegisterFlinkStringFunctions(const std::string &prefix)
         RegisterFunction<FlinkSha2Function, std::string, std::string_view, int64_t>(
             name, {input, OMNI_LONG}, OMNI_VARCHAR);
     }
+    RegisterFunction<FlinkUpperFunction, std::string, std::string_view, std::string_view>(
+        prefix + "flink_upper", {OMNI_VARCHAR, OMNI_VARCHAR}, OMNI_VARCHAR);
+    RegisterFunction<FlinkUpperFunction, std::string, std::string_view, std::string_view>(
+        prefix + "flink_upper", {OMNI_CHAR, OMNI_VARCHAR}, OMNI_VARCHAR);
+    RegisterFunction<FlinkUpperFunction, std::string, std::string_view, std::string_view>(
+        prefix + "flink_upper", {OMNI_CHAR, OMNI_VARCHAR}, OMNI_CHAR);
+    RegisterFunction<FlinkLowerFunction, std::string, std::string_view, std::string_view>(
+        prefix + "flink_lower", {OMNI_VARCHAR, OMNI_VARCHAR}, OMNI_VARCHAR);
+    RegisterFunction<FlinkLowerFunction, std::string, std::string_view, std::string_view>(
+        prefix + "flink_lower", {OMNI_CHAR, OMNI_VARCHAR}, OMNI_VARCHAR);
+    RegisterFunction<FlinkLowerFunction, std::string, std::string_view, std::string_view>(
+        prefix + "flink_lower", {OMNI_CHAR, OMNI_VARCHAR}, OMNI_CHAR);
     RegisterFunction<FlinkAsciiFunction, int32_t, std::string_view>(
         prefix + "flink_ascii", {OMNI_VARCHAR}, OMNI_INT);
     RegisterFunction<FlinkCharWidthFunction, std::string, std::string_view, int32_t>(

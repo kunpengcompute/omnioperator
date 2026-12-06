@@ -3,6 +3,8 @@
  * Description: visitor class for expressions
  */
 
+#include <cmath>
+#include <cstdlib>
 #include <string>
 #include "../functions/Arithmetic.h"
 #include "../functions/Comparisons.h"
@@ -13,9 +15,81 @@
 #include "../functions/BinFunction.h"
 #include "../functions/ConvFunction.h"
 #include "../functions/FlinkRandomFunctions.h"
+#include "codegen/functions/dtoa.h"
 #include "RegistrationHelpers.h"
 
 namespace omniruntime::vectorization {
+namespace {
+template <typename T>
+struct FlinkLogFunction {
+    void call(double &result, double base, double value)
+    {
+        result = std::log(value) / std::log(base);
+    }
+};
+
+template <typename T>
+struct FlinkLog2Function {
+    void call(double &result, double value)
+    {
+        result = std::log(value) / std::log(2.0);
+    }
+};
+// Flink rounds the decimal representation produced by Double.toString using HALF_UP.
+template <typename T>
+struct FlinkRoundDoubleFunction {
+    void call(double &result, double value)
+    {
+        call(result, value, 0);
+    }
+
+    void call(double &result, double value, int32_t scale)
+    {
+        if (!std::isfinite(value)) {
+            OMNI_THROW("ROUND", "Cannot round a non-finite value");
+        }
+        if (value == 0) {
+            result = 0;
+            return;
+        }
+
+        auto digits = codegen::function::DoubleToString::DoubleToStringConverter(std::abs(value));
+        int64_t exponent = 0;
+        const auto scientific = digits.find('E');
+        if (scientific != std::string::npos) {
+            exponent = std::stoi(digits.substr(scientific + 1));
+            digits.resize(scientific);
+        }
+        const auto point = digits.find('.');
+        if (point != std::string::npos) {
+            exponent -= static_cast<int64_t>(digits.size() - point - 1);
+            digits.erase(point, 1);
+        }
+
+        const int64_t keep = static_cast<int64_t>(digits.size()) + exponent + scale;
+        if (keep >= static_cast<int64_t>(digits.size())) {
+            result = value;
+            return;
+        }
+        if (keep < 0) {
+            result = 0;
+            return;
+        }
+
+        const auto count = static_cast<size_t>(keep);
+        uint64_t rounded = count == 0 ? 0 : std::stoull(digits.substr(0, count));
+        rounded += digits[count] >= '5';
+        if (rounded == 0) {
+            result = 0;
+            return;
+        }
+        // strtod permits Infinity when the correctly rounded decimal exceeds DBL_MAX.
+        const auto decimal = std::to_string(rounded) + 'e' + std::to_string(-static_cast<int64_t>(scale));
+        result = std::copysign(std::strtod(decimal.c_str(), nullptr), value);
+    }
+};
+} // namespace
+
 void RegisterMathFunctions(const std::string &prefix)
 {
     RegisterIsNullFunction(prefix + "isnull");
@@ -68,6 +142,13 @@ void RegisterMathFunctions(const std::string &prefix)
     RegisterFunction<Log10Function, double, double>(prefix + "log10", {OMNI_DOUBLE}, OMNI_DOUBLE);
     RegisterFunction<Log2Function, double, double>(prefix + "log2", {OMNI_DOUBLE}, OMNI_DOUBLE);
     RegisterFunction<LogarithmFunction, double, double, double>(prefix + "log", {OMNI_DOUBLE, OMNI_DOUBLE}, OMNI_DOUBLE);
+    RegisterFunction<FlinkLogFunction, double, double, double>(
+        prefix + "flink_log", {OMNI_DOUBLE, OMNI_DOUBLE}, OMNI_DOUBLE);
+    RegisterFunction<FlinkLog2Function, double, double>(prefix + "flink_log2", {OMNI_DOUBLE}, OMNI_DOUBLE);
+    RegisterFunction<FlinkRoundDoubleFunction, double, double>(
+        prefix + "flink_round_double", {OMNI_DOUBLE}, OMNI_DOUBLE);
+    RegisterFunction<FlinkRoundDoubleFunction, double, double, int32_t>(
+        prefix + "flink_round_double", {OMNI_DOUBLE, OMNI_INT}, OMNI_DOUBLE);
     RegisterFunction<Expm1Function, double, double>(prefix + "expm1", {OMNI_DOUBLE}, OMNI_DOUBLE);
     RegisterBinaryIntegral<PModIntFunction>({prefix + "pmod"});
     RegisterBinaryFloatingPoint<PModFloatFunction>({prefix + "pmod"});

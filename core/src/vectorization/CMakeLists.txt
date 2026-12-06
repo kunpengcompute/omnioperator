@@ -37,6 +37,7 @@ find_package(fmt REQUIRED)
 find_package(double-conversion REQUIRED)
 find_package(folly REQUIRED)
 find_package(gflags REQUIRED)
+find_package(ICU REQUIRED COMPONENTS uc)
 if(NOT TARGET gflags::gflags)
     # This is a bit convoluted, but we want to be able to use gflags::gflags as a
     # target even when omni is built as a subproject which uses
@@ -53,7 +54,7 @@ target_precompile_headers(${VECTORIZATION_TARGET} PRIVATE
     <type/data_type.h>
 )
 
-target_link_libraries(${VECTORIZATION_TARGET} PRIVATE util expression udf re2::re2 fmt::fmt double-conversion::double-conversion Folly::folly gflags::gflags)
+target_link_libraries(${VECTORIZATION_TARGET} PRIVATE util expression udf re2::re2 fmt::fmt double-conversion::double-conversion Folly::folly gflags::gflags ICU::uc)
 file(GLOB EXPRESSION_HEAD_FILES ${SOURCE_ROOT}/src/vectorization/*.h)
 install(FILES ${EXPRESSION_HEAD_FILES} DESTINATION ${CMAKE_INSTALL_PREFIX}/include/vectorization)
 
