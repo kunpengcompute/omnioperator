@@ -1291,6 +1291,20 @@ int32_t HashAggregationOperator::OutputMixed(VectorBatch **outputVecBatch)
     }
     output->SetVarcharSlotOffset(hasMergedVarchar ? varcharSlotOffset : -1);
 
+    // 列缓存条目：第一遍解析、第二遍写出共用（非 merged 通用路径）。
+    struct ColEntry {
+        const uint8_t *ptr;
+        int32_t sz;
+        bool isNull;
+        bool isComplex;
+    };
+    // === 列缓存 scratch（每批一次分配，不是逐行）===
+    // groupColNum 无上界（宽表可达数百个 group-by 列），按列号索引固定栈数组会越界写入
+    // 栈保护字 → "*** stack smashing detected ***"。改为按列数的 vector（与
+    // OutputMixedFromDisk 的 std::vector<ParsedCol> parsed(groupColNum) 口径一致），
+    // 批次内复用：copyRow 逐行调用时只做整体覆写，不重新分配。
+    std::vector<ColEntry> entries(groupColNum);
+
     auto copyRow = [&](uint8_t *rowPtr, uint8_t *, int32_t rowIdx) {
         auto* row = reinterpret_cast<char*>(rowPtr);
 
@@ -1358,10 +1372,7 @@ int32_t HashAggregationOperator::OutputMixed(VectorBatch **outputVecBatch)
         // 非 merged：原路径（nullBits 行首 + VARCHAR 内联）
         // 第一遍：解析 + 缓存 (ptr, sz, isNull) + 算 keySerializedSize
         // 消除 keyTmpBuf 中转：第二遍直接写 arena，VARCHAR 零重复解析
-        // Assumes groupColNum <= 128 (group-by column counts are far below this).
-        struct ColEntry { const uint8_t* ptr; int32_t sz; bool isNull; bool isComplex; };
-        constexpr int32_t kMaxStackCols = 128;
-        ColEntry entries[kMaxStackCols];
+        // 列缓存 entries 由批次级 scratch 提供（见函数开头），此处不再声明固定栈数组。
 
         int32_t keySerializedSize = 0;
         const int32_t* mergedVarcharHeader = nullptr;
@@ -3101,6 +3112,10 @@ VectorBatch *HashAggregationOperator::AlignSchemaMixed(VectorBatch *inputVecBatc
         // 与 OutputMixed non-merged 一致
         bool canUseP2 = !hasComplexTypes && serialize->varcharColIndices.empty() &&
             sumFixedKeySizes >= static_cast<int32_t>(sizeof(void*));
+        // 列缓存 scratch（每批一次分配，不是逐行）：groupColNum 无上界，按列号索引固定栈数组
+        // 会在列号越界时写坏栈（OutputMixed 内的同源问题）。
+        std::vector<const uint8_t *> complexData(groupColNum, nullptr);
+        std::vector<int32_t> complexSize(groupColNum, 0);
         for (int32_t rowIdx = 0; rowIdx < rowCount; ++rowIdx) {
         // P2 fast path: all fixed-width, no nulls — aligned stateOffset (与 OutputMixed P2 一致)
         if (canUseP2) {
@@ -3160,9 +3175,7 @@ VectorBatch *HashAggregationOperator::AlignSchemaMixed(VectorBatch *inputVecBatc
         }
         // 第一遍: 计算 keySerializedSize
         // 复杂列缓存（串行化到 pool 的临时 StringRef，供第二遍 memcpy）
-        constexpr int32_t kMaxStackCols = 128;
-        const uint8_t* complexData[kMaxStackCols] = {};
-        int32_t complexSize[kMaxStackCols] = {};
+        // complexData / complexSize 由批次级 scratch 提供（见循环外），此处不再声明固定栈数组。
         int32_t keySerializedSize = 0;
         for (int32_t col = 0; col < groupColNum; ++col) {
             auto &decoded = serialize->decodedCols[col];
