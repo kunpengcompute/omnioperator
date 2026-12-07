@@ -8,6 +8,7 @@ echo "build.sh+"
 
 SCRIPT_DIR=$(dirname "$(readlink -f "$0")")
 SRC_ROOT="$(cd $SCRIPT_DIR/../..;pwd)"
+source "$SRC_ROOT/build_scripts/linker_flags.sh"
 
 echo ${SRC_ROOT}
 mkdir ${SRC_ROOT}/tools
@@ -15,7 +16,8 @@ cp -rf /SecDTFuzz/DTFrame ${SRC_ROOT}/tools/
 
 cd ${SRC_ROOT}/tools/DTFrame
 cd build
-cmake -DCMAKE_BUILD_TYPE=Debug -DENABLE_PRODUCT=product .. -DCMAKE_SHARED_LINKER_FLAGS="-fuse-ld=lld" -DCMAKE_EXE_LINKER_FLAGS="-fuse-ld=lld" -G Ninja && cmake --build . --parallel $(nproc) && cmake --install .
+select_cmake_linker_flags
+cmake -DCMAKE_BUILD_TYPE=Debug -DENABLE_PRODUCT=product .. -G Ninja "${cmake_linker_flags[@]}" && cmake --build . --parallel $(nproc) && cmake --install .
 cp -r ${SRC_ROOT}/tools/DTFrame/dist ${SRC_ROOT}/core/test/dt/testtree
 
 cd ${SRC_ROOT}
