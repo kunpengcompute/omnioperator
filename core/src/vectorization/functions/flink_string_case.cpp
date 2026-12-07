@@ -45,14 +45,16 @@ bool EnsureInitialized(JNIEnv *env)
     }
 
     jclass localStringCls = env->FindClass("java/lang/String");
-    if (localStringCls == nullptr || HasAndClearException(env)) {
+    const bool stringClsHasExc = HasAndClearException(env);
+    if (localStringCls == nullptr || stringClsHasExc) {
         if (localStringCls != nullptr) {
             env->DeleteLocalRef(localStringCls);
         }
         return false;
     }
     jclass localCharsetsCls = env->FindClass("java/nio/charset/StandardCharsets");
-    if (localCharsetsCls == nullptr || HasAndClearException(env)) {
+    const bool charsetsClsHasExc = HasAndClearException(env);
+    if (localCharsetsCls == nullptr || charsetsClsHasExc) {
         env->DeleteLocalRef(localStringCls);
         if (localCharsetsCls != nullptr) {
             env->DeleteLocalRef(localCharsetsCls);
@@ -65,8 +67,9 @@ bool EnsureInitialized(JNIEnv *env)
     jmethodID lower = env->GetMethodID(localStringCls, "toLowerCase", "()Ljava/lang/String;");
     jmethodID getBytes = env->GetMethodID(localStringCls, "getBytes", "(Ljava/nio/charset/Charset;)[B");
     jfieldID utf8 = env->GetStaticFieldID(localCharsetsCls, "UTF_8", "Ljava/nio/charset/Charset;");
+    const bool membersHaveExc = HasAndClearException(env);
     if (ctor == nullptr || upper == nullptr || lower == nullptr || getBytes == nullptr || utf8 == nullptr ||
-        HasAndClearException(env)) {
+        membersHaveExc) {
         env->DeleteLocalRef(localStringCls);
         env->DeleteLocalRef(localCharsetsCls);
         return false;
@@ -76,7 +79,8 @@ bool EnsureInitialized(JNIEnv *env)
     auto globalCharsetsCls = static_cast<jclass>(env->NewGlobalRef(localCharsetsCls));
     env->DeleteLocalRef(localStringCls);
     env->DeleteLocalRef(localCharsetsCls);
-    if (globalStringCls == nullptr || globalCharsetsCls == nullptr || HasAndClearException(env)) {
+    const bool globalRefsHasExc = HasAndClearException(env);
+    if (globalStringCls == nullptr || globalCharsetsCls == nullptr || globalRefsHasExc) {
         if (globalStringCls != nullptr) {
             env->DeleteGlobalRef(globalStringCls);
         }
@@ -100,7 +104,8 @@ bool EnsureInitialized(JNIEnv *env)
 bool ConvertViaJvm(JNIEnv *env, const char *data, int32_t len, jmethodID caseMethod, std::string &out)
 {
     jbyteArray inputArr = env->NewByteArray(len);
-    if (inputArr == nullptr || HasAndClearException(env)) {
+    const bool inputArrHasExc = HasAndClearException(env);
+    if (inputArr == nullptr || inputArrHasExc) {
         if (inputArr != nullptr) {
             env->DeleteLocalRef(inputArr);
         }
@@ -115,7 +120,8 @@ bool ConvertViaJvm(JNIEnv *env, const char *data, int32_t len, jmethodID caseMet
     }
 
     jobject inputCharset = env->GetStaticObjectField(g_stringCaseState.charsetsCls, g_stringCaseState.utf8Field);
-    if (inputCharset == nullptr || HasAndClearException(env)) {
+    const bool inputCharsetHasExc = HasAndClearException(env);
+    if (inputCharset == nullptr || inputCharsetHasExc) {
         env->DeleteLocalRef(inputArr);
         if (inputCharset != nullptr) {
             env->DeleteLocalRef(inputCharset);
@@ -127,7 +133,8 @@ bool ConvertViaJvm(JNIEnv *env, const char *data, int32_t len, jmethodID caseMet
         env->NewObject(g_stringCaseState.stringCls, g_stringCaseState.stringCtorBytesCharset, inputArr, inputCharset));
     env->DeleteLocalRef(inputArr);
     env->DeleteLocalRef(inputCharset);
-    if (inputStr == nullptr || HasAndClearException(env)) {
+    const bool inputStrHasExc = HasAndClearException(env);
+    if (inputStr == nullptr || inputStrHasExc) {
         if (inputStr != nullptr) {
             env->DeleteLocalRef(inputStr);
         }
@@ -136,7 +143,8 @@ bool ConvertViaJvm(JNIEnv *env, const char *data, int32_t len, jmethodID caseMet
 
     auto outputStr = static_cast<jstring>(env->CallObjectMethod(inputStr, caseMethod));
     env->DeleteLocalRef(inputStr);
-    if (outputStr == nullptr || HasAndClearException(env)) {
+    const bool outputStrHasExc = HasAndClearException(env);
+    if (outputStr == nullptr || outputStrHasExc) {
         if (outputStr != nullptr) {
             env->DeleteLocalRef(outputStr);
         }
@@ -144,7 +152,8 @@ bool ConvertViaJvm(JNIEnv *env, const char *data, int32_t len, jmethodID caseMet
     }
 
     jobject outputCharset = env->GetStaticObjectField(g_stringCaseState.charsetsCls, g_stringCaseState.utf8Field);
-    if (outputCharset == nullptr || HasAndClearException(env)) {
+    const bool outputCharsetHasExc = HasAndClearException(env);
+    if (outputCharset == nullptr || outputCharsetHasExc) {
         env->DeleteLocalRef(outputStr);
         if (outputCharset != nullptr) {
             env->DeleteLocalRef(outputCharset);
@@ -156,7 +165,8 @@ bool ConvertViaJvm(JNIEnv *env, const char *data, int32_t len, jmethodID caseMet
         env->CallObjectMethod(outputStr, g_stringCaseState.getBytesCharset, outputCharset));
     env->DeleteLocalRef(outputStr);
     env->DeleteLocalRef(outputCharset);
-    if (outputArr == nullptr || HasAndClearException(env)) {
+    const bool outputArrHasExc = HasAndClearException(env);
+    if (outputArr == nullptr || outputArrHasExc) {
         if (outputArr != nullptr) {
             env->DeleteLocalRef(outputArr);
         }
