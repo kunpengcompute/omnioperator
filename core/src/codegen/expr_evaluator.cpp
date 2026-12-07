@@ -266,7 +266,7 @@ bool Projection::Initialize(bool filter, const DataTypes &inputDataTypes, Overfl
     intptr_t f;
     if (!ConfigUtil::IsEnableBatchExprEvaluate()) {
         auto overflowKey = overflowConfig ? std::to_string(overflowConfig->IsOverflowAsNull()) : "0";
-        auto key = expr->toString() + overflowKey;
+        auto key = expr->toString() + "|overflow=" + overflowKey + (filter ? "|filter=1" : "|filter=0");
         auto cacheRtValue = rtCache.Get(key);
         auto cacheValue = projFuncCache.Get(key);
         if (cacheValue != std::nullopt)  {
@@ -285,7 +285,7 @@ bool Projection::Initialize(bool filter, const DataTypes &inputDataTypes, Overfl
         f = this->batchCodeGen->GetFunction();
 #else
         auto overflowKey = overflowConfig ? std::to_string(overflowConfig->IsOverflowAsNull()) : "0";
-        auto key = expr->toString() + overflowKey;
+        auto key = expr->toString() + "|overflow=" + overflowKey + (filter ? "|filter=1" : "|filter=0");
         auto cacheRtValue = rtCache.Get(key);
         auto cacheValue = projFuncCache.Get(key);
         if (cacheValue != std::nullopt)  {
