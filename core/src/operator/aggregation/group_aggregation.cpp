@@ -307,6 +307,7 @@ void HashAggregationOperatorFactory::ChooseGroupByType()
     // The serialization method can be continuously evolved based on different types.
     // The singleFix method is used for OMNI_INT/OMNI_LONG which is only one column.
     const auto groupBySize = groupByTypes.GetSize();
+#ifdef __ARM_FEATURE_SVE
     if (sveHashAggEnabled && !operatorConfig.GetSpillConfig()->IsSpillEnabled() &&
         groupBySize >= 1 && groupBySize <= 2) {
         bool all32Bit = true;
@@ -323,6 +324,7 @@ void HashAggregationOperatorFactory::ChooseGroupByType()
             return;
         }
     }
+#endif
     if (groupBySize == 1) {
         auto &type = groupByTypes.GetIds()[0];
         if (type == OMNI_INT || type == OMNI_DATE32) {
