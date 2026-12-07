@@ -184,9 +184,14 @@ void RegisterFlinkDatetimeFunctions(const std::string &prefix)
     // Flink FLOOR(<temporal> TO <unit>) -> unit-truncated temporal. Registered as
     // flink_floor_time to keep it distinct from Spark's numeric floor.
     RegisterFloorFunction(prefix + "flink_floor_time");
+    // TIMESTAMP_LTZ variant: (value, unit); reads the session timezone from
+    // QueryConfig, like Flink DateTimeUtils.timestampFloor.
+    RegisterFloorWithTzFunction(prefix + "flink_floor_time_with_tz");
 
     // Flink CEIL(<temporal> TO <unit>) -> unit-rounded-up temporal. Registered as
     // flink_ceil_time to keep it distinct from Spark's numeric ceil.
     RegisterCeilFunction(prefix + "flink_ceil_time");
+    // TIMESTAMP_LTZ variant: (value, unit); reads the session timezone from QueryConfig.
+    RegisterCeilWithTzFunction(prefix + "flink_ceil_time_with_tz");
 }
 }

@@ -6,8 +6,10 @@
 #include <gtest/gtest.h>
 #include <iostream>
 #include <vector>
+#include <unordered_map>
 
 #include "test/util/test_util.h"
+#include "util/config/QueryConfig.h"
 #include "vectorization/registration/Register.h"
 #include "vectorization/functions/Ceil.h"
 #include "vectorization/VectorFunction.h"
@@ -114,7 +116,28 @@ public:
         ASSERT_NO_THROW(function->Apply(args, outputType, result, &context))
             << "Ceil_time function threw an exception";
     }
-    
+
+    static void ExecuteCeilTimeWithTz(BaseVector* valueVec, BaseVector* formatVec,
+        const std::string& sessionTimeZone, BaseVector*& result, DataTypeId valueTypeId) {
+        auto signature = std::make_shared<FunctionSignature>("flink_ceil_time_with_tz",
+            std::vector<DataTypeId>{valueTypeId, OMNI_VARCHAR}, valueTypeId);
+        auto function = VectorFunction::Find(signature);
+        ASSERT_NE(function, nullptr) << "flink_ceil_time_with_tz function not found for signature";
+
+        auto outputType = std::make_shared<DataType>(valueTypeId);
+        ExecutionContext context;
+        context.SetResultRowSize(valueVec->GetSize());
+        context.SetConfig(config::QueryConfig(std::unordered_map<std::string, std::string>{
+            {config::QueryConfig::kSessionTimezone, sessionTimeZone}}));
+        std::stack<BaseVector*> args;
+
+        args.push(valueVec);
+        args.push(formatVec);
+
+        ASSERT_NO_THROW(function->Apply(args, outputType, result, &context))
+            << "flink_ceil_time_with_tz function threw an exception";
+    }
+
     static int32_t DateToDays(int year, int month, int day) {
         LocalDate date(static_cast<int32_t>(year), static_cast<int16_t>(month), static_cast<int16_t>(day));
         return date.ToDays();
@@ -665,24 +688,57 @@ TEST(CeilTimeTest, CeilDate32BoundaryLeapYear) {
 TEST(CeilTimeTest, CeilDate32AlreadyOnBoundary) {
     std::cout << "=== Test: Ceil DATE32 already on boundary ===" << std::endl;
     
+    // YEAR and MONTH do not advance when already at their boundary
+    // (YEAR: month==1 && day==1, MONTH: day==1).
     std::vector<int32_t> dateValues = {
         CeilTimeFunctionTestHelper::DateToDays(2024, 1, 1),
-        CeilTimeFunctionTestHelper::DateToDays(2024, 6, 1),
-        CeilTimeFunctionTestHelper::DateToDays(2024, 4, 1)
+        CeilTimeFunctionTestHelper::DateToDays(2024, 6, 1)
     };
     
     std::vector<int32_t> expected = {
         CeilTimeFunctionTestHelper::DateToDays(2024, 1, 1),
-        CeilTimeFunctionTestHelper::DateToDays(2024, 6, 1),
-        CeilTimeFunctionTestHelper::DateToDays(2024, 4, 1)
+        CeilTimeFunctionTestHelper::DateToDays(2024, 6, 1)
     };
     
-    std::vector<std::string> formatValues = {"YEAR", "MONTH", "QUARTER"};
+    std::vector<std::string> formatValues = {"YEAR", "MONTH"};
     
     BaseVector* dateVec = CeilTimeFunctionTestHelper::CreateDate32Vector(dateValues);
     BaseVector* formatVec = CeilTimeFunctionTestHelper::CreateStringVector(formatValues);
     BaseVector* resultVec = nullptr;
     
+    CeilTimeFunctionTestHelper::ExecuteCeilTime(dateVec, formatVec, resultVec, OMNI_INT);
+    CeilTimeFunctionTestHelper::ValidateDate32Result(resultVec, expected, dateValues.size());
+
+    delete resultVec;
+}
+
+// Mirrors Flink DateTimeUtils.julianDateFloor's QUARTER ceil branch, which
+// advances when (month > 1 || day > 1). Therefore a quarter-start date such as
+// 2024-04-01 still ceils to the next quarter (2024-07-01), while 2024-01-01
+// stays unchanged (month==1 && day==1). Keep this in sync with Flink.
+TEST(CeilTimeTest, CeilDate32QuarterStartMatchesFlink) {
+    std::cout << "=== Test: Ceil DATE32 quarter-start matches Flink julianDateFloor ===" << std::endl;
+
+    std::vector<int32_t> dateValues = {
+        CeilTimeFunctionTestHelper::DateToDays(2024, 1, 1),
+        CeilTimeFunctionTestHelper::DateToDays(2024, 4, 1),
+        CeilTimeFunctionTestHelper::DateToDays(2024, 7, 1),
+        CeilTimeFunctionTestHelper::DateToDays(2024, 10, 1)
+    };
+
+    std::vector<int32_t> expected = {
+        CeilTimeFunctionTestHelper::DateToDays(2024, 1, 1),
+        CeilTimeFunctionTestHelper::DateToDays(2024, 7, 1),
+        CeilTimeFunctionTestHelper::DateToDays(2024, 10, 1),
+        CeilTimeFunctionTestHelper::DateToDays(2025, 1, 1)
+    };
+
+    std::vector<std::string> formatValues = {"QUARTER", "QUARTER", "QUARTER", "QUARTER"};
+
+    BaseVector* dateVec = CeilTimeFunctionTestHelper::CreateDate32Vector(dateValues);
+    BaseVector* formatVec = CeilTimeFunctionTestHelper::CreateStringVector(formatValues);
+    BaseVector* resultVec = nullptr;
+
     CeilTimeFunctionTestHelper::ExecuteCeilTime(dateVec, formatVec, resultVec, OMNI_INT);
     CeilTimeFunctionTestHelper::ValidateDate32Result(resultVec, expected, dateValues.size());
 
@@ -735,6 +791,163 @@ TEST(CeilTimeTest, CeilTimestampWithDifferentFormats) {
     BaseVector* resultVec = nullptr;
     
     CeilTimeFunctionTestHelper::ExecuteCeilTime(tsVec, formatVec, resultVec, OMNI_LONG);
+    CeilTimeFunctionTestHelper::ValidateLongResult(resultVec, expected, tsValues.size());
+
+    delete resultVec;
+}
+
+// Flink DateTimeUtils.julianDateFloor uses the Julian calendar for julian days <= 2299160
+// and the Gregorian calendar afterwards. 0001-12-31 (Julian 0002-01-02) must CEIL to
+// 0003-01-01, matching the reported Flink result.
+TEST(CeilTimeTest, CeilDate32JulianGregorianCutoverYear) {
+    std::cout << "=== Test: Ceil DATE32 TO YEAR across Julian/Gregorian cutover ===" << std::endl;
+
+    std::vector<int32_t> dateValues = {
+        CeilTimeFunctionTestHelper::DateToDays(1, 12, 31),
+        CeilTimeFunctionTestHelper::DateToDays(1582, 10, 14), // julian == 2299160 (Julian branch)
+        CeilTimeFunctionTestHelper::DateToDays(1582, 10, 15)  // julian == 2299161 (Gregorian branch)
+    };
+
+    std::vector<int32_t> expected = {
+        CeilTimeFunctionTestHelper::DateToDays(3, 1, 1),
+        CeilTimeFunctionTestHelper::DateToDays(1583, 1, 1),
+        CeilTimeFunctionTestHelper::DateToDays(1583, 1, 1)
+    };
+
+    std::vector<std::string> formatValues = {"YEAR", "YEAR", "YEAR"};
+
+    BaseVector* dateVec = CeilTimeFunctionTestHelper::CreateDate32Vector(dateValues);
+    BaseVector* formatVec = CeilTimeFunctionTestHelper::CreateStringVector(formatValues);
+    BaseVector* resultVec = nullptr;
+
+    CeilTimeFunctionTestHelper::ExecuteCeilTime(dateVec, formatVec, resultVec, OMNI_INT);
+    CeilTimeFunctionTestHelper::ValidateDate32Result(resultVec, expected, dateValues.size());
+
+    delete resultVec;
+}
+
+// Covers WEEK/MONTH/QUARTER routing through julianDateFloor on the Julian branch.
+TEST(CeilTimeTest, CeilDate32JulianCutoverUnits) {
+    std::cout << "=== Test: Ceil DATE32 WEEK/MONTH/QUARTER on Julian branch ===" << std::endl;
+
+    int32_t date = CeilTimeFunctionTestHelper::DateToDays(1582, 10, 14);
+    std::vector<int32_t> dateValues = {date, date, date, date};
+
+    std::vector<int32_t> expected = {
+        CeilTimeFunctionTestHelper::DateToDays(1583, 1, 1),   // YEAR
+        CeilTimeFunctionTestHelper::DateToDays(1583, 1, 1),   // QUARTER
+        CeilTimeFunctionTestHelper::DateToDays(1582, 11, 1),  // MONTH
+        CeilTimeFunctionTestHelper::DateToDays(1582, 10, 7)   // WEEK (Sunday)
+    };
+
+    std::vector<std::string> formatValues = {"YEAR", "QUARTER", "MONTH", "WEEK"};
+
+    BaseVector* dateVec = CeilTimeFunctionTestHelper::CreateDate32Vector(dateValues);
+    BaseVector* formatVec = CeilTimeFunctionTestHelper::CreateStringVector(formatValues);
+    BaseVector* resultVec = nullptr;
+
+    CeilTimeFunctionTestHelper::ExecuteCeilTime(dateVec, formatVec, resultVec, OMNI_INT);
+    CeilTimeFunctionTestHelper::ValidateDate32Result(resultVec, expected, dateValues.size());
+
+    delete resultVec;
+}
+
+// TIMESTAMP branch must yield the same calendar result as the DATE branch.
+TEST(CeilTimeTest, CeilTimestampToYearEarlyDates) {
+    std::cout << "=== Test: Ceil TIMESTAMP TO YEAR early dates ===" << std::endl;
+
+    std::vector<int64_t> tsValues = {
+        CeilTimeFunctionTestHelper::DateTimeToMillis(1, 12, 31, 12, 0, 0, 0),
+        CeilTimeFunctionTestHelper::DateTimeToMillis(1582, 10, 14, 12, 0, 0, 0)
+    };
+
+    std::vector<int64_t> expected = {
+        CeilTimeFunctionTestHelper::DateTimeToMillis(3, 1, 1, 0, 0, 0, 0),
+        CeilTimeFunctionTestHelper::DateTimeToMillis(1583, 1, 1, 0, 0, 0, 0)
+    };
+
+    std::vector<std::string> formatValues = {"YEAR", "YEAR"};
+
+    BaseVector* tsVec = CeilTimeFunctionTestHelper::CreateLongVector(tsValues);
+    BaseVector* formatVec = CeilTimeFunctionTestHelper::CreateStringVector(formatValues);
+    BaseVector* resultVec = nullptr;
+
+    CeilTimeFunctionTestHelper::ExecuteCeilTime(tsVec, formatVec, resultVec, OMNI_LONG);
+    CeilTimeFunctionTestHelper::ValidateLongResult(resultVec, expected, tsValues.size());
+
+    delete resultVec;
+}
+
+// TIMESTAMP_LTZ CEIL applies the session timezone (Flink timestampCeil).
+// Zone Asia/Shanghai = +08:00. Inputs are UTC instants built by the helper.
+TEST(CeilTimeTest, CeilTimestampLtzYearWithTz) {
+    std::cout << "=== Test: Ceil TIMESTAMP_LTZ TO YEAR with session tz ===" << std::endl;
+
+    std::vector<int64_t> tsValues = {
+        CeilTimeFunctionTestHelper::DateTimeToMillis(2023, 12, 31, 20, 0, 0, 0), // local 2024-01-01 04:00
+        CeilTimeFunctionTestHelper::DateTimeToMillis(2024, 6, 15, 20, 0, 0, 0)   // local 2024-06-16 04:00
+    };
+
+    std::vector<int64_t> expected = {
+        // local already 2024-01-01 (day boundary) -> ceil stays 2024-01-01 00:00 local
+        CeilTimeFunctionTestHelper::DateTimeToMillis(2023, 12, 31, 16, 0, 0, 0),
+        // local 2024-06-16 -> ceil to 2025-01-01 00:00 local
+        CeilTimeFunctionTestHelper::DateTimeToMillis(2024, 12, 31, 16, 0, 0, 0)
+    };
+
+    std::vector<std::string> formatValues = {"YEAR", "YEAR"};
+
+    BaseVector* tsVec = CeilTimeFunctionTestHelper::CreateLongVector(tsValues);
+    BaseVector* formatVec = CeilTimeFunctionTestHelper::CreateStringVector(formatValues);
+    BaseVector* resultVec = nullptr;
+
+    CeilTimeFunctionTestHelper::ExecuteCeilTimeWithTz(tsVec, formatVec, "Asia/Shanghai", resultVec, OMNI_LONG);
+    CeilTimeFunctionTestHelper::ValidateLongResult(resultVec, expected, tsValues.size());
+
+    delete resultVec;
+}
+
+TEST(CeilTimeTest, CeilTimestampLtzMonthWithTz) {
+    std::cout << "=== Test: Ceil TIMESTAMP_LTZ TO MONTH with session tz ===" << std::endl;
+
+    std::vector<int64_t> tsValues = {
+        CeilTimeFunctionTestHelper::DateTimeToMillis(2024, 6, 15, 20, 0, 0, 0) // local 2024-06-16 04:00
+    };
+    std::vector<int64_t> expected = {
+        CeilTimeFunctionTestHelper::DateTimeToMillis(2024, 6, 30, 16, 0, 0, 0) // local 2024-07-01 00:00
+    };
+
+    std::vector<std::string> formatValues = {"MONTH"};
+
+    BaseVector* tsVec = CeilTimeFunctionTestHelper::CreateLongVector(tsValues);
+    BaseVector* formatVec = CeilTimeFunctionTestHelper::CreateStringVector(formatValues);
+    BaseVector* resultVec = nullptr;
+
+    CeilTimeFunctionTestHelper::ExecuteCeilTimeWithTz(tsVec, formatVec, "Asia/Shanghai", resultVec, OMNI_LONG);
+    CeilTimeFunctionTestHelper::ValidateLongResult(resultVec, expected, tsValues.size());
+
+    delete resultVec;
+}
+
+TEST(CeilTimeTest, CeilTimestampLtzHourDayWithTz) {
+    std::cout << "=== Test: Ceil TIMESTAMP_LTZ TO HOUR/DAY with session tz ===" << std::endl;
+
+    // UTC 2024-06-15 20:30:45 -> local (Asia/Shanghai) 2024-06-16 04:30:45.
+    int64_t ts = CeilTimeFunctionTestHelper::DateTimeToMillis(2024, 6, 15, 20, 30, 45, 0);
+    std::vector<int64_t> tsValues = {ts, ts};
+
+    std::vector<int64_t> expected = {
+        CeilTimeFunctionTestHelper::DateTimeToMillis(2024, 6, 15, 21, 0, 0, 0),  // HOUR: local 05:00
+        CeilTimeFunctionTestHelper::DateTimeToMillis(2024, 6, 16, 16, 0, 0, 0)   // DAY: local 2024-06-17 00:00
+    };
+
+    std::vector<std::string> formatValues = {"HOUR", "DAY"};
+
+    BaseVector* tsVec = CeilTimeFunctionTestHelper::CreateLongVector(tsValues);
+    BaseVector* formatVec = CeilTimeFunctionTestHelper::CreateStringVector(formatValues);
+    BaseVector* resultVec = nullptr;
+
+    CeilTimeFunctionTestHelper::ExecuteCeilTimeWithTz(tsVec, formatVec, "Asia/Shanghai", resultVec, OMNI_LONG);
     CeilTimeFunctionTestHelper::ValidateLongResult(resultVec, expected, tsValues.size());
 
     delete resultVec;

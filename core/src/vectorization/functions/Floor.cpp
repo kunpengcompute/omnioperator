@@ -9,6 +9,7 @@
 #include "vectorization/SelectivityVector.h"
 #include "type/Timestamp.h"
 #include "type/date32.h"
+#include "FlinkJulianDateFloor.h"
 #include "vector/vector_helper.h"
 #include "util/bit_util.h"
 #include <cstring>
@@ -25,6 +26,8 @@ constexpr int64_t kSecondsInDay = 86400LL;
 
 class FloorFunction : public VectorFunction {
 public:
+    explicit FloorFunction(bool hasTz) : hasTz_(hasTz) {}
+
     void Apply(std::stack<BaseVector *> &args, const DataTypePtr &outputType, BaseVector *&result,
         op::ExecutionContext *context) const override
     {
@@ -36,6 +39,14 @@ public:
         args.pop();
         const auto valueArg = args.top();
         args.pop();
+
+        // TIMESTAMP_LTZ variant: the session timezone is populated into QueryConfig
+        // by the Calc operator description (description["sessionTimezone"]).
+        const tz::TimeZone *tzZone = nullptr;
+        if (hasTz_) {
+            const std::string sessionTz = context->queryConfigRef().SessionTimezone();
+            tzZone = flink_temporal::ResolveSessionTimeZone(sessionTz);
+        }
 
         const auto size = valueArg->GetSize();
 
@@ -99,20 +110,26 @@ public:
                 }
 
                 int32_t daysSinceEpoch = valueRaw[i];
-                Timestamp ts = Timestamp::fromDate(daysSinceEpoch);
-                Timestamp truncated;
-                if (Timestamp::FloorTime(ts, level, truncated) == CONVERT_SUCCESS) {
-                    int64_t resultDays = truncated.getSeconds() / kSecondsInDay;
-                    if (resultDays < std::numeric_limits<int32_t>::min() ||
-                        resultDays > std::numeric_limits<int32_t>::max()) {
+                int64_t resultDays;
+                if (flink_temporal::IsJulianDateFloorLevel(level)) {
+                    int64_t julian = static_cast<int64_t>(daysSinceEpoch) + flink_temporal::kEpochJulian;
+                    resultDays = flink_temporal::JulianDateFloor(level, julian, true);
+                } else {
+                    Timestamp ts = Timestamp::fromDate(daysSinceEpoch);
+                    Timestamp truncated;
+                    if (Timestamp::FloorTime(ts, level, truncated) != CONVERT_SUCCESS) {
                         result->SetNull(i);
                         return;
                     }
-                    resultRaw[i] = static_cast<int32_t>(resultDays);
-                    result->SetNotNull(i);
-                } else {
-                    result->SetNull(i);
+                    resultDays = truncated.getSeconds() / kSecondsInDay;
                 }
+                if (resultDays < std::numeric_limits<int32_t>::min() ||
+                    resultDays > std::numeric_limits<int32_t>::max()) {
+                    result->SetNull(i);
+                    return;
+                }
+                resultRaw[i] = static_cast<int32_t>(resultDays);
+                result->SetNotNull(i);
             });
         } else if (valueTypeId == OMNI_LONG) {
             auto *valueVector = reinterpret_cast<Vector<int64_t> *>(valueArg);
@@ -143,14 +160,25 @@ public:
                 }
 
                 int64_t millis = valueRaw[i];
-                Timestamp ts = Timestamp::fromMillis(millis);
-                Timestamp truncated;
-                if (Timestamp::FloorTime(ts, level, truncated) == CONVERT_SUCCESS) {
-                    resultRaw[i] = truncated.toMillis();
-
+                if (hasTz_ && flink_temporal::IsTzAwareLevel(level)) {
+                    // TIMESTAMP_LTZ: shift to session-local wall clock, truncate, shift back.
+                    resultRaw[i] = flink_temporal::TzTimestampFloorCeil(level, millis, true, tzZone);
+                    result->SetNotNull(i);
+                } else if (flink_temporal::IsJulianDateFloorLevel(level)) {
+                    int64_t date = millis / flink_temporal::kMillisPerDay;
+                    int64_t julian = date + flink_temporal::kEpochJulian;
+                    resultRaw[i] = flink_temporal::JulianDateFloor(level, julian, true) *
+                        flink_temporal::kMillisPerDay;
                     result->SetNotNull(i);
                 } else {
-                    result->SetNull(i);
+                    Timestamp ts = Timestamp::fromMillis(millis);
+                    Timestamp truncated;
+                    if (Timestamp::FloorTime(ts, level, truncated) == CONVERT_SUCCESS) {
+                        resultRaw[i] = truncated.toMillis();
+                        result->SetNotNull(i);
+                    } else {
+                        result->SetNull(i);
+                    }
                 }
             });
         }
@@ -158,13 +186,24 @@ public:
         delete formatArg;
         delete valueArg;
     }
+
+private:
+    const bool hasTz_;
 };
 } // namespace
 
 void RegisterFloorFunction(const std::string &name)
 {
-    auto floorFunction = std::make_shared<FloorFunction>();
+    auto floorFunction = std::make_shared<FloorFunction>(false);
     VectorFunction::RegisterVectorFunction(name, {OMNI_LONG, OMNI_VARCHAR}, OMNI_LONG, floorFunction);
     VectorFunction::RegisterVectorFunction(name, {OMNI_INT, OMNI_VARCHAR}, OMNI_INT, floorFunction);
+}
+
+void RegisterFloorWithTzFunction(const std::string &name)
+{
+    // TIMESTAMP_LTZ variant: value truncated in the session timezone (read from
+    // QueryConfig), matching Flink DateTimeUtils.timestampFloor.
+    auto floorFunction = std::make_shared<FloorFunction>(true);
+    VectorFunction::RegisterVectorFunction(name, {OMNI_LONG, OMNI_VARCHAR}, OMNI_LONG, floorFunction);
 }
 }
