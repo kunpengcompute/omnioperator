@@ -11,7 +11,6 @@
 #include <optional>
 #include <string>
 #include "../functions/String.h"
-#include "../functions/FlinkString.h"
 #include "RegistrationHelpers.h"
 
 namespace omniruntime::vectorization {
@@ -358,17 +357,6 @@ void RegisterFlinkStringFunctions(const std::string &prefix)
         prefix + "flink_rpad", {OMNI_CHAR, OMNI_LONG, OMNI_VARCHAR}, OMNI_VARCHAR);
     RegisterFunction<FlinkUtf16RPadFunction, std::string, std::string_view, int32_t, std::string_view>(
         prefix + "flink_rpad", {OMNI_CHAR, OMNI_INT, OMNI_VARCHAR}, OMNI_VARCHAR);
-
-    // Flink UPPER/LOWER use JDK Unicode case mapping (full special casing such as U+00DF -> "SS"),
-    // which Spark's "upper"/"lower" do not. The Adaptor maps UPPER/LOWER to these names.
-    RegisterFunction<FlinkUpperFunction, std::string, std::string_view>(
-        prefix + "flink_upper", {OMNI_VARCHAR}, OMNI_VARCHAR);
-    RegisterFunction<FlinkUpperFunction, std::string, std::string_view>(
-        prefix + "flink_upper", {OMNI_CHAR}, OMNI_VARCHAR);
-    RegisterFunction<FlinkLowerFunction, std::string, std::string_view>(
-        prefix + "flink_lower", {OMNI_VARCHAR}, OMNI_VARCHAR);
-    RegisterFunction<FlinkLowerFunction, std::string, std::string_view>(
-        prefix + "flink_lower", {OMNI_CHAR}, OMNI_VARCHAR);
 
     // Spark has neither function. Keep the names RexNodeUtil already emits.
     RegisterSplitIndex(prefix);
