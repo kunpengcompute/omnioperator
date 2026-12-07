@@ -6,8 +6,10 @@
 #include <gtest/gtest.h>
 #include <iostream>
 #include <vector>
+#include <unordered_map>
 
 #include "test/util/test_util.h"
+#include "util/config/QueryConfig.h"
 #include "vectorization/registration/Register.h"
 #include "vectorization/functions/Floor.h"
 #include "vectorization/VectorFunction.h"
@@ -114,7 +116,28 @@ public:
         ASSERT_NO_THROW(function->Apply(args, outputType, result, &context))
             << "Floor_time function threw an exception";
     }
-    
+
+    static void ExecuteFloorTimeWithTz(BaseVector* valueVec, BaseVector* formatVec,
+        const std::string& sessionTimeZone, BaseVector*& result, DataTypeId valueTypeId) {
+        auto signature = std::make_shared<FunctionSignature>("flink_floor_time_with_tz",
+            std::vector<DataTypeId>{valueTypeId, OMNI_VARCHAR}, valueTypeId);
+        auto function = VectorFunction::Find(signature);
+        ASSERT_NE(function, nullptr) << "flink_floor_time_with_tz function not found for signature";
+
+        auto outputType = std::make_shared<DataType>(valueTypeId);
+        ExecutionContext context;
+        context.SetResultRowSize(valueVec->GetSize());
+        context.SetConfig(config::QueryConfig(std::unordered_map<std::string, std::string>{
+            {config::QueryConfig::kSessionTimezone, sessionTimeZone}}));
+        std::stack<BaseVector*> args;
+
+        args.push(valueVec);
+        args.push(formatVec);
+
+        ASSERT_NO_THROW(function->Apply(args, outputType, result, &context))
+            << "flink_floor_time_with_tz function threw an exception";
+    }
+
     static int32_t DateToDays(int year, int month, int day) {
         LocalDate date(static_cast<int32_t>(year), static_cast<int16_t>(month), static_cast<int16_t>(day));
         return date.ToDays();
@@ -682,6 +705,161 @@ TEST(FloorTimeTest, FloorTimestampWithDifferentFormats) {
     BaseVector* resultVec = nullptr;
     
     FloorTimeFunctionTestHelper::ExecuteFloorTime(tsVec, formatVec, resultVec, OMNI_LONG);
+    FloorTimeFunctionTestHelper::ValidateLongResult(resultVec, expected, tsValues.size());
+
+    delete resultVec;
+}
+
+// Flink DateTimeUtils.julianDateFloor uses the Julian calendar for julian days <= 2299160
+// and the Gregorian calendar afterwards. 0001-12-31 is the reported bug case: it is
+// 0002-01-02 in the Julian calendar, so FLOOR(YEAR) must be 0002-01-01.
+TEST(FloorTimeTest, FloorDate32JulianGregorianCutoverYear) {
+    std::cout << "=== Test: Floor DATE32 TO YEAR across Julian/Gregorian cutover ===" << std::endl;
+
+    std::vector<int32_t> dateValues = {
+        FloorTimeFunctionTestHelper::DateToDays(1, 12, 31),
+        FloorTimeFunctionTestHelper::DateToDays(1582, 10, 14), // julian == 2299160 (Julian branch)
+        FloorTimeFunctionTestHelper::DateToDays(1582, 10, 15)  // julian == 2299161 (Gregorian branch)
+    };
+
+    std::vector<int32_t> expected = {
+        FloorTimeFunctionTestHelper::DateToDays(2, 1, 1),
+        FloorTimeFunctionTestHelper::DateToDays(1582, 1, 1),
+        FloorTimeFunctionTestHelper::DateToDays(1582, 1, 1)
+    };
+
+    std::vector<std::string> formatValues = {"YEAR", "YEAR", "YEAR"};
+
+    BaseVector* dateVec = FloorTimeFunctionTestHelper::CreateDate32Vector(dateValues);
+    BaseVector* formatVec = FloorTimeFunctionTestHelper::CreateStringVector(formatValues);
+    BaseVector* resultVec = nullptr;
+
+    FloorTimeFunctionTestHelper::ExecuteFloorTime(dateVec, formatVec, resultVec, OMNI_INT);
+    FloorTimeFunctionTestHelper::ValidateDate32Result(resultVec, expected, dateValues.size());
+
+    delete resultVec;
+}
+
+// Covers WEEK/MONTH/QUARTER routing through julianDateFloor on the Julian branch.
+TEST(FloorTimeTest, FloorDate32JulianCutoverUnits) {
+    std::cout << "=== Test: Floor DATE32 WEEK/MONTH/QUARTER on Julian branch ===" << std::endl;
+
+    int32_t date = FloorTimeFunctionTestHelper::DateToDays(1582, 10, 14);
+    std::vector<int32_t> dateValues = {date, date, date, date};
+
+    std::vector<int32_t> expected = {
+        FloorTimeFunctionTestHelper::DateToDays(1582, 1, 1),  // YEAR
+        FloorTimeFunctionTestHelper::DateToDays(1582, 10, 1), // QUARTER
+        FloorTimeFunctionTestHelper::DateToDays(1582, 10, 1), // MONTH
+        FloorTimeFunctionTestHelper::DateToDays(1582, 9, 30)  // WEEK (Sunday)
+    };
+
+    std::vector<std::string> formatValues = {"YEAR", "QUARTER", "MONTH", "WEEK"};
+
+    BaseVector* dateVec = FloorTimeFunctionTestHelper::CreateDate32Vector(dateValues);
+    BaseVector* formatVec = FloorTimeFunctionTestHelper::CreateStringVector(formatValues);
+    BaseVector* resultVec = nullptr;
+
+    FloorTimeFunctionTestHelper::ExecuteFloorTime(dateVec, formatVec, resultVec, OMNI_INT);
+    FloorTimeFunctionTestHelper::ValidateDate32Result(resultVec, expected, dateValues.size());
+
+    delete resultVec;
+}
+
+// TIMESTAMP branch must yield the same calendar result as the DATE branch.
+TEST(FloorTimeTest, FloorTimestampToYearEarlyDates) {
+    std::cout << "=== Test: Floor TIMESTAMP TO YEAR early dates ===" << std::endl;
+
+    std::vector<int64_t> tsValues = {
+        FloorTimeFunctionTestHelper::DateTimeToMillis(1, 12, 31, 12, 0, 0, 0),
+        FloorTimeFunctionTestHelper::DateTimeToMillis(1582, 10, 14, 12, 0, 0, 0)
+    };
+
+    std::vector<int64_t> expected = {
+        FloorTimeFunctionTestHelper::DateTimeToMillis(2, 1, 1, 0, 0, 0, 0),
+        FloorTimeFunctionTestHelper::DateTimeToMillis(1582, 1, 1, 0, 0, 0, 0)
+    };
+
+    std::vector<std::string> formatValues = {"YEAR", "YEAR"};
+
+    BaseVector* tsVec = FloorTimeFunctionTestHelper::CreateLongVector(tsValues);
+    BaseVector* formatVec = FloorTimeFunctionTestHelper::CreateStringVector(formatValues);
+    BaseVector* resultVec = nullptr;
+
+    FloorTimeFunctionTestHelper::ExecuteFloorTime(tsVec, formatVec, resultVec, OMNI_LONG);
+    FloorTimeFunctionTestHelper::ValidateLongResult(resultVec, expected, tsValues.size());
+
+    delete resultVec;
+}
+
+// TIMESTAMP_LTZ FLOOR applies the session timezone (Flink timestampFloor).
+// Zone Asia/Shanghai = +08:00. Inputs are UTC instants built by the helper.
+TEST(FloorTimeTest, FloorTimestampLtzYearWithTz) {
+    std::cout << "=== Test: Floor TIMESTAMP_LTZ TO YEAR with session tz ===" << std::endl;
+
+    std::vector<int64_t> tsValues = {
+        FloorTimeFunctionTestHelper::DateTimeToMillis(2023, 12, 31, 20, 0, 0, 0), // local 2024-01-01 04:00
+        FloorTimeFunctionTestHelper::DateTimeToMillis(2024, 6, 15, 20, 0, 0, 0)   // local 2024-06-16 04:00
+    };
+
+    std::vector<int64_t> expected = {
+        FloorTimeFunctionTestHelper::DateTimeToMillis(2023, 12, 31, 16, 0, 0, 0), // local 2024-01-01 00:00
+        FloorTimeFunctionTestHelper::DateTimeToMillis(2023, 12, 31, 16, 0, 0, 0)  // local 2024-01-01 00:00
+    };
+
+    std::vector<std::string> formatValues = {"YEAR", "YEAR"};
+
+    BaseVector* tsVec = FloorTimeFunctionTestHelper::CreateLongVector(tsValues);
+    BaseVector* formatVec = FloorTimeFunctionTestHelper::CreateStringVector(formatValues);
+    BaseVector* resultVec = nullptr;
+
+    FloorTimeFunctionTestHelper::ExecuteFloorTimeWithTz(tsVec, formatVec, "Asia/Shanghai", resultVec, OMNI_LONG);
+    FloorTimeFunctionTestHelper::ValidateLongResult(resultVec, expected, tsValues.size());
+
+    delete resultVec;
+}
+
+TEST(FloorTimeTest, FloorTimestampLtzMonthWithTz) {
+    std::cout << "=== Test: Floor TIMESTAMP_LTZ TO MONTH with session tz ===" << std::endl;
+
+    std::vector<int64_t> tsValues = {
+        FloorTimeFunctionTestHelper::DateTimeToMillis(2024, 6, 15, 20, 0, 0, 0) // local 2024-06-16 04:00
+    };
+    std::vector<int64_t> expected = {
+        FloorTimeFunctionTestHelper::DateTimeToMillis(2024, 5, 31, 16, 0, 0, 0) // local 2024-06-01 00:00
+    };
+
+    std::vector<std::string> formatValues = {"MONTH"};
+
+    BaseVector* tsVec = FloorTimeFunctionTestHelper::CreateLongVector(tsValues);
+    BaseVector* formatVec = FloorTimeFunctionTestHelper::CreateStringVector(formatValues);
+    BaseVector* resultVec = nullptr;
+
+    FloorTimeFunctionTestHelper::ExecuteFloorTimeWithTz(tsVec, formatVec, "Asia/Shanghai", resultVec, OMNI_LONG);
+    FloorTimeFunctionTestHelper::ValidateLongResult(resultVec, expected, tsValues.size());
+
+    delete resultVec;
+}
+
+TEST(FloorTimeTest, FloorTimestampLtzHourDayWithTz) {
+    std::cout << "=== Test: Floor TIMESTAMP_LTZ TO HOUR/DAY with session tz ===" << std::endl;
+
+    // UTC 2024-06-15 20:30:45 -> local (Asia/Shanghai) 2024-06-16 04:30:45.
+    int64_t ts = FloorTimeFunctionTestHelper::DateTimeToMillis(2024, 6, 15, 20, 30, 45, 0);
+    std::vector<int64_t> tsValues = {ts, ts};
+
+    std::vector<int64_t> expected = {
+        FloorTimeFunctionTestHelper::DateTimeToMillis(2024, 6, 15, 20, 0, 0, 0),  // HOUR: local 04:00
+        FloorTimeFunctionTestHelper::DateTimeToMillis(2024, 6, 15, 16, 0, 0, 0)   // DAY: local 2024-06-16 00:00
+    };
+
+    std::vector<std::string> formatValues = {"HOUR", "DAY"};
+
+    BaseVector* tsVec = FloorTimeFunctionTestHelper::CreateLongVector(tsValues);
+    BaseVector* formatVec = FloorTimeFunctionTestHelper::CreateStringVector(formatValues);
+    BaseVector* resultVec = nullptr;
+
+    FloorTimeFunctionTestHelper::ExecuteFloorTimeWithTz(tsVec, formatVec, "Asia/Shanghai", resultVec, OMNI_LONG);
     FloorTimeFunctionTestHelper::ValidateLongResult(resultVec, expected, tsValues.size());
 
     delete resultVec;

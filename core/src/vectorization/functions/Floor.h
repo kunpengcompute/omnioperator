@@ -9,4 +9,5 @@
 
 namespace omniruntime::vectorization {
 void RegisterFloorFunction(const std::string &name);
+void RegisterFloorWithTzFunction(const std::string &name);
 }

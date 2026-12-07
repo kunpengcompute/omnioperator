@@ -9,4 +9,5 @@
 
 namespace omniruntime::vectorization {
 void RegisterCeilFunction(const std::string &name);
+void RegisterCeilWithTzFunction(const std::string &name);
 }

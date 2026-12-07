@@ -143,83 +143,85 @@ struct CurrentRowTimestampFunction {
 };
 
 /// current_timestamp() -> int64_t (TIMESTAMP_LTZ(3))
+/// Streaming semantics: re-evaluated on every call (mirrors Flink
+/// CurrentTimePointCallGen with isStreaming=true), so each row observes the wall clock at
+/// evaluation time instead of a query/operator-level snapshot.
 template <typename T>
 struct CurrentTimestampFunction {
 
     void initialize(const std::vector<omniruntime::type::DataTypeId> & /*inputTypes*/,
         const config::QueryConfig & /*config*/)
     {
-        millisSinceEpoch_ = detail::UtcMillisSinceEpoch(std::chrono::system_clock::now());
     }
 
     ALWAYS_INLINE Status call(int64_t &result)
     {
-        result = millisSinceEpoch_;
+        result = detail::UtcMillisSinceEpoch(std::chrono::system_clock::now());
         return Status::OK();
     }
-
-private:
-    int64_t millisSinceEpoch_ = 0;
 };
 
 /// localtime() -> int64_t (TIME(3))
+/// Streaming semantics: re-evaluated on every call using the session timezone. The timezone
+/// is captured in initialize(); the time value itself is not cached.
 template <typename T>
 struct LocalTimeFunction {
     void initialize(const std::vector<omniruntime::type::DataTypeId> & /*inputTypes*/,
         const config::QueryConfig &config)
     {
-        const tz::TimeZone *sessionTz = detail::getSessionTimeZone(config);
-        millisSinceMidnight_ = detail::SessionLocalMillisSinceMidnight(std::chrono::system_clock::now(), sessionTz);
+        sessionTz_ = detail::getSessionTimeZone(config);
     }
 
     ALWAYS_INLINE Status call(int64_t &result)
     {
-        result = millisSinceMidnight_;
+        result = detail::SessionLocalMillisSinceMidnight(std::chrono::system_clock::now(), sessionTz_);
         return Status::OK();
     }
 
 private:
-    int64_t millisSinceMidnight_ = 0;
+    const tz::TimeZone *sessionTz_ = nullptr;
 };
 
 /// localtimestamp() -> int64_t (TIMESTAMP(3))
+/// Streaming semantics: re-evaluated on every call using the session timezone. The timezone
+/// is captured in initialize(); the time value itself is not cached.
 template <typename T>
 struct LocalTimestampFunction {
     void initialize(const std::vector<omniruntime::type::DataTypeId> & /*inputTypes*/,
         const config::QueryConfig &config)
     {
-        const tz::TimeZone *sessionTz = detail::getSessionTimeZone(config);
-        millisSinceEpoch_ = detail::SessionLocalWallClockAsUtcMillis(std::chrono::system_clock::now(), sessionTz);
+        sessionTz_ = detail::getSessionTimeZone(config);
     }
 
     ALWAYS_INLINE Status call(int64_t &result)
     {
-        result = millisSinceEpoch_;
+        result = detail::SessionLocalWallClockAsUtcMillis(std::chrono::system_clock::now(), sessionTz_);
         return Status::OK();
     }
 
 private:
-    int64_t millisSinceEpoch_ = 0;
+    const tz::TimeZone *sessionTz_ = nullptr;
 };
 
 /// current_date() -> int32_t (DATE)
+/// Streaming semantics: re-evaluated on every call using the session timezone. The timezone
+/// is captured in initialize(); the date value itself is not cached.
 template <typename T>
 struct CurrentDateFunction {
     void initialize(const std::vector<omniruntime::type::DataTypeId> & /*inputTypes*/,
         const config::QueryConfig &config)
     {
-        const tz::TimeZone *sessionTz = detail::getSessionTimeZone(config);
-        daysSinceEpoch_ = detail::SessionLocalDaysSinceEpoch(std::chrono::system_clock::now(), sessionTz);
+        sessionTz_ = detail::getSessionTimeZone(config);
     }
 
     ALWAYS_INLINE Status call(int32_t &result)
     {
-        result = daysSinceEpoch_;
+        result = detail::SessionLocalDaysSinceEpoch(std::chrono::system_clock::now(), sessionTz_);
         return Status::OK();
     }
 
 private:
-    int32_t daysSinceEpoch_ = 0;
+    const tz::TimeZone *sessionTz_ = nullptr;
 };
 
 } // namespace omniruntime::vectorization

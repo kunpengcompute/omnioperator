@@ -165,28 +165,33 @@ void RegisterFlinkDatetimeFunctions(const std::string &prefix)
     // applied on the Flink path (where QueryConfig.session_timezone is not populated).
     RegisterFlinkUnixTimestampWithTzFunction(prefix + "flink_unix_timestamp_with_tz");
     // Flink LOCALTIME -> TIME(3). Milliseconds since midnight in the session timezone
-    // (Flink falls back to ZoneId.systemDefault() when unset), evaluated once per query.
+    // (Flink falls back to ZoneId.systemDefault() when unset). Streaming semantics: the value
+    // is re-evaluated on every call, mirroring Flink CurrentTimePointCallGen(isStreaming=true).
     RegisterFunction<LocalTimeFunction, int64_t>(prefix + "flink_localtime", {}, OMNI_LONG);
 
     // Flink LOCALTIMESTAMP -> TIMESTAMP(3). Session-local wall-clock time treated as UTC
-    // millis, evaluated once per query.
+    // millis. Streaming semantics: re-evaluated on every call.
     RegisterFunction<LocalTimestampFunction, int64_t>(prefix + "flink_localtimestamp", {}, OMNI_LONG);
 
-    // Flink CURRENT_ROW_TIMESTAMP() / NOW() -> TIMESTAMP_LTZ(3). The true UTC instant is
-    // re-evaluated on every call, where current_timestamp is fixed for the duration of a
-    // query.
+    // Flink CURRENT_ROW_TIMESTAMP() -> TIMESTAMP_LTZ(3). The true UTC instant is re-evaluated
+    // on every call (Flink always treats CURRENT_ROW_TIMESTAMP as record-level).
     RegisterFunction<CurrentRowTimestampFunction, int64_t>(prefix + "flink_current_row_timestamp", {}, OMNI_LONG);
 
-    // Flink CURRENT_DATE -> DATE. Days since the Unix epoch for the session-local date,
-    // evaluated once per query.
+    // Flink CURRENT_DATE -> DATE. Days since the Unix epoch for the session-local date.
+    // Streaming semantics: re-evaluated on every call.
     RegisterFunction<CurrentDateFunction, int32_t>(prefix + "flink_current_date", {}, OMNI_INT);
 
     // Flink FLOOR(<temporal> TO <unit>) -> unit-truncated temporal. Registered as
     // flink_floor_time to keep it distinct from Spark's numeric floor.
     RegisterFloorFunction(prefix + "flink_floor_time");
+    // TIMESTAMP_LTZ variant: (value, unit); reads the session timezone from
+    // QueryConfig, like Flink DateTimeUtils.timestampFloor.
+    RegisterFloorWithTzFunction(prefix + "flink_floor_time_with_tz");
 
     // Flink CEIL(<temporal> TO <unit>) -> unit-rounded-up temporal. Registered as
     // flink_ceil_time to keep it distinct from Spark's numeric ceil.
     RegisterCeilFunction(prefix + "flink_ceil_time");
+    // TIMESTAMP_LTZ variant: (value, unit); reads the session timezone from QueryConfig.
+    RegisterCeilWithTzFunction(prefix + "flink_ceil_time_with_tz");
 }
 }

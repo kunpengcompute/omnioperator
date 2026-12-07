@@ -164,35 +164,35 @@ TEST_F(CurrentDateTest, MatchesSystemLocalDate)
     }
 }
 
-// Batch-mode semantic: all rows in the same batch share one cached value and are never NULL,
-// verified across medium and large batch sizes.
-TEST_F(CurrentDateTest, BatchConstantAndNonNull)
+// Streaming semantics: rows in a batch are never NULL and each value matches the local date
+// around the execution window, verified across medium and large batch sizes.
+TEST_F(CurrentDateTest, NonNullAcrossBatchSizes)
 {
     for (int32_t rowSize : {50, 100, 1000}) {
+        int32_t expectedBefore = GetCurrentLocalDaysSinceEpoch();
         VectorUniquePtr result = ExecuteCurrentDate(rowSize);
+        int32_t expectedAfter = GetCurrentLocalDaysSinceEpoch();
 
         ASSERT_NE(result, nullptr) << "Result is null for rowSize=" << rowSize;
         auto *resultVector = static_cast<Vector<int32_t> *>(result.get());
         ASSERT_NE(resultVector, nullptr) << "Result vector is null for rowSize=" << rowSize;
 
-        ASSERT_FALSE(resultVector->IsNull(0)) << "Row 0 is NULL for rowSize=" << rowSize;
-        int32_t firstValue = resultVector->GetValue(0);
-
         for (int32_t i = 0; i < rowSize; ++i) {
             EXPECT_FALSE(resultVector->IsNull(i))
                 << "current_date should never return NULL - row " << i << " is NULL (rowSize=" << rowSize << ")";
-            EXPECT_EQ(resultVector->GetValue(i), firstValue)
-                << "All rows should share the same current_date value, but row " << i << " has "
-                << resultVector->GetValue(i) << " instead of " << firstValue << " (rowSize=" << rowSize << ")";
+            if (!resultVector->IsNull(i)) {
+                EXPECT_TRUE(AssertDateValueValid(resultVector->GetValue(i), expectedBefore, expectedAfter))
+                    << " rowSize=" << rowSize << " index=" << i;
+            }
         }
     }
 }
 
-// Unit guard + caching semantics via the direct struct path (no session timezone, so this also
-// covers the OS-local fallback). initialize() snapshots the date once; call() must return the
-// same cached value on every invocation. The value must be in day units (not seconds ~1.7e9 or
-// millis ~1.7e12) and match the local date within ±1 day.
-TEST_F(CurrentDateTest, DayUnitsAndCachingSemantics)
+// Unit guard + streaming semantics via the direct struct path (no session timezone, so this also
+// covers the OS-local fallback). initialize() only captures configuration; every call() reads the
+// current date. The value must be in day units (not seconds ~1.7e9 or millis ~1.7e12) and match
+// the local date within ±1 day.
+TEST_F(CurrentDateTest, DayUnitsAndFreshSemantics)
 {
     int32_t expectedBefore = GetCurrentLocalDaysSinceEpoch();
 
@@ -215,10 +215,11 @@ TEST_F(CurrentDateTest, DayUnitsAndCachingSemantics)
                                            << "not in day units.";
     EXPECT_TRUE(AssertDateValueValid(result1, expectedBefore, expectedAfter));
 
+    int32_t expectedSecond = GetCurrentLocalDaysSinceEpoch();
     int32_t result2 = 0;
     EXPECT_TRUE(fn.call(result2).ok()) << "Second call() should return OK status";
-    EXPECT_EQ(result2, result1)
-        << "call() should return the same cached value on repeated calls (caching semantic)";
+    EXPECT_TRUE(AssertDateValueValid(result2, expectedBefore, expectedSecond))
+        << "Second call() should read a fresh local date";
 }
 
 // current_date uses the session timezone (not the OS timezone), verified across representative

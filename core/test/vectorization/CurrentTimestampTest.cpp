@@ -10,6 +10,7 @@
 #include <chrono>
 #include <cmath>
 #include <string>
+#include <thread>
 #include <unordered_map>
 
 #include "test/util/test_util.h"
@@ -54,7 +55,8 @@ protected:
     }
 
     // Create a vector function instance for current_timestamp().
-    // The returned instance has already called initialize() which caches the current timestamp.
+    // Streaming semantics: initialize() only captures configuration; the timestamp is read on
+    // every call().
     static std::unique_ptr<VectorFunction> CreateVectorFunction()
     {
         std::vector<DataTypeId> argTypes = {};
@@ -128,31 +130,35 @@ TEST_F(CurrentTimestampTest, MatchesSystemEpochMillis)
     delete result;
 }
 
-// Merged: ConstantResultAcrossRows + LargeBatch + NonNullableResult
-TEST_F(CurrentTimestampTest, ConstantAndNonNullResult)
+// Merged: ConstantResultAcrossRows + LargeBatch + NonNullableResult.
+// Streaming semantics: rows are no longer required to be identical; every row must be a valid,
+// fresh wall-clock value within the batch execution window.
+TEST_F(CurrentTimestampTest, NonNullResultAcrossLargeBatch)
 {
-    std::cout << "=== Test: current_timestamp constant and non-null result across large batch ===" << std::endl;
+    std::cout << "=== Test: current_timestamp non-null result across large batch (streaming) ===" << std::endl;
 
+    int64_t beforeMillis = GetCurrentEpochMillis();
     int32_t rowSize = 1000;
     BaseVector *result = nullptr;
     ExecuteCurrentTimestamp(rowSize, result);
+    int64_t afterMillis = GetCurrentEpochMillis();
 
     ASSERT_NE(result, nullptr) << "Result is null";
     auto *resultVector = static_cast<Vector<int64_t> *>(result);
     ASSERT_NE(resultVector, nullptr) << "Result vector is null";
 
-    EXPECT_FALSE(resultVector->IsNull(0));
-    int64_t firstValue = resultVector->GetValue(0);
-
     for (int32_t i = 0; i < rowSize; ++i) {
         EXPECT_FALSE(resultVector->IsNull(i)) << "current_timestamp should never return NULL - row " << i;
         if (!resultVector->IsNull(i)) {
-            EXPECT_EQ(resultVector->GetValue(i), firstValue)
-                << "All rows should have the same current_timestamp value, but row " << i << " differs";
+            int64_t actual = resultVector->GetValue(i);
+            EXPECT_GE(actual, beforeMillis - MAX_TIMING_SLACK_MILLIS)
+                << "Row " << i << " value " << actual << " is before the batch started";
+            EXPECT_LE(actual, afterMillis + MAX_TIMING_SLACK_MILLIS)
+                << "Row " << i << " value " << actual << " is after the batch finished";
         }
     }
 
-    std::cout << "Large batch (" << rowSize << " rows): all rows = " << firstValue << " millis since epoch"
+    std::cout << "Large batch (" << rowSize << " rows) value in [" << beforeMillis << ", " << afterMillis << "]"
               << std::endl;
 
     delete result;
@@ -173,7 +179,7 @@ TEST_F(CurrentTimestampTest, DirectStructTest)
 
     int64_t afterMillis = GetCurrentEpochMillis();
 
-    // First call - get the cached value
+    // First call - read a fresh value
     int64_t result1 = 0;
     vectorization::Status status1 = fn.call(result1);
     EXPECT_TRUE(status1.ok()) << "call() should return OK status";
@@ -201,11 +207,16 @@ TEST_F(CurrentTimestampTest, DirectStructTest)
         << ") is above the millis-range upper bound; this indicates the value is "
         << "not in millisecond units.";
 
-    // Second call - should return the same cached value (batch-mode semantic)
+    // Second call - streaming semantic: fresh clock read, non-decreasing and within window.
     int64_t result2 = 0;
     vectorization::Status status2 = fn.call(result2);
+    int64_t afterSecondMillis = GetCurrentEpochMillis();
     EXPECT_TRUE(status2.ok()) << "Second call() should return OK status";
-    EXPECT_EQ(result2, result1) << "call() should return the same cached value on repeated calls";
+    EXPECT_GE(result2, result1) << "current_timestamp should be non-decreasing across calls";
+    EXPECT_GE(result2, beforeMillis - MAX_TIMING_SLACK_MILLIS)
+        << "Second current_timestamp value is before the test started";
+    EXPECT_LE(result2, afterSecondMillis + MAX_TIMING_SLACK_MILLIS)
+        << "Second current_timestamp value is after the test finished";
 }
 
 // current_timestamp must differ from localtimestamp in non-UTC zones 
@@ -304,13 +315,16 @@ TEST_F(CurrentTimestampTest, EmptyBatch)
     delete result;
 }
 
-// New: multi-batch reuse. The same vector function instance is applied to two batches;
+// New: multi-batch reuse. Streaming semantics: reusing the same function instance across
+// batches must read a fresh clock each time, not replay a cached value.
 TEST_F(CurrentTimestampTest, MultiBatchReuse)
 {
-    std::cout << "=== Test: current_timestamp multi-batch reuse returns same cached value ===" << std::endl;
+    std::cout << "=== Test: current_timestamp multi-batch reuse reads fresh clock ===" << std::endl;
 
     auto vectorFunction = CreateVectorFunction();
     ASSERT_NE(vectorFunction, nullptr) << "Function current_timestamp creation failed";
+
+    int64_t beforeMillis = GetCurrentEpochMillis();
 
     // First batch
     int32_t rowSize1 = 3;
@@ -324,26 +338,38 @@ TEST_F(CurrentTimestampTest, MultiBatchReuse)
     int64_t firstBatchValue = resultVector1->GetValue(0);
     EXPECT_GT(firstBatchValue, 0) << "First batch current_timestamp should be > 0";
 
+    // Let the wall clock advance so a cached implementation would be detectable.
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+
     // Second batch (reusing the same function instance)
     int32_t rowSize2 = 4;
     BaseVector *result2 = nullptr;
     ApplyCurrentTimestamp(vectorFunction.get(), rowSize2, result2);
+    int64_t afterMillis = GetCurrentEpochMillis();
     ASSERT_NE(result2, nullptr) << "Second batch result is null";
     auto *resultVector2 = static_cast<Vector<int64_t> *>(result2);
     ASSERT_NE(resultVector2, nullptr) << "Second batch result vector is null";
 
-    // All rows in both batches must share the same cached value
+    int64_t secondBatchValue = resultVector2->GetValue(0);
+    EXPECT_GE(secondBatchValue, firstBatchValue)
+        << "Reusing the function instance across batches must not go backwards";
+    EXPECT_GE(secondBatchValue, beforeMillis - MAX_TIMING_SLACK_MILLIS)
+        << "Second batch value is before the test started";
+    EXPECT_LE(secondBatchValue, afterMillis + MAX_TIMING_SLACK_MILLIS)
+        << "Second batch value is after the test finished";
+
+    // Every row of each batch must be a fresh, in-window wall-clock value.
     for (int32_t i = 0; i < rowSize1; ++i) {
-        EXPECT_EQ(resultVector1->GetValue(i), firstBatchValue)
-            << "First batch row " << i << " should match cached value";
+        EXPECT_GE(resultVector1->GetValue(i), beforeMillis - MAX_TIMING_SLACK_MILLIS);
+        EXPECT_LE(resultVector1->GetValue(i), afterMillis + MAX_TIMING_SLACK_MILLIS);
     }
     for (int32_t i = 0; i < rowSize2; ++i) {
-        EXPECT_EQ(resultVector2->GetValue(i), firstBatchValue)
-            << "Second batch row " << i << " should return the same cached value as the first batch";
+        EXPECT_GE(resultVector2->GetValue(i), beforeMillis - MAX_TIMING_SLACK_MILLIS);
+        EXPECT_LE(resultVector2->GetValue(i), afterMillis + MAX_TIMING_SLACK_MILLIS);
     }
 
-    std::cout << "Both batches returned identical cached value: " << firstBatchValue << " millis since epoch"
-              << std::endl;
+    std::cout << "First batch value: " << firstBatchValue << ", second batch value: " << secondBatchValue
+              << " millis since epoch" << std::endl;
 
     delete result1;
     delete result2;
