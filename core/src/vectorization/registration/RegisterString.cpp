@@ -265,6 +265,15 @@ void RegisterStringFunctions(const std::string &prefix)
         prefix + "split_part", {OMNI_CHAR, OMNI_VARCHAR, OMNI_LONG}, OMNI_VARCHAR);
     RegisterFunction<SplitPartFunction, std::string, std::string_view, std::string_view, int64_t>(
         prefix + "split_part", {OMNI_CHAR, OMNI_CHAR, OMNI_LONG}, OMNI_VARCHAR);
+    // Spark passes an INT ordinal and uses different missing-field and empty-delimiter semantics.
+    RegisterFunction<SparkSplitPartFunction, std::string, std::string_view, std::string_view, int32_t>(
+        prefix + "split_part", {OMNI_VARCHAR, OMNI_VARCHAR, OMNI_INT}, OMNI_VARCHAR);
+    RegisterFunction<SparkSplitPartFunction, std::string, std::string_view, std::string_view, int32_t>(
+        prefix + "split_part", {OMNI_VARCHAR, OMNI_CHAR, OMNI_INT}, OMNI_VARCHAR);
+    RegisterFunction<SparkSplitPartFunction, std::string, std::string_view, std::string_view, int32_t>(
+        prefix + "split_part", {OMNI_CHAR, OMNI_VARCHAR, OMNI_INT}, OMNI_VARCHAR);
+    RegisterFunction<SparkSplitPartFunction, std::string, std::string_view, std::string_view, int32_t>(
+        prefix + "split_part", {OMNI_CHAR, OMNI_CHAR, OMNI_INT}, OMNI_VARCHAR);
 
     // translate(string, match, replace) -> varchar
     // Translates characters in string that match characters in match to corresponding characters in replace.
