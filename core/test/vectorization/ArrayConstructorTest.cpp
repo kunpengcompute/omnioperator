@@ -8,6 +8,7 @@
 #include <vector>
 #include <limits>
 #include <cmath>
+#include <memory>
 
 #include "test/util/test_util.h"
 #include "vectorization/registration/Register.h"
@@ -1541,12 +1542,12 @@ TEST_F(ArrayConstructorTest, DictionaryEncodedLongArray)
 
     // The native ORC reader dictionary-encodes low-cardinality columns, so the array arguments
     // can arrive as dictionary vectors instead of flat ones.
-    auto *dictValues = new Vector<int64_t>(3);
+    auto dictValues = std::make_unique<Vector<int64_t>>(3);
     dictValues->SetValue(0, 100L);
     dictValues->SetValue(1, 200L);
     dictValues->SetValue(2, 300L);
     int indices[4] = { 2, 0, 1, 2 };
-    auto *dictCol = VectorHelper::CreateDictionaryVector(indices, rowSize, dictValues, OMNI_LONG);
+    auto *dictCol = VectorHelper::CreateDictionaryVector(indices, rowSize, dictValues.get(), OMNI_LONG);
 
     auto *flatCol = new Vector<int64_t>(rowSize);
     flatCol->SetValue(0, 10L);
