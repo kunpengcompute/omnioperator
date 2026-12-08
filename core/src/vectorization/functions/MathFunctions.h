@@ -537,10 +537,10 @@ namespace omniruntime::vectorization {
                 // enough to overflow `a * factor` (e.g. Double.MAX_VALUE with a positive
                 // scale) must round to itself rather than to +/-Infinity. At magnitudes
                 // >= 2^(mantissa bits) the value has no representable fractional part, so
-                // rounding at these scales is an identity operation.
+                // rounding at a nonnegative scale is an identity operation.
                 const int mantissaBits = std::is_same_v<TInput, float> ? 24 : 53;
                 const TInput largeThreshold = static_cast<TInput>(std::ldexp(1.0, mantissaBits));
-                if (std::abs(a) >= largeThreshold) {
+                if (scale >= 0 && std::abs(a) >= largeThreshold) {
                     result = a;
                     return Status::OK();
                 }

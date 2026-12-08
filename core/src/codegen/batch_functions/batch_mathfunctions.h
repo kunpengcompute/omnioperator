@@ -7,6 +7,7 @@
 
 #include <iostream>
 #include <cmath>
+#include <type_traits>
 
 #ifdef _WIN32
 #define DLLEXPORT __declspec(dllexport)
@@ -163,9 +164,8 @@ extern "C" DLLEXPORT void BatchRoundLong(int64_t *num, int32_t *decimals, bool *
 template <typename T>
 extern DLLEXPORT void BatchRound(T *num, int32_t *decimals, bool *isAnyNull, T *output, int32_t rowCnt)
 {
-    int32_t tenthPower = 10;
-    double factor = std::pow(tenthPower, decimals[0]);
-    const T largeThreshold = static_cast<T>(std::ldexp(1.0, std::is_same_v<T, float> ? 24 : 53));
+    const int32_t scale = decimals[0];
+    const double factor = std::pow(10, scale);
 
     for (int i = 0; i < rowCnt; ++i) {
         if (std::isnan(num[i]) || std::isinf(num[i])) {
@@ -173,14 +173,12 @@ extern DLLEXPORT void BatchRound(T *num, int32_t *decimals, bool *isAnyNull, T *
             continue;
         }
 
-        if (std::fabs(num[i]) >= largeThreshold) {
-            output[i] = num[i];
-            continue;
-        }
-
-        if (num[i] < 0) {
-            output[i] = -(std::round(-num[i] * factor) / factor);
-            continue;
+        if constexpr (std::is_floating_point_v<T>) {
+            const T largeThreshold = static_cast<T>(std::ldexp(1.0, std::is_same_v<T, float> ? 24 : 53));
+            if (scale >= 0 && std::fabs(num[i]) >= largeThreshold) {
+                output[i] = num[i];
+                continue;
+            }
         }
 
         output[i] = std::round(num[i] * factor) / factor;
