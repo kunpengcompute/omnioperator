@@ -1,5 +1,7 @@
 # 用户指南<a name="ZH-CN_TOPIC_0000002547462879"></a>
 
+本文档介绍OmniOperator算子加速特性在Spark和Hive引擎上的使用与维护方法，包括SparkExtension、Gluten和HiveExtension的使能配置、算子和表达式支持范围、参数配置、性能测试、升级与卸载，以及可选UDF插件的使用指导。
+
 ## 使用特性<a name="ZH-CN_TOPIC_0000002515743064"></a>
 
 ### 在Spark引擎上的应用<a name="ZH-CN_TOPIC_0000002547382891"></a>
@@ -10,7 +12,7 @@
 
 在Spark引擎中应用OmniOperator算子加速特性时，可以选择在SparkExtension或Gluten中使能该特性。根据具体场景和需求，选择合适的使能方式，可最大化加速效果。
 
-如果使用的是Spark 3.3.1、Spark 3.4.3、Spark 3.5.2，建议优先选择通过Gluten框架启用OmniOperator；如果使用的是Spark其他版本，则可以选择通过用SparkExtension框架启用OmniOperator。
+如果使用的是Spark 3.3.1、Spark 3.4.3、Spark 3.5.2，建议优先选择通过Gluten框架启用OmniOperator；如果使用的是Spark其他版本，则可以选择通过SparkExtension框架启用OmniOperator。
 
 如果选择通过SparkExtension框架启用OmniOperator，需要用户安装对应的Spark以及与之匹配的SparkExtension，Spark的安装要求见《[安装指南](installation_guide.md)》。本小节将介绍SparkExtension的安装步骤、安装后的配置方法，以及如何将OmniOperator算子加速特性应用到Spark引擎中。
 
@@ -31,7 +33,7 @@
 |状态| 说明                                                               |
 |--|------------------------------------------------------------------|
 |S| 表示支持该算子或表达式。                                                     |
-|PS| 表示部分支持该算子或表达式，但存在一些限定条件。具体的限定条件请参见[项目介绍](../../README.md)中的约束与限制。 |
+|PS| 表示部分支持该算子或表达式，但存在一些限定条件。具体的限定条件请参见《[项目介绍](../../README.md)》中的约束与限制。 |
 |NS| 表示不支持该算子或表达式。                                                    |
 |NA| 表示不涉及该算子或表达式。开源版本Spark也没有此输入场景。                                  |
 |NA-2| 表示基于开源版本Spark实现的上下文函数，不涉及OmniOperator算子加速。                       |
@@ -212,13 +214,13 @@ OmniOperator算子加速安装所需Spark引擎扩展包和OmniOperator算子加
 
 >![](public_sys-resources/icon-note.gif) **说明：** 
 >
->- boostkit-omniop-spark-3.1.1-2.0.0-aarch64.zip中包含boostkit-omniop-spark-3.1.1-2.0.0-aarch64-openeuler.zip（NEON实现）和boostkit-omniop-spark-3.1.1-2.0.0-aarch64-openeuler-sve.zip（sve实现）两个包， 依据机型是否支持NEON、SVE指令进行选择。下文以boostkit-omniop-spark-3.1.1-2.0.0-aarch64-openeuler.zip（NEON实现）为例进行说明。如需在支持SVE指令的服务器上安装SVE实现的依赖包，将下文的boostkit-omniop-spark-3.1.1-2.0.0-aarch64-openeuler.zip换成boostkit-omniop-spark-3.1.1-2.0.0-aarch64-openeuler-sve.zip即可。
+>- boostkit-omniop-spark-3.1.1-2.0.0-aarch64.zip中包含boostkit-omniop-spark-3.1.1-2.0.0-aarch64-openeuler.zip（NEON实现）和boostkit-omniop-spark-3.1.1-2.0.0-aarch64-openeuler-sve.zip（sve实现）两个包，依据机型是否支持NEON、SVE指令进行选择。下文以boostkit-omniop-spark-3.1.1-2.0.0-aarch64-openeuler.zip（NEON实现）为例进行说明。如需在支持SVE指令的服务器上安装SVE实现的依赖包，将下文的boostkit-omniop-spark-3.1.1-2.0.0-aarch64-openeuler.zip换成boostkit-omniop-spark-3.1.1-2.0.0-aarch64-openeuler-sve.zip即可。
 >- 请根据OS类型选择对应的依赖包，以下安装步骤以openEuler 22.03系统为例，对应`Dependency_library_openeuler22.03.zip`。
 
 **安装SparkExtension 3.1.1<a name="section3748143825311"></a>**
 
 1. 安装Spark引擎。请参见《[安装指南](installation_guide.md)》中的“操作系统和软件要求”。
-2. 下载SparkExtension插件包并解压。
+2. 下载并上传SparkExtension插件包。
 
     从《[安装指南](installation_guide.md)》中的“软件安装包获取”下载得到boostkit-omniop-spark-3.1.1-2.0.0-aarch64.zip，并上传至管理节点的`/opt/omni-operator/`目录下。
 
@@ -295,7 +297,7 @@ OmniOperator算子加速安装所需Spark引擎扩展包和OmniOperator算子加
 **安装SparkExtension 3.3.1<a name="section168801148145411"></a>**
 
 1. 安装Spark引擎。具体请参见《[安装指南](installation_guide.md)》中的“操作系统和软件要求”。
-2. 下载SparkExtension插件包并解压。
+2. 下载并上传SparkExtension插件包。
 
     从《[安装指南](installation_guide.md)》中的“软件安装包获取”下载得到boostkit-omniop-spark-3.3.1-2.0.0-aarch64.zip，并上传至管理节点的`/opt/omni-operator/`目录下。
 
@@ -370,8 +372,8 @@ OmniOperator算子加速安装所需Spark引擎扩展包和OmniOperator算子加
 
 **安装SparkExtension 3.4.3<a name="section1522624995214"></a>**
 
-1. 安装Spark引擎。具体请《[安装指南](installation_guide.md)》中的“操作系统和软件要求”。
-2. 下载SparkExtension插件包并解压。
+1. 安装Spark引擎。具体请参见《[安装指南](installation_guide.md)》中的“操作系统和软件要求”。
+2. 下载并上传SparkExtension插件包。
 
     从《[安装指南](installation_guide.md)》中的“软件安装包获取”下载得到boostkit-omniop-spark-3.4.3-2.0.0-aarch64.zip，并上传至管理节点的`/opt/omni-operator/`目录下。
 
@@ -447,7 +449,7 @@ OmniOperator算子加速安装所需Spark引擎扩展包和OmniOperator算子加
 **安装SparkExtension 3.5.2<a name="section18509455195219"></a>**
 
 1. 安装Spark引擎。具体请参见《[安装指南](installation_guide.md)》中的“操作系统和软件要求”。
-2. 下载SparkExtension插件包并解压。
+2. 下载并上传SparkExtension插件包。
 
     从《[安装指南](installation_guide.md)》中的“软件安装包获取”下载得到boostkit-omniop-spark-3.5.2-2.0.0-aarch64.zip，并上传至管理节点的`/opt/omni-operator/`目录下。
 
@@ -520,7 +522,7 @@ OmniOperator算子加速安装所需Spark引擎扩展包和OmniOperator算子加
     source ~/.bashrc
     ```
 
-##### 配置Spark配置文件<a name="ZH-CN_TOPIC_0000002515743054"></a>
+##### 配置Spark配置文件<a name="ZH-CN_TOPIC_0000002515743054" id="config-spark-extension"></a>
 
 安装完Spark引擎后，还需在OmniOperator算子加速的配置文件中添加相应的Spark参数，才能正常执行业务。
 
@@ -726,7 +728,7 @@ Spark使用交互式页面命令行来执行SQL任务。如果需要确认SparkE
 
             ```shell
             cd /usr/local/spark/conf
-            cp spark-defaults.conf spark-defaults-omnioperator.con
+            cp spark-defaults.conf spark-defaults-omnioperator.conf
             ```
 
         2. 修改spark-defaults-omnioperator.conf文件权限为640。
@@ -835,8 +837,8 @@ Spark使用交互式页面命令行来执行SQL任务。如果需要确认SparkE
             ```
 
         >![](public_sys-resources/icon-note.gif) **说明：** 
-        >- hdfs://server1:9000/user/root/omni-operator.tar.gz\#omni：依据用户Hadoop的core-site.xml中配置的fs.defaultFS实际值设置`hdfs://server1:9000`。`/user/root/omni-operator.tar.gz`用户可自行定义，与[2](#config-spark)的操作关联。`\#omni`表示实际运行时omni-operator.tar.gz解压的目录，用户可自行定义。
-        >- 上述启动命令为Yarn模式使用，若使用local模式启动SparkExtension插件，需将`--master yarn`改为`--master local`，同时在启动前需在所有节点的`~/.bashrc`文件中添加`export LD_PRELOAD=/opt/omni-operator/lib/libjemalloc.so.2`并更新环境变量。启动命令中`$\{PWD\}/omni`全部替换为`/opt`。
+        >- hdfs://server1:9000/user/root/omni-operator.tar.gz\#omni：依据用户Hadoop的core-site.xml中配置的fs.defaultFS实际值设置`hdfs://server1:9000`。`/user/root/omni-operator.tar.gz`用户可自行定义，与[配置Spark配置文件](#config-spark-extension)中步骤2的操作关联。`#omni`表示实际运行时omni-operator.tar.gz解压的目录，用户可自行定义。
+        >- 上述启动命令为Yarn模式使用，若使用local模式启动SparkExtension插件，需将`--master yarn`改为`--master local`，同时在启动前需在所有节点的`~/.bashrc`文件中添加`export LD_PRELOAD=/opt/omni-operator/lib/libjemalloc.so.2`并更新环境变量。启动命令中`${PWD}/omni`全部替换为`/opt`。
 
     SparkExtension相关的启动参数信息如[**表 2** SparkExtension相关启动参数信息](#SparkExtension相关启动参数信息)所示。
 
@@ -858,14 +860,14 @@ Spark使用交互式页面命令行来执行SQL任务。如果需要确认SparkE
     |spark.omni.sql.columnar.takeOrderedAndProject|true|是否启用列式TakeOrderedAndProject，true表示启用，false表示关闭。|
     |spark.omni.sql.columnar.shuffledHashJoin|true|是否启用列式ShuffledHashJoin，true表示启用，false表示关闭。|
     |spark.shuffle.columnar.shuffleSpillBatchRowNum|10000|Shuffle输出的每个batch中包含数据的行数。请根据实际环境的内存调整参数，可以适当增大此参数，从而减少写入磁盘文件的批次，提升写入速度。|
-    |spark.shuffle.columnar.shuffleSpillMemoryThreshold|2147483648|Shuffle内存溢写上限，Shuffle内存上限达到缺省值时会发生溢写，单位：Byte。请根据实际环境的内存调整参数，可以适当增大此参数，从而减少Shuffle内存溢写到磁盘文件次数，减少磁盘IO操作。|
+    |spark.shuffle.columnar.shuffleSpillMemoryThreshold|2147483648|Shuffle内存溢写上限，Shuffle内存上限达到缺省值时会发生溢写，单位：Byte。请根据实际环境的内存调整参数，可以适当增大此参数，从而减少Shuffle内存溢写到磁盘文件次数，减少磁盘I/O操作。|
     |spark.omni.sql.columnar.sortMergeJoin.fusion|false|是否开启sortMergeJoin融合，true表示和sort子节点融合，false表示和sort子节点不融合。|
     |spark.shuffle.columnar.compressBlockSize|65536|Shuffle数据压缩块大小，单位：Byte。请根据实际环境的内存调整参数，建议采用缺省值。|
     |spark.sql.execution.columnar.maxRecordsPerBatch|4096|列式Shuffle初始化Buffer大小，单位：Byte。请根据实际环境的内存调整参数，可以适当增大此参数，从而减少Shuffle读写次数，提升性能。|
     |spark.shuffle.compress|true|Shuffle是否开启压缩。true表示压缩，false表示不压缩。|
     |spark.io.compression.codec|lz4|Shuffle压缩格式。支持uncompressed、zlib、snappy、lz4和zstd格式。|
-    |spark.omni.sql.columnar.sortSpill.rowThreshold|214783647|sort算子溢写触发条件，处理数据行超过此值触发溢写，单位：行。请根据实际环境的内存调整参数，可以适当增大此参数，从而减少sort算子溢写到磁盘文件的次数，减少磁盘IO操作。|
-    |spark.omni.sql.columnar.sortSpill.memFraction|90|sort算子溢写触发条件，处理数据使用堆外内存超过此百分比触发溢写，与堆外内存总大小参数spark.memory.offHeap.size同时使用。请根据实际环境的内存调整参数，可以适当增大此参数，从而减少sort算子溢写到磁盘文件的次数，减少磁盘IO操作。|
+    |spark.omni.sql.columnar.sortSpill.rowThreshold|214783647|sort算子溢写触发条件，处理数据行超过此值触发溢写，单位：行。请根据实际环境的内存调整参数，可以适当增大此参数，从而减少sort算子溢写到磁盘文件的次数，减少磁盘I/O操作。|
+    |spark.omni.sql.columnar.sortSpill.memFraction|90|sort算子溢写触发条件，处理数据使用堆外内存超过此百分比触发溢写，与堆外内存总大小参数spark.memory.offHeap.size同时使用。请根据实际环境的内存调整参数，可以适当增大此参数，从而减少sort算子溢写到磁盘文件的次数，减少磁盘I/O操作。|
     |spark.omni.sql.columnar.broadcastJoin.shareHashtable|true|在Broadcast Join场景下，是否开启builder侧只构建一份hash table，并允许所有lookup join侧共用。true表示开启，false表示关闭。|
     |spark.omni.sql.columnar.sortSpill.dirDiskReserveSize|10737418240|sort溢写磁盘预留可用空间大小，如果实际小于此值会抛异常，单位：Byte。根据实际环境的磁盘容量和业务场景调整参数，建议不超过业务数据大小，取值上限为实际环境的磁盘容量大小。|
     |spark.omni.sql.columnar.sortSpill.enabled|false|sort算子是否开启溢写能力。true表示开启溢写能力，false表示关闭。|
@@ -874,7 +876,7 @@ Spark使用交互式页面命令行来执行SQL任务。如果需要确认SparkE
     |spark.sql.shuffle.partitions|200|Spark执行聚合操作或者Join操作时的Shuffle分区数。|
     |spark.sql.adaptive.enabled|false|是否启用自适应查询执行优化，可以在查询执行过程中动态地调整执行计划，true开启，false关闭。|
     |spark.executorEnv.MALLOC_CONF|narenas:1|控制Spark中每一个Executor进程中的内存分配策略。|
-    |spark.sql.autoBroadcastJoinThreshold|10M|控制在执行Join操作时使用boradcastjoin小表的阈值大小。|
+    |spark.sql.autoBroadcastJoinThreshold|10M|控制在执行Join操作时使用broadcast join小表的阈值大小。|
     |spark.sql.broadcastTimeout|300|控制广播小表到其它节点的超时时间。|
     |spark.omni.sql.columnar.fusion|false|是否把多个算子融合成一个算子。true表示是，false表示否。|
     |spark.locality.wait|3|数据本地化等待时长。|
@@ -888,7 +890,7 @@ Spark使用交互式页面命令行来执行SQL任务。如果需要确认SparkE
     |spark.omni.sql.columnar.RewriteSelfJoinInInPredicate|false|是否启用将in表达式中的self join转换为hashagg，删除没用到的列，减少数据量。true表示开启，false表示关闭。|
     |spark.sql.execution.filterMerge.enabled|false|是否开启将在同一个表上的结构相似的多个表达式合并处理，减少Scan数据量。true表示开启，false表示关闭。|
     |spark.omni.sql.columnar.dedupLeftSemiJoin|false|是否启用对leftsemi join右表去重，减少join数据量。true表示开启，false表示关闭。|
-    |spark.omni.sql.columnar.radixSort.enabled|false|是否开启基数排序优化，当单个任务排序行数超过阈值后，调用基数排序，默认值100,0000。true表示开启，false表示关闭。|
+    |spark.omni.sql.columnar.radixSort.enabled|false|是否开启基数排序优化，当单个任务排序行数超过阈值后，调用基数排序，默认值1,000,000。true表示开启，false表示关闭。|
     |spark.sql.join.columnar.preferShuffledHashJoin|false|是否开启尽可能使用ShuffledHashJoin。true表示开启，false表示关闭。|
     |spark.sql.adaptive.skewedJoin.enabled|false|是否开启自适应倾斜连接优化。自适应倾斜连接优化会在连接操作中检测到数据倾斜的情况下，自动采用一些特殊的连接算法来处理倾斜数据，从而提高连接操作的效率。true表示开启，false表示关闭。|
     |spark.sql.adaptive.coalescePartitions.minPartitionNum|1|合并后的最小Shuffle分区数。如果不设置，默认为Spark集群的默认并行度。|
@@ -903,11 +905,11 @@ Spark使用交互式页面命令行来执行SQL任务。如果需要确认SparkE
     |spark.omni.sql.columnar.unixTimeFunc.enabled|true|是否启用from_unixtime和unix_timestamp表达式，true表示启用，false表示关闭。|
     |spark.sql.orc.filterPushdown|true|控制ORC文件格式的数据查询时是否启用谓词下推功能。|
     |spark.omni.sql.columnar.windowGroupLimit|true|是否启用列式WindowGroupLimit算子，true表示启用，false表示关闭。|
-    |spark.omni.sql.columnar.catalog.cache.size|128|设置缓存Catelog元数据的缓存空间大小。小于或等于0时为关闭缓存功能。|
-    |spark.omni.sql.columnar.catalog.cache.expire.time|600|设置缓存Catelog元数据的缓存过期时间，默认为600秒。|
+    |spark.omni.sql.columnar.catalog.cache.size|128|设置缓存Catalog元数据的缓存空间大小。小于或等于0时为关闭缓存功能。|
+    |spark.omni.sql.columnar.catalog.cache.expire.time|600|设置缓存Catalog元数据的缓存过期时间，默认为600秒。|
     |spark.omni.sql.columnar.vec.predicate.enabled|false|是否开启向量化谓词下推功能，true表示开启，false表示关闭。|
     |spark.omni.sql.columnar.numaBinding|false|是否开启NUMA绑定，仅NUMA架构支持，true表示开启，false表示关闭。如果开启NUMA绑定，Spark启动参数需要指定--conf spark.plugins=com.huawei.boostkit.spark.OmniSparkPlugin，同时也需要指定spark.omni.sql.columnar.coreRange参数。|
-    |spark.omni.sql.columnar.coreRange|空|开启NUMA绑定时需要指定，表示运行机器的各NUMA核ID范围，不同NUMA间用'|'分割。如4NUMA架构96核机器参数：0-23|24-47|48-71|72-95。|
+    |spark.omni.sql.columnar.coreRange|空|开启NUMA绑定时需要指定，表示运行机器的各NUMA核ID范围，不同NUMA间用'\|'分割。如4NUMA架构96核机器参数：0-23\|24-47\|48-71\|72-95。|
 
 2. 验证SparkExtension是否生效。
 
@@ -916,7 +918,7 @@ Spark使用交互式页面命令行来执行SQL任务。如果需要确认SparkE
     >![](public_sys-resources/icon-note.gif) **说明：** 
     >建议同时启动两个命令行界面，并在每个窗口中分别启动SparkExtension和开源版本Spark-SQL，方便对比。
 
-    ```shell
+    ```sql
     set spark.sql.adaptive.enabled=false;
     explain select i_item_id
         ,i_item_desc
@@ -946,7 +948,7 @@ Spark使用交互式页面命令行来执行SQL任务。如果需要确认SparkE
 
     在SparkExtension和开源版本Spark-SQL交互式命令行窗口分别运行以下SQL语句。
 
-    ```shell
+    ```sql
     set spark.sql.adaptive.enabled=false;
     select i_item_id
         ,i_item_desc
@@ -990,7 +992,7 @@ Spark使用交互式页面命令行来执行SQL任务。如果需要确认SparkE
 
 在Spark引擎中应用OmniOperator算子加速特性时，可以选择在SparkExtension或Gluten中使能该特性。根据具体场景和需求，选择合适的使能方式，可最大化加速效果。
 
-如果使用的是Spark 3.3.1、Spark 3.4.3、Spark 3.5.2，建议优先选择通过Gluten框架启用OmniOperator；如果使用的是Spark其他版本，则可以选择通过用SparkExtension框架启用OmniOperator。
+如果使用的是Spark 3.3.1、Spark 3.4.3、Spark 3.5.2，建议优先选择通过Gluten框架启用OmniOperator；如果使用的是Spark其他版本，则可以选择通过SparkExtension框架启用OmniOperator。
 
 如果选择通过Gluten框架启用OmniOperator，需要用户安装Spark和配套的Gluten依赖包，Spark的安装要求请参见《[安装指南](installation_guide.md)》的“操作系统和软件要求”。小节将介绍Gluten的安装步骤、安装后的配置方法，以及如何将OmniOperator算子加速特性应用到Spark引擎中。
 
@@ -998,11 +1000,11 @@ Spark使用交互式页面命令行来执行SQL任务。如果需要确认SparkE
 
 介绍Spark引擎在Gluten上使用OmniOperator算子加速特性时，OmniOperator算子加速特性支持的算子、表达式及其数据类型列表。
 
-在Gluten上使用OmniOperator算子加速特性时，该特性支持的算子、表达式、函数如[**表 2** 支持算子列表](#支持算子列表_1)和[支持表达式列表](#section5353103435216)所示，表格中使用符号表示算子和表达式是否支持，符号的含义请参见[**表 1** 算子和表达式支持表格中符号的含义](#算子和表达式支持表格中符号的含义_1)。
+在Gluten上使用OmniOperator算子加速特性时，该特性支持的算子、表达式、函数如[**表 2** 支持算子列表](#支持算子列表_1)和[支持表达式列表](#支持表达式列表_1)所示，表格中使用符号表示算子和表达式是否支持，符号的含义请参见[**表 1** 算子和表达式支持表格中符号的含义](#算子和表达式支持表格中符号的含义_1)。
 
 >![](public_sys-resources/icon-notice.gif) **须知：** 
 >
->- [支持算子列表](#section176711256181910)和[支持表达式列表](#section5353103435216)中仅描述了OmniOperator算子加速特性支持或涉及的数据类型，未展示的数据类型（CALENDAR/UDT）是OmniOperator算子加速特性不支持的。
+>- [支持算子列表](#section176711256181910_gluten)和[支持表达式列表](#支持表达式列表_1)中仅描述了OmniOperator算子加速特性支持或涉及的数据类型，未展示的数据类型（CALENDAR/UDT）是OmniOperator算子加速特性不支持的。
 >- 如果使用OmniOperator算子加速特性不支持的算子和表达式，会导致执行计划回退为开源版本执行，对性能会有影响。
 >- 可能与Spark原生计算结果精度不一致的场景：cast表达式（浮点类型 -> 字符串、浮点类型 -> decimal）、log表达式。
 >- OmniOperator使用re2正则引擎来支持正则类函数，re2不支持Perl类正则的环式断言。为提前识别此类情况，故而仅支持常量正则表达式。
@@ -1015,13 +1017,13 @@ Spark使用交互式页面命令行来执行SQL任务。如果需要确认SparkE
 |状态|说明|
 |--|--|
 |S|表示支持该算子或表达式。|
-|PS|表示部分支持该算子或表达式，但存在一些限定条件。具体的限定条件请参见。|
+|PS|表示部分支持该算子或表达式，但存在一些限定条件。具体的限定条件请参见《[项目介绍](../../README.md)》中的约束与限制。|
 |NS|表示不支持该算子或表达式。|
 |NA|表示不涉及该算子或表达式。开源版本Spark也没有此输入场景。|
 |NA-2|表示基于开源版本Spark实现的上下文函数，不涉及OmniOperator算子加速特性。|
 |[Blank Cell]|表示不适用或需要确认。|
 
-**支持算子列表<a name="section176711256181910"></a>**
+**支持算子列表<a name="section176711256181910_gluten" id="section176711256181910_gluten"></a>**
 
 Spark引擎使用OmniOperator算子加速特性支持的算子情况如[**表 2** 支持算子列表](#支持算子列表_1)所示。
 
@@ -1069,16 +1071,16 @@ Spark引擎使用OmniOperator算子加速特性支持的算子情况如[**表 2*
 - Union算子支持基础类型和Array/Map/Struct。
 - Project算子支持基础类型和Array/Map/Struct。
 - Filter算子支持基础类型和Array/Map/Struct。
-- SortExec算子支持基础类型和Array/Map/Struct
+- SortExec算子支持基础类型和Array/Map/Struct。
 - SortMergeJoinExec算子支持基础类型和Array/Map/Struct。
 - WindowExec算子支持基础类型和Array/Map/Struct。
 - 实现ObjectHashAggregateExec并支持基础类型和Array/Map/Struct。
 - 实现InsertIntoHiveTable并支持基础类型和Array/Map/Struct。
 - 实现GenerateExec并支持基础类型及Array/Map/Struct。
 - 实现HiveTableScanExec并支持基础类型及Array/Map/Struct。
-- 新增数据湖格式Iceberg 1.5.0 、Delta Lake 3.2.0、Hudi 0.15.0读写支持。
+- 新增数据湖格式Iceberg 1.5.0、Delta Lake 3.2.0、Hudi 0.15.0读写支持。
 
-**表 3** 支持表达式列表<a id="支持表达式列表"></a>
+**表 3** 支持表达式列表<a id="支持表达式列表_1"></a>
 
 | **表达式**             | **OmniOperator算子加速支持状态** | **函数类型**        | **OmniOperator算子加速限制描述**                             | **BOOLEAN** | **BYTE** | **SHORT** | **INT** | **LONG** | **FLOAT** | **DOUBLE** | **STRING** | **DATE** | **TIMESTAMP** | **DECIMAL** | **BINARY** | **ARRAY** | **MAP** | **STRUCT** |
 | ---------------------- | -------------------------------- | ------------------- | ------------------------------------------------------------ | ----------- | -------- | --------- | ------- | -------- | --------- | ---------- | ---------- | -------- | ------------- | ----------- | ---------- | --------- | ------- | ---------- |
@@ -1182,12 +1184,12 @@ Spark引擎使用OmniOperator算子加速特性支持的算子情况如[**表 2*
 | coalesce               | S                                | Scalar Functions    | -                                                            | S           | S        | S         | S       | S        | S         | S          | S          | S        | S             | S           | S          | S         | S       | S          |
 | from_unixtime          | S                                | Scalar Functions    | 支持的类型指示了第一个参数的支持情况，仅支持format为yyyy-MM-dd和yyyy-MM-dd HH:mm:ss的情况，且时区需要在"GMT+08:00","Asia/Beijing","Asia/Shanghai"之中 | NA          | NS       | CS        | CS      | S        | NS        | CS         | CS         | NA       | NA            | CS          | NA         | NA        | NA      | NA         |
 
-**表 3** 支持表达式列表<a id="支持表达式列表"></a>（续1）
+**表 3** 支持表达式列表<a id="支持表达式列表_1_续1"></a>（续1）
 
 | **表达式**          | **OmniOperator算子加速支持状态** | **函数类型**        | **OmniOperator算子加速限制描述**                             | **BOOLEAN** | **BYTE** | **SHORT** | **INT** | **LONG** | **FLOAT** | **DOUBLE** | **STRING** | **DATE** | **TIMESTAMP** | **DECIMAL** | **BINARY** | **ARRAY** | **MAP** | **STRUCT** |
 | ------------------- | -------------------------------- | ------------------- | ------------------------------------------------------------ | ----------- | -------- | --------- | ------- | -------- | --------- | ---------- | ---------- | -------- | ------------- | ----------- | ---------- | --------- | ------- | ---------- |
 | greatest            | S                                | Scalar Functions    | -                                                            | S           | S        | S         | S       | S        | S         | S          | S          | S        | S             | S           | S          | NS        | NA      | NS         |
-| unix_timestamp      | S                                | Scalar Functions    | 支持的类型指示了第一个参数的支持情况 ，timeExp仅支持String/Date，format仅支持yyyy-MM-dd和yyyy-MM-dd HH:mm:ss的情况，且时区需要在"GMT+08:00","Asia/Beijing","Asia/Shanghai"之中 | NA          | NA       | NA        | NA      | NA       | NA        | NA         | S          | S        | NS            | NA          | NA         | NA        | NA      | NA         |
+| unix_timestamp      | S                                | Scalar Functions    | 支持的类型指示了第一个参数的支持情况，timeExp仅支持String/Date，format仅支持yyyy-MM-dd和yyyy-MM-dd HH:mm:ss的情况，且时区需要在"GMT+08:00","Asia/Beijing","Asia/Shanghai"之中 | NA          | NA       | NA        | NA      | NA       | NA        | NA         | S          | S        | NS            | NA          | NA         | NA        | NA      | NA         |
 | try_add             | NS                               | Scalar Functions    | -                                                            |             |          |           |         |          |           |            |            |          |               |             |            |           |         |            |
 | try_divide          | NS                               | Scalar Functions    | -                                                            |             |          |           |         |          |           |            |            |          |               |             |            |           |         |            |
 | try_multiply        | NS                               | Scalar Functions    | -                                                            |             |          |           |         |          |           |            |            |          |               |             |            |           |         |            |
@@ -1287,7 +1289,7 @@ Spark引擎使用OmniOperator算子加速特性支持的算子情况如[**表 2*
 | to_utc_timestamp    | S                                | Scalar Functions    | -                                                            | NA          | NA       | NA        | NA      | NA       | NA        | NA         | NS         | CS       | S             | NA          | NA         | NA        | NA      | NA         |
 | try_to_timestamp    | NS                               | Scalar Functions    | -                                                            |             |          |           |         |          |           |            |            |          |               |             |            |           |         |            |
 
-**表 3** 支持表达式列表<a id="支持表达式列表"></a>（续2）
+**表 3** 支持表达式列表<a id="支持表达式列表_1_续2"></a>（续2）
 
 | **表达式**           | **OmniOperator算子加速支持状态** | **函数类型**     | **OmniOperator算子加速限制描述** | **BOOLEAN** | **BYTE** | **SHORT** | **INT** | **LONG** | **FLOAT** | **DOUBLE** | **STRING** | **DATE** | **TIMESTAMP** | **DECIMAL** | **BINARY** | **ARRAY** | **MAP** | **STRUCT** |
 | -------------------- | -------------------------------- | ---------------- | -------------------------------- | ----------- | -------- | --------- | ------- | -------- | --------- | ---------- | ---------- | -------- | ------------- | ----------- | ---------- | --------- | ------- | ---------- |
@@ -1392,7 +1394,7 @@ Spark引擎使用OmniOperator算子加速特性支持的算子情况如[**表 2*
 | bitmap_count         | NS                               | Scalar Functions | -                                |             |          |           |         |          |           |            |            |          |               |             |            |           |         |            |
 | current_schema       | NA-2                             | Scalar Functions | -                                |             |          |           |         |          |           |            |            |          |               |             |            |           |         |            |
 
-**表 3** 支持表达式列表<a id="支持表达式列表"></a>（续3）
+**表 3** 支持表达式列表<a id="支持表达式列表_1_续3"></a>（续3）
 
 | **表达式**        | **OmniOperator算子加速支持状态** | **函数类型**        | **OmniOperator算子加速限制描述** | **BOOLEAN** | **BYTE** | **SHORT** | **INT** | **LONG** | **FLOAT** | **DOUBLE** | **STRING** | **DATE** | **TIMESTAMP** | **DECIMAL** | **BINARY** | **ARRAY** | **MAP** | **STRUCT** |
 | ----------------- | -------------------------------- | ------------------- | -------------------------------- | ----------- | -------- | --------- | ------- | -------- | --------- | ---------- | ---------- | -------- | ------------- | ----------- | ---------- | --------- | ------- | ---------- |
@@ -1472,7 +1474,7 @@ OmniOperator算子加速特性支持Spark引擎，需在管理节点和所有计
     >
     >以下安装步骤以Spark3.5.2为例。
 
-2. 下载Gluten插件包并解压。
+2. 下载并上传Gluten插件包。
 
     从《[安装指南](installation_guide.md)》的“软件安装包获取”获取`BoostKit-omniruntime-gluten-2.2.0.zip`和`Dependency_library_Gluten.zip`，并上传至管理节点的`/opt/omni-operator/`目录下。
 
@@ -1516,8 +1518,8 @@ OmniOperator算子加速特性支持Spark引擎，需在管理节点和所有计
         mkdir -p "$TMP_DIR"
         
         mkdir -p "$OMNI_HOME/lib"
-        mkdir -p "$OMNI_HOME/lib/conf"
-        touch "$OMNI_HOME/lib/conf/omni.conf"
+        mkdir -p "$OMNI_HOME/conf"
+        touch "$OMNI_HOME/conf/omni.conf"
         
         unzip -o "BoostKit-omniruntime-gluten-${OMNI_VERSION}.zip" -d "$TMP_DIR"
         unzip -o Dependency_library_Gluten.zip -d "$TMP_DIR"
@@ -1747,7 +1749,7 @@ Spark使用交互式页面命令行来执行SQL任务。如果需要确认Gluten
             ```
 
             >![](public_sys-resources/icon-note.gif) **说明：** 
-            >- hdfs://server1:9000/user/root/omni-operator.tar.gz\#omni：依据用户Hadoop的core-site.xml中配置的fs.defaultFS实际值设置`hdfs://server1:9000`。`/user/root/omni-operator.tar.gz`用户可自行定义，与[2](#config-spark)的操作关联。`#omni`表示实际运行时omni-operator.tar.gz解压的目录，用户可自行定义。
+            >- hdfs://server1:9000/user/root/omni-operator.tar.gz\#omni：依据用户Hadoop的core-site.xml中配置的fs.defaultFS实际值设置`hdfs://server1:9000`。`/user/root/omni-operator.tar.gz`用户可自行定义，与[配置Spark配置文件](#config-spark)中步骤2的操作关联。`#omni`表示实际运行时omni-operator.tar.gz解压的目录，用户可自行定义。
             >- 上述启动命令为Yarn模式使用，若使用local模式启动Gluten插件，需将--master yarn改为--master local，同时在启动前需在所有节点的`~/.bashrc`文件中添加`export LD_PRELOAD=/opt/omni-operator/lib/libjemalloc.so.2`并更新环境变量。启动命令中`${PWD}/omni`全部替换为`/opt`。
             >- 其他Spark版本需要修改的配置项：spark.driver.extraClassPath、spark.executor.extraClassPath。配置项需要修改为具体版本的gluten适配包名。
             >- 若在JDK17上运行，需要添加的配置参数：--conf "spark.executor.extraJavaOptions=--add-opens java.base/java.nio=ALL-UNNAMED --add-opens jdk.unsupported/sun.misc=ALL-UNNAMED --add-opens java.base/java.lang=ALL-UNNAMED -Dio.netty.tryReflectionSetAccessible=true" --conf "spark.driver.extraJavaOptions=--add-opens java.base/java.nio=ALL-UNNAMED --add-opens jdk.unsupported/sun.misc=ALL-UNNAMED --add-opens java.base/java.lang=ALL-UNNAMED -Dio.netty.tryReflectionSetAccessible=true"
@@ -1759,7 +1761,7 @@ Spark使用交互式页面命令行来执行SQL任务。如果需要确认Gluten
     |--|--|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
     |spark.plugins|org.apache.gluten.GlutenPlugin| 启用Gluten。                                                                                                                                                                                        |
     |spark.shuffle.manager|sort| 是否启用列式Shuffle，若启用请配置OmniShuffle Shuffle加速自有的shuffleManager类，需添加配置项--conf spark.shuffle.manager="org.apache.spark.shuffle.sort.OmniColumnarShuffleManager"。默认sort使用开源版本的Shuffle。                  |
-    |spark.gluten.sql.columnar.hashagg|true| 是否启用列式HashAgg，true表示启用，false表示关闭                                                                                                                                                                 |
+    |spark.gluten.sql.columnar.hashagg|true| 是否启用列式HashAgg，true表示启用，false表示关闭。                                                                                                                                                                 |
     |spark.gluten.sql.columnar.project|true| 是否启用列式Project，true表示启用，false表示关闭。                                                                                                                                                                |
     |spark.gluten.sql.columnar.filter|true| 是否启用列式Filter，true表示启用，false表示关闭。                                                                                                                                                                 |
     |spark.gluten.sql.columnar.sort|true| 是否启用列式Sort，true表示启用，false表示关闭。                                                                                                                                                                   |
@@ -1770,13 +1772,13 @@ Spark使用交互式页面命令行来执行SQL任务。如果需要确认Gluten
     |spark.gluten.sql.columnar.takeOrderedAndProject|true| 是否启用列式TakeOrderedAndProject，true表示启用，false表示关闭。                                                                                                                                                  |
     |spark.gluten.sql.columnar.shuffledHashJoin|true| 是否启用列式ShuffledHashJoin，true表示启用，false表示关闭。                                                                                                                                                       |
     |spark.gluten.sql.columnar.backend.omni.shuffleSpillBatchRowNum|10000| Shuffle输出的每个batch中包含数据的行数。请根据实际环境的内存调整参数，可以适当增大此参数，从而减少写入磁盘文件的批次，提升写入速度。该参数最小值限制为1024，因为过小的值会导致Shuffle产生大量微批次，显著增加内存元数据开销并降低性能，极端情况下可能引发OOM。                                                     |
-    |spark.gluten.sql.columnar.backend.omni.shuffleTaskSpillMemoryThreshold|2147483648| Shuffle内存溢写上限，Shuffle内存上限达到缺省值时会发生溢写，单位：Byte。请根据实际环境的内存调整参数，可以适当增大此参数，从而减少Shuffle内存溢写到磁盘文件次数，减少磁盘IO操作。                                                                                           |
+    |spark.gluten.sql.columnar.backend.omni.shuffleTaskSpillMemoryThreshold|2147483648| Shuffle内存溢写上限，Shuffle内存上限达到缺省值时会发生溢写，单位：Byte。请根据实际环境的内存调整参数，可以适当增大此参数，从而减少Shuffle内存溢写到磁盘文件次数，减少磁盘I/O操作。                                                                                           |
     |spark.gluten.sql.columnar.backend.omni.compressBlockSize|65536| Shuffle数据压缩块大小，单位：Byte。请根据实际环境的内存调整参数，建议采用缺省值。                                                                                                                                                   |
     |spark.gluten.sql.columnar.backend.omni.shuffleSpillBatchRowNum|10000| 列式Shuffle初始化Buffer大小，单位：Byte。请根据实际环境的内存调整参数，可以适当增大此参数，从而减少Shuffle读写次数，提升性能。                                                                                                                      |
     |spark.shuffle.compress|true| Shuffle是否开启压缩。true表示压缩，false表示不压缩。                                                                                                                                                               |
     |spark.io.compression.codec|lz4| Shuffle压缩格式。支持uncompressed、zlib、snappy、lz4和zstd格式。                                                                                                                                               |
-    |spark.gluten.sql.columnar.backend.omni.sortSpill.rowThreshold|214783647| sort算子溢写触发条件，处理数据行超过此值触发溢写，单位：行。请根据实际环境的内存调整参数，可以适当增大此参数，从而减少sort算子溢写到磁盘文件的次数，减少磁盘IO操作。                                                                                                          |
-    |spark.gluten.sql.columnar.backend.omni.memFraction|90| sort算子溢写触发条件，处理数据使用堆外内存超过此百分比触发溢写，与堆外内存总大小参数spark.memory.offHeap.size同时使用。请根据实际环境的内存调整参数，可以适当增大此参数，从而减少sort算子溢写到磁盘文件的次数，减少磁盘IO操作。                                                                |
+    |spark.gluten.sql.columnar.backend.omni.sortSpill.rowThreshold|214783647| sort算子溢写触发条件，处理数据行超过此值触发溢写，单位：行。请根据实际环境的内存调整参数，可以适当增大此参数，从而减少sort算子溢写到磁盘文件的次数，减少磁盘I/O操作。                                                                                                          |
+    |spark.gluten.sql.columnar.backend.omni.memFraction|90| sort算子溢写触发条件，处理数据使用堆外内存超过此百分比触发溢写，与堆外内存总大小参数spark.memory.offHeap.size同时使用。请根据实际环境的内存调整参数，可以适当增大此参数，从而减少sort算子溢写到磁盘文件的次数，减少磁盘I/O操作。                                                                |
     |spark.gluten.sql.columnar.backend.omni.broadcastJoin.sharehashtable|true| 在Broadcast Join场景下，是否开启builder侧只构建一份hash table，并允许所有lookup join侧共用。true表示开启，false表示关闭。                                                                                                           |
     |spark.gluten.sql.columnar.backend.omni.spill.dirDiskReserveSize|10737418240| sort溢写磁盘预留可用空间大小，如果实际小于此值会抛异常，单位：Byte。根据实际环境的磁盘容量和业务场景调整参数，建议不超过业务数据大小，取值上限为实际环境的磁盘容量大小。                                                                                                         |
     |spark.gluten.sql.columnar.backend.omni.joinReorderEnhance|true| 是否开启join重排序优化策略。默认为true表示开启，false表示关闭。启发式join可以根据where过滤条件的数量和table表的大小，自动优化join的顺序。                                                                                                             |
@@ -1784,7 +1786,7 @@ Spark使用交互式页面命令行来执行SQL任务。如果需要确认Gluten
     |spark.sql.shuffle.partitions|200| Spark执行聚合操作或者Join操作时的Shuffle分区数。                                                                                                                                                                 |
     |spark.sql.adaptive.enabled|false| 是否启用自适应查询执行优化，可以在查询执行过程中动态地调整执行计划，true开启，false关闭。                                                                                                                                                |
     |spark.executorEnv.MALLOC_CONF|narenas:1| 控制Spark中每一个Executor进程中的内存分配策略。                                                                                                                                                                   |
-    |spark.sql.autoBroadcastJoinThreshold|10M| 控制在执行Join操作时使用boradcastjoin小表的阈值大小。                                                                                                                                                              |
+    |spark.sql.autoBroadcastJoinThreshold|10M| 控制在执行Join操作时使用broadcast join小表的阈值大小。                                                                                                                                                              |
     |spark.sql.broadcastTimeout|300| 控制广播小表到其它节点的超时时间。                                                                                                                                                                                |
     |spark.locality.wait|3| 数据本地化等待时长。                                                                                                                                                                                       |
     |spark.sql.cbo.enabled|false| 是否开启CBO。true表示开启，false表示关闭。                                                                                                                                                                      |
@@ -1809,8 +1811,8 @@ Spark使用交互式页面命令行来执行SQL任务。如果需要确认Gluten
     |spark.gluten.sql.columnar.query.fallback.threshold|-1| 在AQE关闭的情况下，如果整个执行计划回退的算子个数大于等于这个阈值，则该Stage的全部算子全部回退为开源软件对应算子。当设置为-1时，关闭此功能。                                                                                                                      |
     |spark.gluten.sql.columnar.backend.omni.unixTimeFunc.enabled|true| 是否启用from_unixtime和unix_timestamp表达式，true表示启用，false表示关闭。                                                                                                                                          |
     |spark.sql.orc.filterPushdown|true| 控制ORC文件格式的数据查询时是否启用谓词下推功能。                                                                                                                                                                       |
-    |spark.gluten.sql.columnar.backend.omni.catalog.cache.size|128| 设置缓存Catelog元数据的缓存空间大小。小于或等于0时为关闭缓存功能。                                                                                                                                                            |
-    |spark.gluten.sql.columnar.backend.omni.catalog.cache.expire.time|600| 设置缓存Catelog元数据的缓存过期时间，默认为600秒。                                                                                                                                                                   |
+    |spark.gluten.sql.columnar.backend.omni.catalog.cache.size|128| 设置缓存Catalog元数据的缓存空间大小。小于或等于0时为关闭缓存功能。                                                                                                                                                            |
+    |spark.gluten.sql.columnar.backend.omni.catalog.cache.expire.time|600| 设置缓存Catalog元数据的缓存过期时间，默认为600秒。                                                                                                                                                                   |
     |spark.gluten.sql.columnar.backend.omni.vec.predicate.enabled|false| 是否开启向量化谓词下推功能，true表示开启，false表示关闭。此配置在使用Iceberg场景不生效。                                                                                                                                             |
     |spark.gluten.sql.columnar.backend.omni.MaxSpillBytes|107374182400| 单个查询允许的最大溢写数据总大小，单位：Byte。若为0则无限制。                                                                                                                                                              |
     |spark.gluten.sql.columnar.backend.omni.MaxSpillRunRows|3145728| 单次溢写运行的最大数据量，单位：Byte。                                                                                                                                                                                |
@@ -1883,7 +1885,7 @@ Spark使用交互式页面命令行来执行SQL任务。如果需要确认Gluten
 
     在Gluten和开源版本Spark-SQL交互式命令行窗口运行以下SQL语句。
 
-    ```shell
+    ```sql
     set spark.sql.adaptive.enabled=false;
     explain select i_item_id
         ,i_item_desc
@@ -1913,7 +1915,7 @@ Spark使用交互式页面命令行来执行SQL任务。如果需要确认Gluten
 
     在Gluten和开源版本Spark-SQL交互式命令行窗口运行以下SQL语句。
 
-    ```shell
+    ```sql
     set spark.sql.adaptive.enabled=false;
     select i_item_id
         ,i_item_desc
@@ -1935,11 +1937,11 @@ Spark使用交互式页面命令行来执行SQL任务。如果需要确认Gluten
 
     - 开源版本Spark-SQL执行结果。
 
-        ![对比开源版本Spark-SQL和Gluten执行TPC-的执行回显](figures/zh-cn_image_0000002547382899.png)
+        ![对比开源版本Spark-SQL和Gluten执行TPC-DS的执行回显](figures/zh-cn_image_0000002547382899.png)
 
     - 使能Gluten后的执行结果。
 
-        ![对比开源版本Spark-SQL和Gluten执行TPC-的执行回显](figures/zh-cn_image_0000002547462895.png)
+        ![对比开源版本Spark-SQL和Gluten执行TPC-DS的执行回显](figures/zh-cn_image_0000002547462895.png)
 
     执行结果对比：两项测试在查询结果上完全一致，使能Gluten后，执行SQL的耗时减少。Gluten在不影响查询结果的前提下，有效提升了Q82查询的执行效率。
 
@@ -1993,7 +1995,7 @@ Spark使用交互式页面命令行来执行SQL任务。如果需要确认Gluten
 >![](public_sys-resources/icon-notice.gif) **须知：** 
 >
 >- 如果原本参数中设置了spark.memory.offHeap.enabled为true，则无法开启内存借用，需修改此参数为false后再开启内存借用，即改为`--conf spark.memory.offHeap.enabled=false`。
->- 不支持读取spark-default.conf文件中的executor-memory。
+>- 不支持读取spark-defaults.conf文件中的executor-memory。
 >- 如果原本参数中未配置executor-memory大小，无法使用内存借用特性。
 
 #### （可选）安装并执行Spark UDF业务<a name="ZH-CN_TOPIC_0000002547382873"></a>
@@ -2006,7 +2008,7 @@ Spark使用交互式页面命令行来执行SQL任务。如果需要确认Gluten
 
 如需使用特定的数据处理操作，并且需要使用UDF功能，才需要安装Spark UDF插件。
 
-1. 请确认安装Spark UDF插件前已经按照《安装SparkExtension》完成Spark引擎的安装。
+1. 请确认安装Spark UDF插件前已经按照[安装SparkExtension](#ZH-CN_TOPIC_0000002547462869)完成Spark引擎的安装。
 2. 将UDF依赖的JAR放置到HDFS的`/user/hive-udf`目录下。
 
     >![](public_sys-resources/icon-note.gif) **说明：** 
@@ -2019,7 +2021,7 @@ Spark使用交互式页面命令行来执行SQL任务。如果需要确认Gluten
 
 **执行Spark UDF业务<a name="section13660151413529"></a>**
 
-SQL执行、执行计划查看及结果对比等操作，[执行Spark引擎业务](#执行spark引擎任务)。只需在SparkExtension的Spark-SQL命令行启动命令基础上，补充如下命令参数。
+SQL执行、执行计划查看及结果对比等操作，请参见[执行Spark引擎业务](#ZH-CN_TOPIC_0000002547382869)。只需在SparkExtension的Spark-SQL命令行启动命令基础上，补充如下命令参数。
 
 1. 在spark.driver.extraClassPath参数后追加/opt/omni-operator/lib/boostkit-omniop-udf-2.0.0-aarch64.jar。
     - Spark 3.1.1版本追加后结果如下。
@@ -2214,13 +2216,13 @@ SQL执行、执行计划查看及结果对比等操作，[执行Spark引擎业�
 
     单条SQL的执行耗时从执行日志的`Time taken`字段获取，逐条累加得到本轮测试的总耗时。
 
-3. 使能OmniOperator后，按相同的数据集、SQL和轮次重复步骤1~2。使能方法及启动参数参见“配置Spark配置文件”和“执行Spark引擎任务”。
+3. 使能OmniOperator后，按相同的数据集、SQL和轮次重复步骤1~2。使能方法及启动参数参见[配置Spark配置文件（Gluten）](#config-spark)和[执行Spark引擎任务](#ZH-CN_TOPIC_0000002515902956)。
 
 **测试结果**
 
-OmniOperator算子加速基于大数据联盟TPCDS 99条基准测试用例实现Spark引擎计算性能平均提升30%+。OmniOperator在典型查询上的性能提升倍数如下图所示。
+OmniOperator算子加速基于大数据联盟TPC-DS 99条基准测试用例实现Spark引擎计算性能平均提升30%+。OmniOperator在典型查询上的性能提升倍数如下图所示。
 
-![](figures/tpcds-3tb-typical-query-speedup-vs-spark.drawio.svg)
+![OmniOperator相对原生Spark的典型SQL性能提升倍数](figures/tpcds-3tb-typical-query-speedup-vs-spark.drawio.svg)
 
 ### 在Hive引擎上的应用<a name="ZH-CN_TOPIC_0000002515902960"></a>
 
@@ -2234,7 +2236,7 @@ OmniOperator算子加速特性支持Hive引擎，需在管理节点安装Hive引
 
 1. 安装Hive引擎，具体请参见《[安装指南](installation_guide.md)》的`环境要求`。
 2. 下载HiveExtension插件包并解压。
-    1. 从《[安装指南](installation_guide.md)》的`环境要求`下载boostkit-omniop-hive-3.1.0-2.0.0-aarch64.zip并解压，获得boostkit-omniop-hive-3.1.0-2.0.0-aarch64-openeuler.zip（NEON实现）和boostkit-omniop-hive-3.1.0-2.0.0-aarch64-openeuler-sve.zip（SVE实现）两个包， 依据机型是否支持NEON、SVE指令进行选择。
+    1. 从《[安装指南](installation_guide.md)》的`环境要求`下载boostkit-omniop-hive-3.1.0-2.0.0-aarch64.zip并解压，获得boostkit-omniop-hive-3.1.0-2.0.0-aarch64-openeuler.zip（NEON实现）和boostkit-omniop-hive-3.1.0-2.0.0-aarch64-openeuler-sve.zip（SVE实现）两个包，依据机型是否支持NEON、SVE指令进行选择。
     2. 然后解压boostkit-omniop-hive-3.1.0-2.0.0-aarch64-openeuler.zip（NEON实现）或boostkit-omniop-hive-3.1.0-2.0.0-aarch64-openeuler-sve.zip（SVE实现），获得boostkit-omniop-hive-3.1.0-2.0.0-aarch64.jar并上传至集群管理节点。
 
 3. 安装openEuler操作系统的HiveExtension依赖。
@@ -2253,7 +2255,7 @@ OmniOperator算子加速特性支持Hive引擎，需在管理节点安装Hive引
         cd /opt/omni-operator
         ```
 
-    2. 从《[安装指南]》(installation_guide.md)的“软件安装包获取”中获取`Dependency_library_openeuler22.03.zip`，并上传到`/opt/omni-operator`目录下，再将适用于对应操作系统的压缩包内容解压并拷贝到`/opt/omni-operator/lib`目录下。
+    2. 从《[安装指南](installation_guide.md)》的“软件安装包获取”中获取`Dependency_library_openeuler22.03.zip`，并上传到`/opt/omni-operator`目录下，再将适用于对应操作系统的压缩包内容解压并拷贝到`/opt/omni-operator/lib`目录下。
 
         ```shell
         unzip Dependency_library_openeuler22.03.zip
@@ -2281,7 +2283,7 @@ OmniOperator算子加速特性支持Hive引擎，需在管理节点安装Hive引
         ```
 
         >![](public_sys-resources/icon-note.gif) **说明：** 
-        >- `OMNI_CONF`临时变量的路径`/opt/omni-operator/hive`目录用户可自行定义，且如果环境同时部署了Spark Extension，则该目录应与默认的`/opt/omni-operator`不同。
+        >- `OMNI_CONF`临时变量的路径`/opt/omni-operator/hive`目录用户可自行定义，且如果环境同时部署了SparkExtension，则该目录应与默认的`/opt/omni-operator`不同。
         >- 每启动一个新的shell session，都需要重新设置[4](#zh-cn_topic_0000001908294293_li15544111764913)中的环境变量。
 
 #### 配置Hive配置文件<a name="ZH-CN_TOPIC_0000002515743070"></a>
@@ -2322,7 +2324,7 @@ OmniOperator算子加速特性支持Hive引擎，需在管理节点安装Hive引
 
     2. 按`i`进入编辑模式，在文件中添加以下内容。
 
-        ```bash
+        ```xml
         <property>
               <name>hive.optimize.index.filter</name>
               <value>false</value>
@@ -2402,15 +2404,15 @@ Hive使用交互式页面命令行来执行SQL任务。在Hive侧查看HiveExten
     |tez.am.resource.memory.mb|1024|设置集群中每个Tez作业对应的ApplicationMaster占用内存大小，单位为MB。|
     |tez.task.resource.memory.mb|1024|Tez容器中已启动任务使用的内存量，单位为MB。|
     |tez.runtime.io.sort.mb|100|设置输出排序内存大小，单位为MB。|
-    |hive.merge.tezfiles|false|是否合并Tez作业产生的文件，true表示启用， false表示关闭。|
-    |tez.am.container.reuse.enabled|true|是否启用容器重用，true表示启用， false表示关闭。|
+    |hive.merge.tezfiles|false|是否合并Tez作业产生的文件，true表示启用，false表示关闭。|
+    |tez.am.container.reuse.enabled|true|是否启用容器重用，true表示启用，false表示关闭。|
     |tez.local.mode|false|是否启用local模式，true表示启用，false表示关闭。|
     |tez.runtime.optimize.local.fetch|true|是否启用local模式获取文件逻辑优化，true表示启用，false表示关闭。|
     |hive.vectorized.execution.enabled|true|是否启用Hive向量化，true表示开启，false表示关闭。|
     |mapreduce.map.java.opts|-Xmx200m|Map任务可以使用的最大堆内存。|
     |mapreduce.reduce.java.opts|-Xmx200m|Reduce任务可以使用的最大堆内存。|
     |tez.container.max.java.heap.fraction|0.8|Tez主任务进程可以使用的堆内存占容器内存的比例。|
-    |omni.hive.string.length|空|Hive Extension所支持的String类型数据最大长度。|
+    |omni.hive.string.length|空|HiveExtension所支持的String类型数据最大长度。|
     |omni.hive.adaptivePartialAggregation.enabled|false|开启自适应跳过HashAgg分组聚合操作Partial阶段处理优化。该优化为运行时优化，在满足必要条件：存在分组聚合操作，若采样识别为高基数场景，则跳过分组聚合Partial阶段处理，直接向下游算子输出数据。|
     |omni.hive.adaptivePartialAggregationMinRows|500000|adaptivePartialAggregation优化的最小采样行数。采样达到该行数时，开始计算采样数据的聚合情况。|
     |omni.hive.adaptivePartialAggregationRatio|0.8|adaptivePartialAggregation优化的最小聚合阈值。若采样数据聚合情况达到该阈值，则应用该优化。|
@@ -2419,7 +2421,7 @@ Hive使用交互式页面命令行来执行SQL任务。在Hive侧查看HiveExten
 
     在HiveExtension和Hive-SQL开源版本交互式命令行窗口分别运行以下SQL语句。
 
-    ```shell
+    ```sql
     explain select i_item_id
         ,i_item_desc
         ,i_current_price
@@ -2448,7 +2450,7 @@ Hive使用交互式页面命令行来执行SQL任务。在Hive侧查看HiveExten
 
     在HiveExtension和Hive-SQL开源版本交互式命令行窗口分别运行以下SQL语句。
 
-    ```shell
+    ```sql
      select i_item_id
         ,i_item_desc
         ,i_current_price
@@ -2468,19 +2470,19 @@ Hive使用交互式页面命令行来执行SQL任务。在Hive侧查看HiveExten
 4. 输出过程对比。
     - Hive-SQL开源版本执行结果：
 
-        ![](figures/hive-result.png)
+        ![原生Hive的查询结果及耗时](figures/hive-result.png)
 
         执行计划如下。
 
-        ![](figures/hive-plan-0.png)
+        ![原生Hive Q82执行计划中的扫描、连接和聚合依赖](figures/hive-plan-0.png)
 
     - HiveExtension执行结果：
 
-        ![](figures/omni-result.png)
+        ![与原生Hive一致的查询结果及耗时](figures/omni-result.png)
 
         执行计划如下。
 
-        ![](figures/omni-no.png)
+        ![Omni执行计划中的向量转换、连接和聚合](figures/omni-no.png)
 
     - 结果对比：Hive-SQL开源版本和HiveExtension的SQL输出数据一致。
 
@@ -2490,7 +2492,7 @@ Hive使用交互式页面命令行来执行SQL任务。在Hive侧查看HiveExten
 
 **获取测试数据和测试SQL**
 
-测试数据和测试SQL的获取方法参见[在Spark引擎上的应用](#在spark引擎上的应用)中的“TPC-DS性能测试”。Hive与Spark共用同一份TPC-DS数据集和同一组查询SQL，无需重复生成。
+测试数据和测试SQL的获取方法请参见[在Spark引擎上的应用](#在spark引擎上的应用)中的“TPC-DS性能测试”。Hive与Spark共用同一份TPC-DS数据集和同一组查询SQL，无需重复生成。
 
 **执行测试**
 
@@ -2508,19 +2510,19 @@ Hive使用交互式页面命令行来执行SQL任务。在Hive侧查看HiveExten
 
     `-v`用于开启详细输出，从回显的`Time taken`字段获取单条SQL耗时，逐条累加得到本轮测试的总耗时。
 
-3. 使能HiveExtension后，按相同的数据集、SQL和轮次重复步骤1~2，启动命令参见“执行Hive引擎业务”。
+3. 使能HiveExtension后，按相同的数据集、SQL和轮次重复步骤1~2，启动命令参见[执行Hive引擎业务](#ZH-CN_TOPIC_0000002515743050)。
 
 **测试结果**
 
-OmniOperator算子加速基于大数据联盟TPCDS 99条基准测试用例实现Hive引擎计算性能平均提升20%+。OmniOperator在典型查询上的性能提升倍数如下图所示。
+OmniOperator算子加速基于大数据联盟TPC-DS 99条基准测试用例实现Hive引擎计算性能平均提升20%+。OmniOperator在典型查询上的性能提升倍数如下图所示。
 
-![](figures/tpcds-3tb-typical-query-speedup-vs-hive.drawio.svg)
+![OmniOperator相对原生Hive的典型SQL性能提升倍数](figures/tpcds-3tb-typical-query-speedup-vs-hive.drawio.svg)
 
 ## 维护特性<a name="ZH-CN_TOPIC_0000002547382877"></a>
 
 ### 升级OmniOperator<a name="ZH-CN_TOPIC_0000002547382875"></a>
 
-OmniOperator的升级操作仅需在管理节点进行，并需确保OmniOperator算子加速特性上层引擎处于没有任务执行的状态。
+在管理节点发起OmniOperator升级操作，并按步骤在管理节点和计算节点完成相应操作。升级前需确保OmniOperator算子加速特性上层引擎处于没有任务执行的状态。
 
 1. 删除依赖SO文件以及OmniOperator算子加速特性相关文件，安装目录以`/opt/omni-operator/lib`为例。
 
@@ -2531,13 +2533,15 @@ OmniOperator的升级操作仅需在管理节点进行，并需确保OmniOperato
     ```
 
 2. 下载并上传预安装版本依赖包以及OmniOperator算子加速特性压缩包（获取方式请参见《[安装指南](installation_guide.md)》）的“操作系统和软件要求”和“软件安装包获取”到管理节点和计算节点，分别按《[安装指南](installation_guide.md)》的`安装依赖`和`安装OmniOperator`完成安装。
-3. 在Spark引擎上应用时，需按[2](#config-spark)重新打包与上传OmniOperator算子加速特性安装包。
+3. 在Spark引擎上应用时，需按所使用使能方式的[SparkExtension配置](#config-spark-extension)或[Gluten配置](#config-spark)重新打包与上传OmniOperator算子加速特性安装包。
 
 ### 卸载OmniOperator<a name="ZH-CN_TOPIC_0000002547382867"></a>
 
 OmniOperator的卸载操作仅需在管理节点进行，并确保OmniOperator算子加速特性上层引擎处于没有任务执行的状态。
 
-Spark Extension配置的目录以`/opt/omni-operator/conf`和`/opt/omni-operator/lib`为例，Hive Extension配置的目录以`/opt/omni-operator/hive`为例。
+SparkExtension配置的目录以`/opt/omni-operator/conf`和`/opt/omni-operator/lib`为例，HiveExtension配置的目录以`/opt/omni-operator/hive`为例。
+
+>![](public_sys-resources/icon-notice.gif) **须知：** 删除操作不可恢复，请按需备份需要保留的配置。
 
 1. 删除conf和hive文件夹。
 
@@ -2562,7 +2566,7 @@ Spark Extension配置的目录以`/opt/omni-operator/conf`和`/opt/omni-operator
     ```
 
 4. 更新环境变量。
-    1. 打开`\~/.bashrc`文件。
+    1. 打开`~/.bashrc`文件。
 
         ```shell
         vi ~/.bashrc
@@ -2578,9 +2582,9 @@ Spark Extension配置的目录以`/opt/omni-operator/conf`和`/opt/omni-operator
 
 ### （可选）卸载UDF插件<a name="ZH-CN_TOPIC_0000002515902962"></a>
 
-卸载UDF插件仅需在管理节点操作。
+在管理节点发起UDF插件卸载操作，并按步骤在管理节点和计算节点完成相应操作。
 
-卸载UDF插件后，如果不使用OmniOperator算子加速特性，可参见[卸载OmniOperator](#卸载omnioperator)中的指导来卸载OmniOperator算子加速特性软件。
+卸载UDF插件后，如果不使用OmniOperator算子加速特性，请参见[卸载OmniOperator](#卸载omnioperator)中的指导来卸载OmniOperator算子加速特性软件。
 
 1. 删除管理节点和计算节点的`/opt/omni-operator/hive-udf`目录。
 
@@ -2610,7 +2614,7 @@ Spark Extension配置的目录以`/opt/omni-operator/conf`和`/opt/omni-operator
 
     3. 按`Esc`键，输入 **:wq!**，按`Enter`保存并退出编辑。
 
-3. 在Spark引擎上应用时，需重新操作[2](#config-spark)。
+3. 在Spark引擎上应用时，需按所使用使能方式的[SparkExtension配置](#config-spark-extension)或[Gluten配置](#config-spark)重新执行打包与上传操作。
 4. 更新环境变量。
     1. 打开`~/.bashrc`文件。
 
@@ -2625,4 +2629,10 @@ Spark Extension配置的目录以`/opt/omni-operator/conf`和`/opt/omni-operator
         ```shell
         source ~/.bashrc
         ```
+
+## 修订记录<a name="revision_history"></a>
+
+|文档版本|发布日期|修改说明|
+|--|--|--|
+|01|2026-12-30|第一次正式发布。|
        

@@ -4,7 +4,7 @@
 
 ## 最新消息<a name="ZH-CN_TOPIC_0000002547298195"></a>
 
-- \[2026-12-30\]：发布OmniOperator 2.3.0。新增迭代式哈希算法的实现优化OmniOperator Join算子； 新增SVE sumInt64和SVE vertical hash table；新增支持from_unixtime和unix_timestamp表达式；新增数据湖格式支持：Paimon 1.4.1；新增远程Shuffle服务支持：Celeborn 0.5.2/0.5.3。
+- \[2026-12-30\]：发布OmniOperator 2.3.0。新增迭代式哈希算法的实现优化OmniOperator Join算子；新增SVE sumInt64和SVE vertical hash table；新增支持from_unixtime和unix_timestamp表达式；新增数据湖格式支持：Paimon 1.4.1；新增远程Shuffle服务支持：Celeborn 0.5.2/0.5.3。
 - \[2026-06-30\]：发布OmniOperator 2.2.0。新增ObjHashAggregateExec、InsertIntoHiveTable、GenerateExec、HiveTableScanExec支持；新增数据湖格式支持：Delta Lake 3.2.0、Hudi 0.15.0、Iceberg 1.5.0。
 - \[2026-03-30\]：发布OmniOperator 2.1.0。新增InsertIntoHadoopFsRelationCommand支持插入HDFS、WriteFile支持ORC写入、Window支持Array数据分段、FileSourceScanExec支持Array数据读取、LocalLimitExec支持Array数据截取；新增支持datediff、pmod、charTypeWriteSideCheck、least、concat_ws、get_json_object表达式。
 - \[2025-12-30\]：发布OmniOperator 2.0.0。新增适配Spark的适配层Gluten 1.3版本；SparkExtension新增支持concat_ws、regexp、regexp_replace、trim和floor表达式。
@@ -77,25 +77,25 @@ OmniOperator算子加速特性主要应用于数据分析引擎场景，通过�
 
 ## 性能数据<a name="ZH-CN_TOPIC_0000002547298196"></a>
 
-### TPC-DS 10TB 性能对比<a name="ZH-CN_TOPIC_0000002547298204"></a>
+### TPC-DS 10TB性能对比<a name="ZH-CN_TOPIC_0000002547298204"></a>
 
-基于 TPC-DS 99 条 SQL、10TB 数据集，对比 OmniOperator 与 Velox 的端到端执行耗时（含 a/b 拆分变体后共 103 条查询，单位：s，数值越小越好）。
+基于TPC-DS 99 条 SQL、10TB 数据集，对比 OmniOperator 与 Velox 的端到端执行耗时（含 a/b 拆分变体后共 103 条查询，单位：s，数值越小越好）。
 
 **图 2** TPC-DS 10TB 总耗时对比<a name="fig_tpcds_total"></a>
 
-![](docs/zh/figures/tpcds-10tb-total-time-comparison.drawio.svg "TPC-DS 10TB 总耗时对比")
+![](docs/zh/figures/tpcds-10tb-total-time-comparison.drawio.svg "TPC-DS 10TB总耗时对比")
 
-OmniOperator 执行总耗时为 2577.709 s，Velox 为 4208.967 s。OmniOperator 总耗时降低约 38.8%，整体性能约为 Velox 的 1.63 倍。
+OmniOperator执行总耗时为 2577.709 s，Velox 为 4208.967 s。OmniOperator 总耗时降低约 38.8%，整体性能约为 Velox 的 1.63 倍。
 
 **图 3** 逐条 SQL 耗时对比（对数坐标）<a name="fig_tpcds_all_queries"></a>
 
-![](docs/zh/figures/tpcds-10tb-per-query-time-comparison.drawio.svg "TPC-DS 10TB 逐条 SQL 耗时对比")
+![](docs/zh/figures/tpcds-10tb-per-query-time-comparison.drawio.svg "TPC-DS 10TB逐条 SQL 耗时对比")
 
 **图 4** OmniOperator 明显优于 Velox 的典型 SQL（加速比 Top 12，按 SQL 编号排列）<a name="fig_tpcds_top_queries"></a>
 
-![](docs/zh/figures/tpcds-10tb-top-speedup-queries.drawio.svg "OmniOperator 明显优于 Velox 的典型 SQL")
+![](docs/zh/figures/tpcds-10tb-top-speedup-queries.drawio.svg "OmniOperator明显优于 Velox 的典型 SQL")
 
-**表 2** 典型 SQL 耗时与加速比<a name="table_tpcds_top_queries"></a>
+**表 1** 典型 SQL 耗时与加速比<a name="table_tpcds_top_queries"></a>
 
 | SQL | OmniOperator耗时（s）| Velox耗时（s）| 加速比 |
 |---|---|---|---|
@@ -127,15 +127,15 @@ OmniOperator 执行总耗时为 2577.709 s，Velox 为 4208.967 s。OmniOperator
     - **规避建议**：若业务不接受`NaN`/`Infinity`或要求跨引擎结果稳定，避免在`AVG`/`SUM`字段中使用接近`double`极限的数值；需要精确累加时优先使用Decimal，或在上游对极值做截断/清洗。
 - **算子Spill功能支持情况**：当前Sort、Window和HashAgg等算子支持Spill功能，而BroadcastHashJoin、ShuffledHashJoin和SortMergeJoin等算子仍不支持该功能。请根据数据的特性和处理需求进行算子选择。
 - **Float/Double转String的格式化差异**：OmniOperator算子加速特性对float使用`{:.7E}`科学计数法（约7位有效数字），并做规范化处理，尾数位数通常少于Spark。Spark尾数位数更多，两者在末几位上常有差异。依赖「先cast再对字符串运算」的表达式，OmniOperator算子加速特性与Spark结果可能不一致。涉及表达式示例：
-    - `contains(CAST(c_float AS STRING), …)`：子串匹配受字符串内容影响，可能true/false不一致；
-    - `levenshtein(c_float, c_string)`：先隐式cast再算编辑距离，字符串差1～3个字符时，距离通常也差1～3；
-    - `reverse(c_float)`：对cast后的字符串反转，输出可能完全不同；
+    - `contains(CAST(c_float AS STRING), …)`：子串匹配受字符串内容影响，可能true/false不一致。
+    - `levenshtein(c_float, c_string)`：先隐式cast再算编辑距离，字符串差1~3个字符时，距离通常也差1~3。
+    - `reverse(c_float)`：对cast后的字符串反转，输出可能完全不同。
     - `bit_length(c_float)`（及类似先cast再算位长的用法）：在float边界值上可能少1位精度，位长结果随之不同。
 - **数学函数定义域/异常值语义差异**：对部分越界输入，OmniOperator算子加速特性与Spark所用数学库行为不同。涉及表达式示例：
     - `acosh(x)`：仅在x ≥ 1时有定义；表中若存在0或负数等非法输入，OmniOperator算子加速特性返回NaN，Spark可能返回-Infinity。
 - **位运算按原始类型位宽计算**：OmniOperator算子加速特性按类型原始位宽计算位相关函数，Spark统一提升到64位。涉及表达式示例：
     - `bit_count(x)`：同一数值在不同类型列上，OmniOperator算子加速特性与Spark结果可能不一致。
-- **日期/时间类型语义差异**：部分时间提取函数在OmniOperator算子加速特性中仅对TIMESTAMP（及被当作timestamp的LONG）有意义；DATE无时分秒分量。Gluten路径下若对DATE做隐式cast再取秒，可能得到0～59的伪随机秒数，而非Spark对DATE的恒0行为。涉及表达式示例：
+- **日期/时间类型语义差异**：部分时间提取函数在OmniOperator算子加速特性中仅对TIMESTAMP（及被当作timestamp的LONG）有意义；DATE无时分秒分量。Gluten路径下若对DATE做隐式cast再取秒，可能得到0~59的伪随机秒数，而非Spark对DATE的恒0行为。涉及表达式示例：
     - `second(c_date)`：Spark对非NULL的DATE恒为0；OmniOperator算子加速特性可能出现0及17等异常值。
 
 ### Hive引擎约束<a name="ZH-CN_TOPIC_0000002515825400"></a>
@@ -158,13 +158,13 @@ OmniOperator 执行总耗时为 2577.709 s，Velox 为 4208.967 s。OmniOperator
 >![](docs/zh/public_sys-resources/icon-notice.gif) **须知：** 
 >
 > - Spark版本支持：
->   - SparkExtension支持Spark 3.1.1、Spark 3.3.1、Spark 3.4.3和Spark 3.5.2
->   - Gluten仅支持Spark 3.3.1、Spark 3.4.3和Spark 3.5.2
+> - SparkExtension支持Spark 3.1.1、Spark 3.3.1、Spark 3.4.3和Spark 3.5.2
+> - Gluten仅支持Spark 3.3.1、Spark 3.4.3和Spark 3.5.2
 > - 操作系统差异：
->   - SparkExtension支持Centos 7.9、openEuler 20.03和openEuler 22.03
->   - Gluten支持openEuler 22.03和openEuler 24.03
+> - SparkExtension支持CentOS 7.9、openEuler 20.03和openEuler 22.03
+> - Gluten支持openEuler 22.03和openEuler 24.03
 
-- 不同的负载所需内存配置不一样，例如TPC-DS 3TB数据集，SparkExtension推荐配置下，堆外内堆外内存通过spark.memory.offHeap.size配置（单位：字节，需同时开启spark.memory.offHeap.enabled=true），SparkExtension推荐配置下取值不低于20GB，99条所有SQL可成功运行，运行过程中日志可能出现`MEM_CAP_EXCEEDED`但不影响最终功能，建议适当增大堆外内存配置。如果堆外内存配置过低，SQL执行结果可能不正确。
+- 不同的负载所需内存配置不一样，例如TPC-DS 3TB数据集，SparkExtension推荐配置下，堆外内存通过spark.memory.offHeap.size配置（单位：字节，需同时开启spark.memory.offHeap.enabled=true），SparkExtension推荐配置下取值不低于20GB，99条所有SQL可成功运行，运行过程中日志可能出现`MEM_CAP_EXCEEDED`但不影响最终功能，建议适当增大堆外内存配置。如果堆外内存配置过低，SQL执行结果可能不正确。
 - Spark OmniOperator算子加速支持`from_unixtime`和`unix_timestamp`表达式：
     1. 仅支持时间解析策略spark.sql.legacy.timeParserPolicy为EXCEPTION、CORRECTED的情况，不支持LEGACY。
     2. <a name="li23961023256"></a>对于一些不合理的参数（如不存在的日期，无效的超大时间戳值等），OmniOperator算子加速实现与Spark开源版本实现的处理结果存在不一致。
@@ -224,10 +224,10 @@ OmniOperator 执行总耗时为 2577.709 s，Velox 为 4208.967 s。OmniOperator
 
 | 名称|简介|
 |---|--------|
-|[版本说明书](./docs/zh/release_notes.md)|提供OmniOperator每个发布版本的基础信息和特性更新信息。|
-|[安装指南](./docs/zh/installation_guide.md)|提供安装OmniOperator的详细指导。|
-|[用户指南](./docs/zh/user_guide.md)|提供使用OmniOperator的详细指导。|
-|[常见问题](./docs/zh/faq.md)|提供OmniOperator安装、使用过程的常见问题和解决方法。|
+|《[版本说明书](./docs/zh/release_notes.md)》|提供OmniOperator每个发布版本的基础信息和特性更新信息。|
+|《[安装指南](./docs/zh/installation_guide.md)》|提供安装OmniOperator的详细指导。|
+|《[用户指南](./docs/zh/user_guide.md)》|提供使用OmniOperator的详细指导。|
+|《[常见问题](./docs/zh/faq.md)》|提供OmniOperator安装、使用过程的常见问题和解决方法。|
 
 ## 安全声明<a name="ZH-CN_TOPIC_0000002547265321"></a>
 
@@ -256,9 +256,9 @@ OmniOperator 执行总耗时为 2577.709 s，Velox 为 4208.967 s。OmniOperator
 
     漏洞描述：
 
-    Netty 4.1.17版本存在两个Content-Length的http header可能会发生混淆的风险通告，漏洞编号：CVE-2021-37137。
+    Netty 4.1.17版本存在两个Content-Length的HTTP header可能会发生混淆的风险通告，漏洞编号：CVE-2021-37137。
 
-    本系统使用hdfs-ceph（version 3.2.0）服务作为存算分离的存储对象，它因依赖aws-java-sdk-bundle-1.11.375.jar而涉及该漏洞。建议用户及时更新漏洞补丁进行防护，以免遭受黑客攻击。
+    本系统使用hdfs-ceph（version 3.2.0）服务作为存算分离的存储对象，它因依赖aws-java-sdk-bundle-1.11.375.jar而涉及该漏洞。建议用户及时更新漏洞补丁进行防护，以免遭受恶意攻击。
 
     影响范围：
 
@@ -279,7 +279,7 @@ OmniOperator 执行总耗时为 2577.709 s，Velox 为 4208.967 s。OmniOperator
 
 ### 公网地址声明<a name="ZH-CN_TOPIC_0000002547269015"></a>
 
-**表 1** 公网地址声明<a id="公网地址声明"></a>
+**表 2** 公网地址声明<a id="公网地址声明"></a>
 
 <a name="table5591719574"></a>
 
@@ -290,7 +290,7 @@ OmniOperator 执行总耗时为 2577.709 s，Velox 为 4208.967 s。OmniOperator
 | 公网IP地址/公网URL地址/域名/邮箱地址 | [GCC官方Bug报告指南](https://gcc.gnu.org/bugs/) |
 | 所在文件类型 | 二进制 |
 | 文件名 | libboostkit-omniop-vector-2.0.0-aarch64.so |
-| 用途描述 | 对应的邮箱地址为GCC开源组件官网地址，为编译开源组件时被动引入，产品实际未使用。 |
+| 用途描述 | 对应的公网URL地址为GCC开源组件官网地址，为编译开源组件时被动引入，产品实际未使用。 |
 | 软件包 | BoostKit-omniop_2.0.0.zip, boostkit-omniop-operator-2.0.0-aarch64-centos.tar.gz |
 
 ## 免责声明<a name="ZH-CN_TOPIC_0000002515818292"></a>
@@ -307,7 +307,7 @@ OmniOperator 执行总耗时为 2577.709 s，Velox 为 4208.967 s。OmniOperator
 
 **致数据所有者**
 
-如果您不希望您的模型或数据集等信息在OmniOperator中被提及，或希望更新OmniOperator中有关的描述，请在GitCode提交issue，我们将根据您的issue要求删除或更新您相关描述。衷心感谢您对OmniOperator的理解和贡献。
+如果您不希望您的模型或数据集等信息在OmniOperator中被提及，或希望更新OmniOperator中有关的描述，请在GitCode提交Issue，我们将根据您的Issue要求删除或更新您相关描述。衷心感谢您对OmniOperator的理解和贡献。
 
 ## License<a name="ZH-CN_TOPIC_0000002547298197"></a>
 
@@ -317,7 +317,7 @@ OmniOperator docs目录下的文档适用CC-BY 4.0许可证，具体请参见[LI
 
 ## 贡献声明<a name="ZH-CN_TOPIC_0000002547298203"></a>
 
-有关提交 Issue 和 Pull Request 的通用流程，请参阅 [openEuler 社区贡献指南](https://gitcode.com/openeuler/community/blob/master/CONTRIBUTING.md)。
+有关提交 Issue 和 Pull Request 的通用流程，请参见 [openEuler社区贡献指南](https://gitcode.com/openeuler/community/blob/master/CONTRIBUTING.md)。
 
 1. 提交错误报告：如果您在OmniOperator中发现了一个不存在安全问题的漏洞，请在OmniOperator仓库中的Issues中搜索，以防该漏洞被重复提交，如果找不到漏洞可以创建一个新的Issues。如果发现了一个安全问题请不要将其公开，请参阅安全问题处理方式。提交错误报告时应该包含完整信息。
 2. 安全问题处理：本项目中对安全问题处理的形式，请通过邮箱通知项目核心人员确认编辑。
@@ -336,7 +336,7 @@ OmniOperator docs目录下的文档适用CC-BY 4.0许可证，具体请参见[LI
 
 ## 建议与交流<a name="ZH-CN_TOPIC_0000002547258203"></a>
 
-欢迎大家为社区做贡献。如果在使用过程中有任何问题或建议，或想提出新功能需求、报告非安全类缺陷，请在 [OmniOperator Issues](https://gitcode.com/openeuler/OmniOperator/issues) 中提交 Issue，我们会尽快回复。也欢迎在 [openEuler 社区论坛](https://forum.openeuler.org/) 参与讨论交流。感谢您的支持。
+欢迎大家为社区做贡献。如果在使用过程中有任何问题或建议，或想提出新功能需求、报告非安全类缺陷，请在 [OmniOperator Issues](https://gitcode.com/openeuler/OmniOperator/issues) 中提交Issue，我们会尽快回复。也欢迎在 [openEuler 社区论坛](https://forum.openeuler.org/) 参与讨论交流。感谢您的支持。
 
 ## 致谢<a name="ZH-CN_TOPIC_0000002515658382"></a>
 
@@ -344,6 +344,6 @@ OmniOperator docs目录下的文档适用CC-BY 4.0许可证，具体请参见[LI
 
 ## 修订记录
 
-| 文档版本 | 发布日期 | 修改说明 |
-| --- | --- | --- |
-| 01 | 2026-06-30 | 第一次正式发布。 |
+| 文档版本 | 发布日期   | 修改说明         |
+|----------|------------|------------------|
+| 01       | 2026-12-30 | 第一次正式发布。 |

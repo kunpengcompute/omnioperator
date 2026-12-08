@@ -12,7 +12,7 @@ OmniOperator算子加速是鲲鹏BoostKit大数据OmniRuntime的特性之一，�
 
 ### 安装前准备<a name="installation_preparation"></a>
 
-本节所有安装命令需root权限，请使用`sudo`或切换到root用户执行。建议采用存算一体组网：1台管理节点（server1）用于提交任务，3台计算节点（agent1～agent3）用于运行OmniOperator。单机部署时，以下操作均在同一台节点执行。
+本章所有安装命令需root权限，请使用`sudo`或切换到root用户执行。建议采用存算一体组网：1台管理节点（server1）用于提交任务，3台计算节点（agent1～agent3）用于运行OmniOperator。单机部署时，以下操作均在同一台节点执行。
 
 执行以下命令检查环境，所有命令执行成功且符合预期后，再继续安装。
 
@@ -31,7 +31,7 @@ OmniOperator算子加速是鲲鹏BoostKit大数据OmniRuntime的特性之一，�
 >![说明](public_sys-resources/icon-note.gif) **说明：**
 >
 >- 硬件要求：鲲鹏920系列处理器或鲲鹏950处理器，推荐384GB内存（12×32GB）。
->- 本文以openEuler 22.03 LTS SP4为实操环境，以Spark 3.3.1/3.5.2、OmniOperator 2.2.0为例进行说明；openEuler 22.03的其他补丁版本（如SP1、SP2、SP3）操作步骤相同，其他受支持版本仅软件包名称中的版本号不同。
+>- 本文以openEuler 22.03 LTS SP4为实操环境，以Spark 3.3.1/3.5.2、OmniOperator 2.0.0（SparkExtension）/2.2.0（Gluten）为例进行说明；openEuler 22.03的其他补丁版本（如SP1、SP2、SP3）操作步骤相同，其他受支持版本仅软件包名称中的版本号不同。
 
 ### 准备环境依赖<a name="prepare_environment"></a>
 
@@ -55,7 +55,7 @@ OmniOperator算子加速是鲲鹏BoostKit大数据OmniRuntime的特性之一，�
     ```
 
     >![说明](public_sys-resources/icon-note.gif) **说明：**
-    >本文使用预编译安装包；SparkExtension场景无需安装GCC、CMake、Maven等编译工具链。Gluten场景在编译ABSL时需要GCC/G++、CMake和Make。如需从源码编译OmniOperator，完整的系统准备和依赖安装步骤请参见《源码编译指南》。
+    >本文使用预编译安装包。通过Gluten方式运行OmniOperator时，所需的LLVM、jemalloc、Arrow、Parquet、ORC等依赖库均由Dependency_library_Gluten.zip提供，无需安装GCC、CMake、Maven等编译工具链，也无需单独编译安装ABSL等第三方库。ABSL仅在从源码编译Gluten时作为编译期依赖使用，使用预编译包运行时不依赖ABSL。
 
 ### 获取软件包<a name="obtain_packages"></a>
 
@@ -89,7 +89,7 @@ OmniOperator算子加速是鲲鹏BoostKit大数据OmniRuntime的特性之一，�
     ```
 
     >![说明](public_sys-resources/icon-note.gif) **说明：**
-    >若`yum`源不可用，可先配置本地Yum源。以openEuler 22.03 LTS SP4为例，执行以下命令：
+    >若`yum`源不可用，可先配置可用的Yum源。以openEuler 22.03 LTS SP4为例，执行以下命令：
     >
     >```shell
     >dnf config-manager --add-repo https://repo.oepkgs.net/openeuler/rpm/openEuler-22.03-LTS-SP4/extras/aarch64/
@@ -97,8 +97,15 @@ OmniOperator算子加速是鲲鹏BoostKit大数据OmniRuntime的特性之一，�
 
 2. 部署LLVM和jemalloc。
 
+    创建安装目录。
+
     ```shell
     mkdir -p /opt/omni-operator/lib
+    ```
+
+    将所选场景的依赖库压缩包（SparkExtension场景为`Dependency_library_openeuler22.03.zip`，Gluten场景为`Dependency_library_Gluten.zip`）上传至`/opt/omni-operator`目录，再进入该目录解压并复制依赖库。
+
+    ```shell
     cd /opt/omni-operator
 
     # SparkExtension场景改为 DEP_DIR=Dependency_library_openeuler22.03
@@ -111,23 +118,7 @@ OmniOperator算子加速是鲲鹏BoostKit大数据OmniRuntime的特性之一，�
     >- 必须拷贝`Dependency_library`目录下的全部库文件（包括Arrow、Parquet、ORC等）。若只拷贝`libLLVM-15.so`和`libjemalloc.so.2`，执行ORC读写时会提示`libarrow_dataset.so.1100: cannot open shared object file`。
     >- 如果环境中已安装过LLVM和jemalloc，建议先删除旧的`libLLVM-15.so`和`libjemalloc.so.2`，再执行拷贝命令。
 
-3. （Gluten场景）编译并安装ABSL库。
-
-    ```shell
-    git clone https://github.com/abseil/abseil-cpp.git
-    cd abseil-cpp
-    git checkout tags/20250127.0
-
-    mkdir build && cd build
-    cmake .. -DCMAKE_CXX_STANDARD=17 -DCMAKE_CXX_STANDARD_REQUIRED=ON \
-      -DABSL_PROPAGATE_CXX_STD=ON -DBUILD_SHARED_LIBS=ON
-    make -j32
-    make install
-
-    cp /usr/local/lib64/libabsl_* /opt/omni-operator/lib/
-    ```
-
-4. 配置环境变量。
+3. 配置环境变量。
 
     ```shell
     echo "export OMNI_HOME=/opt/omni-operator" >> ~/.bashrc
@@ -190,7 +181,7 @@ OmniOperator算子加速是鲲鹏BoostKit大数据OmniRuntime的特性之一，�
 
 #### 方式二：安装Gluten场景软件包<a name="install_gluten_package"></a>
 
-1. 将`BoostKit-omniruntime-gluten-2.2.0.zip`和`Dependency_library_Gluten.zip`上传至`/opt`目录。
+1. 将`BoostKit-omniruntime-gluten-2.2.0.zip`上传至`/opt`目录，并确认`Dependency_library_Gluten.zip`已按[安装运行依赖](#install_dependencies)放置在`/opt/omni-operator`目录。
 
 2. 创建安装脚本`/opt/install_gluten.sh`，写入以下内容。
 
@@ -213,15 +204,14 @@ OmniOperator算子加速是鲲鹏BoostKit大数据OmniRuntime的特性之一，�
     fi
     OMNI_VERSION=$(basename "${gluten_zips[0]}" .zip | sed 's/BoostKit-omniruntime-gluten-//')
 
-    TMP_DIR="$SRC_DIR/tmp"
-    rm -rf "$TMP_DIR"
-    mkdir -p "$TMP_DIR"
+    TMP_DIR=$(mktemp -d "$SRC_DIR/omni-operator-install.XXXXXX")
+    trap 'rm -rf -- "$TMP_DIR"' EXIT
 
     mkdir -p "$OMNI_HOME/lib" "$OMNI_HOME/conf"
     touch "$OMNI_HOME/conf/omni.conf"
 
     unzip -o "BoostKit-omniruntime-gluten-${OMNI_VERSION}.zip" -d "$TMP_DIR"
-    unzip -o Dependency_library_Gluten.zip -d "$TMP_DIR"
+    unzip -o "$OMNI_HOME/Dependency_library_Gluten.zip" -d "$TMP_DIR"
 
     if [ "$OMNI_VERSION" = "2.2.0" ]; then
         case "$OE_VERSION_ID" in
@@ -280,7 +270,7 @@ OmniOperator算子加速是鲲鹏BoostKit大数据OmniRuntime的特性之一，�
 
     预期输出：
 
-    ```text
+    ```output
     /opt/omni-operator
     ```
 
@@ -301,6 +291,7 @@ OmniOperator算子加速是鲲鹏BoostKit大数据OmniRuntime的特性之一，�
 
 - 已按[快速安装OmniOperator算子加速](#quick_install)完成对应场景的安装。
 - Spark、Hadoop集群可正常运行，管理节点可提交Yarn任务。
+- 已安装Hive 3.1.0（安装方法见《[安装指南](installation_guide.md#operating_system_and_software_requirements)》的「操作系统和软件要求」章节），且管理节点可正常执行`hive`、`beeline`命令。
 - 已导入2GB（SF=2）TPC-DS数据集，并已确认实际数据库名。本文命令以`tpcds_bin_partitioned_decimal_orc_2`为例，如实际数据库名不同，请替换为实际值。数据集准备方法见[准备TPC-DS数据集](#prepare_tpcds_data)。
 
 ### 准备TPC-DS数据集<a name="prepare_tpcds_data"></a>
@@ -381,7 +372,7 @@ beeline -u jdbc:hive2://localhost:10000/default -e "show databases like 'tpcds%'
     spark.driver.defaultJavaOptions -Djava.library.path=/opt/omni-operator/lib
     spark.executorEnv.LD_LIBRARY_PATH ${PWD}/omni/omni-operator/lib
     spark.executorEnv.LD_PRELOAD ${PWD}/omni/omni-operator/lib/libjemalloc.so.2
-    spark.executorEnv.MALLOC_CONF narenas:2
+    spark.executorEnv.MALLOC_CONF narenas:2,tcache:false
     spark.executorEnv.OMNI_HOME ${PWD}/omni/omni-operator
     spark.executor.extraClassPath ${PWD}/omni/omni-operator/lib/boostkit-omniop-spark-3.3.1-2.0.0-aarch64.jar:${PWD}/omni/omni-operator/lib/boostkit-omniop-bindings-2.0.0-aarch64.jar:${PWD}/omni/omni-operator/lib/dependencies/protobuf-java-3.15.8.jar:${PWD}/omni/omni-operator/lib/dependencies/boostkit-omniop-native-reader-3.3.1-2.0.0.jar
     spark.executor.extraLibraryPath ${PWD}/omni/omni-operator/lib
@@ -393,7 +384,6 @@ beeline -u jdbc:hive2://localhost:10000/default -e "show databases like 'tpcds%'
     spark.sql.execution.filterMerge.enabled true
     spark.omni.sql.columnar.dedupLeftSemiJoin true
     spark.omni.sql.columnar.radixSort.enabled true
-    spark.executorEnv.MALLOC_CONF tcache:false
     spark.sql.adaptive.coalescePartitions.minPartitionNum 200
     spark.sql.join.columnar.preferShuffledHashJoin true
     ```
@@ -419,13 +409,13 @@ beeline -u jdbc:hive2://localhost:10000/default -e "show databases like 'tpcds%'
 
     启动成功后，命令行提示符变为：
 
-    ```text
+    ```output
     spark-sql>
     ```
 
 4. 验证SparkExtension是否生效。
 
-    ```shell
+    ```sql
     SET spark.sql.adaptive.enabled=false;
     EXPLAIN SELECT count(*) FROM item;
     ```
@@ -433,11 +423,11 @@ beeline -u jdbc:hive2://localhost:10000/default -e "show databases like 'tpcds%'
     预期输出中，执行计划包含以`Omni`开头的算子（如`OmniColumnarToRow`），表示SparkExtension已生效。
 
     >![说明](public_sys-resources/icon-note.gif) **说明：**
-    >启动参数中`spark.sql.adaptive.enabled=true`时，`EXPLAIN`可能只显示`AdaptiveSparkPlan`，看不到Omni算子。请先执行`SET spark.sql.adaptive.enabled=false;`再验证，或执行SQL后在Spark UI中查看实际执行计划。
+    >启动参数中`spark.sql.adaptive.enabled=true`时，`EXPLAIN`可能只显示`AdaptiveSparkPlan`，看不到OmniOperator算子。请先执行`SET spark.sql.adaptive.enabled=false;`再验证，或执行SQL后在Spark UI中查看实际执行计划。
 
 5. 执行Q82并记录耗时。
 
-    ```shell
+    ```sql
     set spark.sql.adaptive.enabled=false;
     select i_item_id
         ,i_item_desc
@@ -455,9 +445,9 @@ beeline -u jdbc:hive2://localhost:10000/default -e "show databases like 'tpcds%'
     limit 100;
     ```
 
-    显示结果如下。
+    显示结果如下：
 
-    ```text
+    ```output
     AAAAAAAAEEDAAAAA        Dead pages know mo        93.11
     Time taken: 15.066 seconds, Fetched 1 row(s)
     ```
@@ -556,13 +546,13 @@ beeline -u jdbc:hive2://localhost:10000/default -e "show databases like 'tpcds%'
 
     启动成功后，命令行提示符变为：
 
-    ```text
+    ```output
     spark-sql>
     ```
 
 4. 验证Gluten是否生效。
 
-    ```shell
+    ```sql
     SET spark.sql.adaptive.enabled=false;
     EXPLAIN SELECT count(*) FROM item;
     ```
@@ -570,11 +560,11 @@ beeline -u jdbc:hive2://localhost:10000/default -e "show databases like 'tpcds%'
     预期输出中，执行计划包含以`Omni`开头的算子或以`Transformer`结尾的算子，表示Gluten已生效。
 
     >![说明](public_sys-resources/icon-note.gif) **说明：**
-    >启动参数中`spark.sql.adaptive.enabled=true`时，`EXPLAIN`可能只显示`AdaptiveSparkPlan`，看不到Omni算子。请先执行`SET spark.sql.adaptive.enabled=false;`再验证，或执行SQL后在Spark UI中查看实际执行计划。
+    >启动参数中`spark.sql.adaptive.enabled=true`时，`EXPLAIN`可能只显示`AdaptiveSparkPlan`，看不到OmniOperator算子。请先执行`SET spark.sql.adaptive.enabled=false;`再验证，或执行SQL后在Spark UI中查看实际执行计划。
 
 5. 执行Q82并记录耗时。
 
-    ```shell
+    ```sql
     set spark.sql.adaptive.enabled=false;
     select i_item_id
         ,i_item_desc
@@ -592,9 +582,9 @@ beeline -u jdbc:hive2://localhost:10000/default -e "show databases like 'tpcds%'
     limit 100;
     ```
 
-    显示结果如下。
+    显示结果如下：
 
-    ```text
+    ```output
     AAAAAAAAEEDAAAAA        Dead pages know mo        93.11
     Time taken: 9.493 seconds, Fetched 1 row(s)
     ```
@@ -623,11 +613,11 @@ beeline -u jdbc:hive2://localhost:10000/default -e "show databases like 'tpcds%'
 |spark.driverEnv.LD_PRELOAD、spark.executorEnv.LD_PRELOAD|预加载jemalloc库，优化内存分配性能|
 
 >![说明](public_sys-resources/icon-note.gif) **说明：**
->表 3 仅列出启动命令与配置文件中的主要参数。其余`spark.sql.*`、`spark.gluten.*`为Spark/Gluten通用调优参数，保持默认即可；需要调整时请参见《[用户指南](user_guide.md)》中的参数说明。
+>表 3 仅列出启动命令与配置文件中的主要参数。其余参数包括Spark/Gluten通用调优参数和OmniOperator自定义参数，配置块中的取值为本文示例值，并非均为产品默认值；参数含义、默认值和约束请参见《[用户指南](user_guide.md)》中的参数说明。
 
 ### 结果说明<a name="result_analysis"></a>
 
-Q82执行完成后，spark-sql会在结果末尾输出`Time taken: xx seconds`，也可在Spark UI的SQL页面查看执行耗时。参考环境（openEuler 22.03 LTS、鲲鹏920、24个Executor、Driver 40GB，启动参数见[场景A](#scenario_sparkextension)）的对比结果如[**表 4**](#result_table)所示。
+Q82执行完成后，spark-sql会在结果末尾输出`Time taken: xx seconds`，也可在Spark UI的SQL页面查看执行耗时。参考环境（openEuler 22.03 LTS、鲲鹏920、24个Executor、Driver 40GB，启动参数分别见[场景A](#scenario_sparkextension)和[场景B](#scenario_gluten)）的对比结果如[**表 4**](#result_table)所示。
 
 **表 4** Q82执行耗时对比<a id="result_table"></a>
 
@@ -667,9 +657,9 @@ Q82执行完成后，spark-sql会在结果末尾输出`Time taken: xx seconds`�
 - SparkExtension场景：执行计划中出现以`Omni`开头的算子，表示已生效。
 - Gluten场景：执行计划中出现以`Omni`开头或以`Transformer`结尾的算子，表示已生效。
 
-也可以打开Spark UI，在SQL页面的执行计划中查看算子名称。若没有任何Omni算子，请检查`spark.sql.extensions`（SparkExtension）或`spark.plugins`（Gluten）是否配置正确。
+也可以打开Spark UI，在SQL页面的执行计划中查看算子名称。若没有任何OmniOperator算子，请检查`spark.sql.extensions`（SparkExtension）或`spark.plugins`（Gluten）是否配置正确。
 
-### 为什么部分算子没有使用Omni实现<a name="faq_q2"></a>
+### 为什么部分算子没有使用OmniOperator实现<a name="faq_q2"></a>
 
 #### 问题
 
@@ -751,9 +741,9 @@ OmniOperator使用堆外内存存放列式数据，请按以下顺序调整：
 
     3. 将配置文件中`extraClassPath`的JAR名称替换为上述命令输出的实际文件名，重新启动spark-sql。
 
-    预期结果：spark-sql启动成功，再次执行`EXPLAIN`时出现Omni算子，不再报`UnsatisfiedLinkError`。
+    预期结果：spark-sql启动成功，再次执行`EXPLAIN`时出现OmniOperator算子，不再报`UnsatisfiedLinkError`。
 
-### 案例3：Gluten场景执行计划中没有Omni算子<a name="trouble_case3"></a>
+### 案例3：Gluten场景执行计划中没有OmniOperator算子<a name="trouble_case3"></a>
 
 - **问题描述**：已按Gluten方式启动spark-sql，但`EXPLAIN`输出中没有以`Omni`开头或以`Transformer`结尾的算子。
 - **对系统的影响**：查询仍由开源Spark执行，无法获得加速效果。

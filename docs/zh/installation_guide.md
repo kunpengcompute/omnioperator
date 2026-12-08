@@ -1,5 +1,7 @@
 # 安装指南<a name="ZH-CN_TOPIC_0000002515622552"></a>
 
+本文档介绍OmniOperator算子加速特性的组网规划、安装环境要求、软件包获取、依赖安装和特性安装方法，以及可选UDF插件的安装指导，为SparkExtension、Gluten和HiveExtension场景的部署提供操作说明。
+
 ## 安装简介<a name="ZH-CN_TOPIC_0000002515782482"></a>
 
 ### 组网规划<a name="ZH-CN_TOPIC_0000002515782488"></a>
@@ -11,10 +13,10 @@ OmniOperator算子加速组网规划的环境由4台服务器组成，使用存�
 - 管理节点为server1，用于管理任务。
 - 计算节点为agent1、agent2和agent3，用于运行OmniOperator。
 
-一台服务器可以同时充当管理节点和计算节点（如果是单机安装模式，后续文章中提到的在管理节点/计算节点上执行的操作，均需要在一个节点上执行），组网规划如[**图 1** 安装组网图](#安装组网图)所示。
+1台服务器可以同时充当管理节点和计算节点（如果是单机安装模式，后续文章中提到的在管理节点/计算节点上执行的操作，均需要在一个节点上执行），组网规划如[**图 1** 安装组网图](#安装组网图)所示。
 
 **图 1** 安装组网图<a name="fig734218245342"></a><a id="安装组网图"></a><br/>
-![](figures/安装组网图.png "安装组网图")
+![1台管理节点通过10GE交换机连接3个计算存储节点的存算一体组网](figures/安装组网图.png "安装组网图")
 
 ### 环境要求<a name="ZH-CN_TOPIC_0000002515622544"></a>
 
@@ -28,7 +30,7 @@ OmniOperator算子加速组网规划的环境由4台服务器组成，使用存�
 
 |硬件环境|管理/计算/存储节点|
 |--|--|
-|处理器|鲲鹏920系列处理器<br>鲲鹏950处理器<br>只有支持SVE（Scalable Vector Extension，可扩展向量指令集）指令集的服务器支持在Gluten上使能OmniOperator。您可以通过**cat /proc/cpuinfo \| grep sve \| head -n 1**查询是否支持SVE指令集，如果有输出则表示支持。|
+|处理器|鲲鹏920系列处理器<br>鲲鹏950处理器<br>只有支持SVE（Scalable Vector Extension，可扩展向量指令集）指令集的服务器支持在Gluten上使能OmniOperator。可通过**cat /proc/cpuinfo \| grep sve \| head -n 1**查询是否支持SVE指令集，如果有输出则表示支持。|
 |内存大小|384GB（12 * 32GB）|
 |内存频率|2666MHz|
 |网络|业务网络10GE<br>管理网络1GE|
@@ -94,7 +96,7 @@ OmniOperator算子加速组网规划的环境由4台服务器组成，使用存�
       <td>BoostKit-omniruntime_1.9.0.zip</td>
       <td>闭源</td>
       <td>解压OmniRuntime压缩包（BoostKit-omniruntime_1.9.0.zip），可获得OmniOperator算子加速软件安装包（BoostKit-omniop_2.0.0.zip）。</td>
-      <td>鲲鹏社区：<a href="https://kunpeng-repo.obs.cn-north-4.myhuaweicloud.com/Kunpeng%20BoostKit/Kunpeng%20BoostKit%2025.3.0/BoostKit-omniruntime_1.9.0.zip">获取链接</a><br/>使用软件包前请先阅读<a href="https://www.hikunpeng.com/zh/legal/developer/boostkit/software/protocol">《鲲鹏应用使能套件BoostKit用户许可协议 2.0》</a>，如确认继续使用，则默认同意协议的条款和条件。</td>
+      <td>鲲鹏社区：<a href="https://kunpeng-repo.obs.cn-north-4.myhuaweicloud.com/Kunpeng%20BoostKit/Kunpeng%20BoostKit%2025.3.0/BoostKit-omniruntime_1.9.0.zip">获取链接</a><br/>使用软件包前请先阅读《<a href="https://www.hikunpeng.com/zh/legal/developer/boostkit/software/protocol">鲲鹏应用使能套件BoostKit用户许可协议 2.0</a>》，如确认继续使用，则默认同意协议的条款和条件。</td>
     </tr>
     <tr>
       <td rowspan="4">2</td>
@@ -102,25 +104,25 @@ OmniOperator算子加速组网规划的环境由4台服务器组成，使用存�
       <td>boostkit-omniop-spark-3.1.1-2.0.0-aarch64.zip</td>
       <td>开源</td>
       <td>使用OmniOperator算子加速计算底座时，Spark引擎扩展包。</td>
-      <td><a href="https://gitcode.com/boostkit/boostkit-bigdata/releases/download/Kunpeng-BoostKit-25.3.0-OmniOperator-release-311/boostkit-omniop-spark-3.1.1-2.0.0-aarch64.zip">获取链接</a></td>
+      <td><a href="https://gitcode.com/boostkit/boostkit-bigdata/releases/download/Kunpeng-BoostKit-25.3.0-OmniOperator-release-311/boostkit-omniop-spark-3.1.1-2.0.0-aarch64.zip">SparkExtension（适配Spark 3.1.1）安装包下载</a></td>
     </tr>
     <tr>      
       <td>boostkit-omniop-spark-3.3.1-2.0.0-aarch64.zip</td>
       <td>开源</td>
       <td>使用OmniOperator算子加速计算底座时，Spark引擎扩展包。</td>
-      <td><a href="https://gitcode.com/boostkit/boostkit-bigdata/releases/download/Kunpeng-BoostKit-25.3.0-OmniOperator-release/boostkit-omniop-spark-3.3.1-2.0.0-aarch64.zip">获取链接</a></td>
+      <td><a href="https://gitcode.com/boostkit/boostkit-bigdata/releases/download/Kunpeng-BoostKit-25.3.0-OmniOperator-release/boostkit-omniop-spark-3.3.1-2.0.0-aarch64.zip">SparkExtension（适配Spark 3.3.1）安装包下载</a></td>
     </tr>
     <tr>      
       <td>boostkit-omniop-spark-3.4.3-2.0.0-aarch64.zip</td>
       <td>开源</td>
       <td>使用OmniOperator算子加速计算底座时，Spark引擎扩展包。</td>
-      <td><a href="https://gitcode.com/boostkit/boostkit-bigdata/releases/download/Kunpeng-BoostKit-25.3.0-OmniOperator-release/boostkit-omniop-spark-3.4.3-2.0.0-aarch64.zip">获取链接</a></td>
+      <td><a href="https://gitcode.com/boostkit/boostkit-bigdata/releases/download/Kunpeng-BoostKit-25.3.0-OmniOperator-release/boostkit-omniop-spark-3.4.3-2.0.0-aarch64.zip">SparkExtension（适配Spark 3.4.3）安装包下载</a></td>
     </tr>
     <tr>      
       <td>boostkit-omniop-spark-3.5.2-2.0.0-aarch64.zip</td>
       <td>开源</td>
       <td>使用OmniOperator算子加速计算底座时，Spark引擎扩展包。</td>
-      <td><a href="https://gitcode.com/boostkit/boostkit-bigdata/releases/download/Kunpeng-BoostKit-25.3.0-OmniOperator-release/boostkit-omniop-spark-3.5.2-2.0.0-aarch64.zip">获取链接</a></td>
+      <td><a href="https://gitcode.com/boostkit/boostkit-bigdata/releases/download/Kunpeng-BoostKit-25.3.0-OmniOperator-release/boostkit-omniop-spark-3.5.2-2.0.0-aarch64.zip">SparkExtension（适配Spark 3.5.2）安装包下载</a></td>
     </tr>
     <tr>
       <td rowspan="1">3</td>
@@ -133,28 +135,28 @@ OmniOperator算子加速组网规划的环境由4台服务器组成，使用存�
     <tr>
       <td rowspan="4">4</td>
       <td rowspan="4">Gluten</td>
-      <td>Boostkit-omniruntime-gluten-2.2.0.zip</td>
+      <td>BoostKit-omniruntime-gluten-2.2.0.zip</td>
       <td>开源</td>
       <td>OmniOperator算子加速软件安装包（适配Gluten、Spark 3.5.2）。</td>
       <td><a href="https://atomgit.com/openeuler/OmniOperator/releases/download/26.1.0-OmniOperator-2.2.0-release/BoostKit-omniruntime-gluten-2.2.0.zip">gluten-2.2.0下载</a></td>
     </tr>
     <tr>      
-      <td>Boostkit-omniruntime-gluten-2.0.0.zip</td>
+      <td>BoostKit-omniruntime-gluten-2.0.0.zip</td>
       <td>开源</td>
       <td>OmniOperator算子加速软件安装包（适配Gluten、Spark 3.4.3）。</td>
       <td><a href="https://atomgit.com/openeuler/OmniOperator/releases/download/26.0.0-OmniOperator-2.1.0-release/BoostKit-omniruntime-gluten-2.0.0.zip">gluten-2.0.0下载</a></td>
     </tr>
     <tr>      
-      <td>Boostkit-omniruntime-gluten-1.0.0.zip</td>
+      <td>BoostKit-omniruntime-gluten-1.0.0.zip</td>
       <td>开源</td>
       <td>OmniOperator算子加速软件安装包（适配Gluten、Spark 3.3.1）。</td>
-      <td><a href="https://gitcode.com/openeuler/OmniOperator/releases/download/25.3.0-OmniOperator-1.0.0-release/BoostKit-omniruntime-gluten-1.0.0.zip">Dependency_library_Gluten.zip下载</a></td>
+      <td><a href="https://gitcode.com/openeuler/OmniOperator/releases/download/25.3.0-OmniOperator-1.0.0-release/BoostKit-omniruntime-gluten-1.0.0.zip">gluten-1.0.0下载</a></td>
     </tr>
     <tr>      
       <td>Dependency_library_Gluten.zip</td>
       <td>开源</td>
       <td>Gluten运行时所依赖的库文件。</td>
-      <td><a href="https://gitcode.com/openeuler/OmniOperator/releases/download/26.1.0-OmniOperator-2.2.0-release/Dependency_library_Gluten.zip">BoostKit-omniruntime-gluten-2.2.0.zip下载</a></td>
+      <td><a href="https://gitcode.com/openeuler/OmniOperator/releases/download/26.1.0-OmniOperator-2.2.0-release/Dependency_library_Gluten.zip">Dependency_library_Gluten.zip下载</a></td>
     </tr>
     <tr>
       <td rowspan="1">5</td>
@@ -183,13 +185,13 @@ OmniOperator算子加速组网规划的环境由4台服务器组成，使用存�
 
 安装节点要求介绍了安装OmniOperator算子加速前对各节点安装依赖包和配置环境变量的要求。
 
-- 若使用源码编译安装方式，在源码编译前，需在各节点安装GCC/G++、Autoconf以及CMake，其版本要求请参见[**表 1** 源码编译前需要配置的软件](#源码编译前需要配置的软件)。
+- 若使用源码编译安装方式，在源码编译前，需在各节点安装GCC/G++、Autoconf以及CMake，其版本要求请参见[**表 4** 源码编译前需要配置的软件](#源码编译前需要配置的软件)。
 
     >![](public_sys-resources/icon-note.gif) **说明：** 
     >- LLVM和jemalloc需要在对应操作系统上编译才能正常运行，如需在CentOS上运行则需要在CentOS上编译；如需在openEuler上运行，需在以下两个版本的操作系统（openEuler 20.03 LTS SP1和openEuler 22.03 LTS SP1）中选择对应的版本进行编译。
-    >- Gluten运行依赖ABSL库，需要在当前运行系统（openEuler 22.03 SP1）上编译安装才能正常运行。
+    >- 从源码编译Gluten时需要安装ABSL库，且需在当前运行系统（openEuler 22.03 LTS SP1）上编译安装。
 
-    **表 1** 源码编译前需要配置的软件<a id="源码编译前需要配置的软件"></a>
+    **表 4** 源码编译前需要配置的软件<a id="源码编译前需要配置的软件"></a>
 
   <table border="1" cellpadding="6" cellspacing="0">
     <thead>
@@ -226,7 +228,7 @@ OmniOperator算子加速组网规划的环境由4台服务器组成，使用存�
     </tbody>
   </table>
 
-1. 编译安装GCC/G++。以7.3.0版本为例。安装其他版本时，请将下文命令中的`7.3.0`替换为[**表 1** 源码编译前需要配置的软件](#源码编译前需要配置的软件)中的对应版本。
+1. 编译安装GCC/G++。以7.3.0版本为例。安装其他版本时，请将下文命令中的`7.3.0`替换为[**表 4** 源码编译前需要配置的软件](#源码编译前需要配置的软件)中的对应版本。
 
     1. 查看GCC/G++版本，确认是否为目标版本。
 
@@ -286,7 +288,7 @@ OmniOperator算子加速组网规划的环境由4台服务器组成，使用存�
     4. 编译安装GCC/G++。
 
         >![](public_sys-resources/icon-notice.gif) **须知：** 
-        >GCC 10.3.0在openEuler 24.03 SP1上编译libsanitizer存在兼容性问题，默认全量编译会在libsanitizer子目录失败：`make[3]: *** [Makefile:528: all-recursive] Error 1`。`configure`时请增加`--disable-libsanitizer`跳过该组件。本文编译仅使用C/C++，不依赖libsanitizer。
+        >GCC 10.3.0在openEuler 24.03 LTS SP1上编译libsanitizer存在兼容性问题，默认全量编译会在libsanitizer子目录失败：`make[3]: *** [Makefile:528: all-recursive] Error 1`。`configure`时请增加`--disable-libsanitizer`跳过该组件。本文编译仅使用C/C++，不依赖libsanitizer。
 
         ```shell
         # 若前面的步骤尚未解压并进入源码目录，请先执行：
@@ -375,11 +377,11 @@ OmniOperator算子加速组网规划的环境由4台服务器组成，使用存�
 
 通过本地方式安装OmniOperator算子加速时，若结合Spark引擎应用时，需在管理节点安装依赖包LLVM和jemalloc。
 
-在Spark on Yarn场景中，通过Spark的`--archives`参数提升部署易用性。预编译so下载安装与源码编译安装两种方式可任选其一。预编译so下载安装更快速且便捷，适用于大部分场景；源码编译安装较慢，适用于一些有合规要求的场景。
+在Spark on YARN场景中，通过Spark的`--archives`参数提升部署易用性。预编译so下载安装与源码编译安装两种方式可任选其一。预编译so下载安装更快速且便捷，适用于大部分场景；源码编译安装较慢，适用于一些有合规要求的场景。
 
-**安装依赖（预编译so下载安装方式，SparkExtension场景）<a name="section54515015398"></a>**
+#### 安装依赖（预编译so下载安装方式，SparkExtension场景）<a name="section54515015398"></a>
 
-**安装LLVM和jemalloc**
+##### 安装LLVM和jemalloc
 
 >![](public_sys-resources/icon-note.gif) **说明：** 
 >
@@ -399,7 +401,7 @@ OmniOperator算子加速组网规划的环境由4台服务器组成，使用存�
     unzip Dependency_library_openeuler22.03.zip
     ```
 
-3. 创建`/opt/omni-operator/lib`目录，将`Dependency_library_openeuler`中的libLLVM-15.so、libjemalloc.so.2复制到`/opt/omni-operator/lib`目录下。
+3. 创建`/opt/omni-operator/lib`目录，将`Dependency_library_openeuler22.03`中的libLLVM-15.so、libjemalloc.so.2复制到`/opt/omni-operator/lib`目录下。
 
     >![](public_sys-resources/icon-notice.gif) **须知：** 
     >如果环境中安装过LLVM和jemalloc，需要先删除旧的libLLVM-15.so、libjemalloc.so.2文件，再执行复制命令。
@@ -416,13 +418,13 @@ OmniOperator算子加速组网规划的环境由4台服务器组成，使用存�
     cp /opt/omni-operator/Dependency_library_openeuler22.03/libLLVM-15.so /opt/omni-operator/lib
     ```
 
-**安装依赖（预编译so下载安装方式，Gluten场景）<a name="section11238405227"></a>**
+#### 安装依赖（预编译so下载安装方式，Gluten场景）<a name="section11238405227"></a>
 
-**安装LLVM和jemalloc**
+##### 安装LLVM和jemalloc
 
 >![](public_sys-resources/icon-note.gif) **说明：** 
 >
->- Gluten场景中未提供ABSL库的预编译so文件，因此需要用户手动编译安装。
+>- Gluten预编译包不依赖ABSL库，无需手动编译安装。
 >- `/opt/omni-operator`及`/opt/omni-operator/lib`目录用户可自行定义。
 
 1. 在管理节点创建`/opt/omni-operator/`目录作为安装OmniOperator算子加速的根目录，进入该目录。
@@ -456,11 +458,9 @@ OmniOperator算子加速组网规划的环境由4台服务器组成，使用存�
     cp /opt/omni-operator/Dependency_library_Gluten/libLLVM-15.so /opt/omni-operator/lib
     ```
 
-4. 手动编译安装ABSL。详细操作步骤请参见安装ABSL操作步骤的[1](#li17569353267)～[3](#li1220195592616)。
+#### 安装依赖（源码编译安装方式，SparkExtension和Gluten场景）<a name="section3182322111816"></a>
 
-**安装依赖（源码编译安装方式，SparkExtension和Gluten场景）<a name="section3182322111816"></a>**
-
-**安装LLVM**
+##### 安装LLVM
 
 >![](public_sys-resources/icon-note.gif) **说明：** 
 >`/opt/omni-operator`、`/opt/omni-operator/llvm`和`/opt/omni-operator/lib`目录用户可自行定义。
@@ -492,7 +492,7 @@ OmniOperator算子加速组网规划的环境由4台服务器组成，使用存�
     cp /opt/omni-operator/llvm/lib/libLLVM-15.so /opt/omni-operator/lib/
     ```
 
-**安装jemalloc**
+##### 安装jemalloc
 
 1. 下载[jemalloc-5.3.0.tar.gz](https://github.com/jemalloc/jemalloc/archive/refs/tags/5.3.0.tar.gz)，并上传到管理节点。
 
@@ -519,7 +519,7 @@ OmniOperator算子加速组网规划的环境由4台服务器组成，使用存�
     cp /opt/omni-operator/jemalloc/lib/libjemalloc.so.2 /opt/omni-operator/lib/
     ```
 
-**安装ABSL**（仅在Gluten上使能时需要）
+##### 安装ABSL（仅在Gluten上使能时需要）
 
 1. <a name="li17569353267"></a>在管理节点上下载ABSL源码。
 
@@ -609,15 +609,17 @@ OmniOperator加速UDF，支持两种执行方式：行处理和批处理。可�
 
 **前置条件<a name="section15136154016211"></a>**
 
-- 使用前请确认您的UDF是基于Hive UDF框架实现的简单UDF。
-- 为了使用OmniOperator加速UDF，用户需提供相关JAR包和配置文件，包括以下文件。
+- 使用前请确认UDF是基于Hive UDF框架实现的简单UDF。
+
+为了使用OmniOperator加速UDF，用户需提供相关JAR包和配置文件，包括以下文件：
+
 - udf.zip：包含所有UDF的class文件。
 - conf.zip：包含UDF所依赖的配置文件。
 - udf.properties：用于配置OmniOperator加速UDF。
 
-    以udfName1和udfName2为例，udf.properties内容格式如下。
+    以udfName1和udfName2为例，udf.properties内容格式如下：
 
-    ```shell
+    ```text
     udfName1 com.huawei.udf.UdfName1
     udfName2 com.huawei.udf.UdfName2
     ```
@@ -654,7 +656,7 @@ OmniOperator加速UDF，支持两种执行方式：行处理和批处理。可�
 
     2. 按`i`进入编辑模式，新增关于UDF配置相关内容。
 
-        ```shell
+        ```properties
         # <----UDF properties---->
         #false表示使用表达式行处理，true表示使用表达式批处理
         enableBatchExprEvaluate=false
@@ -701,8 +703,14 @@ OmniOperator加速UDF，支持两种执行方式：行处理和批处理。可�
 
 2. 按`i`进入编辑模式，找到以下语句并修改。
 
-    ```shell
+    ```properties
     enableBatchExprEvaluate=true
     ```
 
 3. 按`Esc`键，输入 **:wq!**，按`Enter`保存并退出编辑。
+
+## 修订记录<a name="revision_history"></a>
+
+|文档版本|发布日期|修改说明|
+|--|--|--|
+|01|2026-12-30|第一次正式发布。|

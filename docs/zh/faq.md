@@ -1,12 +1,14 @@
 # 常见问题<a name="ZH-CN_TOPIC_0000002517451240"></a>
 
+本文档收录OmniOperator算子加速在安装、部署和使用过程中可能遇到的常见问题，说明问题现象、原因分析和解决方法。
+
 ## 基于毕昇JDK 1.8.0.262执行Spark，偶发JVM core dump问题的解决方法<a name="ZH-CN_TOPIC_0000002517291332"></a>
 
 **问题现象描述<a name="zh-cn_topic_0000001695776349_zh-cn_topic_0000001518928837_zh-cn_topic_0000001259822511_section456714280469"></a>**
 
-配置LD\_PRELOAD环境变量的情况下，基于毕昇JDK 1.8.0.262执行Spark，偶发JVM core dump，报错堆栈如下。
+配置LD\_PRELOAD环境变量的情况下，基于毕昇JDK 1.8.0.262执行Spark，偶发JVM core dump，报错堆栈如下：
 
-```bash
+```output
 Stack: [0x0000ffd2ce0d0000, 0x0000ffd2ce2d00001, sp=0x0000ffd2ce2cb830, free space=2030k
 Native frames: (J=compiled Java code, j=interpreted, Vv=VM code, C=native code)
 C [libzip.so+0x52a4] fill_window+0x164
@@ -38,15 +40,15 @@ C 0x00000007822fef70
 
 **结论、解决方案及效果**
 
-毕昇JDK不具备向前兼容性，通过升级毕昇JDK版本至推荐版本1.8.0.342可规避该问题。
+毕昇JDK不具备向前兼容性，通过升级毕昇JDK版本至推荐版本1.8.0.342可规避该问题。下载及安装方式参见[安装指南中的操作系统和软件要求](installation_guide.md#operating_system_and_software_requirements)。
 
 ## 基于Hadoop 3.2.0版本的libhdfs.so，执行Spark查询Parquet数据源偶发core dump问题的解决方法
 
 **问题现象描述**
 
-使用Spark查询Parquet数据源时，若开启OmniOperator并依赖Hadoop 3.2.0版本的libhdfs.so时，会偶发core dump，报错堆栈如下。
+使用Spark查询Parquet数据源时，若开启OmniOperator并依赖Hadoop 3.2.0版本的libhdfs.so时，会偶发core dump，报错堆栈如下：
 
-```bash
+```output
 Stack: [0x00007fb9e8e5d000,0x00007fb9e8f5e000], sp=0x00007fb9e8f5cd40, free space=1023k
 Native frames: (J=compiled Java code, j=interpreted , Vv=VM code, C=native code)
 C [libhdfs.so+0xcd39]  hdfsThreadDestructor+0xb9
@@ -69,21 +71,21 @@ Compressed class space size: 1073741824 Address: 0x0000000100000000
 
 通过提前判断操作系统中JVM是否存在，并在确认JVM存在的情况下，基于已获取的JNIEnv指针对当前线程执行detach操作，可以有效规避JNIEnv为野指针时引发的core dump异常。使用本版本提供的libhdfs.so可以规避该问题。或者使用社区的Patch重新编译libhdfs.so。可参考[GitHub](https://github.com/apache/hadoop/pull/5955)。
 
-## Spark 3.1.1版本运行10T大数据集时，偶发OneForOneBlockFetcher相关错误的解决方法
+## Spark 3.1.1版本运行10TB大数据集时，偶发OneForOneBlockFetcher相关错误的解决方法
 
 **问题现象描述**
 
-在Spark 3.1.1中处理10TB大数据集时，若“spark.network.timeout“设置过小，可能会导致Shuffle阶段在fetch数据时超时，从而触发与“OneForOneBlockFetcher“相关的错误，并可能导致最终数据结果不一致。
+在Spark 3.1.1中处理10TB大数据集时，若“spark.network.timeout”设置过小，可能会导致Shuffle阶段在fetch数据时超时，从而触发与“OneForOneBlockFetcher”相关的错误，并可能导致最终数据结果不一致。
 
 **关键过程、根本原因分析**
 
-在10TB规模的数据集下，Spark默认的“spark.network.timeout“\`设置为120秒。在Shuffle阶段，当数据fetch出现异常（如超时）时，Spark会尝试重新Fetch数据。然而，由于Block ID错乱，可能导致重新fetch的数据内容也错乱，从而引发概率性的数据不一致问题。该问题已被确认为Spark社区代码中的Bug，并已在[GitHub](https://github.com/apache/spark/pull/31643)上提交了修复。
+在10TB规模的数据集下，Spark默认的“spark.network.timeout”设置为120秒。在Shuffle阶段，当数据fetch出现异常（如超时）时，Spark会尝试重新fetch数据。然而，由于Block ID错乱，可能导致重新fetch的数据内容也错乱，从而引发概率性的数据不一致问题。该问题已被确认为Spark社区代码中的Bug，并已在[GitHub](https://github.com/apache/spark/pull/31643)上提交了修复。
 
 **结论、解决方案及效果**
 
-考虑将spark.network.timeout调大，避免fetch数据超时。推荐设为600，可解决本例中问题。
+考虑将`spark.network.timeout`调大，避免fetch数据超时。本例推荐设为600秒，可在提交Spark作业时添加`--conf spark.network.timeout=600s`。采用配置文件方式时，在作业实际加载的配置文件（如`spark-defaults.conf`）中设置`spark.network.timeout 600s`，保存后重新提交作业。该参数不带单位的取值按秒解析，显式使用`s`后缀可避免阅读歧义。
 
-## Spark执行INSERT语句查询多个大宽表Join时，SMJ算子出现内存不足导致core dump问题的解决方法
+## Spark执行INSERT语句查询多个大宽表Join时，SMJ算子出现内存不足导致core dump问题的解决方法<a name="smj-out-of-memory"></a>
 
 **问题现象描述**
 
@@ -93,16 +95,16 @@ Compressed class space size: 1073741824 Address: 0x0000000100000000
 
 **关键过程、根本原因分析**
 
-由于算子加速当前是列式处理，相比于Spark开源版本的行式处理，内存占用会更大，而且SMJ算子计算过程中申请的资源需要在Task结束后才能释放。
+由于算子加速当前是列式处理，相比于Spark开源版本的行式处理，内存占用会更大，而且SMJ算子计算过程中申请的资源需要在task结束后才能释放。
 
-出现问题的场景是INSERT语句且只有1个数据分区，Spark只会生成1个task去执行任务。因此，会导致50个表的Sort Merge Join都在1个task内执行。此时用例配置的38g堆外内存在连续50个SMJ算子计算过程中已经耗尽，此时再通过new申请内存时，出现core dump。
+出现问题的场景是INSERT语句且只有1个数据分区，Spark只会生成1个task去执行任务。因此，会导致50个表的Sort Merge Join都在1个task内执行。此时用例配置的38GB堆外内存在连续50个SMJ算子计算过程中已经耗尽，此时再通过new申请内存时，出现core dump。
 
 **结论、解决方案及效果<a name="zh-cn_topic_0000001950009665_section239217135912"></a>**
 
 该用例属于较为极端的场景，Spark作业本身是为了利用大规模集群的并发优势，正常情况下不会存在单个task（单线程）执行大量表Join的业务场景；如果触发该问题，可通过如下方法进行规避：
 
-- 调整spark.memory.offHeap.size参数增大堆外内存后重新触发业务。
-- 回退到Spark开源版本流程触发业务。
+- 集群内存资源允许且需继续使用算子加速时，建议优先增大堆外内存。在作业实际加载的Spark配置文件（如`spark-defaults.conf`）中增大`spark.memory.offHeap.size`，并确认`spark.memory.offHeap.enabled`为`true`。取值须结合当前负载及每个Executor可用的内存资源确定，没有适用于所有场景的固定值；配置方式请参见《[用户指南](user_guide.md)》。保存后重新提交业务，检查是否仍出现内存不足或core dump。
+- 无法继续增加堆外内存或调优后仍出现该问题时，回退到Spark开源版本流程执行相同业务；该方式不再使用OmniOperator算子加速。
 
 ## 在Spark SQL中执行包含大量列（例如500列）的cast string to double表达式时查询性能差的解决方法<a name="ZH-CN_TOPIC_0000002549011119"></a>
 
@@ -125,7 +127,7 @@ Compressed class space size: 1073741824 Address: 0x0000000100000000
 
 当存在超多列需要进行表达式Codegen的SQL查询场景，建议回退至Spark开源版本进行查询，该操作不影响任务结果的一致性。
 
-## Hive 3.1.0版本运行某些包含Group By算子的SQL集时，出现Unable to create serializer "org.apache.hive.com.esotericsoftware.kryo.serializers.FieldSerializer" for class: com.huawei.boostkit.hive.OmniGroupByOperator相关错误的解决方法<a name="ZH-CN_TOPIC_0000002548891121"></a>
+## Hive 3.1.0执行Group By SQL提示Unable to create serializer（OmniGroupByOperator）的解决方法<a name="ZH-CN_TOPIC_0000002548891121"></a>
 
 **问题现象描述<a name="zh-cn_topic_0000002070738706_zh-cn_topic_0000001921984084_zh-cn_topic_0000001454201442_section758133012554"></a>**
 
@@ -139,9 +141,15 @@ Compressed class space size: 1073741824 Address: 0x0000000100000000
 
 **结论、解决方案及效果<a name="zh-cn_topic_0000002070738706_section19775722175318"></a>**
 
-需要在Hive工程的pom文件将Kryo的version改为4.0.0重新编译打包，替换Hive安装目录“lib“下的hive-exec-3.1.0.jar，也可以使用已经编译好的[Hive JAR包](https://gitee.com/kunpengcompute/boostkit-bigdata/releases/download/tag_24.0.0_release_hive/hive-exec-3.1.0.jar)进行替换。
+对于此处的Hive 3.1.0环境，优先使用已经编译好的[Hive JAR包](https://gitee.com/kunpengcompute/boostkit-bigdata/releases/download/tag_24.0.0_release_hive/hive-exec-3.1.0.jar)，无需自行编译。替换步骤如下：
 
-## Hive MetaStore远程部署，出现q64卡顿<a name="ZH-CN_TOPIC_0000002517291328"></a>
+1. 确认目标环境使用Hive 3.1.0，并在维护窗口停止加载该JAR的相关Hive进程，避免影响正在运行的任务。
+2. 将Hive安装目录“lib”下的`hive-exec-3.1.0.jar`备份到该目录之外，再将下载的同名JAR放入原位置，保持文件权限与原文件一致。
+3. 重新启动受影响的Hive进程并执行原报错SQL，确认序列化错误不再出现；若验证失败，停止相关进程并恢复备份。
+
+如需自行构建，可在Hive工程的pom文件中将Kryo的version改为4.0.0，按对应Hive版本的构建流程重新编译打包，再按上述步骤替换JAR。
+
+## Hive MetaStore远程部署出现q64卡顿的解决方法<a name="ZH-CN_TOPIC_0000002517291328"></a>
 
 **问题现象描述<a name="zh-cn_topic_0000002145370381_zh-cn_topic_0000002105043824_zh-cn_topic_0000002070738706_zh-cn_topic_0000001921984084_zh-cn_topic_0000001454201442_section758133012554"></a>**
 
@@ -189,7 +197,7 @@ Gluten社区代码里有一个步骤是遍历部署文件夹下的所有文件�
 
 运行Gluten时提示libabsl\_xxx.so.2501.0.0 no such file。
 
-**关键过程和根本原因分析**
+**关键过程、根本原因分析**
 
 当前环境中安装的libabsl版本过低。
 
@@ -200,8 +208,8 @@ Gluten社区代码里有一个步骤是遍历部署文件夹下的所有文件�
 ```bash
 cd /home/
 git clone https://github.com/abseil/abseil-cpp.git
-git checkout tags/20250127.0
 cd abseil-cpp/
+git checkout tags/20250127.0
 mkdir build && cd build
 cmake ..   -DCMAKE_CXX_STANDARD=17   -DCMAKE_CXX_STANDARD_REQUIRED=ON   -DABSL_PROPAGATE_CXX_STD=ON -DBUILD_SHARED_LIBS=ON
 make -j32
