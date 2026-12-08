@@ -19,6 +19,8 @@
 #ifndef OMNI_COL_READER_HH
 #define OMNI_COL_READER_HH
 
+#include <vector>
+
 #include "orc/ColumnReader.hh"
 #include "orc/RLE.hh"
 #include "orc/Type.hh"
@@ -412,6 +414,7 @@ namespace omniruntime::reader {
     private:
         std::unique_ptr<OmniRleDecoderV2> lengthRle;
         std::unique_ptr<::orc::SeekableInputStream> blobStream;
+        std::vector<char> readBuffer_;
         const char *lastBuffer;
         size_t lastBufferLength;
         bool isChar = false;

@@ -70,13 +70,20 @@ void LogInner(T logLevel, const char *fileName, const char *funcName, int line, 
         va_list argPtr;
         char logBuf[GLOBAL_LOG_BUF_SIZE];
 
-        auto ret1 = snprintf(logBuf, GLOBAL_LOG_BUF_SIZE - 1, "[%s][%s][%d]:", fileName,
-            funcName, line);
+        const int prefixLength = snprintf(logBuf, sizeof(logBuf), "[%s][%s][%d]:", fileName, funcName, line);
+        if (prefixLength < 0) {
+            return;
+        }
+        if (static_cast<size_t>(prefixLength) >= sizeof(logBuf)) {
+            Log(logBuf, logLevel);
+            return;
+        }
         va_start(argPtr, format);
-        auto ret2 =
-            vsnprintf(logBuf + ret1, GLOBAL_LOG_BUF_SIZE - 1 - ret1, format, argPtr);
+        const int result = vsnprintf(logBuf + prefixLength, sizeof(logBuf) - prefixLength, format, argPtr);
         va_end(argPtr);
-        logBuf[ret1 + ret2 + 1] = '\0';
+        if (result < 0) {
+            logBuf[prefixLength] = '\0';
+        }
 
         Log(logBuf, logLevel);
         return;

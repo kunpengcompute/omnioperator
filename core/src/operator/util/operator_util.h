@@ -10,6 +10,7 @@
 #include "vector/unsafe_vector.h"
 #include "type/data_type.h"
 #include "type/decimal128.h"
+#include "util/omni_exception.h"
 #include "vector/array_vector.h"
 #include "vector/row_vector.h"
 #include "operator/omni_id_type_vector_traits.h"
@@ -118,8 +119,10 @@ public:
 
     static int32_t GetMaxRowCount(int32_t rowSize)
     {
-        ASSERT(rowSize != 0);
-        return (MAX_VEC_BATCH_SIZE_IN_BYTES + rowSize - 1) / rowSize;
+        if (rowSize > 0) {
+            return 1 + (MAX_VEC_BATCH_SIZE_IN_BYTES - 1) / rowSize;
+        }
+        return 1 + (MAX_VEC_BATCH_SIZE_IN_BYTES - 1) / SIZE_OF_INT;
     }
 
     static int32_t GetMaxRowCount(const std::vector<DataTypePtr> &dataTypes, const int32_t *outputCols,
@@ -131,8 +134,10 @@ public:
 
     static int32_t GetVecBatchCount(int64_t positionCount, int64_t maxRowCount)
     {
-        ASSERT(maxRowCount != 0);
-        return static_cast<int32_t>((positionCount + maxRowCount - 1) / maxRowCount);
+        if (maxRowCount > 0) {
+            return positionCount > 0 ? static_cast<int32_t>(1 + (positionCount - 1) / maxRowCount) : 0;
+        }
+        OMNI_FAIL("Invalid maximum row count for batch calculation: {}", maxRowCount);
     }
 
     static int32_t CompareVectorAtPosition(int32_t colTypeId, vec::BaseVector *leftColumn, int32_t leftColumnPosition,

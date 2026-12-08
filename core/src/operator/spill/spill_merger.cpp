@@ -325,7 +325,7 @@ ErrorCode SpillReader::ReadComplexVector(const DataTypePtr &dataType, BaseVector
             break;
         default:
             result = ErrorCode::READ_FAILED;
-            LogError("ReadComplexVector failed for unsupported typeId=%s", std::to_string(typeId));
+            LogError("ReadComplexVector failed for unsupported typeId=%d", static_cast<int>(typeId));
             break;
     }
     return result;

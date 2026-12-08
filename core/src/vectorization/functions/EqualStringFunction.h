@@ -133,7 +133,8 @@ class EqualStringFunction final : public VectorFunction {
             handleColumnWithDiffEncodingComparison(leftArg, rightArg, flatResult, rowSize);
         } else {
             // Path if one or more arguments are encoded.
-            LogWarn("left Arg type is %s, right Arg type is %s", leftArg->GetEncoding(), rightArg->GetEncoding());
+            LogWarn("left Arg type is %d, right Arg type is %d", static_cast<int>(leftArg->GetEncoding()),
+                static_cast<int>(rightArg->GetEncoding()));
             auto typeDesc = "left Arg type is " +  std::to_string(leftArg->GetEncoding()) + " right Arg type is " + std::to_string(rightArg->GetEncoding());
             OMNI_THROW("EqualStringFunction Error:", typeDesc);
         }
