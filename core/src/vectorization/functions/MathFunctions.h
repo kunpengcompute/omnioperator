@@ -99,15 +99,6 @@ namespace omniruntime::vectorization {
     };
 
     template <typename T>
-    struct FlinkAtan2Function {
-        ALWAYS_INLINE Status call(T &result, const T &y, const T &x)
-        {
-            result = std::atan2(y, x);
-            return Status::OK();
-        }
-    };
-
-    template <typename T>
     struct CotFunction {
         ALWAYS_INLINE void call(double &result, double a) {
             result = 1 / std::tan(a);
@@ -257,15 +248,6 @@ namespace omniruntime::vectorization {
     };
 
     template <typename T>
-    struct FlinkSignFunction {
-        ALWAYS_INLINE Status call(T &result, const T &value)
-        {
-            result = value == 0 || std::isnan(value) ? value : std::copysign(T{1}, value);
-            return Status::OK();
-        }
-    };
-
-    template <typename T>
     struct SinhFunction {
         template <typename TInput>
         ALWAYS_INLINE Status call(TInput &result, const TInput &a)
@@ -312,15 +294,6 @@ namespace omniruntime::vectorization {
         {
             // Match Java Math.toDegrees: angrad * 180.0 / PI (not a * (180/PI)).
             result = a * 180.0 / M_PI;
-            return Status::OK();
-        }
-    };
-
-    template <typename T>
-    struct FlinkDegreesFunction {
-        ALWAYS_INLINE Status call(T &result, const T &radians)
-        {
-            result = radians * (180.0 / M_PI);
             return Status::OK();
         }
     };

@@ -4,7 +4,6 @@
  */
 
 #include <cmath>
-#include <cstdlib>
 #include <string>
 #include "../functions/Arithmetic.h"
 #include "../functions/Comparisons.h"
@@ -14,82 +13,9 @@
 #include "../functions/HexFunctions.h"
 #include "../functions/BinFunction.h"
 #include "../functions/ConvFunction.h"
-#include "../functions/FlinkRandomFunctions.h"
-#include "codegen/functions/dtoa.h"
 #include "RegistrationHelpers.h"
 
 namespace omniruntime::vectorization {
-namespace {
-template <typename T>
-struct FlinkLogFunction {
-    void call(double &result, double base, double value)
-    {
-        result = std::log(value) / std::log(base);
-    }
-};
-
-template <typename T>
-struct FlinkLog2Function {
-    void call(double &result, double value)
-    {
-        result = std::log(value) / std::log(2.0);
-    }
-};
-// Flink rounds the decimal representation produced by Double.toString using HALF_UP.
-template <typename T>
-struct FlinkRoundDoubleFunction {
-    void call(double &result, double value)
-    {
-        call(result, value, 0);
-    }
-
-    void call(double &result, double value, int32_t scale)
-    {
-        if (!std::isfinite(value)) {
-            OMNI_THROW("ROUND", "Cannot round a non-finite value");
-        }
-        if (value == 0) {
-            result = 0;
-            return;
-        }
-
-        auto digits = codegen::function::DoubleToString::DoubleToStringConverter(std::abs(value));
-        int64_t exponent = 0;
-        const auto scientific = digits.find('E');
-        if (scientific != std::string::npos) {
-            exponent = std::stoi(digits.substr(scientific + 1));
-            digits.resize(scientific);
-        }
-        const auto point = digits.find('.');
-        if (point != std::string::npos) {
-            exponent -= static_cast<int64_t>(digits.size() - point - 1);
-            digits.erase(point, 1);
-        }
-
-        const int64_t keep = static_cast<int64_t>(digits.size()) + exponent + scale;
-        if (keep >= static_cast<int64_t>(digits.size())) {
-            result = value;
-            return;
-        }
-        if (keep < 0) {
-            result = 0;
-            return;
-        }
-
-        const auto count = static_cast<size_t>(keep);
-        uint64_t rounded = count == 0 ? 0 : std::stoull(digits.substr(0, count));
-        rounded += digits[count] >= '5';
-        if (rounded == 0) {
-            result = 0;
-            return;
-        }
-        // strtod permits Infinity when the correctly rounded decimal exceeds DBL_MAX.
-        const auto decimal = std::to_string(rounded) + 'e' + std::to_string(-static_cast<int64_t>(scale));
-        result = std::copysign(std::strtod(decimal.c_str(), nullptr), value);
-    }
-};
-} // namespace
-
 void RegisterMathFunctions(const std::string &prefix)
 {
     RegisterIsNullFunction(prefix + "isnull");
@@ -115,8 +41,6 @@ void RegisterMathFunctions(const std::string &prefix)
     RegisterFunction<AtanFunction, double, double>(prefix + "atan", {OMNI_DOUBLE}, OMNI_DOUBLE);
     RegisterFunction<AtanhFunction, double, double>(prefix + "atanh", {OMNI_DOUBLE}, OMNI_DOUBLE);
     RegisterFunction<Atan2Function, double, double, double>(prefix + "atan2", {OMNI_DOUBLE, OMNI_DOUBLE}, OMNI_DOUBLE);
-    RegisterFunction<FlinkAtan2Function, double, double, double>(
-        prefix + "flink_atan2", {OMNI_DOUBLE, OMNI_DOUBLE}, OMNI_DOUBLE);
     RegisterFunction<CotFunction, double, double>(prefix + "cot", {OMNI_DOUBLE}, OMNI_DOUBLE);
     RegisterFunction<CosFunction, double, double>(prefix + "cos", {OMNI_DOUBLE}, OMNI_DOUBLE);
     RegisterFunction<CoshFunction, double, double>(prefix + "cosh", {OMNI_DOUBLE}, OMNI_DOUBLE);
@@ -130,13 +54,11 @@ void RegisterMathFunctions(const std::string &prefix)
     RegisterFunction<SignFunction, int32_t, int32_t>(prefix + "sign", {OMNI_INT}, OMNI_INT);
     RegisterFunction<SignFunction, int64_t, int64_t>(prefix + "sign", {OMNI_LONG}, OMNI_LONG);
     RegisterFunction<SignFunction, double, double>(prefix + "sign", {OMNI_DOUBLE}, OMNI_DOUBLE);
-    RegisterFunction<FlinkSignFunction, double, double>(prefix + "flink_sign", {OMNI_DOUBLE}, OMNI_DOUBLE);
     RegisterFunction<SinhFunction, double, double>(prefix + "sinh", {OMNI_DOUBLE}, OMNI_DOUBLE);
     RegisterFunction<TanhFunction, double, double>(prefix + "tanh", {OMNI_DOUBLE}, OMNI_DOUBLE);
     RegisterFunction<HypotFunction, double, double, double>(prefix + "hypot", {OMNI_DOUBLE, OMNI_DOUBLE}, OMNI_DOUBLE);
     RegisterFunction<SqrtFunction, double, double>(prefix + "sqrt", {OMNI_DOUBLE}, OMNI_DOUBLE);
     RegisterFunction<DegreesFunction, double, double>(prefix + "degrees", {OMNI_DOUBLE}, OMNI_DOUBLE);
-    RegisterFunction<FlinkDegreesFunction, double, double>(prefix + "flink_degrees", {OMNI_DOUBLE}, OMNI_DOUBLE);
     RegisterFunction<RadiansFunction, double, double>(prefix + "radians", {OMNI_DOUBLE}, OMNI_DOUBLE);
     RegisterFunction<ExpFunction, double, double>(prefix + "exp", {OMNI_DOUBLE}, OMNI_DOUBLE);
     RegisterFunction<SecFunction, double, double>(prefix + "sec", {OMNI_DOUBLE}, OMNI_DOUBLE);
@@ -146,13 +68,6 @@ void RegisterMathFunctions(const std::string &prefix)
     RegisterFunction<Log10Function, double, double>(prefix + "log10", {OMNI_DOUBLE}, OMNI_DOUBLE);
     RegisterFunction<Log2Function, double, double>(prefix + "log2", {OMNI_DOUBLE}, OMNI_DOUBLE);
     RegisterFunction<LogarithmFunction, double, double, double>(prefix + "log", {OMNI_DOUBLE, OMNI_DOUBLE}, OMNI_DOUBLE);
-    RegisterFunction<FlinkLogFunction, double, double, double>(
-        prefix + "flink_log", {OMNI_DOUBLE, OMNI_DOUBLE}, OMNI_DOUBLE);
-    RegisterFunction<FlinkLog2Function, double, double>(prefix + "flink_log2", {OMNI_DOUBLE}, OMNI_DOUBLE);
-    RegisterFunction<FlinkRoundDoubleFunction, double, double>(
-        prefix + "flink_round_double", {OMNI_DOUBLE}, OMNI_DOUBLE);
-    RegisterFunction<FlinkRoundDoubleFunction, double, double, int32_t>(
-        prefix + "flink_round_double", {OMNI_DOUBLE, OMNI_INT}, OMNI_DOUBLE);
     RegisterFunction<Expm1Function, double, double>(prefix + "expm1", {OMNI_DOUBLE}, OMNI_DOUBLE);
     RegisterBinaryIntegral<PModIntFunction>({prefix + "pmod"});
     RegisterBinaryFloatingPoint<PModFloatFunction>({prefix + "pmod"});
@@ -166,16 +81,6 @@ void RegisterMathFunctions(const std::string &prefix)
     RegisterFunction<RandFunction, double>(prefix + "random", {}, OMNI_DOUBLE);
     RegisterFunction<RandSeedFunctionInt32, double, int32_t>(prefix + "random", {OMNI_INT}, OMNI_DOUBLE);
     RegisterFunction<RandSeedFunctionInt64, double, int64_t>(prefix + "random", {OMNI_LONG}, OMNI_DOUBLE);
-    // flink_rand() / flink_rand(seed) -> DOUBLE in [0,1), Flink RAND() / RAND(seed) semantics.
-    // Registered under a dedicated name to coexist with the existing Velox/Spark "rand" above.
-    // Seeded overload replicates java.util.Random for value-by-value parity with native Flink.
-    RegisterFunction<FlinkRandFunction, double>(prefix + "flink_rand", {}, OMNI_DOUBLE);
-    RegisterFunction<FlinkRandSeedFunction, double, int32_t>(prefix + "flink_rand", {OMNI_INT}, OMNI_DOUBLE);
-    // rand_integer(bound) / rand_integer(seed, bound) -> INT in [0, bound), Flink semantics.
-    // Seeded overload replicates java.util.Random for value-by-value parity with native Flink.
-    RegisterFunction<FlinkRandIntegerFunction, int32_t, int32_t>(prefix + "rand_integer", {OMNI_INT}, OMNI_INT);
-    RegisterFunction<FlinkRandIntegerSeedFunction, int32_t, int32_t, int32_t>(
-        prefix + "rand_integer", {OMNI_INT, OMNI_INT}, OMNI_INT);
 
     // pi()/e() — 0-arg constant functions returning Math.PI / Math.E (DOUBLE).
     // Matches Flink PI()/E() (NILADIC, DOUBLE, deterministic constant).

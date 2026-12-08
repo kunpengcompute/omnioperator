@@ -29,6 +29,7 @@ extern void RegisterJsonFunctions(const std::string &prefix);
 extern void RegisterMapFunctions(const std::string &prefix);
 
 extern void RegisterMathFunctions(const std::string &prefix);
+extern void RegisterFlinkMathFunctions(const std::string &prefix);
 
 extern void RegisterPredicateFunctions(const std::string &prefix);
 
@@ -70,6 +71,7 @@ void RegisterFunctions::RegisterAllFunctions(const std::string &prefix)
     RegisterJsonFunctions(prefix);
     RegisterMapFunctions(prefix);
     RegisterMathFunctions(prefix);
+    RegisterFlinkMathFunctions(prefix);
     RegisterMiscFunctions(prefix);
     RegisterPredicateFunctions(prefix);
     RegisterStringFunctions(prefix);

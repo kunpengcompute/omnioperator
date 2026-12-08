@@ -1004,23 +1004,6 @@ struct Base64Function {
     }
 };
 
-/// flink_base64(string) -> varchar
-/// Encodes binary data to Base64 string WITHOUT MIME line wrapping (single continuous line).
-/// Aligned with Flink SQL TO_BASE64 semantics (RFC 4648 standard encoding, no CRLF).
-/// Empty input returns empty string. NULL input yields NULL via framework propagation.
-template <typename T>
-struct FlinkBase64Function {
-    ALWAYS_INLINE void call(std::string& result, const std::string_view& input) {
-        if (input.empty()) {
-            result.clear();
-            return;
-        }
-        size_t encodedSize = Base64EncodedSize(input.size());
-        result.resize(encodedSize);
-        Base64Encode(input.data(), input.size(), &result[0]);
-    }
-};
-
 /// unbase64(string) -> varbinary (as string)
 /// Decodes Base64-encoded string to binary. Returns Status on decode error (row becomes NULL).
 template <typename T>
@@ -1812,54 +1795,6 @@ struct InitCapFunction {
     }
 };
 
-/// flink initcap function
-/// flink_initcap(string) -> string
-/// Converts the first letter of each word to uppercase and the rest to lowercase.
-/// Word boundaries are determined by any character outside [A-Za-z0-9] following
-/// Flink SQL semantics (non-alphanumeric characters act as word separators).
-/// Examples:
-///   flink_initcap("hello world") = "Hello World"
-///   flink_initcap("HELLO WORLD") = "Hello World"
-///   flink_initcap("hello-world") = "Hello-World"
-///   flink_initcap("he#wo") = "He#Wo"
-///   flink_initcap("") = ""
-///   flink_initcap(NULL) = NULL
-template <typename T>
-struct FlinkInitCapFunction {
-    ALWAYS_INLINE bool call(std::string &result, const std::string_view &input)
-    {
-        if (input.empty()) {
-            result.clear();
-            return true;
-        }
-
-        result.resize(input.size());
-        bool isStartOfWord = true;
-        for (size_t i = 0; i < input.size(); ++i) {
-            unsigned char c = static_cast<unsigned char>(input[i]);
-            bool isAlpha = (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
-            if (!isAlpha) {
-                isStartOfWord = true;
-                result[i] = input[i];
-            } else if (isStartOfWord) {
-                result[i] = static_cast<char>(std::toupper(c));
-                isStartOfWord = false;
-            } else {
-                result[i] = static_cast<char>(std::tolower(c));
-            }
-        }
-        return true;
-    }
-
-    ALWAYS_INLINE bool callNullable(std::string &result, const std::string_view *input)
-    {
-        if (input == nullptr) {
-            return false;
-        }
-        return call(result, *input);
-    }
-};
-
 inline void encodeDigestToBase16(uint8_t* output, int digestSize) {
     static unsigned char const kHexCodes[] = "0123456789abcdef";
     for (int i = digestSize - 1; i >= 0; --i) {
@@ -2090,145 +2025,6 @@ private:
     }
 };
 
-/// flink_replace(string, search, replacement) -> varchar
-/// Flink REPLACE (SqlFunctionUtils.replace) delegates to Java String.replace(CharSequence,
-/// CharSequence), whose empty-search behaviour differs from Spark's replace: instead of
-/// returning the input unchanged, the replacement is inserted around every character.
-///   REPLACE('abc', '', 'X') -> 'XaXbXcX'   REPLACE('', '', 'X') -> 'X'
-/// Java iterates UTF-16 code units; here we iterate UTF-8 characters, which agrees for the
-/// BMP and keeps surrogate pairs intact for supplementary characters.
-template <typename T>
-struct FlinkReplaceFunction {
-    ALWAYS_INLINE bool call(std::string &result, const std::string_view &str,
-        const std::string_view &search, const std::string_view &replacement)
-    {
-        if (!search.empty()) {
-            return ReplaceFunction<T>().call(result, str, search, replacement);
-        }
-
-        result.clear();
-        result.append(replacement.data(), replacement.size());
-        size_t pos = 0;
-        while (pos < str.size()) {
-            int charSize = stringImpl::utf8proc_char_length(str.data() + pos);
-            size_t step = charSize < 0 ? 1 : static_cast<size_t>(charSize);
-            step = std::min(step, str.size() - pos);
-            result.append(str.data() + pos, step);
-            result.append(replacement.data(), replacement.size());
-            pos += step;
-        }
-        return true;
-    }
-};
-
-/// flink_substr(string, pos[, length]) -> varchar
-/// Flink SUBSTRING/SUBSTR (BinaryStringDataUtil.substringSQL), character based:
-///   - length < 0            -> NULL         (Spark substr returns an empty string)
-///   - pos > 0, pos > chars  -> ''
-///   - pos < 0               -> start counted from the end; out of range -> ''
-///                              (Spark clamps the start to the beginning instead)
-///   - pos = 0               -> same as pos = 1
-///   - length beyond the end -> truncated at the end of the string
-/// The two-argument form takes everything up to the end of the string.
-template <typename T>
-struct FlinkSubstrFunction {
-    ALWAYS_INLINE bool call(std::string &result, const std::string_view &input, int32_t pos)
-    {
-        return doCall(result, input, pos, std::numeric_limits<int32_t>::max());
-    }
-
-    ALWAYS_INLINE bool call(std::string &result, const std::string_view &input, int32_t pos, int32_t length)
-    {
-        return doCall(result, input, pos, length);
-    }
-
-private:
-    ALWAYS_INLINE bool doCall(std::string &result, const std::string_view &input, int32_t pos, int32_t length)
-    {
-        if (length < 0) {
-            return false;
-        }
-        result.clear();
-        if (input.empty()) {
-            return true;
-        }
-
-        int64_t numChars = stringImpl::length<false>(input);
-        int64_t start;
-        if (pos > 0) {
-            start = static_cast<int64_t>(pos) - 1;
-            if (start >= numChars) {
-                return true;
-            }
-        } else if (pos < 0) {
-            start = numChars + pos;
-            if (start < 0) {
-                return true;
-            }
-        } else {
-            start = 0;
-        }
-
-        int64_t charCount = std::min(static_cast<int64_t>(length), numChars - start);
-        if (charCount <= 0) {
-            return true;
-        }
-        int64_t startByte = stringImpl::cappedByteLengthUnicode(
-            input.data(), static_cast<int64_t>(input.size()), start);
-        int64_t byteCount = stringImpl::cappedByteLengthUnicode(
-            input.data() + startByte, static_cast<int64_t>(input.size()) - startByte, charCount);
-        result.assign(input.data() + startByte, static_cast<size_t>(byteCount));
-        return true;
-    }
-};
-
-/// flink_locate(substring, string, start) -> integer
-/// Flink LOCATE, differs from Spark locate only in that a start position less than 1 is
-/// treated as 1 (Spark returns 0 for start < 1).
-template <typename T>
-struct FlinkLocateFunction {
-    // Non-nullable version for better performance when all arguments are non-null
-    ALWAYS_INLINE bool call(int32_t &result, const std::string_view &subString,
-        const std::string_view &string, const int32_t &start)
-    {
-        // Flink: start < 1 behaves the same as start == 1 (including negative start)
-        int32_t actualStart = (start < 1) ? 1 : start;
-        if (subString.empty()) {
-            result = 1;
-            return true;
-        }
-
-        // Calculate string length in characters (Unicode-aware)
-        int64_t stringLength = stringImpl::length<false /*isAscii*/>(string);
-        if (actualStart > static_cast<int32_t>(stringLength)) {
-            result = 0;
-            return true;
-        }
-
-        // Find the start byte index of the start character for Unicode strings
-        int64_t startByteIndex = stringImpl::cappedByteLengthUnicode(
-            string.data(), string.size(), actualStart - 1);
-
-        // Search from start position
-        std::string_view searchString(string.data() + startByteIndex, string.size() - startByteIndex);
-        auto position = stringImpl::StringPosition<false /*isAscii*/, true /*lpos*/>(
-            searchString, subString, 1 /*instance*/);
-        if (position > 0) {
-            result = position + actualStart - 1;
-        } else {
-            result = 0;
-        }
-        return true;
-    }
-
-    // Nullable version supporting both ASCII and Unicode
-    ALWAYS_INLINE bool callNullable(int32_t &result, const std::string_view *subString,
-        const std::string_view *string, const int32_t *start)
-    {
-        // Call the non-nullable version for better code reuse
-        return call(result, *subString, *string, *start);
-    }
-};
 // ============================================================================
 // ENCODE(string, charset) -> varbinary
 // Encodes a UTF-8 string into binary data using the specified character set.
@@ -2370,23 +2166,6 @@ inline bool EncodeUtf16(std::string& result, const std::string_view& input)
 }
 
 } // namespace encode_detail
-
-// Flink binary casts measure the target length in bytes. Fixed targets are zero-padded.
-template <typename T>
-struct FlinkBinaryCastFunction {
-    ALWAYS_INLINE bool call(std::string& result, const std::string_view& input, int32_t length, int32_t fixedLength)
-    {
-        if (length < 0) {
-            return false;
-        }
-        const auto width = static_cast<size_t>(length);
-        result.assign(input.substr(0, width));
-        if (fixedLength != 0) {
-            result.resize(width, '\0');
-        }
-        return true;
-    }
-};
 
 template <typename T>
 struct EncodeFunction {
