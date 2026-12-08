@@ -11,6 +11,7 @@
 #include <string>
 #include <string_view>
 
+#include "FlinkDateTimeParsing.h"
 #include "codegen/functions/datetime_functions.h"
 #include "type/Timestamp.h"
 #include "type/TimestampConversion.h"
@@ -47,10 +48,20 @@ struct FlinkTimestampToStringFunction {
         }
         TimestampToStringOptions options;
         options.precision = TimestampPrecision::kMilliseconds;
-        options.leadingPositiveSign = true;
         options.zeroPaddingYear = true;
         options.dateTimeSeparator = ' ';
         result = Timestamp::fromMillis(millis).toString(options);
+        const auto yearEnd = result.find('-', 1);
+        if (yearEnd > 4 && yearEnd != std::string::npos) {
+            // DateTimeUtils formats the four least significant year digits.
+            std::string year = result.substr(yearEnd - 4, 4);
+            if (result.front() == '-') {
+                for (char &digit : year) {
+                    digit = static_cast<char>('0' - (digit - '0'));
+                }
+            }
+            result.replace(0, yearEnd, year);
+        }
         result.resize(result.size() - (precision == 0 ? 4 : 3 - precision));
         return true;
     }
@@ -100,6 +111,15 @@ struct FlinkNumericToTimestampLtzFunction {
         bool isNull;
         result = codegen::function::ToTimestampLtz(value, false, precision, false, &isNull);
         return !isNull;
+    }
+};
+
+template <typename T>
+struct FlinkConvertTzFunction {
+    bool call(std::string &result, std::string_view input, std::string_view fromZone, std::string_view toZone)
+    {
+        const auto millis = datetime::ParseFlinkLegacyTimestamp(input, fromZone);
+        return millis.has_value() && datetime::FormatFlinkLegacyTimestamp(result, *millis, toZone);
     }
 };
 

@@ -59,8 +59,12 @@ void RegisterFlinkStringFunctions(const std::string &prefix)
         prefix + "flink_encode_gbk", {OMNI_VARCHAR}, OMNI_VARBINARY);
     RegisterFunction<FlinkCharWidthFunction, std::string, std::string_view, int32_t>(
         prefix + "flink_char_width", {OMNI_CHAR, OMNI_INT}, OMNI_CHAR);
+    RegisterFunction<FlinkCharWidthFunction, std::string, std::string_view, int32_t>(
+        prefix + "flink_char_width", {OMNI_CHAR, OMNI_INT}, OMNI_VARCHAR);
     RegisterFunction<FlinkBooleanToStringFunction, std::string, bool>(
         prefix + "flink_boolean_to_string", {OMNI_BOOLEAN}, OMNI_VARCHAR);
+    RegisterFunction<FlinkBooleanToStringFunction, std::string, bool>(
+        prefix + "flink_boolean_to_string", {OMNI_BOOLEAN}, OMNI_CHAR);
     RegisterFunction<FlinkDecimalToStringFunction, std::string, int64_t, int32_t>(
         prefix + "flink_decimal_to_string", {OMNI_DECIMAL64, OMNI_INT}, OMNI_VARCHAR);
     RegisterFunction<FlinkDecimalToStringFunction, std::string, Decimal128, int32_t>(

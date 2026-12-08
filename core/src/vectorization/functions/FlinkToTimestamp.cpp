@@ -18,15 +18,11 @@
  *   - Returns NULL on parse failure or NULL input (1-arg: exception->null via
  *     codegen wrapTryCatch; 2-arg: internal catch->null).
  *
- * Implementation: reuses datetime::ParseDateTimeString (SparkDateTimeFormat.h),
- * which parses the string and returns epoch MICROSECONDS computed with the
- * wall-clock fields treated as UTC (no timezone shift) — exactly matching
- * Flink's fromLocalDateTime semantics. We then divide by 1000 to get millis
- * (floor, matching Flink TIMESTAMP(3) precision).
+ * Both forms return epoch milliseconds.
  */
 
 #include "FlinkToTimestamp.h"
-#include "SparkDateTimeFormat.h"
+#include "FlinkDateTimeParsing.h"
 #include "vector/vector.h"
 #include "../VectorFunction.h"
 #include "type/Timestamp.h"
@@ -41,9 +37,6 @@ using namespace omniruntime::vec;
 using namespace omniruntime::type;
 
 namespace {
-
-static constexpr const char *kDefaultFormat = "yyyy-MM-dd HH:mm:ss";
-static constexpr int64_t kMicrosPerMilli = 1000LL;
 
 std::string_view GetStringValueFromVector(BaseVector *vec, int32_t row)
 {
@@ -93,52 +86,20 @@ public:
         }
         auto *resultVec = static_cast<Vector<int64_t> *>(result);
 
-        // Determine the format source: explicit formatArg (2-arg) or default (1-arg).
         const bool hasFormatArg = (formatArg != nullptr);
-        const bool formatIsConst = hasFormatArg && (formatArg->GetEncoding() == OMNI_ENCODING_CONST);
-        // get_timestamp/flink_to_timestamp currently follows LEGACY parsing semantics (lenient).
-        constexpr bool isLegacy = true;
-
-        // Pre-compile const/default format once.
-        datetime::CompiledParseFormat constCompiledFormat;
-        if (hasFormatArg) {
-            if (formatIsConst) {
-                if (!formatArg->IsNull(0)) {
-                    std::string_view formatView = GetStringValueFromVector(formatArg, 0);
-                    constCompiledFormat = datetime::CompileParseFormat(formatView, isLegacy);
-                }
-            }
-        } else {
-            // 1-arg: default format.
-            constCompiledFormat = datetime::CompileParseFormat(kDefaultFormat, isLegacy);
-        }
 
         for (int32_t row = 0; row < size; ++row) {
-            if (inputArg->IsNull(row)) {
-                result->SetNull(row);
-                continue;
-            }
-            if (hasFormatArg && !formatIsConst && formatArg->IsNull(row)) {
+            if (inputArg->IsNull(row) || (hasFormatArg && formatArg->IsNull(row))) {
                 result->SetNull(row);
                 continue;
             }
 
             std::string_view inputStr = GetStringValueFromVector(inputArg, row);
-
-            datetime::CompiledParseFormat rowCompiledFormat;
-            const datetime::CompiledParseFormat *compiledFormat = &constCompiledFormat;
-            if (hasFormatArg && !formatIsConst) {
-                std::string_view formatView = GetStringValueFromVector(formatArg, row);
-                rowCompiledFormat = datetime::CompileParseFormat(formatView, isLegacy);
-                compiledFormat = &rowCompiledFormat;
-            }
-
-            int64_t resultMicros = 0;
-            if (datetime::ParseDateTimeString(inputStr, *compiledFormat, resultMicros)) {
-                // No session timezone: resultMicros is already wall-clock-as-UTC epoch micros.
-                // Convert to millis (floor, Flink TIMESTAMP(3) precision).
-                int64_t resultMillis = resultMicros / kMicrosPerMilli;
-                resultVec->SetValue(row, resultMillis);
+            const auto millis = hasFormatArg
+                ? datetime::ParseFlinkTimestamp(inputStr, GetStringValueFromVector(formatArg, row))
+                : datetime::ParseFlinkTimestamp(inputStr);
+            if (millis.has_value()) {
+                resultVec->SetValue(row, *millis);
                 result->SetNotNull(row);
             } else {
                 result->SetNull(row);

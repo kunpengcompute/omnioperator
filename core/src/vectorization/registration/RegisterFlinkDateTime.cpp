@@ -48,6 +48,8 @@ void RegisterFlinkDatetimeFunctions(const std::string &prefix)
         prefix + "to_timestamp_ltz", {OMNI_INT, OMNI_INT}, OMNI_LONG);
     RegisterFunction<FlinkNumericToTimestampLtzFunction, int64_t, int64_t, int32_t>(
         prefix + "to_timestamp_ltz", {OMNI_LONG, OMNI_INT}, OMNI_LONG);
+    RegisterFunction<FlinkConvertTzFunction, std::string, std::string_view, std::string_view, std::string_view>(
+        prefix + "flink_convert_tz", {OMNI_VARCHAR, OMNI_VARCHAR, OMNI_VARCHAR}, OMNI_VARCHAR);
 
     // flink_year: OMNI_INT (date = days since epoch) / OMNI_LONG (Flink
     // TimestampData = millis since epoch, no session timezone). Distinct from
