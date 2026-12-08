@@ -60,4 +60,18 @@ TEST(FDBigInteger, DoubleToStringTest)
     EXPECT_EQ(DoubleToString::DoubleToStringConverter(-std::numeric_limits<double>::infinity()), "-Infinity");
     EXPECT_EQ(DoubleToString::DoubleToStringConverter(std::numeric_limits<double>::quiet_NaN()), "NaN");
 }
+
+TEST(DoubleToString, FloatToStringTest)
+{
+    // Regression: the 32-bit Dtoa branch used to advance the remainder before
+    // extracting the current digit, skipping/corrupting a digit for floats.
+    const float values[] = {3.1415925f, 1234.5677f, 37.9853125f, -2.7182817f};
+    for (float value : values) {
+        const std::string str = DoubleToString::FloatToStringConverter(value);
+        EXPECT_FLOAT_EQ(std::stof(str), value) << "value=" << value << ", str=" << str;
+    }
+    EXPECT_EQ(DoubleToString::FloatToStringConverter(std::numeric_limits<float>::infinity()), "Infinity");
+    EXPECT_EQ(DoubleToString::FloatToStringConverter(-std::numeric_limits<float>::infinity()), "-Infinity");
+    EXPECT_EQ(DoubleToString::FloatToStringConverter(std::numeric_limits<float>::quiet_NaN()), "NaN");
+}
 }
