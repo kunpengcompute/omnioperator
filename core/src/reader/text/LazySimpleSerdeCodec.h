@@ -10,8 +10,19 @@
 #include <vector>
 
 #include "reader/text/TextCodec.h"
+#include "type/data_type.h"
 
 namespace omniruntime::reader::text {
+
+inline bool IsLazySimpleStringType(type::DataTypeId id)
+{
+    return id == type::OMNI_VARCHAR || id == type::OMNI_CHAR;
+}
+
+std::string_view UnescapeLazySimpleString(
+    std::string_view value, const DelimitedOptions& options, std::string& storage);
+void AppendLazySimpleField(std::string_view value, bool escape,
+    const LazySimpleOptions& options, std::string& output);
 
 class LazySimpleSerdeCodec final : public TextCodec {
 public:
@@ -20,7 +31,8 @@ public:
     LazySimpleSerdeCodec(
         LazySimpleOptions options,
         const std::vector<int32_t>& projectedFieldIndices,
-        size_t fileFieldCount = 0);
+        size_t fileFieldCount = 0,
+        std::vector<bool> rawProjectedFields = {});
 
     void DecodeRecord(std::string_view record, DecodedTextRecord& output) const override;
 
@@ -43,6 +55,7 @@ private:
     bool projectionEnabled_ = false;
     size_t fileFieldCount_ = 0;
     std::vector<ProjectedField> projectedFields_;
+    std::vector<bool> rawProjectedFields_;
 };
 
 } // namespace omniruntime::reader::text

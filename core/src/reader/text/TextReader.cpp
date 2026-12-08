@@ -11,6 +11,8 @@
 #include <utility>
 
 #include "reader/arrowadapter/FileSystemAdapter.h"
+#include "reader/text/LazySimpleComplex.h"
+#include "reader/text/LazySimpleSerdeCodec.h"
 #include "reader/text/TextCompressionStream.h"
 #include "util/omni_exception.h"
 #include "vector/unsafe_vector.h"
@@ -185,7 +187,7 @@ TextRowReader::TextRowReader(TextReader& reader)
             throw std::runtime_error("LazySimple reader requires projected and full file schemas.");
         }
         valueConverter_ = std::make_unique<TextValueConverter>(
-            reader.GetTextOptions().common.sessionTimezone);
+            format.common.sessionTimezone, format.IsLazySimple() && format.LazySimple().binaryExtendedWhitespace);
         std::vector<int32_t> projectedFieldIndices;
         projectedFieldIndices.reserve(rowType_->size());
         for (const auto& name : rowType_->names()) {
@@ -195,9 +197,24 @@ TextRowReader::TextRowReader(TextReader& reader)
             }
             projectedFieldIndices.push_back(static_cast<int32_t>(*index));
         }
-        codec_ = CreateTextCodec(
-            reader.GetTextOptions(), projectedFieldIndices,
-            static_cast<size_t>(fileRowType_->size()));
+        const auto fileFieldCount = static_cast<size_t>(fileRowType_->size());
+        if (format.IsLazySimple()) {
+            ValidateLazySimpleSeparators(*rowType_, format.LazySimple());
+            std::vector<bool> rawProjectedFields;
+            rawProjectedFields.reserve(rowType_->size());
+            for (int32_t column = 0; column < rowType_->size(); ++column) {
+                const auto typeId = rowType_->childAt(column)->GetId();
+                complexColumns_.push_back(IsLazySimpleComplexType(typeId));
+                rawProjectedFields.push_back(!IsLazySimpleStringType(typeId));
+            }
+            if (std::none_of(complexColumns_.begin(), complexColumns_.end(), [](bool value) { return value; })) {
+                complexColumns_.clear();
+            }
+            codec_ = std::make_unique<LazySimpleSerdeCodec>(
+                format.LazySimple(), projectedFieldIndices, fileFieldCount, std::move(rawProjectedFields));
+        } else {
+            codec_ = CreateTextCodec(format, projectedFieldIndices, fileFieldCount);
+        }
     } else if (rowType_->size() > 0) {
         codec_ = CreateTextCodec(reader.GetTextOptions());
     }
@@ -304,12 +321,21 @@ uint64_t TextRowReader::NextDirect(
         using StringVector = vec::Vector<vec::LargeStringContainer<std::string_view>>;
         std::vector<std::unique_ptr<vec::BaseVector>> stringColumns;
         std::vector<StringVector*> writableColumns;
+        std::vector<std::vector<std::optional<std::string>>> complexValues;
+        if (!complexColumns_.empty()) {
+            complexValues.resize(rowType_->size());
+        }
         stringColumns.reserve(rowType_->size());
         writableColumns.reserve(rowType_->size());
         for (int32_t column = 0; column < rowType_->size(); ++column) {
+            if (!complexColumns_.empty() && complexColumns_[column]) {
+                stringColumns.emplace_back();
+                writableColumns.push_back(nullptr);
+                complexValues[column].reserve(batchLen);
+                continue;
+            }
             std::unique_ptr<vec::BaseVector> stringColumn(
-                vec::VectorHelper::CreateStringVector(
-                    options_->GetTaskPool(), static_cast<uint32_t>(batchLen)));
+                vec::VectorHelper::CreateStringVector(options_->GetTaskPool(), static_cast<uint32_t>(batchLen)));
             writableColumns.push_back(reinterpret_cast<StringVector*>(stringColumn.get()));
             stringColumns.emplace_back(std::move(stringColumn));
         }
@@ -328,6 +354,12 @@ uint64_t TextRowReader::NextDirect(
                 throw std::runtime_error("LazySimpleCodec output does not match projected schema.");
             }
             for (size_t column = 0; column < writableColumns.size(); ++column) {
+                if (writableColumns[column] == nullptr) {
+                    auto& field = decoded.fields[column];
+                    complexValues[column].emplace_back(field.isNull
+                        ? std::optional<std::string>{} : std::optional<std::string>{field.value});
+                    continue;
+                }
                 auto value = decoded.fields[column].value;
                 const bool valid = decoded.fields[column].isNull ||
                     textOptions.sourceKind != TextSourceKind::SPARK_CSV ||
@@ -346,13 +378,27 @@ uint64_t TextRowReader::NextDirect(
             return 0;
         }
         for (int32_t column = 0; column < rowType_->size(); ++column) {
+            if (writableColumns[column] == nullptr) {
+                stringColumns[column] = DecodeLazySimpleColumn(
+                    complexValues[column], rowType_->childAt(column), textOptions.LazySimple(),
+                    *valueConverter_, textOptions.temporal.timestampFormats, options_->GetTaskPool());
+                continue;
+            }
             vec::unsafe::UnsafeBaseVector::SetSize(
                 stringColumns[column].get(), static_cast<int32_t>(rows));
-            auto converted = valueConverter_->DecodeColumn(
+            if (textOptions.IsLazySimple()) {
+                stringColumns[column] = valueConverter_->DecodeLazySimpleValueColumn(
+                    std::move(stringColumns[column]), rowType_->childAt(column),
+                    textOptions.temporal.timestampFormats);
+                continue;
+            }
+            stringColumns[column] = valueConverter_->DecodeColumn(
                 std::move(stringColumns[column]), rowType_->childAt(column),
                 textOptions.temporal.dateFormat,
                 textOptions.temporal.timestampFormats);
-            batch->push_back(converted.release());
+        }
+        for (auto& column : stringColumns) {
+            batch->push_back(column.release());
         }
         return rows;
     }

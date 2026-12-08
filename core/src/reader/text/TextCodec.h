@@ -18,6 +18,7 @@ namespace omniruntime::reader::text {
 struct TextFieldView {
     bool isNull = false;
     std::string_view value;
+    bool escapeOnWrite = true;
 };
 
 struct DecodedTextRecord {
