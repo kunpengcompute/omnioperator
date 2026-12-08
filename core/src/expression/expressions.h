@@ -416,6 +416,61 @@ public:
     void Accept(ExprVisitor &visitor) const override;
     ExprType GetType() const override;
 
+    // ExprEval::Visit(SwitchExpr) materializes the CASE result with
+    // VectorHelper::CreateFlatVector(), which only supports flat types. Keep this gate in
+    // sync with that so complex (ROW/ARRAY/MAP) return types are not admitted to the
+    // vectorized evaluator.
+    static bool IsVectorizableResultType(const DataTypePtr &type)
+    {
+        if (type == nullptr) {
+            return false;
+        }
+        switch (type->GetId()) {
+            case OMNI_BYTE:
+            case OMNI_SHORT:
+            case OMNI_INT:
+            case OMNI_DATE32:
+            case OMNI_INTERVAL_MONTHS:
+            case OMNI_LONG:
+            case OMNI_DATE64:
+            case OMNI_TIMESTAMP:
+            case OMNI_INTERVAL_DAY_TIME:
+            case OMNI_DOUBLE:
+            case OMNI_FLOAT:
+            case OMNI_BOOLEAN:
+            case OMNI_DECIMAL64:
+            case OMNI_DECIMAL128:
+            case OMNI_CHAR:
+            case OMNI_VARCHAR:
+            case OMNI_VARBINARY:
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    // CASE is evaluated by ExprEval::Visit(SwitchExpr) rather than a registered
+    // VectorFunction, so vectorization support depends on the result type and the
+    // sub-expressions.
+    bool supportVectorized() const override
+    {
+        if (falseExpr == nullptr || !IsVectorizableResultType(dataType)) {
+            return false;
+        }
+        if (!falseExpr->supportVectorized()) {
+            return false;
+        }
+        for (const auto &when : whenClause) {
+            if (when.first == nullptr || when.second == nullptr) {
+                return false;
+            }
+            if (!when.first->supportVectorized() || !when.second->supportVectorized()) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     std::string toString() const override
     {
         std::string indent = "";

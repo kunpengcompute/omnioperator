@@ -723,6 +723,8 @@ void ExprEval::Visit(const SwitchExpr &e)
     }
 
     auto *result = VectorHelper::CreateFlatVector(e.dataType->GetId(), rowSize);
+    // Preserve DECIMAL precision/scale carried by the CASE return type (no-op for other types).
+    VectorHelper::SetVectorDataType(result, e.dataType.get());
     for (int32_t row = 0; row < rowSize; ++row) {
         BaseVector *selected = elseVec;
         for (const auto &when : whenVecs) {
