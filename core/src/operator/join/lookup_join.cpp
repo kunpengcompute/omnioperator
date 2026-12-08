@@ -3265,6 +3265,25 @@ static NO_INLINE BaseVector *ConstructBuildStructColumn(
         ret->AddChild(childVector);
     }
 
+    std::vector<copy::VectorRow> rows;
+    rows.reserve(numRows);
+    for (int32_t i = 0; i < numRows; ++i) {
+        auto *array = arrays[i];
+        if constexpr (!isInnerJoin) {
+            if (array == nullptr) {
+                rows.push_back({nullptr, 0});
+                continue;
+            }
+        }
+        const auto address = refs[i];
+        const auto batchIndex = LookupJoinOutputBuilder::DecodeVectorBatchId(address);
+        const auto rowIndex = LookupJoinOutputBuilder::DecodeRowId(address);
+        rows.push_back({array[outputCol][batchIndex], static_cast<int32_t>(rowIndex)});
+    }
+    if (copy::TryAppendRows(rows, ret.get())) {
+        return ret.release();
+    }
+
     for (int32_t i = 0; i < numRows; i++) {
         BaseVector ***array = arrays[i];
         if constexpr (!isInnerJoin) {
