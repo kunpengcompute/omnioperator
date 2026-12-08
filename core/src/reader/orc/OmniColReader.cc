@@ -27,6 +27,8 @@
 #include "vector/dictionary_container.h"
 #include "type/Timestamp.h"
 #include "type/tz/TimeZoneMap.h"
+#include <limits>
+#include <memory>
 
 using omniruntime::vec::VectorBatch;
 using omniruntime::vec::BaseVector;
@@ -974,13 +976,22 @@ namespace omniruntime::reader {
 
         // figure out the total length of data we need from the blob stream
         const size_t totalLength = computeSize(lengthPtr, nullsTrans, numValues);
+        if (totalLength > static_cast<size_t>(std::numeric_limits<int32_t>::max())) {
+            throw ::orc::ParseError("String column data exceeds the supported vector size");
+        }
 
         // Load data from the blob stream into our buffer until we have enough
         // to get the rest directly out of the stream's buffer.
         size_t bytesBuffered = 0;
-        char ptr[totalLength];
-        while (bytesBuffered + lastBufferLength < totalLength) {
-            memcpy(ptr + bytesBuffered, lastBuffer, lastBufferLength);
+        if (totalLength > readBuffer_.size()) {
+            readBuffer_.resize(totalLength);
+        }
+        char emptyValue = '\0';
+        char *ptr = totalLength == 0 ? &emptyValue : readBuffer_.data();
+        while (lastBufferLength < totalLength - bytesBuffered) {
+            if (lastBufferLength != 0) {
+                memcpy(ptr + bytesBuffered, lastBuffer, lastBufferLength);
+            }
             bytesBuffered += lastBufferLength;
             const void* readBuffer;
             int readLength;
@@ -1411,7 +1422,11 @@ namespace omniruntime::reader {
             uint64_t step = std::min(BUFFER_SIZE,
                                      static_cast<size_t>(numValues - done));
             lengthRle->next(buffer, step, nullptr);
-            totalBytes += computeSize(buffer, nullptr, step);
+            const size_t chunkBytes = computeSize(buffer, nullptr, step);
+            if (chunkBytes > std::numeric_limits<size_t>::max() - totalBytes) {
+                throw ::orc::ParseError("String column skip length exceeds size_t");
+            }
+            totalBytes += chunkBytes;
             done += step;
         }
         if (totalBytes <= lastBufferLength) {
@@ -1436,16 +1451,15 @@ namespace omniruntime::reader {
     size_t OmniStringDirectColumnReader::computeSize(const int64_t* lengths, uint64_t *nulls,
         uint64_t numValues) {
         size_t totalLength = 0;
-        if (nulls) {
-            for(size_t i = 0; i < numValues; ++i) {
-                if (!BitUtil::IsBitSet(nulls, i)) {
-                    totalLength += static_cast<size_t>(lengths[i]);
-                }
+        for (uint64_t i = 0; i < numValues; ++i) {
+            if (nulls && BitUtil::IsBitSet(nulls, i)) {
+                continue;
             }
-        } else {
-            for(size_t i = 0; i < numValues; ++i) {
-                totalLength += static_cast<size_t>(lengths[i]);
+            if (lengths[i] < 0 ||
+                static_cast<uint64_t>(lengths[i]) > std::numeric_limits<size_t>::max() - totalLength) {
+                throw ::orc::ParseError("Invalid string column length");
             }
+            totalLength += static_cast<size_t>(lengths[i]);
         }
         return totalLength;
     }
@@ -1465,6 +1479,11 @@ namespace omniruntime::reader {
         RleVersion rleVersion = omniConvertRleVersion(stripe.getEncoding(columnId)
                                                             .kind());
         uint32_t dictSize = stripe.getEncoding(columnId).dictionarysize();
+        constexpr auto maxDictionarySize = std::numeric_limits<int32_t>::max();
+        if (dictSize > static_cast<uint32_t>(maxDictionarySize)) {
+            throw ::orc::ParseError("String dictionary has too many entries");
+        }
+        const size_t offsetCount = static_cast<size_t>(dictSize) + 1;
         std::unique_ptr<SeekableInputStream> stream =
                 stripe.getStream(columnId, ::orc::proto::Stream_Kind_DATA, true);
         if (stream == nullptr) {
@@ -1477,13 +1496,13 @@ namespace omniruntime::reader {
         }
         std::unique_ptr<OmniRleDecoderV2> lengthDecoder =
                 createOmniRleDecoder(std::move(stream), false, rleVersion, memoryPool);
-        dictionary->dictionaryOffset.resize(dictSize + 1);
+        dictionary->dictionaryOffset.resize(offsetCount);
         int64_t* lengthArray = dictionary->dictionaryOffset.data();
         lengthDecoder->next(lengthArray + 1, dictSize, nullptr);
         lengthArray[0] = 0;
-        for(uint32_t i = 1; i < dictSize + 1; ++i) {
-            if (lengthArray[i] < 0) {
-                throw ::orc::ParseError("Negative dictionary entry length");
+        for (size_t i = 1; i < offsetCount; ++i) {
+            if (lengthArray[i] < 0 || lengthArray[i] > maxDictionarySize - lengthArray[i - 1]) {
+                throw ::orc::ParseError("Invalid string dictionary entry length");
             }
             lengthArray[i] += lengthArray[i - 1];
         }
