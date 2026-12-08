@@ -5,15 +5,97 @@
 
 #pragma once
 
+#include <limits>
+#include <memory>
 #include <optional>
 #include <string>
 #include <unicode/locid.h>
+#include <unicode/ucnv.h>
 #include <unicode/unistr.h>
+#include <unicode/utf8.h>
 
 #include "String.h"
 #include "type/decimal128.h"
 
 namespace omniruntime::vectorization {
+
+template <typename T>
+struct FlinkEncodeGbkFunction {
+    bool call(std::string &result, std::string_view input)
+    {
+        if (IsAsciiString(input)) {
+            result.assign(input);
+            return true;
+        }
+        if (input.size() > static_cast<size_t>(std::numeric_limits<int32_t>::max())) {
+            return false;
+        }
+
+        thread_local const auto converter = OpenConverter();
+        if (!converter) {
+            return false;
+        }
+        result.clear();
+        result.reserve(input.size());
+        const auto *bytes = reinterpret_cast<const uint8_t *>(input.data());
+        const auto end = static_cast<int32_t>(input.size());
+        for (int32_t offset = 0; offset < end;) {
+            UChar32 codePoint;
+            U8_NEXT_OR_FFFD(bytes, offset, end, codePoint);
+            // Java GBK's mappings differ from ICU's Windows-936 for these values.
+            switch (codePoint) {
+                case 0x20AC:
+                    result.append("\xA2\xE3", 2);
+                    continue;
+                case 0x2641:
+                    result.append("\xA8\x92", 2);
+                    continue;
+                case 0x2295:
+                case 0xE76C:
+                case 0xF8F5:
+                    result.push_back('?');
+                    continue;
+                default:
+                    break;
+            }
+            if (codePoint > 0xFFFF) {
+                result.push_back('?');
+                continue;
+            }
+
+            const auto character = static_cast<UChar>(codePoint);
+            char encoded[4];
+            UErrorCode status = U_ZERO_ERROR;
+            const auto length = ucnv_fromUChars(converter.get(), encoded, sizeof(encoded), &character, 1, &status);
+            if (U_FAILURE(status)) {
+                return false;
+            }
+            if (length == 0) {
+                // ICU drops unmappable default-ignorable characters. Java emits a replacement byte.
+                result.push_back('?');
+            } else {
+                result.append(encoded, static_cast<size_t>(length));
+            }
+        }
+        return true;
+    }
+
+private:
+    using Converter = std::unique_ptr<UConverter, decltype(&ucnv_close)>;
+
+    static Converter OpenConverter()
+    {
+        UErrorCode status = U_ZERO_ERROR;
+        Converter converter(ucnv_open("GBK", &status), &ucnv_close);
+        if (U_SUCCESS(status)) {
+            ucnv_setSubstChars(converter.get(), "?", 1, &status);
+        }
+        if (U_FAILURE(status)) {
+            converter.reset();
+        }
+        return converter;
+    }
+};
 
 /// flink_base64(string) -> varchar
 /// Encodes binary data to Base64 string WITHOUT MIME line wrapping (single continuous line).

@@ -5,11 +5,16 @@
 
 #pragma once
 
+#include <array>
+#include <chrono>
 #include <cstdint>
 #include <string>
+#include <string_view>
 
+#include "codegen/functions/datetime_functions.h"
 #include "type/Timestamp.h"
 #include "type/TimestampConversion.h"
+#include "type/tz/TimeZoneMap.h"
 
 namespace omniruntime::vectorization {
 
@@ -48,6 +53,53 @@ struct FlinkTimestampToStringFunction {
         result = Timestamp::fromMillis(millis).toString(options);
         result.resize(result.size() - (precision == 0 ? 4 : 3 - precision));
         return true;
+    }
+};
+
+template <typename T>
+struct FlinkTimestampToLtzFunction {
+    bool call(int64_t &result, int64_t millis, std::string_view zoneId, int32_t precision)
+    {
+        static constexpr std::array<int64_t, 4> MILLIS_PER_UNIT{1000, 100, 10, 1};
+        if (precision < 0 || precision >= static_cast<int32_t>(MILLIS_PER_UNIT.size())) {
+            return false;
+        }
+        const auto *zone = tz::locateZone(zoneId, false);
+        if (zone == nullptr) {
+            return false;
+        }
+        auto local = std::chrono::milliseconds{millis};
+        const auto localSeconds = std::chrono::floor<std::chrono::seconds>(local);
+        // LocalDateTime.atZone shifts times in a gap forward by its length and
+        // uses the earlier offset when clocks repeat a local time.
+        local += zone->correct_nonexistent_time(localSeconds) - localSeconds;
+        const auto utc = zone->to_sys(local, tz::TimeZone::TChoose::kEarliest);
+        const auto unit = MILLIS_PER_UNIT[precision];
+        result = utc.count() / unit * unit;
+        return true;
+    }
+};
+
+template <typename T>
+struct FlinkTimestampLtzToStringFunction {
+    bool call(std::string &result, int64_t millis, std::string_view zoneId, int32_t precision)
+    {
+        const auto *zone = tz::locateZone(zoneId, false);
+        if (zone == nullptr) {
+            return false;
+        }
+        const auto local = zone->to_local(std::chrono::milliseconds{millis});
+        return FlinkTimestampToStringFunction<T>().call(result, local.count(), precision);
+    }
+};
+
+template <typename T>
+struct FlinkNumericToTimestampLtzFunction {
+    bool call(int64_t &result, T value, int32_t precision)
+    {
+        bool isNull;
+        result = codegen::function::ToTimestampLtz(value, false, precision, false, &isNull);
+        return !isNull;
     }
 };
 
