@@ -440,8 +440,9 @@ void ExprVerifier::Visit(const FuncExpr &funcExpr)
 void ExprVerifier::Visit(const SwitchExpr &switchExpr)
 {
     // CASE is evaluated directly by ExprEval::Visit(SwitchExpr); it does not rely on a
-    // registered VectorFunction. It can be vectorized when every WHEN condition/result and
-    // the ELSE branch are themselves vectorizable.
+    // registered VectorFunction. It can be vectorized only when the result type is supported
+    // by the vectorized evaluator and every WHEN condition/result and the ELSE branch are
+    // themselves vectorizable.
     if (!switchExpr.supportVectorized()) {
         this->isSupportVectorization_ = false;
     }
