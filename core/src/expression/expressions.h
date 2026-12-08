@@ -416,6 +416,27 @@ public:
     void Accept(ExprVisitor &visitor) const override;
     ExprType GetType() const override;
 
+    // CASE is evaluated by ExprEval::Visit(SwitchExpr) rather than a registered
+    // VectorFunction, so vectorization support depends on the sub-expressions only.
+    bool supportVectorized() const override
+    {
+        if (falseExpr == nullptr) {
+            return false;
+        }
+        if (!falseExpr->supportVectorized()) {
+            return false;
+        }
+        for (const auto &when : whenClause) {
+            if (when.first == nullptr || when.second == nullptr) {
+                return false;
+            }
+            if (!when.first->supportVectorized() || !when.second->supportVectorized()) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     std::string toString() const override
     {
         std::string indent = "";
