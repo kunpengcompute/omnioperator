@@ -6,6 +6,13 @@ find_package(nlohmann_json 3.7.3 REQUIRED)
 
 add_library(${OP_TARGET} SHARED ${OPERATOR_LIST})
 
+if (COVERAGE STREQUAL "ON" AND sve_arch AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU"
+    AND CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 10 AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 11)
+    # GCC 10 crashes in ASan's scope-marking pass when compiling the SVE sort.
+    set_property(SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/../simd/func/quick_sort_simd.cpp" APPEND PROPERTY
+        COMPILE_OPTIONS "$<$<CONFIG:Debug>:-fno-sanitize-address-use-after-scope>")
+endif ()
+
 enable_language(ASM)
 target_sources(${OP_TARGET} PRIVATE hashmap/crc32_X4.S)
 
