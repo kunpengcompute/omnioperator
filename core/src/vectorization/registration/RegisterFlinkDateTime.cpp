@@ -10,6 +10,7 @@
  */
 
 #include <string>
+#include "../functions/FlinkDateTimeFunctions.h"
 #include "../functions/FlinkYear.h"
 #include "../functions/FlinkQuarter.h"
 #include "../functions/FlinkMonth.h"
@@ -26,49 +27,8 @@
 #include "../functions/Floor.h"
 #include "../functions/Ceil.h"
 #include "RegistrationHelpers.h"
-#include "type/Timestamp.h"
-#include "type/TimestampConversion.h"
 
 namespace omniruntime::vectorization {
-namespace {
-template <typename T>
-struct FlinkDateToStringFunction {
-    void call(std::string &result, int32_t days)
-    {
-        result = type::util::ToIso8601(days);
-    }
-};
-
-template <typename T>
-struct FlinkTimeToStringFunction {
-    void call(std::string &result, int64_t millis)
-    {
-        TimestampToStringOptions options;
-        options.precision = TimestampPrecision::kMilliseconds;
-        options.mode = TimestampToStringOptions::Mode::kTimeOnly;
-        result = Timestamp::fromMillis(millis).toString(options);
-        result.resize(result.size() - 4);
-    }
-};
-
-template <typename T>
-struct FlinkTimestampToStringFunction {
-    bool call(std::string &result, int64_t millis, int32_t precision)
-    {
-        if (precision < 0 || precision > 3) {
-            return false;
-        }
-        TimestampToStringOptions options;
-        options.precision = TimestampPrecision::kMilliseconds;
-        options.leadingPositiveSign = true;
-        options.zeroPaddingYear = true;
-        options.dateTimeSeparator = ' ';
-        result = Timestamp::fromMillis(millis).toString(options);
-        result.resize(result.size() - (precision == 0 ? 4 : 3 - precision));
-        return true;
-    }
-};
-} // namespace
 
 void RegisterFlinkDatetimeFunctions(const std::string &prefix)
 {
@@ -78,6 +38,18 @@ void RegisterFlinkDatetimeFunctions(const std::string &prefix)
         prefix + "flink_time_to_string", {OMNI_LONG}, OMNI_VARCHAR);
     RegisterFunction<FlinkTimestampToStringFunction, std::string, int64_t, int32_t>(
         prefix + "flink_timestamp_to_string", {OMNI_LONG, OMNI_INT}, OMNI_VARCHAR);
+    RegisterFunction<FlinkTimestampToLtzFunction, int64_t, int64_t, std::string_view, int32_t>(
+        prefix + "flink_timestamp_to_ltz", {OMNI_LONG, OMNI_VARCHAR, OMNI_INT}, OMNI_LONG);
+    RegisterFunction<FlinkTimestampLtzToStringFunction, std::string, int64_t, std::string_view, int32_t>(
+        prefix + "flink_timestamp_ltz_to_string", {OMNI_LONG, OMNI_VARCHAR, OMNI_INT}, OMNI_VARCHAR);
+    RegisterFunction<FlinkTimestampLtzToStringFunction, std::string, int64_t, std::string_view, int32_t>(
+        prefix + "flink_timestamp_ltz_to_string", {OMNI_LONG, OMNI_VARCHAR, OMNI_INT}, OMNI_CHAR);
+    RegisterFunction<FlinkNumericToTimestampLtzFunction, int64_t, int32_t, int32_t>(
+        prefix + "to_timestamp_ltz", {OMNI_INT, OMNI_INT}, OMNI_LONG);
+    RegisterFunction<FlinkNumericToTimestampLtzFunction, int64_t, int64_t, int32_t>(
+        prefix + "to_timestamp_ltz", {OMNI_LONG, OMNI_INT}, OMNI_LONG);
+    RegisterFunction<FlinkConvertTzFunction, std::string, std::string_view, std::string_view, std::string_view>(
+        prefix + "flink_convert_tz", {OMNI_VARCHAR, OMNI_VARCHAR, OMNI_VARCHAR}, OMNI_VARCHAR);
 
     // flink_year: OMNI_INT (date = days since epoch) / OMNI_LONG (Flink
     // TimestampData = millis since epoch, no session timezone). Distinct from

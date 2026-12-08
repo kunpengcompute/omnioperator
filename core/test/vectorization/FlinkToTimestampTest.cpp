@@ -188,8 +188,9 @@ TEST(FlinkToTimestampTest, OneArgNullInput) {
 TEST(FlinkToTimestampTest, OneArgFractionalSeconds) {
     // Flink 1-arg supports up to 9 fractional digits, floored to millis (precision 3).
     // 2017-09-15 00:00:00.123456789 -> millis 1505433600123.
-    std::vector<std::string> inputs = {"2017-09-15 00:00:00.123456789"};
-    std::vector<int64_t> expected = {1505433600123LL};
+    std::vector<std::string> inputs = {"2017-09-15 00:00:00.123456789", "1969-12-31 23:59:59.999999",
+        "2019-2-31 24:0:0"};
+    std::vector<int64_t> expected = {1505433600123LL, -1, 1551398400000LL};
 
     BaseVector* inputVec = FlinkToTimestampTestHelper::CreateStringVector(inputs);
     std::stack<BaseVector*> args;
@@ -229,14 +230,21 @@ TEST(FlinkToTimestampTest, TwoArgExplicitFormat) {
     std::vector<std::string> inputs = {
         "20170915000000",
         "2017-09-15",
-        "2024-01-15 08:30:45"
+        "2024-01-15 08:30:45",
+        "2021-02-31",
+        "2020-10-02",
+        "1970-01-01 08:00:01.001 +0800"
     };
     std::vector<std::string> formats = {
         "yyyyMMddHHmmss",
         "yyyy-MM-dd",
-        "yyyy-MM-dd HH:mm:ss"
+        "yyyy-MM-dd HH:mm:ss",
+        "yyyy-MM-dd",
+        "yyyy-MM-dd[ HH:mm:ss]",
+        "yyyy-MM-dd HH:mm:ss.SSS X"
     };
-    std::vector<int64_t> expected = {1505433600000LL, 1505433600000LL, 1705307445000LL};
+    std::vector<int64_t> expected = {1505433600000LL, 1505433600000LL, 1705307445000LL,
+        1614470400000LL, 1601596800000LL, 28801001LL};
 
     BaseVector* inputVec = FlinkToTimestampTestHelper::CreateStringVector(inputs);
     BaseVector* formatVec = FlinkToTimestampTestHelper::CreateStringVector(formats);
@@ -270,8 +278,7 @@ TEST(FlinkToTimestampTest, TwoArgConstFormat) {
     delete result;
 }
 
-TEST(FlinkToTimestampTest, TwoArgParseFailureReturnsNull) {
-    // Format mismatch -> NULL.
+TEST(FlinkToTimestampTest, TwoArgFallsBackToJdbcDateOnFormatMismatch) {
     std::vector<std::string> inputs = {"abc", "2017-09-15", "20170915000000"};
     std::vector<std::string> formats = {"yyyy-MM-dd", "yyyyMMddHHmmss", "yyyy-MM-dd HH:mm:ss"};
 
@@ -285,7 +292,8 @@ TEST(FlinkToTimestampTest, TwoArgParseFailureReturnsNull) {
 
     ASSERT_NE(result, nullptr);
     EXPECT_TRUE(result->IsNull(0)) << "Row 0 ('abc' with yyyy-MM-dd) should be NULL";
-    EXPECT_TRUE(result->IsNull(1)) << "Row 1 ('2017-09-15' with yyyyMMddHHmmss) should be NULL";
+    EXPECT_FALSE(result->IsNull(1));
+    EXPECT_EQ(static_cast<Vector<int64_t>*>(result)->GetValue(1), 1505433600000LL);
     EXPECT_TRUE(result->IsNull(2)) << "Row 2 ('20170915000000' with yyyy-MM-dd HH:mm:ss) should be NULL";
     delete result;
 }

@@ -32,16 +32,14 @@
  */
 
 #include "FlinkUnixTimestamp.h"
-#include "SparkDateTimeFormat.h"
-#include "DateTimeZoneConversion.h"
+#include "FlinkDateTimeParsing.h"
 #include "vector/vector.h"
 #include "../VectorFunction.h"
-#include "type/Timestamp.h"
-#include "type/tz/TimeZoneMap.h"
 #include "vector/vector_helper.h"
 #include "util/bit_util.h"
 #include <chrono>
 #include <limits>
+#include <memory>
 #include <string>
 #include <string_view>
 
@@ -51,41 +49,8 @@ using namespace omniruntime::type;
 
 namespace {
 
-static constexpr const char *kDefaultFormat = "yyyy-MM-dd HH:mm:ss";
 // Flink parse-failure sentinel: Long.MIN_VALUE.
 constexpr int64_t kLongMinValue = std::numeric_limits<int64_t>::min();
-
-/// Resolve a session-zone-id string into a TimeZone*. The zone-id comes from
-/// CommonExecCalc.getZoneId() on the Java side (e.g. "UTC", "Asia/Shanghai"),
-/// so it is always a valid IANA ID - but we still fall back to UTC for an
-/// unknown/empty string rather than returning nullptr, matching the lenient
-/// resolution used by the rest of the vectorized datetime layer (same as
-/// FlinkHour.cpp::ResolveSessionTimeZone).
-static const tz::TimeZone *ResolveSessionTimeZone(const std::string_view &tzView)
-{
-    if (tzView.empty()) {
-        return tz::locateZone("UTC", /*failOnError=*/false);
-    }
-    if (const tz::TimeZone *zone = tz::locateZone(tzView, /*failOnError=*/false)) {
-        return zone;
-    }
-    return tz::locateZone("UTC", /*failOnError=*/false);
-}
-
-// Convert local (session-tz) micros to UTC micros, applying the session timezone.
-// Mirrors ToTimestamp.cpp::ConvertLocalMicrosToUtc.
-int64_t ConvertLocalMicrosToUtc(int64_t localMicros, const tz::TimeZone *timeZone,
-    datetime::LocalToUtcState &state)
-{
-    if (timeZone == nullptr) {
-        return localMicros;
-    }
-    const Timestamp timestamp = Timestamp::fromMicros(localMicros);
-    const auto utcSeconds = datetime::ConvertLocalToUtc(
-        std::chrono::seconds(timestamp.getSeconds()), timeZone, &state);
-    return utcSeconds.count() * Timestamp::kMicrosecondsInSecond +
-        (localMicros % Timestamp::kMicrosecondsInSecond);
-}
 
 /// flink_unix_timestamp() / (string[, format]) -> int64 (OMNI_LONG, epoch seconds)
 /// 0-arg: current epoch seconds (non-deterministic). No timezone.
@@ -130,10 +95,13 @@ private:
 
 protected:
     // Shared string-parsing core used by both the no-tz and _with_tz variants.
-    // tzArg == nullptr => UTC (ConvertLocalMicrosToUtc is a no-op).
+    // tzArg == nullptr means UTC.
     void ApplyString(BaseVector *inputArg, BaseVector *formatArg, BaseVector *tzArg,
         BaseVector *&result) const
     {
+        const std::unique_ptr<BaseVector> inputOwner(inputArg);
+        const std::unique_ptr<BaseVector> formatOwner(formatArg);
+        const std::unique_ptr<BaseVector> tzOwner(tzArg);
         const auto size = inputArg->GetSize();
 
         if (result == nullptr) {
@@ -142,83 +110,29 @@ protected:
         auto *resultVec = static_cast<Vector<int64_t> *>(result);
 
         const bool hasFormatArg = (formatArg != nullptr);
-        const bool formatIsConst = hasFormatArg && (formatArg->GetEncoding() == OMNI_ENCODING_CONST);
-        // LEGACY: trailing whitespace OK. allowUnconsumedSuffix: Flink SimpleDateFormat
-        // ignores leftover characters after a successful prefix parse (u15 r_def).
-        constexpr bool isLegacy = true;
-        constexpr bool allowUnconsumedSuffix = true;
-
-        // Pre-compile const/default format once.
-        datetime::CompiledParseFormat constCompiledFormat;
-        if (hasFormatArg) {
-            if (formatIsConst && !formatArg->IsNull(0)) {
-                std::string_view formatView = VectorHelper::GetStringValueFromVector(formatArg, 0);
-                constCompiledFormat = datetime::CompileParseFormat(formatView, isLegacy, allowUnconsumedSuffix);
-            }
-        } else {
-            constCompiledFormat = datetime::CompileParseFormat(kDefaultFormat, isLegacy, allowUnconsumedSuffix);
-        }
-
-        // Resolve the session timezone from the trailing tz arg (Plan A).
-        // nullptr tz => UTC (ConvertLocalMicrosToUtc is a no-op for nullptr).
-        const tz::TimeZone *sessionTz = nullptr;
         const bool hasTz = (tzArg != nullptr);
-        const bool tzIsConst = hasTz && (tzArg->GetEncoding() == OMNI_ENCODING_CONST);
-        if (hasTz && tzIsConst && !tzArg->IsNull(0)) {
-            sessionTz = ResolveSessionTimeZone(VectorHelper::GetStringValueFromVector(tzArg, 0));
-        }
-        datetime::LocalToUtcState timeZoneState;
 
         for (int32_t row = 0; row < size; ++row) {
             if (inputArg->IsNull(row)) {
                 result->SetNull(row);
                 continue;
             }
-            if (hasFormatArg && !formatIsConst && formatArg->IsNull(row)) {
+            if (hasFormatArg && formatArg->IsNull(row)) {
                 result->SetNull(row);
                 continue;
             }
 
             std::string_view inputStr = VectorHelper::GetStringValueFromVector(inputArg, row);
-
-            datetime::CompiledParseFormat rowCompiledFormat;
-            const datetime::CompiledParseFormat *compiledFormat = &constCompiledFormat;
-            if (hasFormatArg && !formatIsConst) {
-                std::string_view formatView = VectorHelper::GetStringValueFromVector(formatArg, row);
-                rowCompiledFormat = datetime::CompileParseFormat(formatView, isLegacy, allowUnconsumedSuffix);
-                compiledFormat = &rowCompiledFormat;
-            }
-
-            // Resolve per-row tz for non-const tz arg.
-            const tz::TimeZone *rowTz = sessionTz;
-            if (hasTz && !tzIsConst) {
-                rowTz = tzArg->IsNull(row) ? nullptr
-                    : ResolveSessionTimeZone(VectorHelper::GetStringValueFromVector(tzArg, row));
-            }
-
-            int64_t resultMicros = 0;
-            if (datetime::ParseDateTimeString(inputStr, *compiledFormat, resultMicros)) {
-                // Apply session timezone: local micros -> UTC micros.
-                resultMicros = ConvertLocalMicrosToUtc(resultMicros, rowTz, timeZoneState);
-                int64_t seconds = resultMicros / Timestamp::kMicrosecondsInSecond;
-                resultVec->SetValue(row, seconds);
-                result->SetNotNull(row);
-            } else {
-                // Flink semantics: parse failure returns Long.MIN_VALUE (not NULL).
-                resultVec->SetValue(row, kLongMinValue);
-                result->SetNotNull(row);
-            }
+            const auto zone = hasTz && !tzArg->IsNull(row)
+                ? VectorHelper::GetStringValueFromVector(tzArg, row) : std::string_view("GMT");
+            const auto millis = hasFormatArg
+                ? datetime::ParseFlinkLegacyTimestamp(
+                    inputStr, zone, VectorHelper::GetStringValueFromVector(formatArg, row))
+                : datetime::ParseFlinkLegacyTimestamp(inputStr, zone);
+            resultVec->SetValue(row, millis.has_value() ? *millis / 1000 : kLongMinValue);
+            result->SetNotNull(row);
         }
 
-        if (inputArg != nullptr) {
-            delete inputArg;
-        }
-        if (formatArg != nullptr) {
-            delete formatArg;
-        }
-        if (tzArg != nullptr) {
-            delete tzArg;
-        }
     }
 };
 

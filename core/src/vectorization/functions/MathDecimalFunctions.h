@@ -36,6 +36,7 @@
 #include <string>
 #include <unordered_map>
 #include <vector>
+#include "FlinkMathFunctions.h"
 #include "vectorization/VectorFunction.h"
 #include "vector/vector.h"
 #include "vector/vector_helper.h"
@@ -204,6 +205,7 @@ inline const std::unordered_map<std::string, UnaryDoubleMathOp> &DecimalMathFunc
         {"tanh",    [](double x) { return std::tanh(x); }},
         {"cot",     [](double x) { return 1.0 / std::tan(x); }},
         {"degrees", [](double x) { return x * 180.0 / M_PI; }},
+        {"flink_degrees", FlinkDegrees},
         {"radians", [](double x) { return x * (M_PI / 180.0); }},
     };
     return table;

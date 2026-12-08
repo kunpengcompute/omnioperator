@@ -154,8 +154,9 @@ TEST(FlinkUnixTimestampTest, NoArgReturnsCurrentSeconds) {
 
 TEST(FlinkUnixTimestampTest, WithTzOneArgUtc) {
     // session tz = "UTC": '1970-01-01 00:00:00' -> 0, '2017-09-15 00:00:00' -> 1505433600.
-    std::vector<std::string> inputs = {"1970-01-01 00:00:00", "2017-09-15 00:00:00"};
-    std::vector<int64_t> expected = {0, 1505433600};
+    std::vector<std::string> inputs = {"1970-01-01 00:00:00", "2017-09-15 00:00:00", "0001-01-02 00:00:00",
+        "1582-10-05 10:00:00"};
+    std::vector<int64_t> expected = {0, 1505433600, -62135683200LL, -12219256800LL};
 
     BaseVector* inputVec = FlinkUnixTimestampTestHelper::CreateStringVector(inputs);
     BaseVector* tzVec = FlinkUnixTimestampTestHelper::CreateConstStringVector("UTC", inputs.size());
@@ -277,9 +278,11 @@ TEST(FlinkUnixTimestampTest, WithTzOneArgNullInput) {
 // ============================================================================
 
 TEST(FlinkUnixTimestampTest, WithTzTwoArgUtc) {
-    std::vector<std::string> inputs = {"20170915000000", "2017-09-15", "2024-01-15 08:30:45"};
-    std::vector<std::string> formats = {"yyyyMMddHHmmss", "yyyy-MM-dd", "yyyy-MM-dd HH:mm:ss"};
-    std::vector<int64_t> expected = {1505433600, 1505433600, 1705307445};
+    std::vector<std::string> inputs = {"20170915000000", "2017-09-15", "2024-01-15 08:30:45",
+        "1970-01-01 08:00:01.001 +0800", "1970-01-01 05:30:01.1 +05:30", "0001-01-02", "1970-01-01 00:00:01.2000"};
+    std::vector<std::string> formats = {"yyyyMMddHHmmss", "yyyy-MM-dd", "yyyy-MM-dd HH:mm:ss",
+        "yyyy-MM-dd HH:mm:ss.SSS X", "yyyy-MM-dd HH:mm:ss.S XXX", "yyyy-MM-dd", "yyyy-MM-dd HH:mm:ss.SSS"};
+    std::vector<int64_t> expected = {1505433600, 1505433600, 1705307445, 1, 1, -62135683200LL, 3};
 
     BaseVector* inputVec = FlinkUnixTimestampTestHelper::CreateStringVector(inputs);
     BaseVector* formatVec = FlinkUnixTimestampTestHelper::CreateStringVector(formats);

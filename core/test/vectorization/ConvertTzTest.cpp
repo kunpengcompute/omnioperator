@@ -404,6 +404,29 @@ TEST(ConvertTzTest, MalformedDatetimeString) {
     delete result;
 }
 
+TEST(ConvertTzTest, FlinkParserIgnoresFractionalSuffix) {
+    const std::vector<std::string> input = {"1970-01-01 00:00:01.123456", "2020-02-31 00:00:00",
+        "2017/09/15 00:00:00", "2020-1-2 1:2:3.4", "2017 -09-15 00:00:00"};
+    std::stack<BaseVector*> args;
+    args.push(ConvertTzTestHelper::CreateStringVector(input));
+    args.push(ConvertTzTestHelper::CreateConstStringVector("UTC", input.size()));
+    args.push(ConvertTzTestHelper::CreateConstStringVector("Asia/Shanghai", input.size()));
+
+    BaseVector* result = nullptr;
+    ConvertTzTestHelper::ExecuteFunction("flink_convert_tz",
+        {OMNI_VARCHAR, OMNI_VARCHAR, OMNI_VARCHAR}, args, result);
+    ASSERT_NE(result, nullptr);
+    EXPECT_FALSE(result->IsNull(0));
+    EXPECT_FALSE(result->IsNull(1));
+    EXPECT_TRUE(result->IsNull(2));
+    EXPECT_FALSE(result->IsNull(3));
+    EXPECT_TRUE(result->IsNull(4));
+    EXPECT_EQ(VectorHelper::GetStringValueFromVector(result, 0), "1970-01-01 08:00:01");
+    EXPECT_EQ(VectorHelper::GetStringValueFromVector(result, 1), "2020-03-02 08:00:00");
+    EXPECT_EQ(VectorHelper::GetStringValueFromVector(result, 3), "2020-01-02 09:02:03");
+    delete result;
+}
+
 TEST(ConvertTzTest, UnknownTimeZoneFallsBackToGmt) {
     // Flink's java.util.TimeZone.getTimeZone never returns null for an unknown
     // ID — it silently falls back to GMT (UTC+0). So an unknown tzFrom yields a
