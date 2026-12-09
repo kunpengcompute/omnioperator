@@ -279,9 +279,22 @@ CheckedResult<Decimal128Wrapper<>> EvalDecimal(BaseVector *leftVector, BaseVecto
     return result;
 }
 
+bool ShouldThrowOnArithmeticError(ArithmeticEvalMode evalMode, ExecutionContext *context)
+{
+    if (evalMode == ArithmeticEvalMode::ANSI) {
+        return true;
+    }
+    if (evalMode == ArithmeticEvalMode::LEGACY) {
+        // Align with the codegen path: legacy arithmetic throws when overflow is not mapped to null.
+        return context != nullptr && !context->queryConfigRef().IsOverFlowASNull();
+    }
+    // TRY keeps its null-on-error semantics regardless of the overflow configuration.
+    return false;
+}
+
 template <typename T>
 void ApplyPrimitive(BaseVector *left, BaseVector *right, BaseVector *result, int32_t rowSize,
-    ArithmeticOp operation, ArithmeticEvalMode evalMode)
+    ArithmeticOp operation, ArithmeticEvalMode evalMode, ExecutionContext *context)
 {
     for (int32_t row = 0; row < rowSize; ++row) {
         if (IsNullAt(left, row) || IsNullAt(right, row)) {
@@ -291,8 +304,8 @@ void ApplyPrimitive(BaseVector *left, BaseVector *right, BaseVector *result, int
         const auto checked = EvalPrimitive(
             ReadValue<T>(left, row), ReadValue<T>(right, row), operation, evalMode);
         if (!checked.ok()) {
-            if (evalMode == ArithmeticEvalMode::ANSI) {
-                OMNI_THROW("BinaryArithmetic Error:", "ANSI arithmetic failed");
+            if (ShouldThrowOnArithmeticError(evalMode, context)) {
+                OMNI_THROW("BinaryArithmetic Error:", "arithmetic failed");
             }
             result->SetNull(row);
             continue;
@@ -303,7 +316,7 @@ void ApplyPrimitive(BaseVector *left, BaseVector *right, BaseVector *result, int
 
 void ApplyDecimal(BaseVector *left, BaseVector *right, const DecimalDataType &leftType,
     const DecimalDataType &rightType, const DecimalDataType &outputType, BaseVector *result,
-    int32_t rowSize, ArithmeticOp operation, ArithmeticEvalMode evalMode)
+    int32_t rowSize, ArithmeticOp operation, ArithmeticEvalMode evalMode, ExecutionContext *context)
 {
     const bool outputIsDecimal64 = outputType.GetId() == OMNI_DECIMAL64;
     ValidateDecimalPhysicalType(outputType.GetId(), outputType);
@@ -315,8 +328,8 @@ void ApplyDecimal(BaseVector *left, BaseVector *right, const DecimalDataType &le
         }
         const auto checked = EvalDecimal(left, right, row, leftType, rightType, outputType, operation);
         if (!checked.ok()) {
-            if (evalMode == ArithmeticEvalMode::ANSI) {
-                OMNI_THROW("BinaryArithmetic Error:", "ANSI decimal arithmetic failed");
+            if (ShouldThrowOnArithmeticError(evalMode, context)) {
+                OMNI_THROW("BinaryArithmetic Error:", "decimal arithmetic failed");
             }
             result->SetNull(row);
             continue;
@@ -360,7 +373,7 @@ BinaryArithmeticFunction::BinaryArithmeticFunction(ArithmeticOp operation, Arith
 void BinaryArithmeticFunction::Apply(std::stack<BaseVector *> &args, const DataTypePtr &outputType,
     BaseVector *&result, ExecutionContext *context) const
 {
-    OMNI_CHECK(args.size() == 2, "Binary arithmetic requires exactly two arguments");
+    OMNI_CHECK(args.size() >= 2, "Binary arithmetic requires at least two arguments");
     OMNI_CHECK(outputType != nullptr && *outputType == *resultType_,
         "Binary arithmetic output type does not match expression result type");
     std::unique_ptr<BaseVector> right(args.top());
@@ -389,7 +402,7 @@ void BinaryArithmeticFunction::Apply(std::stack<BaseVector *> &args, const DataT
     if (outputIsDecimal) {
         VectorHelper::SetVectorDataType(resultHolder.get(), resultType_.get());
         ApplyDecimal(left.get(), right.get(), GetDecimalType(leftType_), GetDecimalType(rightType_),
-            GetDecimalType(resultType_), resultHolder.get(), rowSize, operation_, evalMode_);
+            GetDecimalType(resultType_), resultHolder.get(), rowSize, operation_, evalMode_, context);
         result = resultHolder.release();
         return;
     }
@@ -398,22 +411,28 @@ void BinaryArithmeticFunction::Apply(std::stack<BaseVector *> &args, const DataT
         "Binary arithmetic primitive types must match");
     switch (resultType_->GetId()) {
         case OMNI_BYTE:
-            ApplyPrimitive<int8_t>(left.get(), right.get(), resultHolder.get(), rowSize, operation_, evalMode_);
+            ApplyPrimitive<int8_t>(
+                left.get(), right.get(), resultHolder.get(), rowSize, operation_, evalMode_, context);
             break;
         case OMNI_SHORT:
-            ApplyPrimitive<int16_t>(left.get(), right.get(), resultHolder.get(), rowSize, operation_, evalMode_);
+            ApplyPrimitive<int16_t>(
+                left.get(), right.get(), resultHolder.get(), rowSize, operation_, evalMode_, context);
             break;
         case OMNI_INT:
-            ApplyPrimitive<int32_t>(left.get(), right.get(), resultHolder.get(), rowSize, operation_, evalMode_);
+            ApplyPrimitive<int32_t>(
+                left.get(), right.get(), resultHolder.get(), rowSize, operation_, evalMode_, context);
             break;
         case OMNI_LONG:
-            ApplyPrimitive<int64_t>(left.get(), right.get(), resultHolder.get(), rowSize, operation_, evalMode_);
+            ApplyPrimitive<int64_t>(
+                left.get(), right.get(), resultHolder.get(), rowSize, operation_, evalMode_, context);
             break;
         case OMNI_FLOAT:
-            ApplyPrimitive<float>(left.get(), right.get(), resultHolder.get(), rowSize, operation_, evalMode_);
+            ApplyPrimitive<float>(
+                left.get(), right.get(), resultHolder.get(), rowSize, operation_, evalMode_, context);
             break;
         case OMNI_DOUBLE:
-            ApplyPrimitive<double>(left.get(), right.get(), resultHolder.get(), rowSize, operation_, evalMode_);
+            ApplyPrimitive<double>(
+                left.get(), right.get(), resultHolder.get(), rowSize, operation_, evalMode_, context);
             break;
         default:
             OMNI_THROW("BinaryArithmetic Error:", "Unsupported primitive type");

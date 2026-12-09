@@ -514,17 +514,25 @@ BinaryExpr::BinaryExpr(Operator bop, Expr *leftExpr, Expr *rightExpr, DataTypePt
 bool BinaryExpr::SupportsCheckedArithmeticVectorization() const
 {
     if (arithmeticOp == ArithmeticOp::INVALID || left == nullptr || right == nullptr ||
-        left->dataType == nullptr || right->dataType == nullptr || dataType == nullptr ||
-        evalMode == ArithmeticEvalMode::LEGACY) {
+        left->dataType == nullptr || right->dataType == nullptr || dataType == nullptr) {
         return false;
     }
     const auto leftType = left->dataType->GetId();
     const auto rightType = right->dataType->GetId();
     const auto resultType = dataType->GetId();
     const bool allDecimal = left->dataType->isDecimal() && right->dataType->isDecimal() && dataType->isDecimal();
+    if (allDecimal) {
+        // decimal add/sub/mul/div are handled by BinaryArithmeticFunction for every eval mode
+        // (LEGACY/TRY/ANSI), including the legacy operators emitted by the Flink planner.
+        return true;
+    }
+    if (evalMode == ArithmeticEvalMode::LEGACY) {
+        // Primitive legacy arithmetic keeps using the registered vector functions (wrap semantics).
+        return false;
+    }
     const bool primitive = leftType == OMNI_BYTE || leftType == OMNI_SHORT || leftType == OMNI_INT ||
         leftType == OMNI_LONG || leftType == OMNI_FLOAT || leftType == OMNI_DOUBLE;
-    return allDecimal || (primitive && leftType == rightType && leftType == resultType);
+    return primitive && leftType == rightType && leftType == resultType;
 }
 
 BinaryExpr::~BinaryExpr()

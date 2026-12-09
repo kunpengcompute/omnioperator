@@ -5,13 +5,17 @@
 
 #include <gtest/gtest.h>
 
+#include <cmath>
 #include <limits>
 #include <memory>
 #include <stack>
+#include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "expression/expressions.h"
 #include "type/data_type.h"
+#include "util/config/QueryConfig.h"
 #include "vector/vector_helper.h"
 #include "vectorization/ExprEval.h"
 #include "vectorization/functions/TryArithmetic.h"
@@ -199,7 +203,7 @@ TEST_F(TryArithmeticTest, TryUsesLogicalDecimalTypesWithoutInputMetadata)
     auto legacyFunction = CreateBinaryArithmeticFunction(
         ArithmeticOp::ADD, ArithmeticEvalMode::LEGACY, inputType, inputType, outputType);
     EXPECT_NE(legacyFunction, nullptr);
-    EXPECT_FALSE(legacyExpression->supportVectorized());
+    EXPECT_TRUE(legacyExpression->supportVectorized());
 
     ASSERT_NE(result, nullptr);
     auto *values = static_cast<Vector<Decimal128> *>(result.get());
@@ -240,6 +244,251 @@ TEST_F(TryArithmeticTest, ExprEvalUsesLogicalTypeForDecimalCastOperand)
     ASSERT_NE(resultType, nullptr);
     EXPECT_EQ(resultType->GetPrecision(), 38);
     EXPECT_EQ(resultType->GetScale(), 0);
+}
+
+TEST_F(TryArithmeticTest, LegacyDecimal64ArithmeticVectorizes)
+{
+    auto inputType = std::make_shared<Decimal64DataType>(18, 0);
+    auto outputType = std::make_shared<Decimal64DataType>(18, 0);
+    struct Case {
+        ExpressionOperator op;
+        int64_t left;
+        int64_t right;
+        int64_t expected;
+    };
+    const Case cases[] = {
+        { ExpressionOperator::ADD, 10, 20, 30 },
+        { ExpressionOperator::SUB, 10, 20, -10 },
+        { ExpressionOperator::MUL, 10, 20, 200 },
+        { ExpressionOperator::DIV, 20, 5, 4 },
+    };
+    for (const auto &testCase : cases) {
+        constexpr int32_t rowSize = 1;
+        auto *left = static_cast<Vector<int64_t> *>(VectorHelper::CreateFlatVector(OMNI_DECIMAL64, rowSize));
+        auto *right = static_cast<Vector<int64_t> *>(VectorHelper::CreateFlatVector(OMNI_DECIMAL64, rowSize));
+        left->SetValue(0, testCase.left);
+        left->SetNotNull(0);
+        right->SetValue(0, testCase.right);
+        right->SetNotNull(0);
+        auto batch = std::make_unique<VectorBatch>(rowSize);
+        batch->Append(left);
+        batch->Append(right);
+        auto expression = std::make_unique<BinaryExpr>(testCase.op,
+            new FieldExpr(0, inputType), new FieldExpr(1, inputType), outputType);
+        ASSERT_TRUE(expression->supportVectorized());
+
+        ExecutionContext context;
+        context.SetResultRowSize(rowSize);
+        ExprEval evaluator(batch.get(), &context);
+        evaluator.Visit(*expression);
+        std::unique_ptr<BaseVector> result(evaluator.GetResult());
+
+        ASSERT_NE(result, nullptr);
+        EXPECT_FALSE(result->IsNull(0));
+        EXPECT_EQ(static_cast<Vector<int64_t> *>(result.get())->GetValue(0), testCase.expected);
+    }
+}
+
+TEST_F(TryArithmeticTest, LegacyDecimal128ArithmeticVectorizes)
+{
+    auto inputType = std::make_shared<Decimal128DataType>(38, 0);
+    auto outputType = std::make_shared<Decimal128DataType>(38, 0);
+    struct Case {
+        ExpressionOperator op;
+        const char *left;
+        const char *right;
+        const char *expected;
+    };
+    const Case cases[] = {
+        { ExpressionOperator::ADD, "10", "20", "30" },
+        { ExpressionOperator::SUB, "10", "20", "-10" },
+        { ExpressionOperator::MUL, "10", "20", "200" },
+        { ExpressionOperator::DIV, "20", "5", "4" },
+    };
+    for (const auto &testCase : cases) {
+        constexpr int32_t rowSize = 1;
+        auto *left = static_cast<Vector<Decimal128> *>(VectorHelper::CreateFlatVector(OMNI_DECIMAL128, rowSize));
+        auto *right = static_cast<Vector<Decimal128> *>(VectorHelper::CreateFlatVector(OMNI_DECIMAL128, rowSize));
+        left->SetValue(0, Decimal128(testCase.left));
+        left->SetNotNull(0);
+        right->SetValue(0, Decimal128(testCase.right));
+        right->SetNotNull(0);
+        auto batch = std::make_unique<VectorBatch>(rowSize);
+        batch->Append(left);
+        batch->Append(right);
+        auto expression = std::make_unique<BinaryExpr>(testCase.op,
+            new FieldExpr(0, inputType), new FieldExpr(1, inputType), outputType);
+        ASSERT_TRUE(expression->supportVectorized());
+
+        ExecutionContext context;
+        context.SetResultRowSize(rowSize);
+        ExprEval evaluator(batch.get(), &context);
+        evaluator.Visit(*expression);
+        std::unique_ptr<BaseVector> result(evaluator.GetResult());
+
+        ASSERT_NE(result, nullptr);
+        EXPECT_FALSE(result->IsNull(0));
+        EXPECT_EQ(static_cast<Vector<Decimal128> *>(result.get())->GetValue(0), Decimal128(testCase.expected));
+    }
+}
+
+TEST_F(TryArithmeticTest, LegacyDecimalOverflowFollowsOverflowAsNullConfig)
+{
+    auto inputType = std::make_shared<Decimal64DataType>(18, 0);
+    auto outputType = std::make_shared<Decimal64DataType>(18, 0);
+    auto buildBatch = []() {
+        constexpr int32_t rowSize = 1;
+        auto *left = static_cast<Vector<int64_t> *>(VectorHelper::CreateFlatVector(OMNI_DECIMAL64, rowSize));
+        auto *right = static_cast<Vector<int64_t> *>(VectorHelper::CreateFlatVector(OMNI_DECIMAL64, rowSize));
+        left->SetValue(0, 999999999999999999LL);
+        left->SetNotNull(0);
+        right->SetValue(0, 1);
+        right->SetNotNull(0);
+        auto batch = std::make_unique<VectorBatch>(rowSize);
+        batch->Append(left);
+        batch->Append(right);
+        return batch;
+    };
+
+    {
+        auto batch = buildBatch();
+        auto expression = std::make_unique<BinaryExpr>(ExpressionOperator::ADD,
+            new FieldExpr(0, inputType), new FieldExpr(1, inputType), outputType);
+        ExecutionContext context;
+        context.SetResultRowSize(1);
+        ExprEval evaluator(batch.get(), &context);
+        evaluator.Visit(*expression);
+        std::unique_ptr<BaseVector> result(evaluator.GetResult());
+        ASSERT_NE(result, nullptr);
+        EXPECT_TRUE(result->IsNull(0));
+    }
+    {
+        auto batch = buildBatch();
+        auto expression = std::make_unique<BinaryExpr>(ExpressionOperator::ADD,
+            new FieldExpr(0, inputType), new FieldExpr(1, inputType), outputType);
+        ExecutionContext context;
+        context.SetResultRowSize(1);
+        context.SetConfig(config::QueryConfig(
+            std::unordered_map<std::string, std::string>{ { "is_overflow_as_null", "false" } }));
+        ExprEval evaluator(batch.get(), &context);
+        EXPECT_ANY_THROW(evaluator.Visit(*expression));
+    }
+}
+
+TEST_F(TryArithmeticTest, LegacyDecimalArithmeticInsideVectorizedFunctionChain)
+{
+    // Mirrors LN(ABS(c_decimal64_a) + 1.00): the decimal ADD is a legacy (non-TRY) operator
+    // nested under vector-only functions (CAST / LN).
+    constexpr int32_t rowSize = 1;
+    auto decimal64Type = std::make_shared<Decimal64DataType>(18, 2);
+    auto decimal128Type = std::make_shared<Decimal128DataType>(19, 2);
+    auto doubleType = DoubleType();
+
+    auto *decimal64 = static_cast<Vector<int64_t> *>(VectorHelper::CreateFlatVector(OMNI_DECIMAL64, rowSize));
+    auto *decimal128 = static_cast<Vector<Decimal128> *>(VectorHelper::CreateFlatVector(OMNI_DECIMAL128, rowSize));
+    decimal64->SetValue(0, 100);                   // 1.00
+    decimal64->SetNotNull(0);
+    decimal128->SetValue(0, Decimal128("100"));    // 1.00
+    decimal128->SetNotNull(0);
+    auto batch = std::make_unique<VectorBatch>(rowSize);
+    batch->Append(decimal64);
+    batch->Append(decimal128);
+
+    auto *absExpr = new FuncExpr(
+        "abs", std::vector<Expr *> { new FieldExpr(0, decimal64Type) }, decimal64Type);
+    auto *addExpr = new BinaryExpr(ExpressionOperator::ADD, absExpr,
+        new FieldExpr(1, decimal128Type), decimal128Type);
+    auto *castExpr = new FuncExpr("CAST", std::vector<Expr *> { addExpr }, doubleType);
+    auto expression = std::make_unique<FuncExpr>(
+        "ln", std::vector<Expr *> { castExpr }, doubleType);
+    ASSERT_TRUE(expression->supportVectorized());
+
+    ExecutionContext context;
+    context.SetResultRowSize(rowSize);
+    ExprEval evaluator(batch.get(), &context);
+    evaluator.Visit(*expression);
+    std::unique_ptr<BaseVector> result(evaluator.GetResult());
+
+    ASSERT_NE(result, nullptr);
+    EXPECT_FALSE(result->IsNull(0));
+    EXPECT_NEAR(static_cast<Vector<double> *>(result.get())->GetValue(0), std::log(2.0), 1e-9);
+}
+
+TEST_F(TryArithmeticTest, BinaryArithmeticApplyAllowsExtraItemsOnEvalStack)
+{
+    // ExprEval uses a shared evaluation stack. When a binary arithmetic expression is evaluated as
+    // a non-first argument (e.g. the value of LOG(base, value)), results of preceding arguments are
+    // still on the stack. Apply must only pop its own two operands, not require the whole stack == 2.
+    constexpr int32_t rowSize = 1;
+    auto type = std::make_shared<Decimal64DataType>(18, 0);
+    auto function = CreateBinaryArithmeticFunction(
+        ArithmeticOp::ADD, ArithmeticEvalMode::LEGACY, type, type, type);
+    ASSERT_NE(function, nullptr);
+
+    auto *sentinel = VectorHelper::CreateFlatVector(OMNI_DOUBLE, rowSize);
+    auto *left = static_cast<Vector<int64_t> *>(VectorHelper::CreateFlatVector(OMNI_DECIMAL64, rowSize));
+    auto *right = static_cast<Vector<int64_t> *>(VectorHelper::CreateFlatVector(OMNI_DECIMAL64, rowSize));
+    left->SetValue(0, 10);
+    left->SetNotNull(0);
+    right->SetValue(0, 20);
+    right->SetNotNull(0);
+
+    std::stack<BaseVector *> arguments;
+    arguments.push(sentinel); // preceding sibling result already on the shared stack
+    arguments.push(left);
+    arguments.push(right);
+
+    ExecutionContext context;
+    context.SetResultRowSize(rowSize);
+    BaseVector *rawResult = nullptr;
+    ASSERT_NO_THROW(function->Apply(arguments, type, rawResult, &context));
+    std::unique_ptr<BaseVector> result(rawResult);
+
+    ASSERT_EQ(arguments.size(), 1U);
+    EXPECT_EQ(arguments.top(), sentinel);
+    ASSERT_NE(result, nullptr);
+    EXPECT_EQ(static_cast<Vector<int64_t> *>(result.get())->GetValue(0), 30);
+    delete sentinel;
+}
+
+TEST_F(TryArithmeticTest, NestedDecimalArithmeticInTwoArgumentFunctionVectorizes)
+{
+    // Mirrors LOG(2, ABS(c_decimal64_a) + 1.00): the decimal ADD is the SECOND argument of a
+    // two-argument function, so a preceding argument result already sits on the shared eval stack.
+    constexpr int32_t rowSize = 1;
+    auto decimal64Type = std::make_shared<Decimal64DataType>(18, 2);
+    auto decimal128Type = std::make_shared<Decimal128DataType>(19, 2);
+    auto doubleType = DoubleType();
+
+    auto *decimal64 = static_cast<Vector<int64_t> *>(VectorHelper::CreateFlatVector(OMNI_DECIMAL64, rowSize));
+    auto *decimal128 = static_cast<Vector<Decimal128> *>(VectorHelper::CreateFlatVector(OMNI_DECIMAL128, rowSize));
+    decimal64->SetValue(0, 100);                // 1.00
+    decimal64->SetNotNull(0);
+    decimal128->SetValue(0, Decimal128("100")); // 1.00
+    decimal128->SetNotNull(0);
+    auto batch = std::make_unique<VectorBatch>(rowSize);
+    batch->Append(decimal64);
+    batch->Append(decimal128);
+
+    auto *absExpr = new FuncExpr(
+        "abs", std::vector<Expr *> { new FieldExpr(0, decimal64Type) }, decimal64Type);
+    auto *addExpr = new BinaryExpr(ExpressionOperator::ADD, absExpr,
+        new FieldExpr(1, decimal128Type), decimal128Type);
+    auto *castExpr = new FuncExpr("CAST", std::vector<Expr *> { addExpr }, doubleType);
+    auto expression = std::make_unique<FuncExpr>("flink_log",
+        std::vector<Expr *> { new LiteralExpr(2.0, doubleType), castExpr }, doubleType);
+    ASSERT_TRUE(expression->supportVectorized());
+
+    ExecutionContext context;
+    context.SetResultRowSize(rowSize);
+    ExprEval evaluator(batch.get(), &context);
+    ASSERT_NO_THROW(evaluator.Visit(*expression));
+    std::unique_ptr<BaseVector> result(evaluator.GetResult());
+
+    ASSERT_NE(result, nullptr);
+    EXPECT_FALSE(result->IsNull(0));
+    // flink_log(2, 1.00 + 1.00) = ln(2) / ln(2) = 1
+    EXPECT_NEAR(static_cast<Vector<double> *>(result.get())->GetValue(0), 1.0, 1e-9);
 }
 
 } // namespace
