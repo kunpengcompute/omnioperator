@@ -35,9 +35,6 @@ private:
     int64_t GetLongValueFromVector(BaseVector *vec, int32_t row) const;
 
     void ApplyRegexpExtractAll(BaseVector *strVec, BaseVector *patternVec, BaseVector *groupIdxVec,
-                               BaseVector *&result, const DataTypePtr &outputType) const;
-
-    void ExtractAllMatches(const std::string_view &str, const std::string_view &pattern, int32_t groupIdx,
-                           std::vector<std::string> &outMatches) const;
+                               BaseVector *&result) const;
 };
 }

@@ -19,6 +19,7 @@
 #pragma once
 
 #include <string>
+#include <string_view>
 #include <re2/re2.h>
 #include "util/compiler_util.h"
 #include "string_ref.h"
@@ -350,37 +351,72 @@ inline bool performChecks(std::string &result, const std::string &stringInput, c
 /// 3. Replacement in RE2 only supports '\' followed by a digit or another '\',
 /// while java.util.regex will ignore '\' in replacements, so we need to
 /// unescape it.
-inline std::string PrepareRegexpReplaceReplacement(const RE2 &re, const std::string &replacement)
+inline std::string PrepareRegexpReplaceReplacement(const RE2 &re, std::string_view replacement)
 {
-    if (replacement.size() == 0) {
-        return std::string{};
+    std::string rewrite;
+    rewrite.reserve(replacement.size());
+    const int32_t maxGroup = re.NumberOfCapturingGroups();
+    for (size_t i = 0; i < replacement.size(); ++i) {
+        const char token = replacement[i];
+        if (token == '\\') {
+            if (++i == replacement.size()) {
+                OMNI_THROW("Invalid regexp_replace replacement", "Trailing escape");
+            }
+            if (replacement[i] == '\\') {
+                rewrite.push_back('\\');
+            }
+            rewrite.push_back(replacement[i]);
+            continue;
+        }
+        if (token != '$') {
+            rewrite.push_back(token);
+            continue;
+        }
+
+        if (++i == replacement.size()) {
+            OMNI_THROW("Invalid regexp_replace replacement", "Missing capture group after '$'");
+        }
+        int32_t group = 0;
+        if (replacement[i] == '{') {
+            const size_t close = replacement.find('}', i + 1);
+            if (close == std::string_view::npos) {
+                OMNI_THROW("Invalid regexp_replace replacement", "Unterminated named capture reference");
+            }
+            const std::string name(replacement.substr(i + 1, close - i - 1));
+            const auto &names = re.NamedCapturingGroups();
+            const auto found = names.find(name);
+            if (found == names.end()) {
+                OMNI_THROW("Invalid regexp_replace replacement", "Unknown capture group {}", name);
+            }
+            group = found->second;
+            i = close;
+        } else {
+            if (replacement[i] < '0' || replacement[i] > '9') {
+                OMNI_THROW("Invalid regexp_replace replacement", "Expected a numbered or named capture group");
+            }
+            group = replacement[i] - '0';
+            if (group > maxGroup) {
+                OMNI_THROW("Invalid regexp_replace replacement", "Unknown capture group {}", group);
+            }
+            // Java consumes another digit only if it still names an existing group.
+            while (i + 1 < replacement.size() && replacement[i + 1] >= '0' && replacement[i + 1] <= '9') {
+                const auto next = static_cast<int64_t>(group) * 10 + replacement[i + 1] - '0';
+                if (next > maxGroup) {
+                    break;
+                }
+                group = static_cast<int32_t>(next);
+                ++i;
+            }
+        }
+        // RE2's rewrite syntax accepts one digit per capture reference.
+        if (group > 9) {
+            OMNI_THROW("Invalid regexp_replace replacement", "RE2 cannot rewrite capture group {}", group);
+        }
+        rewrite.push_back('\\');
+        rewrite.push_back(static_cast<char>('0' + group));
     }
-
-    auto newReplacement = replacement;
-    static const RE2 kExtractRegex(R"(\${([^}]*)})");
-
-    // If newReplacement contains a reference to a
-    // named capturing group ${name}, replace the name with its index.
-    re2::StringPiece groupName[2];
-    while (kExtractRegex.Match(newReplacement, 0, newReplacement.size(), RE2::UNANCHORED, groupName, 2)) {
-        auto groupIter = re.NamedCapturingGroups().find(std::string(groupName[1]));
-        if (groupIter == re.NamedCapturingGroups().end()) {}
-
-        RE2::GlobalReplace(&newReplacement, Format(R"(\${{{}}})", std::string(groupName[1])),
-            Format("${}", groupIter->second));
-    }
-
-    // Convert references to numbered capturing groups from $g to \g.
-    static const RE2 kConvertRegex(R"(\$(\d+))");
-    RE2::GlobalReplace(&newReplacement, kConvertRegex, R"(\\\1)");
-
-    // Un-escape character except digit or '\\'
-    static const RE2 kUnescapeRegex(R"(\\([^0-9\\]))");
-    RE2::GlobalReplace(&newReplacement, kUnescapeRegex, R"(\1)");
-
-    return newReplacement;
+    return rewrite;
 }
-
 FOLLY_ALWAYS_INLINE int64_t asciiWhitespaces()
 {
     int8_t codes[] = {9, 10, 11, 12, 13, 28, 29, 30, 31, 32};

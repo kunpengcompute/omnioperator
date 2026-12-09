@@ -13,6 +13,7 @@
 #include "vectorization/functions/MapFunction.h"
 #include "vectorization/functions/DecimalArithmetic.h"
 #include "type/data_type.h"
+#include "type/rlike.h"
 #include "vector/vector.h"
 #include "codegen/func_registry.h"
 #include "util/type_util.h"
@@ -1139,18 +1140,12 @@ ExprType FuncExpr::GetType() const
     return ExprType::FUNC_E;
 }
 
-bool ALWAYS_INLINE RLikeStr(std::string_view src, std::wregex re)
-{
-    std::wstring_convert<std::codecvt_utf8<wchar_t>> convert;
-    return std::regex_search(convert.from_bytes(std::string(src)), re);
-}
-
 uint8_t *FuncExpr::compute(omniruntime::vec::VectorBatch *vecBatch, uint8_t *bitMark)
 {
     if (funcName == "RLike") {
         auto expr = dynamic_cast<FieldExpr *>(arguments[0]);
         auto pattern = dynamic_cast<LiteralExpr *>(arguments[1]);
-        if (!expr || !pattern || !pattern->stringVal) {
+        if (!expr || !pattern || (!pattern->isNull && !pattern->stringVal)) {
             throw omniruntime::exception::OmniException("OPERATOR_RUNTIME_ERROR", "RLike args error");
         }
         auto vector = expr->GetFieldVector(vecBatch);
@@ -1160,25 +1155,17 @@ uint8_t *FuncExpr::compute(omniruntime::vec::VectorBatch *vecBatch, uint8_t *bit
         switch (dataTypeId) {
             case OMNI_CHAR:
             case OMNI_VARCHAR: {
-                auto target = pattern->stringVal;
-                std::wregex re(convert.from_bytes(*target));
-                if (vector->GetEncoding() == vec::OMNI_FLAT) {
-                    auto varCharVector = reinterpret_cast<vec::Vector<vec::LargeStringContainer<std::string_view>> *>(
-                        vector);
-                    for (int index = 0; index < rows; index++) {
-                        bool result = vector->IsNull(index) ? 0 : RLikeStr(varCharVector->GetValue(index), re);
-                        BitUtil::SetBit(bitMark, index, result);
+                const stringImpl::PreparedRLike *prepared = nullptr;
+                for (int index = 0; index < rows; ++index) {
+                    if (pattern->isNull || vector->IsNull(index)) {
+                        BitUtil::SetBit(bitMark, index, false);
+                        continue;
                     }
-                } else if (vector->GetEncoding() == vec::OMNI_DICTIONARY) {
-                    auto dictVarchar = reinterpret_cast<vec::Vector<vec::DictionaryContainer<std::string_view,
-                        vec::LargeStringContainer>> *>(vector);
-                    for (int index = 0; index < rows; index++) {
-                        bool result = vector->IsNull(index) ? 0 : RLikeStr(dictVarchar->GetValue(index), re);
-                        BitUtil::SetBit(bitMark, index, result);
+                    if (!prepared) {
+                        prepared = &stringImpl::GetPreparedRLike(*pattern->stringVal);
                     }
-                } else {
-                    throw omniruntime::exception::OmniException("OPERATOR_RUNTIME_ERROR",
-                        "RLike Not Support ENCODING for varchar : " + std::to_string(static_cast<int>(dataTypeId)));
+                    BitUtil::SetBit(bitMark, index,
+                        prepared->Matches(vec::VectorHelper::GetStringValueFromVector(vector, index)));
                 }
                 break;
             }

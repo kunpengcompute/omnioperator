@@ -49,6 +49,12 @@ extern "C" DLLEXPORT bool LikeStrWithEscape(const char *str, int32_t strLen, con
 extern "C" DLLEXPORT bool LikeCharWithEscape(const char *str, int32_t strWidth, int32_t strLen, const char *pattern,
     int32_t patternLen, const char *escape, int32_t escapeLen, bool isNull);
 
+extern "C" DLLEXPORT bool LikeStrWithEscapeContext(int64_t contextPtr, const char *str, int32_t strLen,
+    const char *pattern, int32_t patternLen, const char *escape, int32_t escapeLen, bool isNull);
+
+extern "C" DLLEXPORT bool LikeCharWithEscapeContext(int64_t contextPtr, const char *str, int32_t strWidth,
+    int32_t strLen, const char *pattern, int32_t patternLen, const char *escape, int32_t escapeLen, bool isNull);
+
 /// SQL LIKE full match: % matches any sequence, _ matches one character, escapeSeq escapes the next literal.
 bool MatchLikePattern(const std::string_view &str, const std::string_view &pattern, const std::string_view &escapeSeq);
 
@@ -393,6 +399,8 @@ extern "C" DLLEXPORT bool EndsWithStr(const char *srcStr, int32_t srcLen, const 
 
 extern "C" DLLEXPORT bool RegexMatch(const char *srcStr, int32_t srcLen, const char *matchStr, int32_t matchLen,
     bool isNull);
+extern "C" DLLEXPORT bool RegexMatchWithContext(int64_t contextPtr, const char *srcStr, int32_t srcLen,
+    const char *matchStr, int32_t matchLen, bool isNull);
 
 extern "C" DLLEXPORT const char *CastDateToStringRetNull(int64_t contextPtr, bool *isNull, int32_t value,
     int32_t *outLen);

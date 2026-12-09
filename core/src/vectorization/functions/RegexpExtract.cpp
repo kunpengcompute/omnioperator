@@ -7,6 +7,7 @@
 #include <limits>
 #include <cstring>
 #include <memory>
+#include <optional>
 #include <string_view>
 #include <re2/re2.h>
 
@@ -176,12 +177,17 @@ namespace {
             ++i;
         }
 
-        // Drop a byte made optional by '?', '*' or '{'.
+        // Exclude the final literal character if a following quantifier can make it optional.
         const bool optionalNext = i < pattern.size() &&
             (pattern[i] == '?' || pattern[i] == '*' || pattern[i] == '{');
         if (quoted) {
             if (optionalNext && !tls_quoted_literal_prefix.empty()) {
-                tls_quoted_literal_prefix.pop_back();
+                // A quoted literal can end in a multibyte UTF-8 character.
+                size_t last = tls_quoted_literal_prefix.size() - 1;
+                while (last > 0 && (static_cast<uint8_t>(tls_quoted_literal_prefix[last]) & 0xc0) == 0x80) {
+                    --last;
+                }
+                tls_quoted_literal_prefix.resize(last);
             }
             return tls_quoted_literal_prefix;
         }
@@ -237,10 +243,41 @@ namespace {
         return false;
     }
 
-    std::string_view ExtractWithCompiledRe2(std::string_view input, const re2::RE2 &re, int32_t idx,
-        std::string_view prefix = std::string_view())
+    std::string_view GetSearchPrefix(std::string_view pattern, int32_t idx)
     {
-        if (idx < 0 || idx > re.NumberOfCapturingGroups()) {
+        // Keep the original pattern for capture matching. The outer group can hide
+        // a literal prefix when the caller extracts group 1.
+        std::string_view inner;
+        const auto prefix = LiteralPrefixOf(TryStripSingleOuterGroup(pattern, idx, inner) ? inner : pattern);
+        return prefix.size() >= RE2_MIN_PREFIX_ACCEL ? prefix : std::string_view();
+    }
+
+    [[noreturn]] void ThrowInvalidGroupIndex(int32_t index, std::string_view pattern)
+    {
+        OMNI_USER_FAIL("No group {} in regex '{}'", index, pattern);
+    }
+
+    std::string_view FindLiteral(std::string_view input, std::string_view pattern, int32_t idx)
+    {
+        const size_t position = input.find(pattern);
+        if (position == std::string_view::npos) {
+            return {};
+        }
+        if (idx != 0) {
+            ThrowInvalidGroupIndex(idx, pattern);
+        }
+        return input.substr(position, pattern.size());
+    }
+
+    std::string_view ExtractWithCompiledRe2(std::string_view input, const re2::RE2 &re, int32_t idx,
+        int32_t maxGroup, std::string_view prefix)
+    {
+        const re2::StringPiece inputPiece(input.data(), input.size());
+        if (idx < 0 || idx > maxGroup) {
+            // Spark only reports an invalid group when the regex actually matches.
+            if (re.Match(inputPiece, 0, input.size(), RE2::UNANCHORED, nullptr, 0)) {
+                ThrowInvalidGroupIndex(idx, re.pattern());
+            }
             return {};
         }
 
@@ -253,7 +290,6 @@ namespace {
             groups[i] = re2::StringPiece();
         }
 
-        const re2::StringPiece inputPiece(input.data(), input.size());
         bool matched = false;
         if (prefix.empty()) {
             matched = re.Match(inputPiece, 0, input.size(), RE2::UNANCHORED, groups,
@@ -334,8 +370,7 @@ void RegexpExtractFunction::ApplyRegexpExtract(BaseVector *strVec, BaseVector *p
     BaseVector *created = resultGuard.get();
 
     // Nothing to evaluate: return the empty result before touching row 0 of the pattern / group
-    // vectors (a zero-length flat vector has no row 0), compiling the regex or rejecting an empty
-    // pattern. LikeFunction::ApplyLike does the same.
+    // vectors (a zero-length flat vector has no row 0) or validating a pattern.
     if (size == 0) {
         result = resultGuard.release();
         return;
@@ -348,68 +383,49 @@ void RegexpExtractFunction::ApplyRegexpExtract(BaseVector *strVec, BaseVector *p
     std::vector<uint8_t> nulls(static_cast<size_t>(size), 0);
     uint64_t totalBytes = 0;
 
-    const bool hasConstPatternAndGroup = patternVec->GetEncoding() == OMNI_ENCODING_CONST &&
-        groupIdxVec->GetEncoding() == OMNI_ENCODING_CONST;
-
-    if (hasConstPatternAndGroup && (patternVec->IsNull(0) || groupIdxVec->IsNull(0))) {
+    const bool hasConstPattern = patternVec->GetEncoding() == OMNI_ENCODING_CONST;
+    const bool hasConstGroup = groupIdxVec->GetEncoding() == OMNI_ENCODING_CONST;
+    if ((hasConstPattern && patternVec->IsNull(0)) || (hasConstGroup && groupIdxVec->IsNull(0))) {
         std::fill(nulls.begin(), nulls.end(), 1);
-    } else if (hasConstPatternAndGroup) {
-        // This is the normal SQL shape: both regex and group index are
-        // literals.  Classify/compile them once outside the row loop.
+    } else if (hasConstPattern) {
+        // The prepared pattern belongs to this batch, regardless of group-vector encoding.
         const std::string_view pattern = GetStringValueFromVector(patternVec, 0);
-        const int32_t groupIdx = GetIntValueFromVector(groupIdxVec, 0);
-        if (pattern.empty()) {
-            throw omniruntime::exception::OmniException("patternStr must not empty");
-        }
-
-        // Keep the original pattern and requested capture group so RE2 runs its capture/one-pass
-        // engine (the same engine Velox uses) instead of the pure-DFA path, which pays per-byte
-        // atomic state loads, DFA read/write locks and SearchFFT/state-flush overhead. The outer
-        // group is unwrapped only to derive the literal prefix, because a leading "(" would
-        // otherwise hide the literal start from LiteralPrefixOf.
-        std::string_view patternForPrefix = pattern;
-        std::string_view innerPattern;
-        if (TryStripSingleOuterGroup(pattern, groupIdx, innerPattern)) {
-            patternForPrefix = innerPattern;
-        }
-
+        const int32_t constGroup = hasConstGroup ? GetIntValueFromVector(groupIdxVec, 0) : 0;
         const bool isLiteral = IsLiteralRegex(pattern);
         std::shared_ptr<const re2::RE2> compiled;
-        if (groupIdx >= 0 && (!isLiteral || groupIdx == 0)) {
-            if (!isLiteral) {
-                compiled = GetOrCompileRe2(pattern);
-            }
+        int32_t maxGroup = 0;
+        auto prepareRegex = [&] {
+            compiled = GetOrCompileRe2(pattern);
+            maxGroup = compiled->NumberOfCapturingGroups();
+        };
+        if (hasConstGroup && constGroup >= 0 && !isLiteral) {
+            prepareRegex();
         }
 
-        // Pre-locate the leading literal (e.g. "mr_attempt_", "application_") so the search only
-        // starts from real candidate positions instead of running the engine at every character.
-        std::string_view literalPrefix;
-        if (!isLiteral) {
-            const std::string_view candidate = LiteralPrefixOf(patternForPrefix);
-            if (candidate.size() >= RE2_MIN_PREFIX_ACCEL) {
-                literalPrefix = candidate;
-            }
-        }
-
+        // Group 1 may use an unwrapped outer group for prefix detection. Own both
+        // cached prefixes because LiteralPrefixOf can return thread-local storage.
+        std::optional<std::string> groupOnePrefix;
+        std::optional<std::string> otherGroupPrefix;
         for (int32_t row = 0; row < size; ++row) {
-            if (strVec->IsNull(row)) {
+            if (strVec->IsNull(row) || (!hasConstGroup && groupIdxVec->IsNull(row))) {
                 nulls[static_cast<size_t>(row)] = 1;
                 continue;
             }
-
+            const int32_t groupIdx = hasConstGroup ? constGroup : GetIntValueFromVector(groupIdxVec, row);
+            // With a group column, defer compilation until a non-null row needs the regex.
+            if (!isLiteral && !compiled) {
+                prepareRegex();
+            }
             const std::string_view input = GetStringValueFromVector(strVec, row);
             std::string_view extracted;
-            if (groupIdx >= 0) {
-                if (isLiteral) {
-                    if (groupIdx == 0) {
-                        const size_t position = input.find(pattern);
-                        if (position != std::string_view::npos) {
-                            extracted = input.substr(position, pattern.size());
-                        }
-                    }
-                } else {
-                    extracted = ExtractWithCompiledRe2(input, *compiled, groupIdx, literalPrefix);
+            if (isLiteral) {
+                extracted = FindLiteral(input, pattern, groupIdx);
+            } else {
+                auto& prefix = groupIdx == 1 ? groupOnePrefix : otherGroupPrefix;
+                if (!prefix) {
+                    prefix.emplace(GetSearchPrefix(pattern, groupIdx));
                 }
+                extracted = ExtractWithCompiledRe2(input, *compiled, groupIdx, maxGroup, *prefix);
             }
             extractedValues[static_cast<size_t>(row)] = extracted;
             totalBytes += extracted.size();
@@ -438,39 +454,15 @@ void RegexpExtractFunction::ApplyRegexpExtract(BaseVector *strVec, BaseVector *p
 
 std::string_view RegexpExtractFunction::ExtractRegex(const std::string_view &plainStr,
     const std::string_view &patternStr, int32_t idx) const {
-    if (patternStr.size() == 0) {
-        throw omniruntime::exception::OmniException("patternStr must not empty");
-    }
-    if (idx < 0) {
-        return std::string_view();
-    }
-
-    // Keep the original pattern and requested group so RE2 uses its capture/one-pass engine
-    // (matching Velox) rather than the pure-DFA path; unwrap the outer group only to derive the
-    // literal prefix used for pre-location.
-    std::string_view patternForPrefix = patternStr;
-    std::string_view innerPattern;
-    if (TryStripSingleOuterGroup(patternStr, idx, innerPattern)) {
-        patternForPrefix = innerPattern;
-    }
-
-    // Fast path: a pure literal pattern needs no regex engine. The returned
+    // A literal pattern, including the empty pattern, has only group 0. The returned
     // view points into the input, matching the generic RE2 path's lifetime.
     if (IsLiteralRegex(patternStr)) {
-        if (idx == 0) {
-            const size_t position = plainStr.find(patternStr);
-            if (position != std::string_view::npos) {
-                return plainStr.substr(position, patternStr.size());
-            }
-        }
-        return std::string_view();
+        return FindLiteral(plainStr, patternStr, idx);
     }
 
     auto re_sp = GetOrCompileRe2(patternStr);
-    const std::string_view candidate = LiteralPrefixOf(patternForPrefix);
-    const std::string_view prefix =
-        candidate.size() >= RE2_MIN_PREFIX_ACCEL ? candidate : std::string_view();
-    return ExtractWithCompiledRe2(plainStr, *re_sp, idx, prefix);
+    return ExtractWithCompiledRe2(plainStr, *re_sp, idx, re_sp->NumberOfCapturingGroups(),
+        GetSearchPrefix(patternStr, idx));
 }
 
 std::string_view RegexpExtractFunction::GetStringValueFromVector(BaseVector *vec, int32_t row) const {

@@ -6,6 +6,7 @@
  */
 
 #include <gtest/gtest.h>
+#include <memory>
 #include <stack>
 #include <string>
 #include <vector>
@@ -17,6 +18,7 @@
 #include "vector/vector_helper.h"
 #include "vector/vector.h"
 #include "omni_exception.h"
+#include "util/like_matcher.h"
 
 using namespace omniruntime;
 using namespace omniruntime::vec;
@@ -82,7 +84,7 @@ public:
         args.push(strVec);
         args.push(patternVec);
 
-        ASSERT_NO_THROW(function->Apply(args, outputType, result, &context));
+        function->Apply(args, outputType, result, &context);
     }
 
     static void ExecuteLike3(BaseVector* strVec, BaseVector* patternVec, BaseVector* escapeVec, BaseVector*& result) {
@@ -420,6 +422,88 @@ TEST(LikeTest, EscapeThreeArg_PerRowEscapeColumn) {
     delete resultVec;
 }
 
+TEST(LikeTest, OrderedLiteralSegmentsWithEscape) {
+    const std::vector<std::string> values = {
+        "foo_bar-middle-baz", "foo_barbaz", "xfoo_barbaz", "foo_barbazx", "fooXbarbaz", "foo_bar\nbaz"
+    };
+    BaseVector* strVec = LikeFunctionTestHelper::CreateStringVector(values);
+    BaseVector* patternVec = new ConstVector<std::string_view>(
+        std::string_view("foo!_bar%%baz"), OMNI_VARCHAR, values.size());
+    BaseVector* escapeVec = new ConstVector<std::string_view>(std::string_view("!"), OMNI_VARCHAR, values.size());
+    BaseVector* resultVec = nullptr;
+
+    LikeFunctionTestHelper::ExecuteLike3(strVec, patternVec, escapeVec, resultVec);
+    LikeFunctionTestHelper::ValidateBooleanResult(resultVec, {true, true, false, false, false, true}, values.size());
+    delete resultVec;
+}
+
+TEST(LikeTest, DynamicPatternsPreserveAnchorsAndDoNotOverlap) {
+    const std::vector<std::string> values = {"abaaba", "ababa", "foo---bar", "xfoo---bar", "ab", "a", "a\nb"};
+    const std::vector<std::string> patterns = {"%aba%aba%", "%aba%aba%", "foo%bar", "foo%bar", "%__%", "%__%", "a%b"};
+    BaseVector* strVec = LikeFunctionTestHelper::CreateStringVector(values);
+    BaseVector* patternVec = LikeFunctionTestHelper::CreateStringVector(patterns);
+    BaseVector* resultVec = nullptr;
+
+    LikeFunctionTestHelper::ExecuteLike(strVec, patternVec, resultVec);
+    LikeFunctionTestHelper::ValidateBooleanResult(resultVec, {true, false, true, false, true, false, true}, values.size());
+    delete resultVec;
+}
+
+TEST(LikeTest, DynamicRegexCacheSeparatesEscapes) {
+    const std::vector<std::string> values = {"a!tailbXc", "a!tailbXc", "a%bXc", "a%bXc"};
+    const std::vector<std::string> patterns(values.size(), "a!%b_c");
+    const std::vector<std::string> escapes = {"#", "!", "#", "!"};
+    BaseVector* strVec = LikeFunctionTestHelper::CreateStringVector(values);
+    BaseVector* patternVec = LikeFunctionTestHelper::CreateStringVector(patterns);
+    BaseVector* escapeVec = LikeFunctionTestHelper::CreateStringVector(escapes);
+    BaseVector* resultVec = nullptr;
+
+    LikeFunctionTestHelper::ExecuteLike3(strVec, patternVec, escapeVec, resultVec);
+    LikeFunctionTestHelper::ValidateBooleanResult(resultVec, {true, false, false, true}, values.size());
+    delete resultVec;
+}
+
+TEST(LikeTest, PlainFastPathHandlesUtf8AndEscapedPatterns) {
+    using like::TryMatchPlain;
+    EXPECT_EQ(TryMatchPlain(u8"中😀", "__", "!"), true);
+    EXPECT_EQ(TryMatchPlain(u8"中😀", "%_%_%_", "!"), false);
+    EXPECT_EQ(TryMatchPlain(u8"汉北京\n到上海😀", u8"%北京%上海%", "!"), true);
+    EXPECT_EQ(TryMatchPlain(u8"上海到北京", u8"%北京%上海%", "!"), false);
+    EXPECT_EQ(TryMatchPlain(u8"中文_片段", u8"中文!_%", "!"), true);
+    EXPECT_EQ(TryMatchPlain(u8"中文_片段", u8"中文!_%", "#"), std::nullopt);
+    EXPECT_EQ(TryMatchPlain("a%mid_b", "a!%%!_b", "!"), true);
+    EXPECT_EQ(TryMatchPlain("a!c", "a!!%", "!"), true);
+    EXPECT_EQ(TryMatchPlain(u8"中文_内容", u8"中文※_%", u8"※"), true);
+    EXPECT_EQ(TryMatchPlain(u8"中\u2028文", u8"中%文", "!"), true);
+    EXPECT_EQ(TryMatchPlain("\xed\xa0\x80", "%", "!"), std::nullopt);
+}
+
+TEST(LikeTest, ConstantInterleavedWildcardsCountUtf8Characters) {
+    const std::vector<std::string> values = {"", u8"😀", u8"中😀", u8"e\u0301", u8"中😀文", "\n\n"};
+    BaseVector* strVec = LikeFunctionTestHelper::CreateStringVector(values);
+    BaseVector* patternVec = new ConstVector<std::string_view>(std::string_view("%_%_%"), OMNI_VARCHAR, values.size());
+    BaseVector* resultVec = nullptr;
+
+    LikeFunctionTestHelper::ExecuteLike(strVec, patternVec, resultVec);
+    LikeFunctionTestHelper::ValidateBooleanResult(resultVec, {false, false, true, true, true, true}, values.size());
+    delete resultVec;
+}
+
+TEST(LikeTest, ConstantUtf8OrderedSegmentsWithEscape) {
+    const std::vector<std::string> values = {
+        u8"北京_到上海", u8"北京_上海", u8"北京X上海", u8"上海到北京_", u8"去北京_再到上海😀"
+    };
+    BaseVector* strVec = LikeFunctionTestHelper::CreateStringVector(values);
+    BaseVector* patternVec = new ConstVector<std::string_view>(
+        std::string_view(u8"%北京!_%上海%"), OMNI_VARCHAR, values.size());
+    BaseVector* escapeVec = new ConstVector<std::string_view>(std::string_view("!"), OMNI_VARCHAR, values.size());
+    BaseVector* resultVec = nullptr;
+
+    LikeFunctionTestHelper::ExecuteLike3(strVec, patternVec, escapeVec, resultVec);
+    LikeFunctionTestHelper::ValidateBooleanResult(resultVec, {true, true, false, false, true}, values.size());
+    delete resultVec;
+}
+
 TEST(LikeTest, EscapeThreeArg_NullEscape) {
     std::vector<std::string> strValues = {"a", "b"};
     std::vector<std::string> patterns = {"a", "b"};
@@ -438,26 +522,74 @@ TEST(LikeTest, EscapeThreeArg_NullEscape) {
 }
 
 TEST(LikeTest, EscapeThreeArg_InvalidEscapeLength) {
-    std::vector<std::string> strValues = {"a"};
-    std::vector<std::string> patterns = {"a"};
-    BaseVector* strVec = LikeFunctionTestHelper::CreateStringVector(strValues);
-    BaseVector* patternVec = LikeFunctionTestHelper::CreateStringVector(patterns);
-    BaseVector* escapeVec = new ConstVector<std::string_view>(std::string_view("##"), OMNI_VARCHAR, 1);
-    BaseVector* resultVec = nullptr;
-
-    ASSERT_THROW(LikeFunctionTestHelper::ExecuteLike3(strVec, patternVec, escapeVec, resultVec),
-        omniruntime::exception::OmniException);
-
-    delete resultVec;
-    delete strVec;
-    delete patternVec;
-    delete escapeVec;
+    for (const std::string escape : {"", "##", "  "}) {
+        for (bool constant : {false, true}) {
+            SCOPED_TRACE(::testing::Message() << "escape=" << escape << ", constant=" << constant);
+            auto* strVec = LikeFunctionTestHelper::CreateStringVector({"a"});
+            auto* patternVec = LikeFunctionTestHelper::CreateStringVector({"a"});
+            BaseVector* escapeVec = constant ? static_cast<BaseVector*>(
+                new ConstVector<std::string_view>(escape, OMNI_VARCHAR, 1)) :
+                LikeFunctionTestHelper::CreateStringVector({escape});
+            BaseVector* result = nullptr;
+            EXPECT_THROW(LikeFunctionTestHelper::ExecuteLike3(strVec, patternVec, escapeVec, result),
+                exception::OmniException);
+            EXPECT_EQ(result, nullptr);
+        }
+    }
 }
 
-// SQL LIKE wildcards must match newline. "a%b" has an internal '%', so it is classified as generic
-// and compiled to a regex: only the "(?s)" flag added in LikePatternToRegex makes `.*` consume '\n'.
-// The relaxed fast paths below walk code points and match newline without any flag.
-TEST(LikeTest, NewlineMatchesPercentThroughRegexPath) {
+TEST(LikeTest, InvalidEscapeSequencesFailForConstantAndDynamicPatterns) {
+    for (bool constant : {false, true}) {
+        for (const std::string_view pattern : {"a!", "a!x", "a!%_!"}) {
+            auto* input = LikeFunctionTestHelper::CreateStringVector({"a"});
+            BaseVector* patterns = constant ? static_cast<BaseVector*>(
+                new ConstVector<std::string_view>(pattern, OMNI_VARCHAR, 1)) :
+                LikeFunctionTestHelper::CreateStringVector({std::string(pattern)});
+            auto* escape = new ConstVector<std::string_view>("!", OMNI_VARCHAR, 1);
+            BaseVector* result = nullptr;
+            EXPECT_THROW(LikeFunctionTestHelper::ExecuteLike3(input, patterns, escape, result),
+                exception::OmniException);
+            EXPECT_EQ(result, nullptr);
+        }
+    }
+}
+
+TEST(LikeTest, DefaultEscapeRejectsTrailingOrUnsupportedSequences) {
+    for (const std::string_view pattern : {R"(a\)", R"(a\x)"}) {
+        auto* input = LikeFunctionTestHelper::CreateStringVector({"a"});
+        auto* patterns = new ConstVector<std::string_view>(pattern, OMNI_VARCHAR, 1);
+        BaseVector* result = nullptr;
+        EXPECT_THROW(LikeFunctionTestHelper::ExecuteLike(input, patterns, result), exception::OmniException);
+        EXPECT_EQ(result, nullptr);
+    }
+}
+
+TEST(LikeTest, NullInputDefersInvalidEscapeValidation) {
+    auto* input = LikeFunctionTestHelper::CreateStringVector({"", "a%"});
+    input->SetNull(0);
+    auto* patterns = LikeFunctionTestHelper::CreateStringVector({"a!", "a!%"});
+    auto* escape = new ConstVector<std::string_view>("!", OMNI_VARCHAR, 2);
+    BaseVector* result = nullptr;
+    LikeFunctionTestHelper::ExecuteLike3(input, patterns, escape, result);
+    const std::unique_ptr<BaseVector> ownedResult(result);
+    auto* values = dynamic_cast<Vector<bool>*>(result);
+    ASSERT_NE(values, nullptr);
+    EXPECT_TRUE(values->IsNull(0));
+    EXPECT_FALSE(values->IsNull(1));
+    EXPECT_TRUE(values->GetValue(1));
+}
+
+TEST(LikeTest, SpaceCanBeUsedAsTheEscapeCharacter) {
+    auto* input = LikeFunctionTestHelper::CreateStringVector({"a_% ", "abc"});
+    auto* pattern = new ConstVector<std::string_view>("a _ %  ", OMNI_VARCHAR, 2);
+    auto* escape = new ConstVector<std::string_view>(" ", OMNI_VARCHAR, 2);
+    BaseVector* result = nullptr;
+    LikeFunctionTestHelper::ExecuteLike3(input, pattern, escape, result);
+    const std::unique_ptr<BaseVector> ownedResult(result);
+    LikeFunctionTestHelper::ValidateBooleanResult(result, {true, false}, 2);
+}
+
+TEST(LikeTest, NewlineMatchesPercentWithConstantPattern) {
     std::vector<std::string> strValues = {"a\nb", "a\n\nb", "ab", "aXc"};
     const std::string pattern = "a%b";
     std::vector<bool> expected = {true, true, true, false};
@@ -473,8 +605,6 @@ TEST(LikeTest, NewlineMatchesPercentThroughRegexPath) {
     delete resultVec;
 }
 
-// Same check for '#'/'_' (regex `.`): "x_%z" is generic as well, so the single-character wildcard
-// must also consume '\n'.
 TEST(LikeTest, NewlineMatchesUnderscoreThroughRegexPath) {
     std::vector<std::string> strValues = {"x\nyQz", "xz", "x\nz"};
     const std::string pattern = "x_%z";
@@ -489,6 +619,29 @@ TEST(LikeTest, NewlineMatchesUnderscoreThroughRegexPath) {
     LikeFunctionTestHelper::ValidateBooleanResult(resultVec, expected, strValues.size());
 
     delete resultVec;
+}
+
+TEST(LikeTest, EscapedAndUnescapedWildcardsWithLineTerminators) {
+    const std::vector<std::string> inputs = {
+        "foo\nbar", "foo\r\nbar", "foo\r\nbar", u8"中\u2028文", u8"中\u2029文", "foo_\nbar", "fooX\nbar",
+        "a.%\nz", "aX%\nz"
+    };
+    const std::vector<std::string> patterns = {
+        "foo_bar", "foo_bar", "foo__bar", u8"中_文", u8"中%文", "foo!_%bar", "foo!_%bar", "a.!%_z", "a.!%_z"
+    };
+    auto* input = LikeFunctionTestHelper::CreateStringVector(inputs);
+    auto* pattern = LikeFunctionTestHelper::CreateStringVector(patterns);
+    auto* escape = new ConstVector<std::string_view>("!", OMNI_VARCHAR, inputs.size());
+    BaseVector* result = nullptr;
+    LikeFunctionTestHelper::ExecuteLike3(input, pattern, escape, result);
+    const std::unique_ptr<BaseVector> ownedResult(result);
+    ASSERT_NE(result, nullptr);
+    ASSERT_EQ(result->GetSize(), inputs.size());
+    for (int32_t row = 0; row < result->GetSize(); ++row) {
+        EXPECT_FALSE(result->IsNull(row)) << row;
+    }
+    LikeFunctionTestHelper::ValidateBooleanResult(result,
+        {true, false, true, true, true, true, false, true, false}, inputs.size());
 }
 
 // `_` consumes exactly one UTF-8 code point, so 3- and 4-byte characters are one wildcard match.
@@ -572,4 +725,82 @@ TEST(LikeTest, RelaxedSuffixCandidateBudgetFallsBackToRegex) {
     LikeFunctionTestHelper::ValidateBooleanResult(resultVec, expected, strValues.size());
 
     delete resultVec;
+}
+
+TEST(LikeTest, ConstantAndDynamicPatternsMatchOnlyAtUtf8Boundaries) {
+    const std::vector<std::string> inputs = {
+        u8"中x", u8"😀x", u8"中Ax", u8"中😀x", "abx", "x", u8"中😀xy"
+    };
+    const auto evaluate = [&inputs](BaseVector* pattern) {
+        auto* input = LikeFunctionTestHelper::CreateStringVector(inputs);
+        BaseVector* result = nullptr;
+        LikeFunctionTestHelper::ExecuteLike(input, pattern, result);
+        return std::unique_ptr<BaseVector>(result);
+    };
+
+    for (const std::string pattern : {"%__x%", "%__x"}) {
+        SCOPED_TRACE(pattern);
+        const std::vector<bool> expected = {false, false, true, true, true, false, pattern.back() == '%'};
+        const auto constant = evaluate(new ConstVector<std::string_view>(pattern, OMNI_VARCHAR, inputs.size()));
+        const auto dynamic = evaluate(LikeFunctionTestHelper::CreateStringVector(
+            std::vector<std::string>(inputs.size(), pattern)));
+        auto* constantValues = dynamic_cast<Vector<bool>*>(constant.get());
+        auto* dynamicValues = dynamic_cast<Vector<bool>*>(dynamic.get());
+        ASSERT_NE(constantValues, nullptr);
+        ASSERT_NE(dynamicValues, nullptr);
+        ASSERT_EQ(constantValues->GetSize(), inputs.size());
+        ASSERT_EQ(dynamicValues->GetSize(), inputs.size());
+        for (size_t row = 0; row < inputs.size(); ++row) {
+            SCOPED_TRACE(inputs[row]);
+            ASSERT_FALSE(constantValues->IsNull(row));
+            ASSERT_FALSE(dynamicValues->IsNull(row));
+            EXPECT_EQ(constantValues->GetValue(row), expected[row]);
+            EXPECT_EQ(constantValues->GetValue(row), dynamicValues->GetValue(row));
+        }
+    }
+}
+
+TEST(LikeTest, RegexMetacharactersAreLiteral) {
+    auto* input = LikeFunctionTestHelper::CreateStringVector({"a.[x]+$", "abx", "prefix a.[x]+$", "a.[x]+$ suffix"});
+    auto* pattern = LikeFunctionTestHelper::CreateStringVector({"a.[x]+$", "a.[x]+$", "%a.[x]+$", "%a.[x]+$"});
+    BaseVector* result = nullptr;
+    LikeFunctionTestHelper::ExecuteLike(input, pattern, result);
+    const std::unique_ptr<BaseVector> ownedResult(result);
+    ASSERT_NE(result, nullptr);
+    ASSERT_EQ(result->GetSize(), 4);
+    for (int32_t row = 0; row < result->GetSize(); ++row) {
+        EXPECT_FALSE(result->IsNull(row)) << row;
+    }
+    LikeFunctionTestHelper::ValidateBooleanResult(result, {true, false, true, false}, 4);
+}
+
+TEST(LikeTest, MultibyteEscapeMatchesWithConstantAndPerRowPatterns) {
+    const auto check = [](BaseVector* pattern, BaseVector* escape) {
+        auto* input = LikeFunctionTestHelper::CreateStringVector({u8"100%中", u8"100x中", u8"100%😀", ""});
+        input->SetNull(3);
+        BaseVector* result = nullptr;
+        LikeFunctionTestHelper::ExecuteLike3(input, pattern, escape, result);
+        const std::unique_ptr<BaseVector> ownedResult(result);
+        ASSERT_NE(result, nullptr);
+        ASSERT_EQ(result->GetSize(), 4);
+        for (int32_t row = 0; row < result->GetSize(); ++row) {
+            EXPECT_EQ(result->IsNull(row), row == 3) << row;
+        }
+        LikeFunctionTestHelper::ValidateBooleanResult(result, {true, false, true, false}, 4);
+    };
+    check(new ConstVector<std::string_view>(u8"100界%_", OMNI_VARCHAR, 4),
+        new ConstVector<std::string_view>(u8"界", OMNI_VARCHAR, 4));
+    check(LikeFunctionTestHelper::CreateStringVector({u8"100界%_", u8"100界%_", u8"100雪%_", u8"100雪%_"}),
+        LikeFunctionTestHelper::CreateStringVector({u8"界", u8"界", u8"雪", u8"雪"}));
+}
+
+TEST(LikeTest, EmptyBatchSkipsInvalidConstantEscape) {
+    auto* input = LikeFunctionTestHelper::CreateStringVector({});
+    auto* pattern = new ConstVector<std::string_view>("a%", OMNI_VARCHAR, 0);
+    auto* escape = new ConstVector<std::string_view>("xx", OMNI_VARCHAR, 0);
+    BaseVector* result = nullptr;
+    LikeFunctionTestHelper::ExecuteLike3(input, pattern, escape, result);
+    const std::unique_ptr<BaseVector> ownedResult(result);
+    ASSERT_NE(result, nullptr);
+    EXPECT_EQ(result->GetSize(), 0);
 }

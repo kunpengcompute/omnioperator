@@ -8,6 +8,8 @@
 #include <string>
 #include <vector>
 #include <limits>
+#include <memory>
+#include <utility>
 #include <cmath>
 
 #include "test/util/test_util.h"
@@ -238,6 +240,92 @@ TEST(RegexpExtractTest, ConstApplicationPatternPrefixPreLocation) {
 }
 
 // Test: RegexpExtract with no match
+TEST(RegexpExtractTest, ConstPatternAndDynamicGroup) {
+    const std::vector<std::string> values = {
+        "log id=123-abc followed by id=456", "id=234-abc", "id=345-def", "id=456", "missing",
+        "unused", "id=890"
+    };
+    auto* input = RegexpExtractFunctionTestHelper::CreateStringVector(values);
+    input->SetNull(5);
+    auto* pattern = new ConstVector<std::string_view>(
+        std::string_view("id=([0-9]+)(-[a-z]+)?"), OMNI_VARCHAR, values.size());
+    auto* groups = RegexpExtractFunctionTestHelper::CreateNumericVector<int32_t>(
+        {0, 1, 2, 2, 1, -1, 0}, OMNI_INT);
+    groups->SetNull(6);
+    BaseVector* result = nullptr;
+
+    RegexpExtractFunctionTestHelper::ExecuteRegexpExtract(input, pattern, groups, result);
+    std::unique_ptr<BaseVector> guard(result);
+    ASSERT_NE(result, nullptr);
+    for (int32_t row = 0; row < 5; ++row) {
+        EXPECT_FALSE(result->IsNull(row));
+    }
+    EXPECT_TRUE(result->IsNull(5));
+    EXPECT_TRUE(result->IsNull(6));
+    RegexpExtractFunctionTestHelper::ValidateStringResult(
+        result, {"id=123-abc", "234", "-def", "", "", "", ""}, result->GetSize());
+}
+
+TEST(RegexpExtractTest, ConstOuterGroupWithDynamicGroup) {
+    const std::vector<std::string> values = {
+        "id.Xbad then id.X123", "id.X234 and id.X345", "id.X456", "no candidate", "id.X567"
+    };
+    auto* input = RegexpExtractFunctionTestHelper::CreateStringVector(values);
+    auto* pattern = new ConstVector<std::string_view>(
+        std::string_view(R"((\Qid.X\E([0-9]+)))"), OMNI_VARCHAR, values.size());
+    auto* groups = RegexpExtractFunctionTestHelper::CreateNumericVector<int32_t>({1, 2, 0, 1, 1}, OMNI_INT);
+    BaseVector* result = nullptr;
+
+    RegexpExtractFunctionTestHelper::ExecuteRegexpExtract(input, pattern, groups, result);
+    std::unique_ptr<BaseVector> guard(result);
+    ASSERT_NE(result, nullptr);
+    for (int32_t row = 0; row < result->GetSize(); ++row) {
+        EXPECT_FALSE(result->IsNull(row));
+    }
+    RegexpExtractFunctionTestHelper::ValidateStringResult(
+        result, {"id.X123", "234", "id.X456", "", "id.X567"}, result->GetSize());
+}
+
+TEST(RegexpExtractTest, LiteralConstPatternAndDynamicGroup) {
+    const std::vector<std::string> values = {"find needle", "needle", "missing", "needle"};
+    auto* input = RegexpExtractFunctionTestHelper::CreateStringVector(values);
+    auto* pattern = new ConstVector<std::string_view>(std::string_view("needle"), OMNI_VARCHAR, values.size());
+    auto* groups = RegexpExtractFunctionTestHelper::CreateNumericVector<int32_t>({0, 0, 0, 0}, OMNI_INT);
+    BaseVector* result = nullptr;
+
+    RegexpExtractFunctionTestHelper::ExecuteRegexpExtract(input, pattern, groups, result);
+    std::unique_ptr<BaseVector> guard(result);
+    ASSERT_NE(result, nullptr);
+    for (int32_t row = 0; row < result->GetSize(); ++row) {
+        EXPECT_FALSE(result->IsNull(row));
+    }
+    RegexpExtractFunctionTestHelper::ValidateStringResult(result, {"needle", "needle", "", "needle"}, result->GetSize());
+}
+
+TEST(RegexpExtractTest, InvalidConstPatternWithDynamicGroupIsValidatedOnDemand) {
+    const std::vector<std::string> values = {"skip with null group", "skip with null input"};
+    auto* input = RegexpExtractFunctionTestHelper::CreateStringVector(values);
+    input->SetNull(1);
+    auto* pattern = new ConstVector<std::string_view>(std::string_view("("), OMNI_VARCHAR, values.size());
+    auto* groups = RegexpExtractFunctionTestHelper::CreateNumericVector<int32_t>({0, 0}, OMNI_INT);
+    groups->SetNull(0);
+    BaseVector* result = nullptr;
+
+    ASSERT_NO_THROW(RegexpExtractFunctionTestHelper::ExecuteRegexpExtract(input, pattern, groups, result));
+    std::unique_ptr<BaseVector> guard(result);
+    ASSERT_NE(result, nullptr);
+    EXPECT_TRUE(result->IsNull(0));
+    EXPECT_TRUE(result->IsNull(1));
+
+    input = RegexpExtractFunctionTestHelper::CreateStringVector({"evaluate"});
+    pattern = new ConstVector<std::string_view>(std::string_view("("), OMNI_VARCHAR, 1);
+    groups = RegexpExtractFunctionTestHelper::CreateNumericVector<int32_t>({0}, OMNI_INT);
+    result = nullptr;
+    EXPECT_THROW(RegexpExtractFunctionTestHelper::ExecuteRegexpExtract(input, pattern, groups, result),
+        omniruntime::exception::OmniException);
+    EXPECT_EQ(result, nullptr);
+}
+
 TEST(RegexpExtractTest, RegexpExtractNoMatch) {
     std::cout << "=== Test: RegexpExtract with no match ===" << std::endl;
 
@@ -352,21 +440,96 @@ TEST(RegexpExtractTest, RegexpExtractEmailPattern) {
     delete resultVec;
 }
 
-// Test: RegexpExtract with out of range group index
-TEST(RegexpExtractTest, RegexpExtractOutOfRangeGroup) {
-    std::cout << "=== Test: RegexpExtract with out of range group index ===" << std::endl;
+TEST(RegexpExtractTest, InvalidGroupThrowsWhenPatternMatches) {
+    const std::pair<bool, bool> encodings[] = {{false, false}, {false, true}, {true, false}, {true, true}};
+    for (const std::string pattern : {"([0-9]+)", "needle", "^", ""}) {
+        for (int32_t group : {-1, 2, std::numeric_limits<int32_t>::max()}) {
+            for (const auto& [constantPattern, constantGroup] : encodings) {
+                SCOPED_TRACE(::testing::Message() << "pattern=" << pattern << ", group=" << group
+                    << ", constantPattern=" << constantPattern << ", constantGroup=" << constantGroup);
+                auto* input = RegexpExtractFunctionTestHelper::CreateStringVector({"needle 123"});
+                BaseVector* patternVec = constantPattern ? static_cast<BaseVector*>(
+                    new ConstVector<std::string_view>(pattern, OMNI_VARCHAR, 1)) :
+                    RegexpExtractFunctionTestHelper::CreateStringVector({pattern});
+                BaseVector* groupVec = constantGroup ? static_cast<BaseVector*>(
+                    new ConstVector<int32_t>(group, OMNI_INT, 1)) :
+                    RegexpExtractFunctionTestHelper::CreateNumericVector<int32_t>({group}, OMNI_INT);
+                BaseVector* result = nullptr;
+                try {
+                    RegexpExtractFunctionTestHelper::ExecuteRegexpExtract(input, patternVec, groupVec, result);
+                    ADD_FAILURE() << "Invalid capture group did not throw";
+                } catch (const omniruntime::exception::OmniException& error) {
+                    EXPECT_TRUE(error.isUserError());
+                    const auto expected = "No group " + std::to_string(group) + " in regex '" + pattern + "'";
+                    EXPECT_NE(std::string_view(error.what()).find(expected), std::string_view::npos);
+                }
+                std::unique_ptr<BaseVector> guard(result);
+                EXPECT_EQ(result, nullptr);
+            }
+        }
+    }
+}
 
-    std::vector<std::string> strValues = {"hello123"};
-    std::vector<std::string> patterns = {"(\\w+)(\\d+)"};  // 2 capture groups
-    std::vector<int32_t> groupIndices = {5};  // Group 5 doesn't exist
-    std::vector<std::string> expected = {""};
-    BaseVector* strVec = RegexpExtractFunctionTestHelper::CreateStringVector(strValues);
-    BaseVector* patternVec = RegexpExtractFunctionTestHelper::CreateStringVector(patterns);
-    BaseVector* groupIdxVec = RegexpExtractFunctionTestHelper::CreateNumericVector(groupIndices, OMNI_INT);
-    BaseVector* resultVec = nullptr;
-    RegexpExtractFunctionTestHelper::ExecuteRegexpExtract(strVec, patternVec, groupIdxVec, resultVec);
-    RegexpExtractFunctionTestHelper::ValidateStringResult(resultVec, expected, strValues.size());
-    delete resultVec;
+TEST(RegexpExtractTest, InvalidGroupReturnsEmptyStringWhenPatternDoesNotMatch) {
+    for (const std::string pattern : {"(x)", "needle"}) {
+        for (bool constantPattern : {false, true}) {
+            SCOPED_TRACE(::testing::Message() << "pattern=" << pattern << ", constantPattern=" << constantPattern);
+            auto* input = RegexpExtractFunctionTestHelper::CreateStringVector({"abc", "abc"});
+            BaseVector* patternVec = constantPattern ? static_cast<BaseVector*>(
+                new ConstVector<std::string_view>(pattern, OMNI_VARCHAR, 2)) :
+                RegexpExtractFunctionTestHelper::CreateStringVector({pattern, pattern});
+            auto* groupVec = RegexpExtractFunctionTestHelper::CreateNumericVector<int32_t>(
+                {std::numeric_limits<int32_t>::max(), -1}, OMNI_INT);
+            BaseVector* result = nullptr;
+            RegexpExtractFunctionTestHelper::ExecuteRegexpExtract(input, patternVec, groupVec, result);
+            std::unique_ptr<BaseVector> guard(result);
+            ASSERT_NE(result, nullptr);
+            EXPECT_FALSE(result->IsNull(0));
+            EXPECT_FALSE(result->IsNull(1));
+            RegexpExtractFunctionTestHelper::ValidateStringResult(result, {"", ""}, 2);
+        }
+    }
+}
+
+TEST(RegexpExtractTest, EmptyPatternReturnsNonNullEmptyStringForGroupZero) {
+    for (bool constant : {false, true}) {
+        SCOPED_TRACE(constant);
+        auto* input = RegexpExtractFunctionTestHelper::CreateStringVector({"text", "", "unused"});
+        input->SetNull(2);
+        BaseVector* pattern = constant ? static_cast<BaseVector*>(
+            new ConstVector<std::string_view>("", OMNI_VARCHAR, 3)) :
+            RegexpExtractFunctionTestHelper::CreateStringVector({"", "", ""});
+        auto* group = new ConstVector<int32_t>(0, OMNI_INT, 3);
+        BaseVector* result = nullptr;
+        RegexpExtractFunctionTestHelper::ExecuteRegexpExtract(input, pattern, group, result);
+        std::unique_ptr<BaseVector> guard(result);
+        ASSERT_NE(result, nullptr);
+        EXPECT_FALSE(result->IsNull(0));
+        EXPECT_FALSE(result->IsNull(1));
+        EXPECT_TRUE(result->IsNull(2));
+        RegexpExtractFunctionTestHelper::ValidateStringResult(result, {"", "", ""}, 3);
+    }
+}
+
+TEST(RegexpExtractTest, EmptyPatternMatchesEvenEmptyInputForGroupValidation) {
+    for (const int32_t group : {-1, 1}) {
+        SCOPED_TRACE(group);
+        auto* input = RegexpExtractFunctionTestHelper::CreateStringVector({"", ""});
+        input->SetNull(0);
+        auto* pattern = new ConstVector<std::string_view>("", OMNI_VARCHAR, 2);
+        auto* groups = new ConstVector<int32_t>(group, OMNI_INT, 2);
+        BaseVector* result = nullptr;
+        try {
+            RegexpExtractFunctionTestHelper::ExecuteRegexpExtract(input, pattern, groups, result);
+            ADD_FAILURE() << "Invalid capture group did not throw";
+        } catch (const omniruntime::exception::OmniException& error) {
+            EXPECT_TRUE(error.isUserError());
+            const auto expected = "No group " + std::to_string(group) + " in regex ''";
+            EXPECT_NE(std::string_view(error.what()).find(expected), std::string_view::npos);
+        }
+        const std::unique_ptr<BaseVector> guard(result);
+        EXPECT_EQ(result, nullptr);
+    }
 }
 
 // Test: RegexpExtract with invalid regex pattern
@@ -439,6 +602,40 @@ TEST(RegexpExtractTest, RegexpExtractQuotedLiteralPrefix) {
     delete resultVec;
 }
 
+TEST(RegexpExtractTest, QuotedPrefixExcludesOptionalUtf8Character) {
+    struct TestCase {
+        std::string pattern;
+        std::string withOptionalCharacter;
+    };
+    const TestCase cases[] = {
+        {u8R"(\Qabc中\E?x)", u8"abc中x"},
+        {u8R"(\Qabc中\E*x)", u8"abc中x"},
+        {u8R"(\Qabc😀\E{0,1}x)", u8"abc😀x"},
+    };
+
+    for (const auto& [pattern, withOptionalCharacter] : cases) {
+        const std::vector<std::string> inputs = {"abcx", withOptionalCharacter, "prefix abcx suffix", "abc-no-match"};
+        const std::vector<std::string> expected = {"abcx", withOptionalCharacter, "abcx", ""};
+        for (bool constant : {true, false}) {
+            SCOPED_TRACE(::testing::Message() << "pattern=" << pattern << ", constant=" << constant);
+            auto* input = RegexpExtractFunctionTestHelper::CreateStringVector(inputs);
+            BaseVector* patternVec = constant ? static_cast<BaseVector*>(
+                new ConstVector<std::string_view>(pattern, OMNI_VARCHAR, inputs.size())) :
+                RegexpExtractFunctionTestHelper::CreateStringVector(std::vector<std::string>(inputs.size(), pattern));
+            auto* group = new ConstVector<int32_t>(0, OMNI_INT, inputs.size());
+            BaseVector* result = nullptr;
+            RegexpExtractFunctionTestHelper::ExecuteRegexpExtract(input, patternVec, group, result);
+            const std::unique_ptr<BaseVector> ownedResult(result);
+            ASSERT_NE(result, nullptr);
+            ASSERT_EQ(result->GetSize(), inputs.size());
+            for (size_t row = 0; row < inputs.size(); ++row) {
+                EXPECT_FALSE(result->IsNull(row)) << row;
+            }
+            RegexpExtractFunctionTestHelper::ValidateStringResult(result, expected, inputs.size());
+        }
+    }
+}
+
 // An input with more than MAX_ANCHORED_CANDIDATES (64) occurrences of the literal prefix that
 // never complete a match must fall back to a single unanchored RE2 search and still return the
 // real match that follows, instead of degenerating into quadratic anchored scanning.
@@ -492,12 +689,11 @@ TEST(RegexpExtractTest, RegexpExtractFallbackRetriesLastAnchoredCandidate) {
 }
 
 // An empty batch (size == 0) must return an empty result before touching row 0 of the pattern /
-// group vectors, compiling the regex or rejecting the (deliberately empty) pattern.
+// group vectors or compiling the regex.
 TEST(RegexpExtractTest, RegexpExtractEmptyBatchEarlyReturn) {
     BaseVector* strVec = RegexpExtractFunctionTestHelper::CreateStringVector({});
-    // Empty pattern would throw ("patternStr must not empty") if the row loop were entered.
     BaseVector* patternVec = new ConstVector<std::string_view>(
-        std::string_view(""), OMNI_VARCHAR, 0);
+        std::string_view("("), OMNI_VARCHAR, 0);
     BaseVector* groupIdxVec = new ConstVector<int32_t>(0, OMNI_INT, 0);
     BaseVector* resultVec = nullptr;
 
@@ -507,4 +703,42 @@ TEST(RegexpExtractTest, RegexpExtractEmptyBatchEarlyReturn) {
     EXPECT_EQ(resultVec->GetSize(), 0);
 
     delete resultVec;
+}
+
+TEST(RegexpExtractTest, FirstMatchAndUnmatchedOptionalCapture) {
+    auto* input = RegexpExtractFunctionTestHelper::CreateStringVector({"1 2a", "3b 4c", "no digits", u8"中😀5d", ""});
+    input->SetNull(4);
+    auto* pattern = new ConstVector<std::string_view>(R"(([0-9]+)([a-z])?)", OMNI_VARCHAR, 5);
+    auto* group = new ConstVector<int32_t>(2, OMNI_INT, 5);
+
+    BaseVector* result = nullptr;
+    RegexpExtractFunctionTestHelper::ExecuteRegexpExtract(input, pattern, group, result);
+    const std::unique_ptr<BaseVector> ownedResult(result);
+    ASSERT_NE(result, nullptr);
+    ASSERT_EQ(result->GetSize(), 5);
+    for (int32_t row = 0; row < result->GetSize(); ++row) {
+        EXPECT_EQ(result->IsNull(row), row == 4) << row;
+    }
+    RegexpExtractFunctionTestHelper::ValidateStringResult(result, {"", "b", "", "d", ""}, 5);
+}
+
+TEST(RegexpExtractTest, DictionaryGroupUsesLogicalRowIndexes) {
+    Vector<int32_t> groups(3);
+    groups.SetValue(0, 0);
+    groups.SetValue(1, 2);
+    groups.SetNull(2);
+    int32_t indices[] = {1, 0, 2, 1};
+    auto* dictionary = VectorHelper::CreateDictionaryVector(indices, 4, &groups, OMNI_INT);
+    auto* input = RegexpExtractFunctionTestHelper::CreateStringVector({"1a", "2b", "3c", "4d"});
+    auto* pattern = new ConstVector<std::string_view>("([0-9])([a-z])", OMNI_VARCHAR, 4);
+
+    BaseVector* result = nullptr;
+    RegexpExtractFunctionTestHelper::ExecuteRegexpExtract(input, pattern, dictionary, result);
+    const std::unique_ptr<BaseVector> ownedResult(result);
+    ASSERT_NE(result, nullptr);
+    ASSERT_EQ(result->GetSize(), 4);
+    for (int32_t row = 0; row < result->GetSize(); ++row) {
+        EXPECT_EQ(result->IsNull(row), row == 2) << row;
+    }
+    RegexpExtractFunctionTestHelper::ValidateStringResult(result, {"a", "2b", "", "d"}, 4);
 }

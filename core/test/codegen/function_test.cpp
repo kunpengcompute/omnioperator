@@ -3,6 +3,7 @@
  * Description: function test
  */
 #include <string>
+#include <string_view>
 #include <vector>
 #include <chrono>
 #include "gtest/gtest.h"
@@ -2611,6 +2612,91 @@ TEST(FunctionTest, LikeStr)
     EXPECT_TRUE(result);
 }
 
+TEST(FunctionTest, LikeScalarWildcardsMatchLineTerminators)
+{
+    struct TestCase {
+        std::string_view input;
+        std::string_view pattern;
+        std::string_view loweredPattern;
+        bool expected;
+    };
+    const TestCase cases[] = {
+        {"foo\nbar", "foo%bar", "^foo.*bar$", true},
+        {"foobar", "foo%bar", "^foo.*bar$", true},
+        {"foo\nbar", "foo_bar", "^foo.bar$", true},
+        {"foo\r\nbar", "foo_bar", "^foo.bar$", false},
+        {"foo\r\nbar", "foo__bar", "^foo..bar$", true},
+        {u8"中\u2028文", u8"中_文", u8"^中.文$", true},
+        {u8"中\u2029文", u8"中%文", u8"^中.*文$", true},
+        {"foo_\nbar", "foo!_%bar", "^foo_.*bar$", true},
+        {"fooX\nbar", "foo!_%bar", "^foo_.*bar$", false},
+        {"a.%\nz", "a.!%_z", R"(^a\.%.z$)", true},
+        {"aX%\nz", "a.!%_z", R"(^a\.%.z$)", false},
+        {"foo\nbar!", "foo%bar", "^foo.*bar$", false},
+    };
+    for (const auto& [input, pattern, lowered, expected] : cases) {
+        SCOPED_TRACE(::testing::Message() << input << " LIKE " << pattern);
+        EXPECT_EQ(LikeStr(input.data(), input.size(), lowered.data(), lowered.size(), false), expected);
+        EXPECT_EQ(LikeStrWithEscape(input.data(), input.size(), pattern.data(), pattern.size(), "!", 1, false), expected);
+    }
+    EXPECT_TRUE(LikeChar("a\nz", 4, 3, "^a.z $", 6, false));
+    EXPECT_TRUE(LikeCharWithEscape("a\nz", 4, 3, "a_z ", 4, "!", 1, false));
+}
+
+TEST(FunctionTest, LikeLoweredRegexPreservesDotsInCharacterClasses)
+{
+    const std::string_view pattern = R"(^[[:alpha:].].$)";
+    EXPECT_TRUE(LikeStr(".\n", 2, pattern.data(), pattern.size(), false));
+    EXPECT_FALSE(LikeStr("\n\n", 2, pattern.data(), pattern.size(), false));
+}
+
+TEST(FunctionTest, LikeScalarReportsInvalidEscapeThroughContext)
+{
+    struct TestCase {
+        std::string_view pattern;
+        std::string_view escape;
+        std::string_view error;
+    };
+    const TestCase cases[] = {
+        {"a", "", "Escape string must be a single character"},
+        {"a", "##", "Escape string must be a single character"},
+        {"a", "  ", "Escape string must be a single character"},
+        {"a!", "!", "Escape character must not be the last character"},
+        {"a!x", "!", "Escape character must be followed by"},
+    };
+    for (const auto& [pattern, escape, error] : cases) {
+        SCOPED_TRACE(::testing::Message() << "pattern=" << pattern << ", escape=" << escape);
+        ExecutionContext context;
+        const auto contextPtr = reinterpret_cast<int64_t>(&context);
+        EXPECT_FALSE(LikeStrWithEscapeContext(contextPtr, nullptr, 0, pattern.data(), pattern.size(),
+            escape.data(), escape.size(), true));
+        EXPECT_FALSE(context.HasError());
+        EXPECT_FALSE(LikeStrWithEscapeContext(contextPtr, "a", 1, pattern.data(), pattern.size(),
+            escape.data(), escape.size(), false));
+        EXPECT_TRUE(context.HasError());
+        EXPECT_NE(context.GetError().find(error), std::string::npos);
+
+        context.ResetError();
+        EXPECT_FALSE(LikeCharWithEscapeContext(contextPtr, "a", 2, 1, pattern.data(), pattern.size(),
+            escape.data(), escape.size(), false));
+        EXPECT_TRUE(context.HasError());
+        EXPECT_NE(context.GetError().find(error), std::string::npos);
+    }
+}
+
+TEST(FunctionTest, LikeScalarAcceptsLiteralAndPaddedEscapes)
+{
+    ExecutionContext context;
+    const auto contextPtr = reinterpret_cast<int64_t>(&context);
+    EXPECT_TRUE(LikeStrWithEscapeContext(contextPtr, "a_%!", 4, "a!_!%!!", 7, "!  ", 3, false));
+    EXPECT_TRUE(LikeStrWithEscapeContext(contextPtr, "a_% ", 4, "a _ %  ", 7, " ", 1, false));
+    const std::string_view escape = u8"界";
+    const std::string_view pattern = u8"a界%";
+    EXPECT_TRUE(LikeStrWithEscapeContext(contextPtr, "a%", 2, pattern.data(), pattern.size(),
+        escape.data(), escape.size(), false));
+    EXPECT_FALSE(context.HasError());
+}
+
 TEST(FunctionTest, ConcatStrStr)
 {
     auto context = new ExecutionContext();
@@ -3740,6 +3826,23 @@ TEST(FunctionTest, RegexMatch)
     pattern = std::string(R"(^\d+$)");
     result = RegexMatch(input.c_str(), input.length(), pattern.c_str(), pattern.length(), false);
     EXPECT_FALSE(result);
+}
+
+TEST(FunctionTest, RLikeCodegenReportsInvalidPatternsAndSkipsNullRows)
+{
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        ExecutionContext context;
+        EXPECT_FALSE(RegexMatchWithContext(reinterpret_cast<int64_t>(&context), "abc", 3, "[", 1, false));
+        EXPECT_TRUE(context.HasError());
+    }
+
+    ExecutionContext context;
+    const auto contextPtr = reinterpret_cast<int64_t>(&context);
+    EXPECT_FALSE(RegexMatchWithContext(contextPtr, nullptr, 0, "[", 1, true));
+    EXPECT_TRUE(RegexMatchWithContext(contextPtr, nullptr, 0, "a*", 2, false));
+    EXPECT_FALSE(RegexMatchWithContext(contextPtr, nullptr, 0, "a+", 2, false));
+    EXPECT_TRUE(RegexMatchWithContext(contextPtr, "abc", 3, "b", 1, false));
+    EXPECT_FALSE(context.HasError());
 }
 
 TEST(FunctionTest, Date32Trunc)

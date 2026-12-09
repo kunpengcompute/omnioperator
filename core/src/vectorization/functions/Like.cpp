@@ -5,6 +5,7 @@
 
 #include "Like.h"
 #include "vector/vector.h"
+#include "util/like_matcher.h"
 #include "util/utf8_util.h"
 #include <cstring>
 #include <memory>
@@ -32,27 +33,6 @@ static void AppendRegexEscaped(char c, std::string& out) {
         out += '\\';
     }
     out += c;
-}
-
-/// Spark / Substrait may pass ESCAPE as CHAR(n): '/' padded with trailing ASCII spaces — trim before validation.
-static std::string_view RTrimAsciiSpaces(std::string_view s) {
-    while (!s.empty() && s.back() == ' ') {
-        s.remove_suffix(1);
-    }
-    return s;
-}
-
-static bool ValidateSingleCharEscape(std::string_view esc, std::string_view& outSeq) {
-    esc = RTrimAsciiSpaces(esc);
-    if (esc.empty()) {
-        return false;
-    }
-    int32_t cps = omniruntime::Utf8Util::CountCodePoints(esc.data(), static_cast<int32_t>(esc.size()));
-    if (cps != 1) {
-        return false;
-    }
-    outSeq = esc;
-    return true;
 }
 
 static int32_t Utf8LiteralLenAfterEscape(const char* p, size_t remaining) {
@@ -122,7 +102,8 @@ std::shared_ptr<const re2::RE2> CompileLikeRegex(const std::string& regexStr) {
 }
 
 struct LikeRegexCacheEntry {
-    std::string regexKey;
+    std::string pattern;
+    std::string escape;
     std::shared_ptr<const re2::RE2> re;
 };
 
@@ -132,20 +113,19 @@ static thread_local std::vector<LikeRegexCacheEntry> tls_like_regex_cache;
 
 std::shared_ptr<const re2::RE2> GetOrCompileLikeRegex(const std::string_view& pattern,
                                                       const std::string_view& escapeSeq) {
-    std::string regexStr = LikePatternToRegex(pattern, escapeSeq);
     for (const auto& entry : tls_like_regex_cache) {
-        if (entry.regexKey == regexStr) {
+        if (entry.pattern == pattern && entry.escape == escapeSeq) {
             return entry.re;
         }
     }
-    std::shared_ptr<const re2::RE2> re = CompileLikeRegex(regexStr);
+    std::shared_ptr<const re2::RE2> re = CompileLikeRegex(LikePatternToRegex(pattern, escapeSeq));
     if (!re->ok()) {
         OMNI_THROW("Like regex Error: ", "{}", re->error());
     }
     if (tls_like_regex_cache.size() >= kLikeTlsCacheSize) {
         tls_like_regex_cache.erase(tls_like_regex_cache.begin());
     }
-    tls_like_regex_cache.push_back(LikeRegexCacheEntry{std::move(regexStr), re});
+    tls_like_regex_cache.push_back(LikeRegexCacheEntry{std::string(pattern), std::string(escapeSeq), re});
     return re;
 }
 
@@ -161,6 +141,7 @@ enum class LikePatternKind {
     kPrefix,            // "<literal>%...%"
     kSuffix,            // "%...%<literal>"
     kSubstring,         // "%...%<literal>%...%"
+    kLiteralSegments,   // multiple literals separated by '%'
     kRelaxedFixed,      // literals + `_` only: relaxed equality
     kRelaxedPrefix,     // "<body>%...%" where body mixes literals and `_`
     kRelaxedSuffix,     // "%...%<body>" where body mixes literals and `_`
@@ -188,10 +169,16 @@ struct LikePatternInfo {
     /// instead of probing every byte position.
     int32_t minBodyBytes = 0;
     int32_t maxBodyBytes = 0;
+    bool leadingPercent = false;
+    bool trailingPercent = false;
+    // Keep the existing matcher available for malformed UTF-8 values.
+    bool countOnlyWildcards = false;
+    bool hasPercent = false;
 };
 
 /// Parse a LIKE pattern and classify supported fast-path shapes.
 LikePatternInfo ClassifyLikePattern(const std::string_view& pattern, const std::string_view& escapeSeq) {
+    like::ValidatePatternEscapes(pattern, escapeSeq);
     LikePatternInfo info;
     std::string& literal = info.literal;
     std::vector<RelaxedSegment>& segments = info.segments;
@@ -225,15 +212,9 @@ LikePatternInfo ClassifyLikePattern(const std::string_view& pattern, const std::
             pattern.compare(i, escapeSeq.size(), escapeSeq) == 0) {
             i += escapeSeq.size();
             flushWildcard();
-            if (i < pattern.size()) {
-                int32_t litLen = Utf8LiteralLenAfterEscape(pattern.data() + i, pattern.size() - i);
-                pendingLiteral.append(pattern.data() + i, static_cast<size_t>(litLen));
-                i += static_cast<size_t>(litLen);
-            } else {
-                // Trailing escape with no following char: keep the escape bytes literal, matching
-                // LikePatternToRegex.
-                pendingLiteral.append(escapeSeq);
-            }
+            const auto litLen = Utf8LiteralLenAfterEscape(pattern.data() + i, pattern.size() - i);
+            pendingLiteral.append(pattern.data() + i, static_cast<size_t>(litLen));
+            i += static_cast<size_t>(litLen);
             inPercentRun = false;
             endsWithPercent = false;
             continue;
@@ -273,6 +254,8 @@ LikePatternInfo ClassifyLikePattern(const std::string_view& pattern, const std::
         info.minBodyBytes += seg.length;
         info.maxBodyBytes += seg.isWildcard ? seg.length * 4 : seg.length;
     }
+    info.countOnlyWildcards = sawUnderscore && literal.empty();
+    info.hasPercent = percentRuns > 0;
 
     if (segments.empty()) {
         // Only `%` runs (or an empty pattern): "%"-only matches everything, "" matches only "".
@@ -289,8 +272,11 @@ LikePatternInfo ClassifyLikePattern(const std::string_view& pattern, const std::
         info.kind = sawUnderscore ? LikePatternKind::kRelaxedPrefix : LikePatternKind::kPrefix;  // "<body>%"
     } else if (percentRuns == 2 && firstRunLeading && endsWithPercent) {
         info.kind = sawUnderscore ? LikePatternKind::kRelaxedSubstring : LikePatternKind::kSubstring;  // "%<body>%"
+    } else if (!sawUnderscore && like::Utf8CodePointCount(pattern) && like::Utf8CodePointCount(escapeSeq)) {
+        info.kind = LikePatternKind::kLiteralSegments;
+        info.leadingPercent = firstRunLeading;
+        info.trailingPercent = endsWithPercent;
     } else {
-        // Internal '%' (e.g. "<lit>%<lit>") or more than two boundary runs: no fast path.
         info.kind = LikePatternKind::kGeneric;
         info.segments.clear();
         info.literal.clear();
@@ -320,6 +306,11 @@ bool MatchSubstring(const std::string_view& str, const std::string_view& literal
 /// Match a relaxed body at `start`; `_` consumes one UTF-8 code point.
 bool MatchRelaxedForward(const std::string_view& str, size_t start,
                          const LikePatternInfo& info, size_t& endPos) {
+    // The suffix and substring searches produce byte offsets. An offset inside
+    // a UTF-8 code point cannot start a match.
+    if (start < str.size() && (static_cast<unsigned char>(str[start]) & 0xc0) == 0x80) {
+        return false;
+    }
     size_t cursor = start;
     for (const RelaxedSegment& seg : info.segments) {
         if (seg.isWildcard) {
@@ -430,6 +421,12 @@ bool MatchRelaxedSubstring(const std::string_view& str, const LikePatternInfo& i
 bool MatchWithPatternInfo(const std::string_view& str, const LikePatternInfo& info,
                           const std::string_view& pattern, const std::string_view& escapeSeq,
                           std::shared_ptr<const re2::RE2>& matcher) {
+    if (info.countOnlyWildcards) {
+        if (const auto length = like::Utf8CodePointCount(str); length.has_value()) {
+            const auto required = static_cast<size_t>(info.minBodyBytes);
+            return info.hasPercent ? *length >= required : *length == required;
+        }
+    }
     switch (info.kind) {
         case LikePatternKind::kFixed:
             return MatchFixed(str, info.literal);
@@ -439,6 +436,21 @@ bool MatchWithPatternInfo(const std::string_view& str, const LikePatternInfo& in
             return MatchSuffix(str, info.literal);
         case LikePatternKind::kSubstring:
             return MatchSubstring(str, info.literal);
+        case LikePatternKind::kLiteralSegments:
+            if (like::Utf8CodePointCount(str)) {
+                return like::MatchLiteralSegments(
+                    str, info.segments.size(), info.leadingPercent, info.trailingPercent, [&info](size_t i) {
+                        const auto& segment = info.segments[i];
+                        return std::string_view(info.literal).substr(segment.offset, segment.length);
+                    });
+            }
+            // Preserve the existing engine behavior for malformed UTF-8.
+            [[fallthrough]];
+        case LikePatternKind::kGeneric:
+            if (!matcher) {
+                matcher = GetOrCompileLikeRegex(pattern, escapeSeq);
+            }
+            return MatchWhole(matcher, str);
         case LikePatternKind::kRelaxedFixed:
             return MatchRelaxedFixed(str, info);
         case LikePatternKind::kRelaxedPrefix:
@@ -457,13 +469,8 @@ bool MatchWithPatternInfo(const std::string_view& str, const LikePatternInfo& in
             }
             return MatchWhole(matcher, str);
         }
-        case LikePatternKind::kGeneric:
-        default:
-            if (!matcher) {
-                matcher = GetOrCompileLikeRegex(pattern, escapeSeq);
-            }
-            return MatchWhole(matcher, str);
     }
+    return false;
 }
 }  // namespace
 
@@ -475,33 +482,26 @@ void LikeFunction::Apply(std::stack<BaseVector*>& args, const DataTypePtr& outpu
     if (args.size() < static_cast<size_t>(argumentCount_)) {
         OMNI_THROW("Like function Error", "LIKE requires {} arguments; got {}", argumentCount_, args.size());
     }
-    if (argumentCount_ == 3) {
-        BaseVector* escapeVec = args.top();
+    auto escapeVec = MakeVectorArgGuard(argumentCount_ == 3 ? args.top() : nullptr);
+    if (escapeVec) {
         args.pop();
-        BaseVector* patternVec = args.top();
-        args.pop();
-        BaseVector* strVec = args.top();
-        args.pop();
-        ApplyLikeWithEscape(strVec, patternVec, escapeVec, result, outputType);
-        delete escapeVec;
-        delete patternVec;
-        delete strVec;
-        return;
     }
-    BaseVector* patternVec = args.top();
+    auto patternVec = MakeVectorArgGuard(args.top());
     args.pop();
-    BaseVector* strVec = args.top();
+    auto strVec = MakeVectorArgGuard(args.top());
     args.pop();
-    ApplyLike(strVec, patternVec, result, outputType);
 
-    delete patternVec;
-    delete strVec;
+    auto output = std::unique_ptr<BaseVector>(VectorHelper::CreateFlatVector(outputType->GetId(), strVec->GetSize()));
+    if (escapeVec) {
+        ApplyLikeWithEscape(strVec.get(), patternVec.get(), escapeVec.get(), output.get());
+    } else {
+        ApplyLike(strVec.get(), patternVec.get(), output.get());
+    }
+    result = output.release();
 }
 
-void LikeFunction::ApplyLike(BaseVector* strVec, BaseVector* patternVec, BaseVector*& result,
-                             const DataTypePtr& outputType) const {
+void LikeFunction::ApplyLike(BaseVector* strVec, BaseVector* patternVec, BaseVector* result) const {
     int32_t size = strVec->GetSize();
-    result = VectorHelper::CreateFlatVector(outputType->GetId(), size);
     if (size == 0) {
         return;
     }
@@ -514,17 +514,20 @@ void LikeFunction::ApplyLike(BaseVector* strVec, BaseVector* patternVec, BaseVec
             return;
         }
         std::string_view patternSv = reinterpret_cast<ConstVector<std::string_view>*>(patternVec)->GetConstValue();
-        // Classify once; compile RE2 lazily only for generic patterns.
-        const LikePatternInfo patInfo = ClassifyLikePattern(patternSv, kDefaultLikeEscape);
+        // Validate and classify on the first non-null row.
+        std::optional<LikePatternInfo> patInfo;
         std::shared_ptr<const re2::RE2> matcher;
         for (int32_t row = 0; row < size; ++row) {
             if (strVec->IsNull(row)) {
                 result->SetNull(row);
                 continue;
             }
+            if (!patInfo) {
+                patInfo.emplace(ClassifyLikePattern(patternSv, kDefaultLikeEscape));
+            }
             std::string_view str = GetStringValueFromVector(strVec, row);
             SetBooleanValueToVector(result, row,
-                MatchWithPatternInfo(str, patInfo, patternSv, kDefaultLikeEscape, matcher));
+                MatchWithPatternInfo(str, *patInfo, patternSv, kDefaultLikeEscape, matcher));
         }
     } else {
         for (int32_t row = 0; row < size; ++row) {
@@ -541,94 +544,34 @@ void LikeFunction::ApplyLike(BaseVector* strVec, BaseVector* patternVec, BaseVec
 }
 
 void LikeFunction::ApplyLikeWithEscape(BaseVector* strVec, BaseVector* patternVec, BaseVector* escapeVec,
-                                       BaseVector*& result, const DataTypePtr& outputType) const {
-    int32_t size = strVec->GetSize();
-    result = VectorHelper::CreateFlatVector(outputType->GetId(), size);
-    if (size == 0) {
-        return;
-    }
-
-    if (patternVec->GetEncoding() == OMNI_ENCODING_CONST && patternVec->IsNull(0)) {
-        for (int32_t row = 0; row < size; ++row) {
-            result->SetNull(row);
-        }
-        return;
-    }
-
+                                       BaseVector* result) const {
+    const bool constantPattern = patternVec->GetEncoding() == OMNI_ENCODING_CONST;
+    const bool constantEscape = escapeVec->GetEncoding() == OMNI_ENCODING_CONST;
     std::optional<std::string_view> constEscape;
-    if (escapeVec->GetEncoding() == OMNI_ENCODING_CONST) {
-        if (escapeVec->IsNull(0)) {
-            for (int32_t row = 0; row < size; ++row) {
-                result->SetNull(row);
-            }
-            return;
-        }
-        std::string_view esc = reinterpret_cast<ConstVector<std::string_view>*>(escapeVec)->GetConstValue();
-        std::string_view escSeq;
-        if (!ValidateSingleCharEscape(esc, escSeq)) {
-            OMNI_THROW("Like function Error", "Escape string must be a single character");
-        }
-        constEscape = escSeq;
-    }
-
-    // Only a constant pattern plus a constant escape can share one compiled
-    // matcher. Resolve it lazily on the first non-null input row.
+    std::optional<LikePatternInfo> constPatInfo;
     std::shared_ptr<const re2::RE2> constMatcher;
 
-    if (patternVec->GetEncoding() == OMNI_ENCODING_CONST) {
-        std::string_view patternSv = reinterpret_cast<ConstVector<std::string_view>*>(patternVec)->GetConstValue();
-        // When both pattern and escape are constant the pattern is classified once and the
-        // byte-comparison fast paths are used; a per-row escape falls back to RE2 via MatchLike.
-        std::optional<LikePatternInfo> constPatInfo;
-        if (constEscape.has_value()) {
-            constPatInfo = ClassifyLikePattern(patternSv, *constEscape);
+    for (int32_t row = 0; row < strVec->GetSize(); ++row) {
+        const int32_t patternRow = constantPattern ? 0 : row;
+        const int32_t escapeRow = constantEscape ? 0 : row;
+        if (strVec->IsNull(row) || patternVec->IsNull(patternRow) || escapeVec->IsNull(escapeRow)) {
+            result->SetNull(row);
+            continue;
         }
-        for (int32_t row = 0; row < size; ++row) {
-            if (strVec->IsNull(row) || patternVec->IsNull(row)) {
-                result->SetNull(row);
-                continue;
-            }
-            std::string_view str = GetStringValueFromVector(strVec, row);
-            bool matches;
-            if (constPatInfo.has_value()) {
-                matches = MatchWithPatternInfo(str, *constPatInfo, patternSv, *constEscape, constMatcher);
-            } else {
-                if (escapeVec->IsNull(row)) {
-                    result->SetNull(row);
-                    continue;
-                }
-                std::string_view esc = GetStringValueFromVector(escapeVec, row);
-                std::string_view escSeq;
-                if (!ValidateSingleCharEscape(esc, escSeq)) {
-                    OMNI_THROW("Like function Error", "Escape string must be a single character");
-                }
-                matches = MatchLike(str, patternSv, escSeq);
-            }
-            SetBooleanValueToVector(result, row, matches);
+        if (constantEscape && !constEscape) {
+            constEscape = like::NormalizeEscape(GetStringValueFromVector(escapeVec, 0));
         }
-    } else {
-        for (int32_t row = 0; row < size; ++row) {
-            if (strVec->IsNull(row) || patternVec->IsNull(row)) {
-                result->SetNull(row);
-                continue;
+        const auto escape = constEscape ? *constEscape :
+            like::NormalizeEscape(GetStringValueFromVector(escapeVec, escapeRow));
+        const auto pattern = GetStringValueFromVector(patternVec, patternRow);
+        const auto input = GetStringValueFromVector(strVec, row);
+        if (constantPattern && constantEscape) {
+            if (!constPatInfo) {
+                constPatInfo.emplace(ClassifyLikePattern(pattern, escape));
             }
-            std::string_view escSeq;
-            if (constEscape.has_value()) {
-                escSeq = *constEscape;
-            } else {
-                if (escapeVec->IsNull(row)) {
-                    result->SetNull(row);
-                    continue;
-                }
-                std::string_view esc = GetStringValueFromVector(escapeVec, row);
-                if (!ValidateSingleCharEscape(esc, escSeq)) {
-                    OMNI_THROW("Like function Error", "Escape string must be a single character");
-                }
-            }
-            std::string_view str = GetStringValueFromVector(strVec, row);
-            std::string_view patternSv = GetStringValueFromVector(patternVec, row);
-            bool matches = MatchLike(str, patternSv, escSeq);
-            SetBooleanValueToVector(result, row, matches);
+            SetBooleanValueToVector(result, row, MatchWithPatternInfo(input, *constPatInfo, pattern, escape, constMatcher));
+        } else {
+            SetBooleanValueToVector(result, row, MatchLike(input, pattern, escape));
         }
     }
 }
@@ -639,6 +582,9 @@ bool LikeFunction::MatchLike(const std::string_view& str, const std::string_view
 
 bool LikeFunction::MatchLike(const std::string_view& str, const std::string_view& pattern,
                              const std::string_view& escapeSeq) const {
+    if (const auto matched = like::TryMatchPlain(str, pattern, escapeSeq); matched.has_value()) {
+        return *matched;
+    }
     return MatchWhole(GetOrCompileLikeRegex(pattern, escapeSeq), str);
 }
 
