@@ -1,7 +1,20 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2023-2025. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ */
+
+/*
  * Description: Type Operator Factory Header
  */
+
 #ifndef JNI_OPERATOR_FACTORY_H
 #define JNI_OPERATOR_FACTORY_H
 
@@ -18,16 +31,16 @@ extern "C" {
  * Method:    createOperatorNative
  * Signature: (JJ)J
  */
-JNIEXPORT jlong JNICALL Java_nova_hetu_omniruntime_operator_OmniOperatorFactory_createOperatorNative(JNIEnv *env,
-    jobject jObj, jlong jNativeFactoryObj);
+JNIEXPORT jlong JNICALL Java_nova_hetu_omniruntime_operator_OmniOperatorFactory_createOperatorNative(
+    JNIEnv *env, jobject jObj, jlong jNativeFactoryObj);
 
 /*
  * Class:     nova_hetu_omniruntime_operator_OmniOperatorFactory
  * Method:    closeNativeOperatorFactory
  * Signature: (J)V
  */
-JNIEXPORT void JNICALL Java_nova_hetu_omniruntime_operator_OmniOperatorFactory_closeNativeOperatorFactory(JNIEnv *env,
-    jclass jclz, jlong jNativeOperatorFactory);
+JNIEXPORT void JNICALL Java_nova_hetu_omniruntime_operator_OmniOperatorFactory_closeNativeOperatorFactory(
+    JNIEnv *env, jclass jclz, jlong jNativeOperatorFactory);
 
 /*
  * Class:     nova_hetu_omniruntime_operator_sort_OmniSortOperatorFactory
@@ -75,9 +88,9 @@ Java_nova_hetu_omniruntime_operator_filter_OmniFilterAndProjectOperatorFactory_c
  * Signature: (Ljava/lang/String;I[Ljava/lang/Object;IIZ)J
  */
 JNIEXPORT jlong JNICALL
-Java_nova_hetu_omniruntime_operator_project_OmniProjectOperatorFactory_createProjectOperatorFactory(JNIEnv *env,
-    jclass jobj, jstring jInputTypes, jint jInputLength, jobjectArray jExprs, jint jExprsLength, jint jParseFormat,
-    jstring jOperatorConfig);
+Java_nova_hetu_omniruntime_operator_project_OmniProjectOperatorFactory_createProjectOperatorFactory(
+    JNIEnv *env, jclass jobj, jstring jInputTypes, jint jInputLength, jobjectArray jExprs, jint jExprsLength,
+    jint jParseFormat, jstring jOperatorConfig);
 
 /*
  * Class:     nova_hetu_omniruntime_operator_window_OmniWindowOperatorFactory
@@ -85,8 +98,8 @@ Java_nova_hetu_omniruntime_operator_project_OmniProjectOperatorFactory_createPro
  * Signature: (Ljava/lang/String;[I[I[I[I[I[I[III[ILjava/lang/String;[I[I[I[I[I)J
  */
 JNIEXPORT jlong JNICALL
-Java_nova_hetu_omniruntime_operator_window_OmniWindowOperatorFactory_createWindowOperatorFactory(JNIEnv *env,
-    jobject jObj, jstring jSourceTypes, jintArray jOutputChannels, jintArray jWindowFunction,
+Java_nova_hetu_omniruntime_operator_window_OmniWindowOperatorFactory_createWindowOperatorFactory(
+    JNIEnv *env, jobject jObj, jstring jSourceTypes, jintArray jOutputChannels, jintArray jWindowFunction,
     jintArray jPartitionChannels, jintArray JPreGroupedChannels, jintArray jSortChannels, jintArray jSortOrder,
     jintArray jSortNullFirsts, jint preSortedChannelPrefix, jint expectedPositions, jintArray jArgumentChannels,
     jstring jWindowFunctionReturnType, jintArray jWindowFrameTypes, jintArray jWindowFrameStartTypes,
@@ -98,9 +111,9 @@ Java_nova_hetu_omniruntime_operator_window_OmniWindowOperatorFactory_createWindo
  * Method:    createTopNOperatorFactory
  * Signature: (Ljava/lang/String;I[Ljava/lang/String;[I[I)J
  */
-JNIEXPORT jlong JNICALL
-Java_nova_hetu_omniruntime_operator_topn_OmniTopNOperatorFactory_createTopNOperatorFactory(JNIEnv *env, jclass jObj,
-    jstring jSourceTypes, jint jN, jint jOffset, jobjectArray jSortCols, jintArray jSortAsc, jintArray jSortNullFirsts);
+JNIEXPORT jlong JNICALL Java_nova_hetu_omniruntime_operator_topn_OmniTopNOperatorFactory_createTopNOperatorFactory(
+    JNIEnv *env, jclass jObj, jstring jSourceTypes, jint jN, jint jOffset, jobjectArray jSortCols, jintArray jSortAsc,
+    jintArray jSortNullFirsts);
 
 /*
  * Class:     nova_hetu_omniruntime_operator_join_OmniHashBuilderOperatorFactory
@@ -108,8 +121,8 @@ Java_nova_hetu_omniruntime_operator_topn_OmniTopNOperatorFactory_createTopNOpera
  * Signature: (Ljava/lang/String;[IILjava/lang/String;)J
  */
 JNIEXPORT jlong JNICALL
-Java_nova_hetu_omniruntime_operator_join_OmniHashBuilderOperatorFactory_createHashBuilderOperatorFactory(JNIEnv *env,
-    jclass jObj, jint jJoinType, jstring jBuildTypes, jintArray jBuildHashCols, jint jOperatorCount,
+Java_nova_hetu_omniruntime_operator_join_OmniHashBuilderOperatorFactory_createHashBuilderOperatorFactory(
+    JNIEnv *env, jclass jObj, jint jJoinType, jstring jBuildTypes, jintArray jBuildHashCols, jint jOperatorCount,
     jstring jOperatorConfig);
 
 /*
@@ -118,10 +131,10 @@ Java_nova_hetu_omniruntime_operator_join_OmniHashBuilderOperatorFactory_createHa
  * Signature: (Ljava/lang/String;[I[I[ILjava/lang/String;IJLjava/lang/String;Ljava/lang/String;)J
  */
 JNIEXPORT jlong JNICALL
-Java_nova_hetu_omniruntime_operator_join_OmniLookupJoinOperatorFactory_createLookupJoinOperatorFactory(JNIEnv *env,
-    jclass jObj, jstring jProbeTypes, jintArray jProbeOutputCols, jintArray jProbeHashCols, jintArray jBuildOutputCols,
-    jstring jBuildOutputTypes, jlong jHashBuilderOperatorFactory,
-    jstring jFilter, jboolean isShuffleExchangeBuildPlan, jstring jOperatorConfig);
+Java_nova_hetu_omniruntime_operator_join_OmniLookupJoinOperatorFactory_createLookupJoinOperatorFactory(
+    JNIEnv *env, jclass jObj, jstring jProbeTypes, jintArray jProbeOutputCols, jintArray jProbeHashCols,
+    jintArray jBuildOutputCols, jstring jBuildOutputTypes, jlong jHashBuilderOperatorFactory, jstring jFilter,
+    jboolean isShuffleExchangeBuildPlan, jstring jOperatorConfig);
 
 /*
  * Class:     nova_hetu_omniruntime_operator_partitionedoutput_OmniPartitionedOutPutOperatorFactory
@@ -148,9 +161,9 @@ JNIEXPORT jlong JNICALL Java_nova_hetu_omniruntime_operator_union_OmniUnionOpera
  * Signature: (Ljava/lang/String;[I[Ljava/lang/String;[I[ILjava/lang/String;)J
  */
 JNIEXPORT jlong JNICALL
-Java_nova_hetu_omniruntime_operator_sort_OmniSortWithExprOperatorFactory_createSortWithExprOperatorFactory(JNIEnv *env,
-    jclass jObj, jstring jSourceTypes, jintArray jOutputCols, jobjectArray jSortKeys, jintArray jAscendings,
-    jintArray jNullFirsts, jstring jOperatorConfig);
+Java_nova_hetu_omniruntime_operator_sort_OmniSortWithExprOperatorFactory_createSortWithExprOperatorFactory(
+    JNIEnv *env, jclass jObj, jstring jSourceTypes, jintArray jOutputCols, jobjectArray jSortKeys,
+    jintArray jAscendings, jintArray jNullFirsts, jstring jOperatorConfig);
 
 /*
  * Class:     nova_hetu_omniruntime_operator_join_OmniHashBuilderWithExprOperatorFactory
@@ -170,8 +183,8 @@ Java_nova_hetu_omniruntime_operator_join_OmniHashBuilderWithExprOperatorFactory_
 JNIEXPORT jlong JNICALL
 Java_nova_hetu_omniruntime_operator_join_OmniLookupJoinWithExprOperatorFactory_createLookupJoinWithExprOperatorFactory(
     JNIEnv *env, jclass jObj, jstring jProbeTypes, jintArray jProbeOutputCols, jobjectArray jProbeHashKeys,
-    jintArray jBuildOutputCols, jstring jBuildOutputTypes, jlong jHashBuilderOperatorFactory,
-    jstring jFilter, jboolean isShuffleExchangeBuildPlan, jstring jOperatorConfig);
+    jintArray jBuildOutputCols, jstring jBuildOutputTypes, jlong jHashBuilderOperatorFactory, jstring jFilter,
+    jboolean isShuffleExchangeBuildPlan, jstring jOperatorConfig);
 
 /*
  * Class:     nova_hetu_omniruntime_operator_join_OmniLookupOuterJoinWithExprOperatorFactory
@@ -230,8 +243,8 @@ Java_nova_hetu_omniruntime_operator_aggregator_OmniAggregationWithExprOperatorFa
  * Signature: (Ljava/lang/String;I[Ljava/lang/String;[I[I)J
  */
 JNIEXPORT jlong JNICALL
-Java_nova_hetu_omniruntime_operator_topn_OmniTopNWithExprOperatorFactory_createTopNWithExprOperatorFactory(JNIEnv *env,
-    jclass jObj, jstring jSourceTypes, jint jN, jint jOffset, jobjectArray jSortKeys, jintArray jSortAsc,
+Java_nova_hetu_omniruntime_operator_topn_OmniTopNWithExprOperatorFactory_createTopNWithExprOperatorFactory(
+    JNIEnv *env, jclass jObj, jstring jSourceTypes, jint jN, jint jOffset, jobjectArray jSortKeys, jintArray jSortAsc,
     jintArray jSortNullFirsts, jstring jOperatorConfig);
 
 /*
@@ -296,15 +309,14 @@ Java_nova_hetu_omniruntime_operator_join_OmniSmjBufferedTableWithExprOperatorFac
     JNIEnv *env, jclass jObj, jstring jSourceTypes, jobjectArray jEqualKeyExprs, jintArray jOutputChannels,
     jlong jSmjStreamedTableWithExprOperatorFactoryV3, jstring jOperatorConfig);
 
-
 /*
  * Class:     nova_hetu_omniruntime_operator_OmniExprVerify
  * Method:    exprVerify
  * Signature: (Ljava/lang/String;ILjava/lang/String;[Ljava/lang/Object;II)J
  */
-JNIEXPORT jlong JNICALL Java_nova_hetu_omniruntime_operator_OmniExprVerify_exprVerify(JNIEnv *env, jclass jObj,
-    jstring jInputTypes, jint jInputLength, jstring jExpression, jobjectArray jProjections, jint jProjectLength,
-    jint jParseFormat);
+JNIEXPORT jlong JNICALL Java_nova_hetu_omniruntime_operator_OmniExprVerify_exprVerify(
+    JNIEnv *env, jclass jObj, jstring jInputTypes, jint jInputLength, jstring jExpression, jobjectArray jProjections,
+    jint jProjectLength, jint jParseFormat);
 
 /*
  * Class:     nova_hetu_omniruntime_operator_filter_OmniBloomFilterOperatorFactory
@@ -312,8 +324,8 @@ JNIEXPORT jlong JNICALL Java_nova_hetu_omniruntime_operator_OmniExprVerify_exprV
  * Signature: ([J[ILjava/lang/String;)J
  */
 JNIEXPORT jlong JNICALL
-Java_nova_hetu_omniruntime_operator_filter_OmniBloomFilterOperatorFactory_createBloomFilterOperatorFactory(JNIEnv *env,
-    jclass jObj, jint jInputVersion);
+Java_nova_hetu_omniruntime_operator_filter_OmniBloomFilterOperatorFactory_createBloomFilterOperatorFactory(
+    JNIEnv *env, jclass jObj, jint jInputVersion);
 
 /*
  * Class:     nova_hetu_omniruntime_operator_topnsort_OmniTopNSortWithExprOperatorFactory
@@ -333,7 +345,6 @@ JNIEXPORT jlong JNICALL
 Java_nova_hetu_omniruntime_operator_window_OmniWindowGroupLimitWithExprOperatorFactory_createWindowGroupLimitWithExprOperatorFactory(
     JNIEnv *env, jclass jObj, jstring jInputTypes, jint jN, jstring jFuncName, jobjectArray jPartitionKeys,
     jobjectArray jSortKeys, jintArray jSortAsc, jintArray jSortNullFirsts, jstring jOperatorConfig);
-
 
 /*
  * Class:     nova_hetu_omniruntime_operator_join_OmniNestedLoopJoinBuildOperatorFactory

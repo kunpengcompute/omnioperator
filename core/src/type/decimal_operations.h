@@ -1,11 +1,22 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2021-2024. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ */
+
+/*
  * Description: DecimalOperations
  */
 
 #ifndef OMNI_RUNTIME_DECIMAL_OPERATIONS_H
 #define OMNI_RUNTIME_DECIMAL_OPERATIONS_H
-
 
 #include <cstdint>
 #include <regex>
@@ -37,17 +48,9 @@ enum class Op {
     MOD,
 };
 
-enum class OpStatus {
-    SUCCESS = 0,
-    OP_OVERFLOW = 1,
-    DIVIDE_BY_ZERO = 2,
-    FAIL = 3
-};
+enum class OpStatus { SUCCESS = 0, OP_OVERFLOW = 1, DIVIDE_BY_ZERO = 2, FAIL = 3 };
 
-enum class RoundingMode {
-    ROUND_UP,
-    ROUND_FLOOR
-};
+enum class RoundingMode { ROUND_UP, ROUND_FLOOR };
 
 static constexpr int MAX_PRECISION = 38;
 static constexpr int MAX_SCALE = 38;
@@ -135,16 +138,12 @@ static constexpr uint128_t HalfTenOfScaleMultipliers[39] = {
     uint128_t(__uint128_t(1000000000000000000LL) * 1000000000000000000LL * 5),
     uint128_t(__uint128_t(1000000000000000000LL) * 1000000000000000000LL * 50)};
 
-static constexpr double DOUBLE_10_POW[] = {
-    1.0e0, 1.0e1, 1.0e2, 1.0e3, 1.0e4, 1.0e5,
-    1.0e6, 1.0e7, 1.0e8, 1.0e9, 1.0e10, 1.0e11,
-    1.0e12, 1.0e13, 1.0e14, 1.0e15, 1.0e16, 1.0e17,
-    1.0e18, 1.0e19, 1.0e20, 1.0e21, 1.0e22
-};
+static constexpr double DOUBLE_10_POW[] = {1.0e0,  1.0e1,  1.0e2,  1.0e3,  1.0e4,  1.0e5,  1.0e6,  1.0e7,
+                                           1.0e8,  1.0e9,  1.0e10, 1.0e11, 1.0e12, 1.0e13, 1.0e14, 1.0e15,
+                                           1.0e16, 1.0e17, 1.0e18, 1.0e19, 1.0e20, 1.0e21, 1.0e22};
 
-template<bool allowDecimalRoundUp = false>
-inline OpStatus DecimalFromString(const char *s, std::size_t len, int128_t &result, int32_t &scale,
-    int32_t &precision)
+template <bool allowDecimalRoundUp = false>
+inline OpStatus DecimalFromString(const char *s, std::size_t len, int128_t &result, int32_t &scale, int32_t &precision)
 {
     result = 0;
     bool isDot = false;
@@ -154,10 +153,13 @@ inline OpStatus DecimalFromString(const char *s, std::size_t len, int128_t &resu
     const int roundChecked = 5;
     int32_t exponent = 0;
     int32_t offset = 0;
-    while (offset < len && s[offset] == ' ') offset++;
-    if (offset == len) return OpStatus::FAIL;
+    while (offset < len && s[offset] == ' ')
+        offset++;
+    if (offset == len)
+        return OpStatus::FAIL;
     int end = len - 1;
-    while (end > offset && s[end] == ' ') end--;
+    while (end > offset && s[end] == ' ')
+        end--;
 
     if (s[offset] == '-') {
         isNeg = true;
@@ -165,7 +167,8 @@ inline OpStatus DecimalFromString(const char *s, std::size_t len, int128_t &resu
     } else if (s[offset] == '+') {
         offset++;
     }
-    while (offset < len && s[offset] == '0') offset++;
+    while (offset < len && s[offset] == '0')
+        offset++;
     if (offset > end) {
         precision++;
         return OpStatus::SUCCESS;
@@ -268,7 +271,7 @@ inline OpStatus DecimalFromString(const char *s, std::size_t len, int128_t &resu
     return OpStatus::SUCCESS;
 }
 
-template<bool allowDecimalRoundUp = false>
+template <bool allowDecimalRoundUp = false>
 inline OpStatus DecimalFromString(const std::string &s, int128_t &result, int32_t &scale, int32_t &precision)
 {
     return DecimalFromString<allowDecimalRoundUp>(s.data(), s.size(), result, scale, precision);
@@ -324,37 +327,24 @@ inline int32_t GetResultScale(int32_t x, int32_t y, Op op)
     int32_t r;
     switch (op) {
         case Op::ADD:
-        case Op::SUBTRACT:
-            r = std::max(x, y);
-            break;
-        case Op::MULTIPLY:
-            r = x + y;
-            break;
-        case Op::DIVIDE:
-            r = std::max(6, x + y + 1);
-            break;
-        case Op::MOD:
-            r = std::max(x, y);
-            break;
+        case Op::SUBTRACT: r = std::max(x, y); break;
+        case Op::MULTIPLY: r = x + y; break;
+        case Op::DIVIDE: r = std::max(6, x + y + 1); break;
+        case Op::MOD: r = std::max(x, y); break;
     }
     return r;
 }
 
 // Decimal128Wrapper
-template<bool allowDecimalRoundUp = false>
-class Decimal128Wrapper {
+template <bool allowDecimalRoundUp = false> class Decimal128Wrapper {
 public:
-    Decimal128Wrapper() : val(0), signum(0)
-    {}
+    Decimal128Wrapper() : val(0), signum(0) {}
 
-    Decimal128Wrapper(int64_t highBits, uint64_t lowBits) : Decimal128Wrapper(Decimal128(highBits, lowBits))
-    {}
+    Decimal128Wrapper(int64_t highBits, uint64_t lowBits) : Decimal128Wrapper(Decimal128(highBits, lowBits)) {}
 
-    Decimal128Wrapper(Decimal128 value) : Decimal128Wrapper(value.ToInt128())
-    {}
+    Decimal128Wrapper(Decimal128 value) : Decimal128Wrapper(value.ToInt128()) {}
 
-    Decimal128Wrapper(const uint128_t &value) : Decimal128Wrapper(static_cast<const int128_t &>(value))
-    {}
+    Decimal128Wrapper(const uint128_t &value) : Decimal128Wrapper(static_cast<const int128_t &>(value)) {}
 
     Decimal128Wrapper(const int128_t &value)
     {
@@ -394,10 +384,9 @@ public:
         scale = inputScale;
     }
 
-    Decimal128Wrapper(const std::string &s) : Decimal128Wrapper(s.c_str(), s.size())
-    {}
+    Decimal128Wrapper(const std::string &s) : Decimal128Wrapper(s.c_str(), s.size()) {}
 
-    Decimal128Wrapper(const char* s)
+    Decimal128Wrapper(const char *s)
     {
         int32_t inputScale = 0;
         int32_t precision = 0;
@@ -419,8 +408,7 @@ public:
         scale = inputScale;
     }
 
-    template<typename T, typename = std::enable_if_t<!std::is_same_v<T, const char*>>>
-    Decimal128Wrapper(T value)
+    template <typename T, typename = std::enable_if_t<!std::is_same_v<T, const char *>>> Decimal128Wrapper(T value)
     {
         if (value == 0) {
             val = 0;
@@ -441,13 +429,12 @@ public:
     {
         char s[codegen::function::MAX_DATA_LENGTH] = {0};
         auto length = codegen::function::DoubleToString::DoubleToStringConverter(value, s);
-        new(this)Decimal128Wrapper(s, length);
+        new (this) Decimal128Wrapper(s, length);
     }
 
     Decimal128Wrapper &operator=(const Decimal128Wrapper &rhs) = default;
 
-    ~Decimal128Wrapper()
-    {}
+    ~Decimal128Wrapper() {}
 
     Decimal128Wrapper &SetScale(int32_t inputScale)
     {
@@ -692,35 +679,17 @@ public:
         return result;
     }
 
-    bool operator==(const Decimal128Wrapper &right) const
-    {
-        return signum == right.signum && val == right.val;
-    }
+    bool operator==(const Decimal128Wrapper &right) const { return signum == right.signum && val == right.val; }
 
-    bool operator!=(const Decimal128Wrapper &right) const
-    {
-        return !operator==(right);
-    }
+    bool operator!=(const Decimal128Wrapper &right) const { return !operator==(right); }
 
-    bool operator<(const Decimal128Wrapper &right) const
-    {
-        return Compare(right) == -1;
-    }
+    bool operator<(const Decimal128Wrapper &right) const { return Compare(right) == -1; }
 
-    bool operator>(const Decimal128Wrapper &right) const
-    {
-        return Compare(right) == 1;
-    }
+    bool operator>(const Decimal128Wrapper &right) const { return Compare(right) == 1; }
 
-    bool operator<=(const Decimal128Wrapper &right) const
-    {
-        return !operator>(right);
-    }
+    bool operator<=(const Decimal128Wrapper &right) const { return !operator>(right); }
 
-    bool operator>=(const Decimal128Wrapper &right) const
-    {
-        return !operator<(right);
-    }
+    bool operator>=(const Decimal128Wrapper &right) const { return !operator<(right); }
 
     OpStatus ToInt8(int8_t &res) const
     {
@@ -871,12 +840,8 @@ public:
             return *this;
         }
         switch (mode) {
-            case RoundingMode::ROUND_UP:
-                *this = ReScaleRoundUp(newScale);
-                return *this;
-            case RoundingMode::ROUND_FLOOR:
-                *this = ReScaleRoundFloor(newScale);
-                return *this;
+            case RoundingMode::ROUND_UP: *this = ReScaleRoundUp(newScale); return *this;
+            case RoundingMode::ROUND_FLOOR: *this = ReScaleRoundFloor(newScale); return *this;
         }
     }
 
@@ -888,20 +853,11 @@ public:
         return OpStatus::OP_OVERFLOW;
     }
 
-    int32_t GetSignum() const
-    {
-        return signum;
-    }
+    int32_t GetSignum() const { return signum; }
 
-    int32_t GetScale() const
-    {
-        return scale;
-    }
+    int32_t GetScale() const { return scale; }
 
-    uint128_t GetValue() const
-    {
-        return val;
-    }
+    uint128_t GetValue() const { return val; }
 
     int64_t HighBits() const
     {
@@ -935,10 +891,7 @@ public:
         val = static_cast<uint128_t>(v);
     }
 
-    void SetValue(uint128_t value)
-    {
-        val = value;
-    }
+    void SetValue(uint128_t value) { val = value; }
 
     Decimal128Wrapper &Negate()
     {
@@ -961,10 +914,7 @@ public:
         return false;
     }
 
-    void Unset()
-    {
-        val = 0;
-    }
+    void Unset() { val = 0; }
 
     Decimal128Wrapper &Abs()
     {
@@ -1088,8 +1038,7 @@ private:
             return result;
         }
         if (scale > newScale) {
-            result = (val + HalfTenOfScaleMultipliers[scale - newScale]) /
-                TenOfScaleMultipliers[scale - newScale];
+            result = (val + HalfTenOfScaleMultipliers[scale - newScale]) / TenOfScaleMultipliers[scale - newScale];
         } else {
             int32_t scaleToIncrease = newScale - scale;
             while (scaleToIncrease > 0) {
@@ -1145,25 +1094,25 @@ private:
 };
 
 static std::array<int64_t, 19> INT64_TEN_POWERS_TABLE = {
-    1,                     // 0 / 10^0
-    10,                    // 1 / 10^1
-    100,                   // 2 / 10^2
-    1000,                  // 3 / 10^3
-    10000,                 // 4 / 10^4
-    100000,                // 5 / 10^5
-    1000000,               // 6 / 10^6
-    10000000,              // 7 / 10^7
-    100000000,             // 8 / 10^8
-    1000000000,            // 9 / 10^9
-    10000000000L,          // 10 / 10^10
-    100000000000L,         // 11 / 10^11
-    1000000000000L,        // 12 / 10^12
-    10000000000000L,       // 13 / 10^13
-    100000000000000L,      // 14 / 10^14
-    1000000000000000L,     // 15 / 10^15
-    10000000000000000L,    // 16 / 10^16
-    100000000000000000L,   // 17 / 10^17
-    1000000000000000000L   // 18 / 10^18
+    1,                   // 0 / 10^0
+    10,                  // 1 / 10^1
+    100,                 // 2 / 10^2
+    1000,                // 3 / 10^3
+    10000,               // 4 / 10^4
+    100000,              // 5 / 10^5
+    1000000,             // 6 / 10^6
+    10000000,            // 7 / 10^7
+    100000000,           // 8 / 10^8
+    1000000000,          // 9 / 10^9
+    10000000000L,        // 10 / 10^10
+    100000000000L,       // 11 / 10^11
+    1000000000000L,      // 12 / 10^12
+    10000000000000L,     // 13 / 10^13
+    100000000000000L,    // 14 / 10^14
+    1000000000000000L,   // 15 / 10^15
+    10000000000000000L,  // 16 / 10^16
+    100000000000000000L, // 17 / 10^17
+    1000000000000000000L // 18 / 10^18
 };
 
 static inline int CountLeadingZeros(uint64_t value)
@@ -1185,11 +1134,10 @@ static inline int32_t MaxBitsRequiredIncreaseAfterScaling(int32_t scale_by)
     // bits_required(x * 10^y) <= bits_required(x) + floor(log2(10^y)) + 1
     // We precompute floor(log2(10^x)) + 1 for x = 0, 1, 2...75, 76
     static const int32_t floor_log2_plus_one[] = {
-        0, 4, 7, 10, 14, 17, 20, 24, 27, 30, 34, 37, 40, 44, 47, 50,
-        54, 57, 60, 64, 67, 70, 74, 77, 80, 84, 87, 90, 94, 97, 100, 103,
-        107, 110, 113, 117, 120, 123, 127, 130, 133, 137, 140, 143, 147, 150, 153, 157,
-        160, 163, 167, 170, 173, 177, 180, 183, 187, 190, 193, 196, 200, 203, 206, 210,
-        213, 216, 220, 223, 226, 230, 233, 236, 240, 243, 246, 250, 253};
+        0,   4,   7,   10,  14,  17,  20,  24,  27,  30,  34,  37,  40,  44,  47,  50,  54,  57,  60,  64,
+        67,  70,  74,  77,  80,  84,  87,  90,  94,  97,  100, 103, 107, 110, 113, 117, 120, 123, 127, 130,
+        133, 137, 140, 143, 147, 150, 153, 157, 160, 163, 167, 170, 173, 177, 180, 183, 187, 190, 193, 196,
+        200, 203, 206, 210, 213, 216, 220, 223, 226, 230, 233, 236, 240, 243, 246, 250, 253};
     return floor_log2_plus_one[scale_by];
 }
 
@@ -1202,39 +1150,23 @@ static inline int32_t MaxBitsRequiredAfterScaling(int64_t value, int32_t scale_b
     return num_occupied + MaxBitsRequiredIncreaseAfterScaling(scale_by);
 }
 
-template<bool allowDecimalRoundUp = false>
-class Decimal64 : public BasicDecimal {
+template <bool allowDecimalRoundUp = false> class Decimal64 : public BasicDecimal {
 public:
-    Decimal64()
-    {
-        val = 0;
-    }
+    Decimal64() { val = 0; }
 
-    Decimal64(int8_t inputVal)
-    {
-        val = inputVal;
-    }
+    Decimal64(int8_t inputVal) { val = inputVal; }
 
-    Decimal64(int16_t inputVal)
-    {
-        val = inputVal;
-    }
+    Decimal64(int16_t inputVal) { val = inputVal; }
 
-    Decimal64(int32_t inputVal)
-    {
-        val = inputVal;
-    }
+    Decimal64(int32_t inputVal) { val = inputVal; }
 
-    Decimal64(int64_t inputVal)
-    {
-        val = inputVal;
-    }
+    Decimal64(int64_t inputVal) { val = inputVal; }
 
     Decimal64(double inputVal)
     {
         char s[codegen::function::MAX_DATA_LENGTH];
         auto length = codegen::function::DoubleToString::DoubleToStringConverter(inputVal, s);
-        new(this)Decimal64(s, length);
+        new (this) Decimal64(s, length);
     }
 
     Decimal64(const char *s, std::size_t length)
@@ -1258,13 +1190,9 @@ public:
         val = static_cast<int64_t>(result);
     }
 
-    Decimal64(const std::string &s) : Decimal64(s.data(), s.size())
-    {}
+    Decimal64(const std::string &s) : Decimal64(s.data(), s.size()) {}
 
-    Decimal64(const uint128_t &input)
-    {
-        val = static_cast<int64_t>(input);
-    }
+    Decimal64(const uint128_t &input) { val = static_cast<int64_t>(input); }
 
     Decimal64(const Decimal128Wrapper<allowDecimalRoundUp> &decimal128)
     {
@@ -1294,10 +1222,8 @@ public:
     Decimal64 &ReScale(int32_t newScale, RoundingMode mode = RoundingMode::ROUND_UP)
     {
         switch (mode) {
-            case RoundingMode::ROUND_UP:
-                return ReScaleRoundUp(newScale);
-            case RoundingMode::ROUND_FLOOR:
-                return ReScaleRoundFloor(newScale);
+            case RoundingMode::ROUND_UP: return ReScaleRoundUp(newScale);
+            case RoundingMode::ROUND_FLOOR: return ReScaleRoundFloor(newScale);
         }
     }
 
@@ -1447,15 +1373,9 @@ public:
         }
     }
 
-    std::string ToString() const
-    {
-        return ToStringWithScale(ToStringUnscale(), scale);
-    }
+    std::string ToString() const { return ToStringWithScale(ToStringUnscale(), scale); }
 
-    std::string ToStringUnscale() const
-    {
-        return std::to_string(val);
-    }
+    std::string ToStringUnscale() const { return std::to_string(val); }
 
     OpStatus IsOverflow(int32_t precision = 18)
     {
@@ -1472,33 +1392,20 @@ public:
             return result;
         }
         if (scale > newScale) {
-            result = (val + HalfTenOfScaleMultipliers[scale - newScale]) /
-                TenOfScaleMultipliers[scale - newScale];
+            result = (val + HalfTenOfScaleMultipliers[scale - newScale]) / TenOfScaleMultipliers[scale - newScale];
         } else {
             result *= TenOfScaleMultipliers[newScale - scale];
         }
         return result;
     }
 
-    int64_t GetValue() const
-    {
-        return val;
-    }
+    int64_t GetValue() const { return val; }
 
-    int32_t GetScale() const
-    {
-        return scale;
-    }
+    int32_t GetScale() const { return scale; }
 
-    bool IsNegative()
-    {
-        return val < 0;
-    }
+    bool IsNegative() { return val < 0; }
 
-    void Unset()
-    {
-        val = 0;
-    }
+    void Unset() { val = 0; }
 
     Decimal64 &SetScale(int32_t inputScale)
     {
@@ -1635,6 +1542,7 @@ public:
     static constexpr uint128_t UNSIGNED_INT64_MIN = __uint128_t(INT64_MAX) + 1;
     static constexpr uint128_t DECIMAL128_MAX_VALUE = (__int128_t(0X4b3b4ca85a86c47a) << 64) + 0x098a223fffffffff;
     static constexpr uint128_t DECIMAL64_MAX_VALUE = 999999999999999999LL;
+
 private:
     Decimal64 &ReScaleRoundUp(int32_t newScale)
     {
@@ -1690,8 +1598,7 @@ public:
     ~DecimalOperations() = delete;
 
     // todo:
-    template<typename Decimal>
-    static inline void Round(Decimal &input, int32_t outScale, int32_t round)
+    template <typename Decimal> static inline void Round(Decimal &input, int32_t outScale, int32_t round)
     {
         int32_t inScale = input.GetScale();
         int32_t realRound = inScale - round;
@@ -1712,18 +1619,19 @@ public:
     }
 
     // Decimal Internal Operation
-    template<typename Decimal>
-    static inline void InternalDecimalAdd(Decimal x, int32_t xScale, int32_t xPrecision, Decimal y,
-        int32_t yScale, int32_t yPrecision, Decimal &result)
+    template <typename Decimal>
+    static inline void InternalDecimalAdd(Decimal x, int32_t xScale, int32_t xPrecision, Decimal y, int32_t yScale,
+                                          int32_t yPrecision, Decimal &result)
     {
         int32_t resultScale = GetResultScale(xScale, yScale, Op::ADD);
         result = x.ReScale(resultScale).Add(y.ReScale(resultScale)).SetScale(resultScale);
     }
 
     // Avoid intermediate variable overflow
-    template<typename Decimal>
+    template <typename Decimal>
     static inline void InternalDecimalAddWithResultScale(Decimal x, int32_t xScale, int32_t xPrecision, Decimal y,
-        int32_t yScale, int32_t yPrecision, int32_t resultScale, Decimal &result)
+                                                         int32_t yScale, int32_t yPrecision, int32_t resultScale,
+                                                         Decimal &result)
     {
         const int32_t maxInputScale = std::max(xScale, yScale);
 
@@ -1735,23 +1643,25 @@ public:
             return;
         }
         if (maxInputScale + maxInputScale <= MAX_SCALE) {
-            result = x.ReScale(maxInputScale).Add(y.ReScale(maxInputScale)).SetScale(maxInputScale).ReScale(resultScale);
+            result =
+                x.ReScale(maxInputScale).Add(y.ReScale(maxInputScale)).SetScale(maxInputScale).ReScale(resultScale);
         } else {
             result = x.ReScale(resultScale).Add(y.ReScale(resultScale)).SetScale(resultScale);
         }
     }
 
-    template<typename Decimal>
-    static inline void InternalDecimalSubtract(Decimal x, int32_t xScale, int32_t xPrecision, Decimal y,
-        int32_t yScale, int32_t yPrecision, Decimal &result)
+    template <typename Decimal>
+    static inline void InternalDecimalSubtract(Decimal x, int32_t xScale, int32_t xPrecision, Decimal y, int32_t yScale,
+                                               int32_t yPrecision, Decimal &result)
     {
         int32_t resultScale = GetResultScale(xScale, yScale, Op::SUBTRACT);
         result = x.ReScale(resultScale).Subtract(y.ReScale(resultScale)).SetScale(resultScale);
     }
 
-    template<typename Decimal>
+    template <typename Decimal>
     static inline void InternalDecimalSubtractWithResultScale(Decimal x, int32_t xScale, int32_t xPrecision, Decimal y,
-        int32_t yScale, int32_t yPrecision, int32_t resultScale, Decimal &result)
+                                                              int32_t yScale, int32_t yPrecision, int32_t resultScale,
+                                                              Decimal &result)
     {
         const int32_t maxInputScale = std::max(xScale, yScale);
         if (resultScale < 0 || resultScale > MAX_SCALE || resultScale > maxInputScale) {
@@ -1762,23 +1672,27 @@ public:
             return;
         }
         if (maxInputScale + maxInputScale <= MAX_SCALE) {
-            result = x.ReScale(maxInputScale).Subtract(y.ReScale(maxInputScale)).SetScale(maxInputScale).ReScale(resultScale);
+            result = x.ReScale(maxInputScale)
+                         .Subtract(y.ReScale(maxInputScale))
+                         .SetScale(maxInputScale)
+                         .ReScale(resultScale);
         } else {
             result = x.ReScale(resultScale).Subtract(y.ReScale(resultScale)).SetScale(resultScale);
         }
     }
 
-    template<typename Decimal>
-    static inline void InternalDecimalMultiply(Decimal x, int32_t xScale, int32_t xPrecision, Decimal y,
-        int32_t yScale, int32_t yPrecision, Decimal &result)
+    template <typename Decimal>
+    static inline void InternalDecimalMultiply(Decimal x, int32_t xScale, int32_t xPrecision, Decimal y, int32_t yScale,
+                                               int32_t yPrecision, Decimal &result)
     {
         int32_t resultScale = GetResultScale(xScale, yScale, Op::MULTIPLY);
         result = x.Multiply(y).SetScale(resultScale);
     }
 
-    template<typename Decimal>
+    template <typename Decimal>
     static inline void InternalDecimalMultiplyWithResultScale(Decimal x, int32_t xScale, int32_t xPrecision, Decimal y,
-        int32_t yScale, int32_t yPrecision, int32_t resultScale, Decimal &result)
+                                                              int32_t yScale, int32_t yPrecision, int32_t resultScale,
+                                                              Decimal &result)
     {
         int32_t fullResultScale = GetResultScale(xScale, yScale, Op::MULTIPLY);
         if (resultScale < 0 || resultScale > MAX_SCALE || resultScale > fullResultScale) {
@@ -1791,16 +1705,16 @@ public:
         result = x.MultiplyRoundUp(y, fullResultScale - resultScale).SetScale(resultScale);
     }
 
-    template<typename Decimal, typename ResultDecimal>
-    static inline void InternalDecimalDivide(Decimal x, int32_t xScale, int32_t xPrecision, Decimal y,
-        int32_t yScale, int32_t yPrecision, ResultDecimal &result, int32_t &rScale)
+    template <typename Decimal, typename ResultDecimal>
+    static inline void InternalDecimalDivide(Decimal x, int32_t xScale, int32_t xPrecision, Decimal y, int32_t yScale,
+                                             int32_t yPrecision, ResultDecimal &result, int32_t &rScale)
     {
         result = x.Divide(y, rScale - xScale + yScale).SetScale(rScale);
     }
 
-    template<typename Decimal, typename ResultDecimal>
-    static inline void InternalDecimalMod(Decimal x, int32_t xScale, int32_t xPrecision, Decimal y,
-        int32_t yScale, int32_t yPrecision, ResultDecimal &result)
+    template <typename Decimal, typename ResultDecimal>
+    static inline void InternalDecimalMod(Decimal x, int32_t xScale, int32_t xPrecision, Decimal y, int32_t yScale,
+                                          int32_t yPrecision, ResultDecimal &result)
     {
         int32_t resultScale = GetResultScale(xScale, yScale, Op::MOD);
         result = x.Mod(y).SetScale(resultScale);
@@ -1824,7 +1738,7 @@ public:
         return false;
     }
 };
-}
-}
+} // namespace type
+} // namespace omniruntime
 
 #endif // OMNI_RUNTIME_DECIMAL_OPERATIONS_H

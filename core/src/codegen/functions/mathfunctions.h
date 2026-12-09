@@ -1,7 +1,20 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2021-2021. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ */
+
+/*
  * Description: registry math function name
  */
+
 #ifndef __MATHFUNCTIONS_H__
 #define __MATHFUNCTIONS_H__
 
@@ -17,10 +30,7 @@
 
 namespace omniruntime::codegen::function {
 // Absolute value
-template <typename T> extern DLLEXPORT T Abs(T x)
-{
-    return std::abs(x);
-}
+template <typename T> extern DLLEXPORT T Abs(T x) { return std::abs(x); }
 extern "C" DLLEXPORT int16_t CastInt32ToInt16(int32_t x);
 
 extern "C" DLLEXPORT int8_t CastInt32ToInt8(int32_t x);
@@ -245,7 +255,7 @@ template <typename T> extern DLLEXPORT T Round(T num, int32_t decimals)
     return std::round(num * factor) / factor;
 }
 
-template<typename T> T Extreme(T lValue, bool lIsNull, T rValue, bool rIsNull, bool *retIsNull, bool pickGreater)
+template <typename T> T Extreme(T lValue, bool lIsNull, T rValue, bool rIsNull, bool *retIsNull, bool pickGreater)
 {
     if (!lIsNull && !rIsNull) {
         bool pickRight = pickGreater ? lValue <= rValue : lValue >= rValue;
@@ -271,10 +281,7 @@ template <typename T> extern DLLEXPORT T Least(T lValue, bool lIsNull, T rValue,
     return Extreme(lValue, lIsNull, rValue, rIsNull, retIsNull, false);
 }
 
-template <typename T> extern DLLEXPORT T BitwiseAndFunction(T a, T b)
-{
-    return a & b;
-}
+template <typename T> extern DLLEXPORT T BitwiseAndFunction(T a, T b) { return a & b; }
 
 template <typename T1, typename T2> T1 ShiftRight(T1 a, T2 b)
 {
@@ -296,6 +303,6 @@ template <typename T1, typename T2> T1 ShiftRight(T1 a, T2 b)
     }
     return a >> b;
 }
-}
+} // namespace omniruntime::codegen::function
 
 #endif

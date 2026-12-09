@@ -1,28 +1,42 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2024-2024. All rights reserved.
+ * Copyright (c) 2024 Huawei Technologies Co., Ltd. All rights reserved.
+ * The OmniOperator contributions to this file are licensed under Mulan PSL v2.
+ * You can use these contributions according to the terms and conditions of the
+ * Mulan PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ *
+ * This file has been modified for OmniOperator.
+ * The following third-party notices and license terms apply to the
+ * corresponding third-party portions.
+ *
+ * Copyright 2019 Google LLC
+ * Copyright 2024 Arm Limited and/or its affiliates <open-source-office@arm.com>
+ * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: BSD-3-Clause
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * 128-bit Arm NEON vectors and operations.
+ * External include guard in highway.h - see comment there.
+ *
+ * Arm NEON intrinsics are documented at:
+ * https://developer.arm.com/architectures/instruction-sets/intrinsics/#f:@navigationhierarchiessimdisa=[Neon]
  */
- // Copyright 2019 Google LLC
- // Copyright 2024 Arm Limited and/or its affiliates <open-source-office@arm.com>
- // SPDX-License-Identifier: Apache-2.0
- // SPDX-License-Identifier: BSD-3-Clause
- //
- // Licensed under the Apache License, Version 2.0 (the "License");
- // you may not use this file except in compliance with the License.
- // You may obtain a copy of the License at
- //
- //      http://www.apache.org/licenses/LICENSE-2.0
- //
- // Unless required by applicable law or agreed to in writing, software
- // distributed under the License is distributed on an "AS IS" BASIS,
- // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- // See the License for the specific language governing permissions and
- // limitations under the License.
-
- // 128-bit Arm NEON vectors and operations.
- // External include guard in highway.h - see comment there.
-
- // Arm NEON intrinsics are documented at:
- // https://developer.arm.com/architectures/instruction-sets/intrinsics/#f:@navigationhierarchiessimdisa=[Neon]
 
 #ifndef ARM_NEON_INL_H
 #define ARM_NEON_INL_H
@@ -44,7 +58,7 @@ namespace detail {
 
 #define OMNI_NEON_BUILD_PARAM_1(type, size) const Vec128<type##_t, size> a
 #define OMNI_NEON_BUILD_PARAM_2(type, size) const Vec128<type##_t, size> a, const Vec128<type##_t, size> b
-#define OMNI_NEON_BUILD_PARAM_3(type, size) \
+#define OMNI_NEON_BUILD_PARAM_3(type, size)                                                                            \
     const Vec128<type##_t, size> a, const Vec128<type##_t, size> b, const Vec128<type##_t, size> c
 
 #define OMNI_NEON_BUILD_ARG_1 a.raw
@@ -53,64 +67,64 @@ namespace detail {
 
 #define OMNI_NEON_EVAL(func, ...) func(__VA_ARGS__)
 
-#define OMNI_NEON_DEF_FUNCTION(type, size, name, prefix, infix, suffix, args)         \
-    OMNI_CONCAT(OMNI_NEON_BUILD_TPL_, args)                                           \
-    OMNI_API OMNI_CONCAT(OMNI_NEON_BUILD_RET_, args)(type, size)                      \
-        name(OMNI_CONCAT(OMNI_NEON_BUILD_PARAM_, args)(type, size))                   \
-    {                                                                                 \
-        return OMNI_CONCAT(OMNI_NEON_BUILD_RET_, args)(type,                          \
-            size)(OMNI_NEON_EVAL(prefix##infix##suffix, OMNI_NEON_BUILD_ARG_##args)); \
+#define OMNI_NEON_DEF_FUNCTION(type, size, name, prefix, infix, suffix, args)                                          \
+    OMNI_CONCAT(OMNI_NEON_BUILD_TPL_, args)                                                                            \
+    OMNI_API OMNI_CONCAT(OMNI_NEON_BUILD_RET_, args)(type, size)                                                       \
+        name(OMNI_CONCAT(OMNI_NEON_BUILD_PARAM_, args)(type, size))                                                    \
+    {                                                                                                                  \
+        return OMNI_CONCAT(OMNI_NEON_BUILD_RET_,                                                                       \
+                           args)(type, size)(OMNI_NEON_EVAL(prefix##infix##suffix, OMNI_NEON_BUILD_ARG_##args));       \
     }
 
-#define OMNI_NEON_DEF_FUNCTION_UINT_8(name, prefix, infix, args)        \
-    OMNI_NEON_DEF_FUNCTION(uint8, 16, name, prefix##q, infix, u8, args) \
-    OMNI_NEON_DEF_FUNCTION(uint8, 8, name, prefix, infix, u8, args)     \
-    OMNI_NEON_DEF_FUNCTION(uint8, 4, name, prefix, infix, u8, args)     \
-    OMNI_NEON_DEF_FUNCTION(uint8, 2, name, prefix, infix, u8, args)     \
+#define OMNI_NEON_DEF_FUNCTION_UINT_8(name, prefix, infix, args)                                                       \
+    OMNI_NEON_DEF_FUNCTION(uint8, 16, name, prefix##q, infix, u8, args)                                                \
+    OMNI_NEON_DEF_FUNCTION(uint8, 8, name, prefix, infix, u8, args)                                                    \
+    OMNI_NEON_DEF_FUNCTION(uint8, 4, name, prefix, infix, u8, args)                                                    \
+    OMNI_NEON_DEF_FUNCTION(uint8, 2, name, prefix, infix, u8, args)                                                    \
     OMNI_NEON_DEF_FUNCTION(uint8, 1, name, prefix, infix, u8, args)
 
 // int8_t
-#define OMNI_NEON_DEF_FUNCTION_INT_8(name, prefix, infix, args)        \
-    OMNI_NEON_DEF_FUNCTION(int8, 16, name, prefix##q, infix, s8, args) \
-    OMNI_NEON_DEF_FUNCTION(int8, 8, name, prefix, infix, s8, args)     \
-    OMNI_NEON_DEF_FUNCTION(int8, 4, name, prefix, infix, s8, args)     \
-    OMNI_NEON_DEF_FUNCTION(int8, 2, name, prefix, infix, s8, args)     \
+#define OMNI_NEON_DEF_FUNCTION_INT_8(name, prefix, infix, args)                                                        \
+    OMNI_NEON_DEF_FUNCTION(int8, 16, name, prefix##q, infix, s8, args)                                                 \
+    OMNI_NEON_DEF_FUNCTION(int8, 8, name, prefix, infix, s8, args)                                                     \
+    OMNI_NEON_DEF_FUNCTION(int8, 4, name, prefix, infix, s8, args)                                                     \
+    OMNI_NEON_DEF_FUNCTION(int8, 2, name, prefix, infix, s8, args)                                                     \
     OMNI_NEON_DEF_FUNCTION(int8, 1, name, prefix, infix, s8, args)
 
 // uint16_t
-#define OMNI_NEON_DEF_FUNCTION_UINT_16(name, prefix, infix, args)        \
-    OMNI_NEON_DEF_FUNCTION(uint16, 8, name, prefix##q, infix, u16, args) \
-    OMNI_NEON_DEF_FUNCTION(uint16, 4, name, prefix, infix, u16, args)    \
-    OMNI_NEON_DEF_FUNCTION(uint16, 2, name, prefix, infix, u16, args)    \
+#define OMNI_NEON_DEF_FUNCTION_UINT_16(name, prefix, infix, args)                                                      \
+    OMNI_NEON_DEF_FUNCTION(uint16, 8, name, prefix##q, infix, u16, args)                                               \
+    OMNI_NEON_DEF_FUNCTION(uint16, 4, name, prefix, infix, u16, args)                                                  \
+    OMNI_NEON_DEF_FUNCTION(uint16, 2, name, prefix, infix, u16, args)                                                  \
     OMNI_NEON_DEF_FUNCTION(uint16, 1, name, prefix, infix, u16, args)
 
 // int16_t
-#define OMNI_NEON_DEF_FUNCTION_INT_16(name, prefix, infix, args)        \
-    OMNI_NEON_DEF_FUNCTION(int16, 8, name, prefix##q, infix, s16, args) \
-    OMNI_NEON_DEF_FUNCTION(int16, 4, name, prefix, infix, s16, args)    \
-    OMNI_NEON_DEF_FUNCTION(int16, 2, name, prefix, infix, s16, args)    \
+#define OMNI_NEON_DEF_FUNCTION_INT_16(name, prefix, infix, args)                                                       \
+    OMNI_NEON_DEF_FUNCTION(int16, 8, name, prefix##q, infix, s16, args)                                                \
+    OMNI_NEON_DEF_FUNCTION(int16, 4, name, prefix, infix, s16, args)                                                   \
+    OMNI_NEON_DEF_FUNCTION(int16, 2, name, prefix, infix, s16, args)                                                   \
     OMNI_NEON_DEF_FUNCTION(int16, 1, name, prefix, infix, s16, args)
 
 // uint32_t
-#define OMNI_NEON_DEF_FUNCTION_UINT_32(name, prefix, infix, args)        \
-    OMNI_NEON_DEF_FUNCTION(uint32, 4, name, prefix##q, infix, u32, args) \
-    OMNI_NEON_DEF_FUNCTION(uint32, 2, name, prefix, infix, u32, args)    \
+#define OMNI_NEON_DEF_FUNCTION_UINT_32(name, prefix, infix, args)                                                      \
+    OMNI_NEON_DEF_FUNCTION(uint32, 4, name, prefix##q, infix, u32, args)                                               \
+    OMNI_NEON_DEF_FUNCTION(uint32, 2, name, prefix, infix, u32, args)                                                  \
     OMNI_NEON_DEF_FUNCTION(uint32, 1, name, prefix, infix, u32, args)
 
 // int32_t
-#define OMNI_NEON_DEF_FUNCTION_INT_32(name, prefix, infix, args)        \
-    OMNI_NEON_DEF_FUNCTION(int32, 4, name, prefix##q, infix, s32, args) \
-    OMNI_NEON_DEF_FUNCTION(int32, 2, name, prefix, infix, s32, args)    \
+#define OMNI_NEON_DEF_FUNCTION_INT_32(name, prefix, infix, args)                                                       \
+    OMNI_NEON_DEF_FUNCTION(int32, 4, name, prefix##q, infix, s32, args)                                                \
+    OMNI_NEON_DEF_FUNCTION(int32, 2, name, prefix, infix, s32, args)                                                   \
     OMNI_NEON_DEF_FUNCTION(int32, 1, name, prefix, infix, s32, args)
 
 // uint64_t
-#define OMNI_NEON_DEF_FUNCTION_UINT_64(name, prefix, infix, args)        \
-    OMNI_NEON_DEF_FUNCTION(uint64, 2, name, prefix##q, infix, u64, args) \
+#define OMNI_NEON_DEF_FUNCTION_UINT_64(name, prefix, infix, args)                                                      \
+    OMNI_NEON_DEF_FUNCTION(uint64, 2, name, prefix##q, infix, u64, args)                                               \
     OMNI_NEON_DEF_FUNCTION(uint64, 1, name, prefix, infix, u64, args)
 
 // int64_t
-#define OMNI_NEON_DEF_FUNCTION_INT_64(name, prefix, infix, args)        \
-    OMNI_NEON_DEF_FUNCTION(int64, 2, name, prefix##q, infix, s64, args) \
+#define OMNI_NEON_DEF_FUNCTION_INT_64(name, prefix, infix, args)                                                       \
+    OMNI_NEON_DEF_FUNCTION(int64, 2, name, prefix##q, infix, s64, args)                                                \
     OMNI_NEON_DEF_FUNCTION(int64, 1, name, prefix, infix, s64, args)
 
 #define OMNI_NEON_HAVE_BFLOAT16 0
@@ -120,10 +134,10 @@ namespace detail {
 #define OMNI_NEON_DEF_FUNCTION_BFLOAT_16(name, prefix, infix, args)
 
 // Used for conversion instructions if OMNI_NEON_HAVE_F16C.
-#define OMNI_NEON_DEF_FUNCTION_FLOAT_16_UNCONDITIONAL(name, prefix, infix, args) \
-    OMNI_NEON_DEF_FUNCTION(float16, 8, name, prefix##q, infix, f16, args)        \
-    OMNI_NEON_DEF_FUNCTION(float16, 4, name, prefix, infix, f16, args)           \
-    OMNI_NEON_DEF_FUNCTION(float16, 2, name, prefix, infix, f16, args)           \
+#define OMNI_NEON_DEF_FUNCTION_FLOAT_16_UNCONDITIONAL(name, prefix, infix, args)                                       \
+    OMNI_NEON_DEF_FUNCTION(float16, 8, name, prefix##q, infix, f16, args)                                              \
+    OMNI_NEON_DEF_FUNCTION(float16, 4, name, prefix, infix, f16, args)                                                 \
+    OMNI_NEON_DEF_FUNCTION(float16, 2, name, prefix, infix, f16, args)                                                 \
     OMNI_NEON_DEF_FUNCTION(float16, 1, name, prefix, infix, f16, args)
 
 #define OMNI_NEON_DEF_FUNCTION_FLOAT_16(name, prefix, infix, args)
@@ -136,86 +150,86 @@ namespace detail {
 #endif
 
 // float
-#define OMNI_NEON_DEF_FUNCTION_FLOAT_32(name, prefix, infix, args)        \
-    OMNI_NEON_DEF_FUNCTION(float32, 4, name, prefix##q, infix, f32, args) \
-    OMNI_NEON_DEF_FUNCTION(float32, 2, name, prefix, infix, f32, args)    \
+#define OMNI_NEON_DEF_FUNCTION_FLOAT_32(name, prefix, infix, args)                                                     \
+    OMNI_NEON_DEF_FUNCTION(float32, 4, name, prefix##q, infix, f32, args)                                              \
+    OMNI_NEON_DEF_FUNCTION(float32, 2, name, prefix, infix, f32, args)                                                 \
     OMNI_NEON_DEF_FUNCTION(float32, 1, name, prefix, infix, f32, args)
 
 // double
 #if OMNI_HAVE_FLOAT64
-#define OMNI_NEON_DEF_FUNCTION_FLOAT_64(name, prefix, infix, args)        \
-    OMNI_NEON_DEF_FUNCTION(float64, 2, name, prefix##q, infix, f64, args) \
+#define OMNI_NEON_DEF_FUNCTION_FLOAT_64(name, prefix, infix, args)                                                     \
+    OMNI_NEON_DEF_FUNCTION(float64, 2, name, prefix##q, infix, f64, args)                                              \
     OMNI_NEON_DEF_FUNCTION(float64, 1, name, prefix, infix, f64, args)
 #endif
 
-#define OMNI_NEON_DEF_FUNCTION_UINT_8_16_32(name, prefix, infix, args) \
-    OMNI_NEON_DEF_FUNCTION_UINT_8(name, prefix, infix, args)           \
-    OMNI_NEON_DEF_FUNCTION_UINT_16(name, prefix, infix, args)          \
+#define OMNI_NEON_DEF_FUNCTION_UINT_8_16_32(name, prefix, infix, args)                                                 \
+    OMNI_NEON_DEF_FUNCTION_UINT_8(name, prefix, infix, args)                                                           \
+    OMNI_NEON_DEF_FUNCTION_UINT_16(name, prefix, infix, args)                                                          \
     OMNI_NEON_DEF_FUNCTION_UINT_32(name, prefix, infix, args)
 
 // int8_t, int16_t and int32_t
-#define OMNI_NEON_DEF_FUNCTION_INT_8_16_32(name, prefix, infix, args) \
-    OMNI_NEON_DEF_FUNCTION_INT_8(name, prefix, infix, args)           \
-    OMNI_NEON_DEF_FUNCTION_INT_16(name, prefix, infix, args)          \
+#define OMNI_NEON_DEF_FUNCTION_INT_8_16_32(name, prefix, infix, args)                                                  \
+    OMNI_NEON_DEF_FUNCTION_INT_8(name, prefix, infix, args)                                                            \
+    OMNI_NEON_DEF_FUNCTION_INT_16(name, prefix, infix, args)                                                           \
     OMNI_NEON_DEF_FUNCTION_INT_32(name, prefix, infix, args)
 
 // uint8_t, uint16_t, uint32_t and uint64_t
-#define OMNI_NEON_DEF_FUNCTION_UINTS(name, prefix, infix, args)    \
-    OMNI_NEON_DEF_FUNCTION_UINT_8_16_32(name, prefix, infix, args) \
+#define OMNI_NEON_DEF_FUNCTION_UINTS(name, prefix, infix, args)                                                        \
+    OMNI_NEON_DEF_FUNCTION_UINT_8_16_32(name, prefix, infix, args)                                                     \
     OMNI_NEON_DEF_FUNCTION_UINT_64(name, prefix, infix, args)
 
 // int8_t, int16_t, int32_t and int64_t
-#define OMNI_NEON_DEF_FUNCTION_INTS(name, prefix, infix, args)    \
-    OMNI_NEON_DEF_FUNCTION_INT_8_16_32(name, prefix, infix, args) \
+#define OMNI_NEON_DEF_FUNCTION_INTS(name, prefix, infix, args)                                                         \
+    OMNI_NEON_DEF_FUNCTION_INT_8_16_32(name, prefix, infix, args)                                                      \
     OMNI_NEON_DEF_FUNCTION_INT_64(name, prefix, infix, args)
 
 // All int*_t and uint*_t up to 64
-#define OMNI_NEON_DEF_FUNCTION_INTS_UINTS(name, prefix, infix, args) \
-    OMNI_NEON_DEF_FUNCTION_INTS(name, prefix, infix, args)           \
+#define OMNI_NEON_DEF_FUNCTION_INTS_UINTS(name, prefix, infix, args)                                                   \
+    OMNI_NEON_DEF_FUNCTION_INTS(name, prefix, infix, args)                                                             \
     OMNI_NEON_DEF_FUNCTION_UINTS(name, prefix, infix, args)
 
-#define OMNI_NEON_DEF_FUNCTION_FLOAT_16_32(name, prefix, infix, args) \
-    OMNI_NEON_DEF_FUNCTION_FLOAT_16(name, prefix, infix, args)        \
+#define OMNI_NEON_DEF_FUNCTION_FLOAT_16_32(name, prefix, infix, args)                                                  \
+    OMNI_NEON_DEF_FUNCTION_FLOAT_16(name, prefix, infix, args)                                                         \
     OMNI_NEON_DEF_FUNCTION_FLOAT_32(name, prefix, infix, args)
 
-#define OMNI_NEON_DEF_FUNCTION_ALL_FLOATS(name, prefix, infix, args) \
-    OMNI_NEON_DEF_FUNCTION_FLOAT_16_32(name, prefix, infix, args)    \
+#define OMNI_NEON_DEF_FUNCTION_ALL_FLOATS(name, prefix, infix, args)                                                   \
+    OMNI_NEON_DEF_FUNCTION_FLOAT_16_32(name, prefix, infix, args)                                                      \
     OMNI_NEON_DEF_FUNCTION_FLOAT_64(name, prefix, infix, args)
 
 // All previous types.
-#define OMNI_NEON_DEF_FUNCTION_ALL_TYPES(name, prefix, infix, args) \
-    OMNI_NEON_DEF_FUNCTION_INTS_UINTS(name, prefix, infix, args)    \
+#define OMNI_NEON_DEF_FUNCTION_ALL_TYPES(name, prefix, infix, args)                                                    \
+    OMNI_NEON_DEF_FUNCTION_INTS_UINTS(name, prefix, infix, args)                                                       \
     OMNI_NEON_DEF_FUNCTION_ALL_FLOATS(name, prefix, infix, args)
 
-#define OMNI_NEON_DEF_FUNCTION_UI_8_16_32(name, prefix, infix, args) \
-    OMNI_NEON_DEF_FUNCTION_UINT_8_16_32(name, prefix, infix, args)   \
+#define OMNI_NEON_DEF_FUNCTION_UI_8_16_32(name, prefix, infix, args)                                                   \
+    OMNI_NEON_DEF_FUNCTION_UINT_8_16_32(name, prefix, infix, args)                                                     \
     OMNI_NEON_DEF_FUNCTION_INT_8_16_32(name, prefix, infix, args)
 
-#define OMNI_NEON_DEF_FUNCTION_UIF_8_16_32(name, prefix, infix, args) \
-    OMNI_NEON_DEF_FUNCTION_UI_8_16_32(name, prefix, infix, args)      \
+#define OMNI_NEON_DEF_FUNCTION_UIF_8_16_32(name, prefix, infix, args)                                                  \
+    OMNI_NEON_DEF_FUNCTION_UI_8_16_32(name, prefix, infix, args)                                                       \
     OMNI_NEON_DEF_FUNCTION_FLOAT_16_32(name, prefix, infix, args)
 
-#define OMNI_NEON_DEF_FUNCTION_UIF_64(name, prefix, infix, args) \
-    OMNI_NEON_DEF_FUNCTION_UINT_64(name, prefix, infix, args)    \
-    OMNI_NEON_DEF_FUNCTION_INT_64(name, prefix, infix, args)     \
+#define OMNI_NEON_DEF_FUNCTION_UIF_64(name, prefix, infix, args)                                                       \
+    OMNI_NEON_DEF_FUNCTION_UINT_64(name, prefix, infix, args)                                                          \
+    OMNI_NEON_DEF_FUNCTION_INT_64(name, prefix, infix, args)                                                           \
     OMNI_NEON_DEF_FUNCTION_FLOAT_64(name, prefix, infix, args)
 
 // For vzip1/2
-#define OMNI_NEON_DEF_FUNCTION_FULL_UI_64(name, prefix, infix, args)     \
-    OMNI_NEON_DEF_FUNCTION(uint64, 2, name, prefix##q, infix, u64, args) \
+#define OMNI_NEON_DEF_FUNCTION_FULL_UI_64(name, prefix, infix, args)                                                   \
+    OMNI_NEON_DEF_FUNCTION(uint64, 2, name, prefix##q, infix, u64, args)                                               \
     OMNI_NEON_DEF_FUNCTION(int64, 2, name, prefix##q, infix, s64, args)
-#define OMNI_NEON_DEF_FUNCTION_FULL_UIF_64(name, prefix, infix, args) \
-    OMNI_NEON_DEF_FUNCTION_FULL_UI_64(name, prefix, infix, args)      \
+#define OMNI_NEON_DEF_FUNCTION_FULL_UIF_64(name, prefix, infix, args)                                                  \
+    OMNI_NEON_DEF_FUNCTION_FULL_UI_64(name, prefix, infix, args)                                                       \
     OMNI_NEON_DEF_FUNCTION(float64, 2, name, prefix##q, infix, f64, args)
 
 // For eor3q, which is only defined for full vectors.
-#define OMNI_NEON_DEF_FUNCTION_FULL_UI(name, prefix, infix, args)        \
-    OMNI_NEON_DEF_FUNCTION(uint8, 16, name, prefix##q, infix, u8, args)  \
-    OMNI_NEON_DEF_FUNCTION(uint16, 8, name, prefix##q, infix, u16, args) \
-    OMNI_NEON_DEF_FUNCTION(uint32, 4, name, prefix##q, infix, u32, args) \
-    OMNI_NEON_DEF_FUNCTION(int8, 16, name, prefix##q, infix, s8, args)   \
-    OMNI_NEON_DEF_FUNCTION(int16, 8, name, prefix##q, infix, s16, args)  \
-    OMNI_NEON_DEF_FUNCTION(int32, 4, name, prefix##q, infix, s32, args)  \
+#define OMNI_NEON_DEF_FUNCTION_FULL_UI(name, prefix, infix, args)                                                      \
+    OMNI_NEON_DEF_FUNCTION(uint8, 16, name, prefix##q, infix, u8, args)                                                \
+    OMNI_NEON_DEF_FUNCTION(uint16, 8, name, prefix##q, infix, u16, args)                                               \
+    OMNI_NEON_DEF_FUNCTION(uint32, 4, name, prefix##q, infix, u32, args)                                               \
+    OMNI_NEON_DEF_FUNCTION(int8, 16, name, prefix##q, infix, s8, args)                                                 \
+    OMNI_NEON_DEF_FUNCTION(int16, 8, name, prefix##q, infix, s16, args)                                                \
+    OMNI_NEON_DEF_FUNCTION(int32, 4, name, prefix##q, infix, s32, args)                                                \
     OMNI_NEON_DEF_FUNCTION_FULL_UI_64(name, prefix, infix, args)
 
 template <typename T, size_t N> struct Tuple2;
@@ -488,12 +502,10 @@ template <> struct Raw128<double, 1> {
 };
 #endif // OMNI_HAVE_FLOAT64
 
-
 template <size_t N> struct Tuple2<float16_t, N> : public Tuple2<uint16_t, N> {};
 template <size_t N> struct Tuple3<float16_t, N> : public Tuple3<uint16_t, N> {};
 template <size_t N> struct Tuple4<float16_t, N> : public Tuple4<uint16_t, N> {};
 template <size_t N> struct Raw128<float16_t, N> : public Raw128<uint16_t, N> {};
-
 
 template <size_t N> struct Tuple2<bfloat16_t, N> : public Tuple2<uint16_t, N> {};
 template <size_t N> struct Tuple3<bfloat16_t, N> : public Tuple3<uint16_t, N> {};
@@ -511,49 +523,25 @@ public:
 
     Vec128(const Vec128 &) = default;
 
-    Vec128 &operator = (const Vec128 &) = default;
+    Vec128 &operator=(const Vec128 &) = default;
 
     OMNI_INLINE explicit Vec128(const Raw raw) : raw(raw) {}
 
-    OMNI_INLINE Vec128 &operator *= (const Vec128 other)
-    {
-        return *this = (*this * other);
-    }
+    OMNI_INLINE Vec128 &operator*=(const Vec128 other) { return *this = (*this * other); }
 
-    OMNI_INLINE Vec128 &operator /= (const Vec128 other)
-    {
-        return *this = (*this / other);
-    }
+    OMNI_INLINE Vec128 &operator/=(const Vec128 other) { return *this = (*this / other); }
 
-    OMNI_INLINE Vec128 &operator += (const Vec128 other)
-    {
-        return *this = (*this + other);
-    }
+    OMNI_INLINE Vec128 &operator+=(const Vec128 other) { return *this = (*this + other); }
 
-    OMNI_INLINE Vec128 &operator -= (const Vec128 other)
-    {
-        return *this = (*this - other);
-    }
+    OMNI_INLINE Vec128 &operator-=(const Vec128 other) { return *this = (*this - other); }
 
-    OMNI_INLINE Vec128 &operator %= (const Vec128 other)
-    {
-        return *this = (*this % other);
-    }
+    OMNI_INLINE Vec128 &operator%=(const Vec128 other) { return *this = (*this % other); }
 
-    OMNI_INLINE Vec128 &operator &= (const Vec128 other)
-    {
-        return *this = (*this & other);
-    }
+    OMNI_INLINE Vec128 &operator&=(const Vec128 other) { return *this = (*this & other); }
 
-    OMNI_INLINE Vec128 &operator |= (const Vec128 other)
-    {
-        return *this = (*this | other);
-    }
+    OMNI_INLINE Vec128 &operator|=(const Vec128 other) { return *this = (*this | other); }
 
-    OMNI_INLINE Vec128 &operator ^= (const Vec128 other)
-    {
-        return *this = (*this ^ other);
-    }
+    OMNI_INLINE Vec128 &operator^=(const Vec128 other) { return *this = (*this ^ other); }
 
     Raw raw;
 };
@@ -576,7 +564,7 @@ public:
 
     Mask128(const Mask128 &) = default;
 
-    Mask128 &operator = (const Mask128 &) = default;
+    Mask128 &operator=(const Mask128 &) = default;
 
     OMNI_INLINE explicit Mask128(const Raw raw) : raw(raw) {}
 
@@ -650,28 +638,27 @@ template <class D> OMNI_API VFromD<D> Undefined(D /* tag */)
 
 OMNI_DIAGNOSTICS(pop)
 
-
 template <class D, OMNI_IF_UI8_D(D), OMNI_IF_V_SIZE_LE_D(D, 8)>
 OMNI_API VFromD<D> Dup128VecFromValues(D d, TFromD<D> t0, TFromD<D> t1, TFromD<D> t2, TFromD<D> t3, TFromD<D> t4,
-    TFromD<D> t5, TFromD<D> t6, TFromD<D> t7, TFromD<D>, TFromD<D>, TFromD<D>, TFromD<D>, TFromD<D>, TFromD<D>,
-    TFromD<D>, TFromD<D>)
+                                       TFromD<D> t5, TFromD<D> t6, TFromD<D> t7, TFromD<D>, TFromD<D>, TFromD<D>,
+                                       TFromD<D>, TFromD<D>, TFromD<D>, TFromD<D>, TFromD<D>)
 {
     typedef int8_t GccI8RawVectType __attribute__((__vector_size__(8)));
     (void)d;
-    const GccI8RawVectType raw = { static_cast<int8_t>(t0), static_cast<int8_t>(t1), static_cast<int8_t>(t2),
-        static_cast<int8_t>(t3), static_cast<int8_t>(t4), static_cast<int8_t>(t5),
-        static_cast<int8_t>(t6), static_cast<int8_t>(t7) };
+    const GccI8RawVectType raw = {static_cast<int8_t>(t0), static_cast<int8_t>(t1), static_cast<int8_t>(t2),
+                                  static_cast<int8_t>(t3), static_cast<int8_t>(t4), static_cast<int8_t>(t5),
+                                  static_cast<int8_t>(t6), static_cast<int8_t>(t7)};
     return VFromD<D>(reinterpret_cast<typename VFromD<D>::Raw>(raw));
 }
 
 template <class D, OMNI_IF_UI16_D(D), OMNI_IF_V_SIZE_LE_D(D, 8)>
 OMNI_API VFromD<D> Dup128VecFromValues(D d, TFromD<D> t0, TFromD<D> t1, TFromD<D> t2, TFromD<D> t3, TFromD<D>,
-    TFromD<D>, TFromD<D>, TFromD<D>)
+                                       TFromD<D>, TFromD<D>, TFromD<D>)
 {
     typedef int16_t GccI16RawVectType __attribute__((__vector_size__(8)));
     (void)d;
-    const GccI16RawVectType raw = { static_cast<int16_t>(t0), static_cast<int16_t>(t1), static_cast<int16_t>(t2),
-        static_cast<int16_t>(t3) };
+    const GccI16RawVectType raw = {static_cast<int16_t>(t0), static_cast<int16_t>(t1), static_cast<int16_t>(t2),
+                                   static_cast<int16_t>(t3)};
     return VFromD<D>(reinterpret_cast<typename VFromD<D>::Raw>(raw));
 }
 
@@ -680,7 +667,7 @@ OMNI_API VFromD<D> Dup128VecFromValues(D d, TFromD<D> t0, TFromD<D> t1, TFromD<D
 {
     typedef int32_t GccI32RawVectType __attribute__((__vector_size__(8)));
     (void)d;
-    const GccI32RawVectType raw = { static_cast<int32_t>(t0), static_cast<int32_t>(t1) };
+    const GccI32RawVectType raw = {static_cast<int32_t>(t0), static_cast<int32_t>(t1)};
     return VFromD<D>(reinterpret_cast<typename VFromD<D>::Raw>(raw));
 }
 
@@ -689,7 +676,7 @@ OMNI_API VFromD<D> Dup128VecFromValues(D d, TFromD<D> t0, TFromD<D> t1, TFromD<D
 {
     typedef float GccF32RawVectType __attribute__((__vector_size__(8)));
     (void)d;
-    const GccF32RawVectType raw = { t0, t1 };
+    const GccF32RawVectType raw = {t0, t1};
     return VFromD<D>(reinterpret_cast<typename VFromD<D>::Raw>(raw));
 }
 
@@ -701,29 +688,29 @@ OMNI_API VFromD<D> Dup128VecFromValues(D d, TFromD<D> t0, TFromD<D> /* t1 */)
 
 template <class D, OMNI_IF_UI8_D(D), OMNI_IF_V_SIZE_D(D, 16)>
 OMNI_API VFromD<D> Dup128VecFromValues(D d, TFromD<D> t0, TFromD<D> t1, TFromD<D> t2, TFromD<D> t3, TFromD<D> t4,
-    TFromD<D> t5, TFromD<D> t6, TFromD<D> t7, TFromD<D> t8, TFromD<D> t9, TFromD<D> t10, TFromD<D> t11, TFromD<D> t12,
-    TFromD<D> t13, TFromD<D> t14, TFromD<D> t15)
+                                       TFromD<D> t5, TFromD<D> t6, TFromD<D> t7, TFromD<D> t8, TFromD<D> t9,
+                                       TFromD<D> t10, TFromD<D> t11, TFromD<D> t12, TFromD<D> t13, TFromD<D> t14,
+                                       TFromD<D> t15)
 {
     typedef int8_t GccI8RawVectType __attribute__((__vector_size__(16)));
     (void)d;
-    const GccI8RawVectType raw = { static_cast<int8_t>(t0),  static_cast<int8_t>(t1),  static_cast<int8_t>(t2),
-        static_cast<int8_t>(t3),  static_cast<int8_t>(t4),  static_cast<int8_t>(t5),
-        static_cast<int8_t>(t6),  static_cast<int8_t>(t7),  static_cast<int8_t>(t8),
-        static_cast<int8_t>(t9),  static_cast<int8_t>(t10), static_cast<int8_t>(t11),
-        static_cast<int8_t>(t12), static_cast<int8_t>(t13), static_cast<int8_t>(t14),
-        static_cast<int8_t>(t15) };
+    const GccI8RawVectType raw = {
+        static_cast<int8_t>(t0),  static_cast<int8_t>(t1),  static_cast<int8_t>(t2),  static_cast<int8_t>(t3),
+        static_cast<int8_t>(t4),  static_cast<int8_t>(t5),  static_cast<int8_t>(t6),  static_cast<int8_t>(t7),
+        static_cast<int8_t>(t8),  static_cast<int8_t>(t9),  static_cast<int8_t>(t10), static_cast<int8_t>(t11),
+        static_cast<int8_t>(t12), static_cast<int8_t>(t13), static_cast<int8_t>(t14), static_cast<int8_t>(t15)};
     return VFromD<D>(reinterpret_cast<typename VFromD<D>::Raw>(raw));
 }
 
 template <class D, OMNI_IF_UI16_D(D), OMNI_IF_V_SIZE_D(D, 16)>
 OMNI_API VFromD<D> Dup128VecFromValues(D d, TFromD<D> t0, TFromD<D> t1, TFromD<D> t2, TFromD<D> t3, TFromD<D> t4,
-    TFromD<D> t5, TFromD<D> t6, TFromD<D> t7)
+                                       TFromD<D> t5, TFromD<D> t6, TFromD<D> t7)
 {
     typedef int16_t GccI16RawVectType __attribute__((__vector_size__(16)));
     (void)d;
-    const GccI16RawVectType raw = { static_cast<int16_t>(t0), static_cast<int16_t>(t1), static_cast<int16_t>(t2),
-        static_cast<int16_t>(t3), static_cast<int16_t>(t4), static_cast<int16_t>(t5),
-        static_cast<int16_t>(t6), static_cast<int16_t>(t7) };
+    const GccI16RawVectType raw = {static_cast<int16_t>(t0), static_cast<int16_t>(t1), static_cast<int16_t>(t2),
+                                   static_cast<int16_t>(t3), static_cast<int16_t>(t4), static_cast<int16_t>(t5),
+                                   static_cast<int16_t>(t6), static_cast<int16_t>(t7)};
     return VFromD<D>(reinterpret_cast<typename VFromD<D>::Raw>(raw));
 }
 
@@ -732,8 +719,8 @@ OMNI_API VFromD<D> Dup128VecFromValues(D d, TFromD<D> t0, TFromD<D> t1, TFromD<D
 {
     typedef int32_t GccI32RawVectType __attribute__((__vector_size__(16)));
     (void)d;
-    const GccI32RawVectType raw = { static_cast<int32_t>(t0), static_cast<int32_t>(t1), static_cast<int32_t>(t2),
-        static_cast<int32_t>(t3) };
+    const GccI32RawVectType raw = {static_cast<int32_t>(t0), static_cast<int32_t>(t1), static_cast<int32_t>(t2),
+                                   static_cast<int32_t>(t3)};
     return VFromD<D>(reinterpret_cast<typename VFromD<D>::Raw>(raw));
 }
 
@@ -742,7 +729,7 @@ OMNI_API VFromD<D> Dup128VecFromValues(D d, TFromD<D> t0, TFromD<D> t1, TFromD<D
 {
     typedef float GccF32RawVectType __attribute__((__vector_size__(16)));
     (void)d;
-    const GccF32RawVectType raw = { t0, t1, t2, t3 };
+    const GccF32RawVectType raw = {t0, t1, t2, t3};
     return VFromD<D>(reinterpret_cast<typename VFromD<D>::Raw>(raw));
 }
 
@@ -751,7 +738,7 @@ OMNI_API VFromD<D> Dup128VecFromValues(D d, TFromD<D> t0, TFromD<D> t1)
 {
     typedef int64_t GccI64RawVectType __attribute__((__vector_size__(16)));
     (void)d;
-    const GccI64RawVectType raw = { static_cast<int64_t>(t0), static_cast<int64_t>(t1) };
+    const GccI64RawVectType raw = {static_cast<int64_t>(t0), static_cast<int64_t>(t1)};
     return VFromD<D>(reinterpret_cast<typename VFromD<D>::Raw>(raw));
 }
 
@@ -762,7 +749,7 @@ OMNI_API VFromD<D> Dup128VecFromValues(D d, TFromD<D> t0, TFromD<D> t1)
 {
     typedef double GccF64RawVectType __attribute__((__vector_size__(16)));
     (void)d;
-    const GccF64RawVectType raw = { t0, t1 };
+    const GccF64RawVectType raw = {t0, t1};
     return VFromD<D>(reinterpret_cast<typename VFromD<D>::Raw>(raw));
 }
 
@@ -771,54 +758,56 @@ OMNI_API VFromD<D> Dup128VecFromValues(D d, TFromD<D> t0, TFromD<D> t1)
 // Generic for all vector lengths
 template <class D, OMNI_IF_BF16_D(D)>
 OMNI_API VFromD<D> Dup128VecFromValues(D d, TFromD<D> t0, TFromD<D> t1, TFromD<D> t2, TFromD<D> t3, TFromD<D> t4,
-    TFromD<D> t5, TFromD<D> t6, TFromD<D> t7)
+                                       TFromD<D> t5, TFromD<D> t6, TFromD<D> t7)
 {
     const RebindToSigned<decltype(d)> di;
     return BitCast(d, Dup128VecFromValues(di, BitCastScalar<int16_t>(t0), BitCastScalar<int16_t>(t1),
-        BitCastScalar<int16_t>(t2), BitCastScalar<int16_t>(t3), BitCastScalar<int16_t>(t4), BitCastScalar<int16_t>(t5),
-        BitCastScalar<int16_t>(t6), BitCastScalar<int16_t>(t7)));
+                                          BitCastScalar<int16_t>(t2), BitCastScalar<int16_t>(t3),
+                                          BitCastScalar<int16_t>(t4), BitCastScalar<int16_t>(t5),
+                                          BitCastScalar<int16_t>(t6), BitCastScalar<int16_t>(t7)));
 }
 
 // Generic for all vector lengths if MSVC or !OMNI_NEON_HAVE_F16C
 template <class D, OMNI_IF_F16_D(D)>
 OMNI_API VFromD<D> Dup128VecFromValues(D d, TFromD<D> t0, TFromD<D> t1, TFromD<D> t2, TFromD<D> t3, TFromD<D> t4,
-    TFromD<D> t5, TFromD<D> t6, TFromD<D> t7)
+                                       TFromD<D> t5, TFromD<D> t6, TFromD<D> t7)
 {
     const RebindToSigned<decltype(d)> di;
     return BitCast(d, Dup128VecFromValues(di, BitCastScalar<int16_t>(t0), BitCastScalar<int16_t>(t1),
-        BitCastScalar<int16_t>(t2), BitCastScalar<int16_t>(t3), BitCastScalar<int16_t>(t4), BitCastScalar<int16_t>(t5),
-        BitCastScalar<int16_t>(t6), BitCastScalar<int16_t>(t7)));
+                                          BitCastScalar<int16_t>(t2), BitCastScalar<int16_t>(t3),
+                                          BitCastScalar<int16_t>(t4), BitCastScalar<int16_t>(t5),
+                                          BitCastScalar<int16_t>(t6), BitCastScalar<int16_t>(t7)));
 }
 
 namespace detail {
 template <class D, OMNI_IF_T_SIZE_D(D, 1)> OMNI_INLINE VFromD<D> Iota0(D d)
 {
-    return Dup128VecFromValues(d, TFromD<D>{ 0 }, TFromD<D>{ 1 }, TFromD<D>{ 2 }, TFromD<D>{ 3 }, TFromD<D>{ 4 },
-        TFromD<D>{ 5 }, TFromD<D>{ 6 }, TFromD<D>{ 7 }, TFromD<D>{ 8 }, TFromD<D>{ 9 }, TFromD<D>{ 10 },
-        TFromD<D>{ 11 }, TFromD<D>{ 12 }, TFromD<D>{ 13 }, TFromD<D>{ 14 }, TFromD<D>{ 15 });
+    return Dup128VecFromValues(d, TFromD<D>{0}, TFromD<D>{1}, TFromD<D>{2}, TFromD<D>{3}, TFromD<D>{4}, TFromD<D>{5},
+                               TFromD<D>{6}, TFromD<D>{7}, TFromD<D>{8}, TFromD<D>{9}, TFromD<D>{10}, TFromD<D>{11},
+                               TFromD<D>{12}, TFromD<D>{13}, TFromD<D>{14}, TFromD<D>{15});
 }
 
 template <class D, OMNI_IF_UI16_D(D)> OMNI_INLINE VFromD<D> Iota0(D d)
 {
-    return Dup128VecFromValues(d, TFromD<D>{ 0 }, TFromD<D>{ 1 }, TFromD<D>{ 2 }, TFromD<D>{ 3 }, TFromD<D>{ 4 },
-        TFromD<D>{ 5 }, TFromD<D>{ 6 }, TFromD<D>{ 7 });
+    return Dup128VecFromValues(d, TFromD<D>{0}, TFromD<D>{1}, TFromD<D>{2}, TFromD<D>{3}, TFromD<D>{4}, TFromD<D>{5},
+                               TFromD<D>{6}, TFromD<D>{7});
 }
 
 template <class D, OMNI_IF_F16_D(D)> OMNI_INLINE VFromD<D> Iota0(D d)
 {
     const RebindToUnsigned<decltype(d)> du;
-    return BitCast(d, Dup128VecFromValues(du, uint16_t{ 0 }, uint16_t{ 0x3C00 }, uint16_t{ 0x4000 }, uint16_t{ 0x4200 },
-        uint16_t{ 0x4400 }, uint16_t{ 0x4500 }, uint16_t{ 0x4600 }, uint16_t{ 0x4700 }));
+    return BitCast(d, Dup128VecFromValues(du, uint16_t{0}, uint16_t{0x3C00}, uint16_t{0x4000}, uint16_t{0x4200},
+                                          uint16_t{0x4400}, uint16_t{0x4500}, uint16_t{0x4600}, uint16_t{0x4700}));
 }
 
 template <class D, OMNI_IF_T_SIZE_D(D, 4)> OMNI_INLINE VFromD<D> Iota0(D d)
 {
-    return Dup128VecFromValues(d, TFromD<D>{ 0 }, TFromD<D>{ 1 }, TFromD<D>{ 2 }, TFromD<D>{ 3 });
+    return Dup128VecFromValues(d, TFromD<D>{0}, TFromD<D>{1}, TFromD<D>{2}, TFromD<D>{3});
 }
 
 template <class D, OMNI_IF_T_SIZE_D(D, 8)> OMNI_INLINE VFromD<D> Iota0(D d)
 {
-    return Dup128VecFromValues(d, TFromD<D>{ 0 }, TFromD<D>{ 1 });
+    return Dup128VecFromValues(d, TFromD<D>{0}, TFromD<D>{1});
 }
 } // namespace detail
 
@@ -905,10 +894,7 @@ namespace detail {
 #define OMNI_NEON_BUILD_ARG_OMNI_CAST_TO_U8 v.raw
 
 // Special case of u8 to u8 since vreinterpret*_u8_u8 is obviously not defined.
-template <size_t N> OMNI_INLINE Vec128<uint8_t, N> BitCastToByte(Vec128<uint8_t, N> v)
-{
-    return v;
-}
+template <size_t N> OMNI_INLINE Vec128<uint8_t, N> BitCastToByte(Vec128<uint8_t, N> v) { return v; }
 
 OMNI_NEON_DEF_FUNCTION_ALL_FLOATS(BitCastToByte, vreinterpret, _u8_, OMNI_CAST_TO_U8)
 
@@ -941,10 +927,7 @@ template <size_t N> OMNI_INLINE Vec128<uint8_t, N * 2> BitCastToByte(Vec128<bflo
 #undef OMNI_NEON_BUILD_PARAM_OMNI_CAST_TO_U8
 #undef OMNI_NEON_BUILD_ARG_OMNI_CAST_TO_U8
 
-template <class D, OMNI_IF_U8_D(D)> OMNI_INLINE VFromD<D> BitCastFromByte(D /* tag */, VFromD<D> v)
-{
-    return v;
-}
+template <class D, OMNI_IF_U8_D(D)> OMNI_INLINE VFromD<D> BitCastFromByte(D /* tag */, VFromD<D> v) { return v; }
 
 // 64-bit or less:
 
@@ -1084,7 +1067,8 @@ template <class D, OMNI_IF_BF16_D(D)> OMNI_INLINE VFromD<D> BitCastFromByte(D, V
 }
 } // namespace detail
 
-template <class D, class FromT> OMNI_API VFromD<D> BitCast(D d, Vec128<FromT, Repartition<FromT, D>().MaxLanes()> v)
+template <class D, class FromT>                                                      // codespell:ignore fromt
+OMNI_API VFromD<D> BitCast(D d, Vec128<FromT, Repartition<FromT, D>().MaxLanes()> v) // codespell:ignore fromt
 {
     return detail::BitCastFromByte(d, detail::BitCastToByte(v));
 }
@@ -1096,7 +1080,7 @@ template <class D, class FromV, OMNI_IF_V_SIZE_LE_V(FromV, 8), OMNI_IF_V_SIZE_LE
 OMNI_API VFromD<D> ResizeBitCast(D d, FromV v)
 {
     const Repartition<uint8_t, decltype(d)> du8;
-    return BitCast(d, VFromD<decltype(du8)>{ detail::BitCastToByte(v).raw });
+    return BitCast(d, VFromD<decltype(du8)>{detail::BitCastToByte(v).raw});
 }
 
 // 16-byte vector to 16-byte vector: same as BitCast
@@ -1150,10 +1134,7 @@ static OMNI_INLINE OMNI_MAYBE_UNUSED TFromV<V> GetLane(V v)
 #undef OMNI_NEON_BUILD_ARG_OMNI_GET
 } // namespace detail
 
-template <class V> OMNI_API TFromV<V> GetLane(const V v)
-{
-    return detail::GetLane<0>(v);
-}
+template <class V> OMNI_API TFromV<V> GetLane(const V v) { return detail::GetLane<0>(v); }
 
 // ------------------------------ ExtractLane
 
@@ -1265,10 +1246,10 @@ template <typename T> OMNI_API Vec128<T, 16> InsertLane(const Vec128<T, 16> v, s
 // ================================================== ARITHMETIC
 
 // ------------------------------ Addition
-OMNI_NEON_DEF_FUNCTION_ALL_TYPES(operator +, vadd, _, 2)
+OMNI_NEON_DEF_FUNCTION_ALL_TYPES(operator+, vadd, _, 2)
 
 // ------------------------------ Subtraction
-OMNI_NEON_DEF_FUNCTION_ALL_TYPES(operator -, vsub, _, 2)
+OMNI_NEON_DEF_FUNCTION_ALL_TYPES(operator-, vsub, _, 2)
 
 // ------------------------------ SumsOf8
 
@@ -1419,7 +1400,6 @@ OMNI_NEON_DEF_FUNCTION_ALL_FLOATS(Neg, vneg, _, 1)
 
 OMNI_NEON_DEF_FUNCTION_INT_8_16_32(Neg, vneg, _, 1) // i64 implemented below
 
-
 // There is no vneg for bf16, but we can cast to f16 (emulated or native).
 template <size_t N> OMNI_API Vec128<bfloat16_t, N> Neg(const Vec128<bfloat16_t, N> v)
 {
@@ -1428,15 +1408,9 @@ template <size_t N> OMNI_API Vec128<bfloat16_t, N> Neg(const Vec128<bfloat16_t, 
     return BitCast(d, Neg(BitCast(df16, v)));
 }
 
-OMNI_API Vec64<int64_t> Neg(const Vec64<int64_t> v)
-{
-    return Vec64<int64_t>(vneg_s64(v.raw));
-}
+OMNI_API Vec64<int64_t> Neg(const Vec64<int64_t> v) { return Vec64<int64_t>(vneg_s64(v.raw)); }
 
-OMNI_API Vec128<int64_t> Neg(const Vec128<int64_t> v)
-{
-    return Vec128<int64_t>(vnegq_s64(v.raw));
-}
+OMNI_API Vec128<int64_t> Neg(const Vec128<int64_t> v) { return Vec128<int64_t>(vnegq_s64(v.raw)); }
 
 // ------------------------------ SaturatedNeg
 #ifdef OMNI_NATIVE_SATURATED_NEG_8_16_32
@@ -1454,27 +1428,20 @@ OMNI_NEON_DEF_FUNCTION_INT_8_16_32(SaturatedNeg, vqneg, _, 1)
 #define OMNI_NATIVE_SATURATED_NEG_64
 #endif
 
-OMNI_API Vec64<int64_t> SaturatedNeg(const Vec64<int64_t> v)
-{
-    return Vec64<int64_t>(vqneg_s64(v.raw));
-}
+OMNI_API Vec64<int64_t> SaturatedNeg(const Vec64<int64_t> v) { return Vec64<int64_t>(vqneg_s64(v.raw)); }
 
-OMNI_API Vec128<int64_t> SaturatedNeg(const Vec128<int64_t> v)
-{
-    return Vec128<int64_t>(vqnegq_s64(v.raw));
-}
+OMNI_API Vec128<int64_t> SaturatedNeg(const Vec128<int64_t> v) { return Vec128<int64_t>(vqnegq_s64(v.raw)); }
 
 #endif
-
 
 // Customize OMNI_NEON_DEF_FUNCTION to special-case count=0 (not supported).
 #pragma push_macro("OMNI_NEON_DEF_FUNCTION")
 #undef OMNI_NEON_DEF_FUNCTION
-#define OMNI_NEON_DEF_FUNCTION(type, size, name, prefix, infix, suffix, args)                                         \
-    template <int kBits> OMNI_API Vec128<type##_t, size> name(const Vec128<type##_t, size> v)                         \
-    {                                                                                                                 \
-        return kBits == 0 ? v :                                                                                       \
-                            Vec128<type##_t, size>(OMNI_NEON_EVAL(prefix##infix##suffix, v.raw, OMNI_MAX(1, kBits))); \
+#define OMNI_NEON_DEF_FUNCTION(type, size, name, prefix, infix, suffix, args)                                          \
+    template <int kBits> OMNI_API Vec128<type##_t, size> name(const Vec128<type##_t, size> v)                          \
+    {                                                                                                                  \
+        return kBits == 0 ? v                                                                                          \
+                          : Vec128<type##_t, size>(OMNI_NEON_EVAL(prefix##infix##suffix, v.raw, OMNI_MAX(1, kBits)));  \
     }
 
 OMNI_NEON_DEF_FUNCTION_INTS_UINTS(ShiftLeft, vshl, _n_, ignored)
@@ -1502,7 +1469,7 @@ OMNI_API Vec128<T, N> RotateRight(const Vec128<T, N> v)
         return v;
 
     return Or(BitCast(d, ShiftRight<kBits>(BitCast(du, v))),
-        ShiftLeft<OMNI_MIN(kSizeInBits - 1, kSizeInBits - kBits)>(v));
+              ShiftLeft<OMNI_MIN(kSizeInBits - 1, kSizeInBits - kBits)>(v));
 }
 
 // NOTE: vxarq_u64 can be applied to uint64_t, but we do not yet have a
@@ -1510,95 +1477,95 @@ OMNI_API Vec128<T, N> RotateRight(const Vec128<T, N> v)
 
 // ------------------------------ Shl
 
-OMNI_API Vec128<uint8_t> operator << (Vec128<uint8_t> v, Vec128<uint8_t> bits)
+OMNI_API Vec128<uint8_t> operator<<(Vec128<uint8_t> v, Vec128<uint8_t> bits)
 {
     return Vec128<uint8_t>(vshlq_u8(v.raw, vreinterpretq_s8_u8(bits.raw)));
 }
 
 template <size_t N, OMNI_IF_V_SIZE_LE(uint8_t, N, 8)>
-OMNI_API Vec128<uint8_t, N> operator << (Vec128<uint8_t, N> v, Vec128<uint8_t, N> bits)
+OMNI_API Vec128<uint8_t, N> operator<<(Vec128<uint8_t, N> v, Vec128<uint8_t, N> bits)
 {
     return Vec128<uint8_t, N>(vshl_u8(v.raw, vreinterpret_s8_u8(bits.raw)));
 }
 
-OMNI_API Vec128<uint16_t> operator << (Vec128<uint16_t> v, Vec128<uint16_t> bits)
+OMNI_API Vec128<uint16_t> operator<<(Vec128<uint16_t> v, Vec128<uint16_t> bits)
 {
     return Vec128<uint16_t>(vshlq_u16(v.raw, vreinterpretq_s16_u16(bits.raw)));
 }
 
 template <size_t N, OMNI_IF_V_SIZE_LE(uint16_t, N, 8)>
-OMNI_API Vec128<uint16_t, N> operator << (Vec128<uint16_t, N> v, Vec128<uint16_t, N> bits)
+OMNI_API Vec128<uint16_t, N> operator<<(Vec128<uint16_t, N> v, Vec128<uint16_t, N> bits)
 {
     return Vec128<uint16_t, N>(vshl_u16(v.raw, vreinterpret_s16_u16(bits.raw)));
 }
 
-OMNI_API Vec128<uint32_t> operator << (Vec128<uint32_t> v, Vec128<uint32_t> bits)
+OMNI_API Vec128<uint32_t> operator<<(Vec128<uint32_t> v, Vec128<uint32_t> bits)
 {
     return Vec128<uint32_t>(vshlq_u32(v.raw, vreinterpretq_s32_u32(bits.raw)));
 }
 
 template <size_t N, OMNI_IF_V_SIZE_LE(uint32_t, N, 8)>
-OMNI_API Vec128<uint32_t, N> operator << (Vec128<uint32_t, N> v, Vec128<uint32_t, N> bits)
+OMNI_API Vec128<uint32_t, N> operator<<(Vec128<uint32_t, N> v, Vec128<uint32_t, N> bits)
 {
     return Vec128<uint32_t, N>(vshl_u32(v.raw, vreinterpret_s32_u32(bits.raw)));
 }
 
-OMNI_API Vec128<uint64_t> operator << (Vec128<uint64_t> v, Vec128<uint64_t> bits)
+OMNI_API Vec128<uint64_t> operator<<(Vec128<uint64_t> v, Vec128<uint64_t> bits)
 {
     return Vec128<uint64_t>(vshlq_u64(v.raw, vreinterpretq_s64_u64(bits.raw)));
 }
 
-OMNI_API Vec64<uint64_t> operator << (Vec64<uint64_t> v, Vec64<uint64_t> bits)
+OMNI_API Vec64<uint64_t> operator<<(Vec64<uint64_t> v, Vec64<uint64_t> bits)
 {
     return Vec64<uint64_t>(vshl_u64(v.raw, vreinterpret_s64_u64(bits.raw)));
 }
 
-OMNI_API Vec128<int8_t> operator << (Vec128<int8_t> v, Vec128<int8_t> bits)
+OMNI_API Vec128<int8_t> operator<<(Vec128<int8_t> v, Vec128<int8_t> bits)
 {
     return Vec128<int8_t>(vshlq_s8(v.raw, bits.raw));
 }
 
 template <size_t N, OMNI_IF_V_SIZE_LE(int8_t, N, 8)>
-OMNI_API Vec128<int8_t, N> operator << (Vec128<int8_t, N> v, Vec128<int8_t, N> bits)
+OMNI_API Vec128<int8_t, N> operator<<(Vec128<int8_t, N> v, Vec128<int8_t, N> bits)
 {
     return Vec128<int8_t, N>(vshl_s8(v.raw, bits.raw));
 }
 
-OMNI_API Vec128<int16_t> operator << (Vec128<int16_t> v, Vec128<int16_t> bits)
+OMNI_API Vec128<int16_t> operator<<(Vec128<int16_t> v, Vec128<int16_t> bits)
 {
     return Vec128<int16_t>(vshlq_s16(v.raw, bits.raw));
 }
 
 template <size_t N, OMNI_IF_V_SIZE_LE(int16_t, N, 8)>
-OMNI_API Vec128<int16_t, N> operator << (Vec128<int16_t, N> v, Vec128<int16_t, N> bits)
+OMNI_API Vec128<int16_t, N> operator<<(Vec128<int16_t, N> v, Vec128<int16_t, N> bits)
 {
     return Vec128<int16_t, N>(vshl_s16(v.raw, bits.raw));
 }
 
-OMNI_API Vec128<int32_t> operator << (Vec128<int32_t> v, Vec128<int32_t> bits)
+OMNI_API Vec128<int32_t> operator<<(Vec128<int32_t> v, Vec128<int32_t> bits)
 {
     return Vec128<int32_t>(vshlq_s32(v.raw, bits.raw));
 }
 
 template <size_t N, OMNI_IF_V_SIZE_LE(int32_t, N, 8)>
-OMNI_API Vec128<int32_t, N> operator << (Vec128<int32_t, N> v, Vec128<int32_t, N> bits)
+OMNI_API Vec128<int32_t, N> operator<<(Vec128<int32_t, N> v, Vec128<int32_t, N> bits)
 {
     return Vec128<int32_t, N>(vshl_s32(v.raw, bits.raw));
 }
 
-OMNI_API Vec128<int64_t> operator << (Vec128<int64_t> v, Vec128<int64_t> bits)
+OMNI_API Vec128<int64_t> operator<<(Vec128<int64_t> v, Vec128<int64_t> bits)
 {
     return Vec128<int64_t>(vshlq_s64(v.raw, bits.raw));
 }
 
-OMNI_API Vec64<int64_t> operator << (Vec64<int64_t> v, Vec64<int64_t> bits)
+OMNI_API Vec64<int64_t> operator<<(Vec64<int64_t> v, Vec64<int64_t> bits)
 {
     return Vec64<int64_t>(vshl_s64(v.raw, bits.raw));
 }
 
 // ------------------------------ Shr (Neg)
 
-OMNI_API Vec128<uint8_t> operator >> (Vec128<uint8_t> v, Vec128<uint8_t> bits)
+OMNI_API Vec128<uint8_t> operator>>(Vec128<uint8_t> v, Vec128<uint8_t> bits)
 {
     const RebindToSigned<DFromV<decltype(v)>> di;
     const int8x16_t neg_bits = Neg(BitCast(di, bits)).raw;
@@ -1606,14 +1573,14 @@ OMNI_API Vec128<uint8_t> operator >> (Vec128<uint8_t> v, Vec128<uint8_t> bits)
 }
 
 template <size_t N, OMNI_IF_V_SIZE_LE(uint8_t, N, 8)>
-OMNI_API Vec128<uint8_t, N> operator >> (Vec128<uint8_t, N> v, Vec128<uint8_t, N> bits)
+OMNI_API Vec128<uint8_t, N> operator>>(Vec128<uint8_t, N> v, Vec128<uint8_t, N> bits)
 {
     const RebindToSigned<DFromV<decltype(v)>> di;
     const int8x8_t neg_bits = Neg(BitCast(di, bits)).raw;
     return Vec128<uint8_t, N>(vshl_u8(v.raw, neg_bits));
 }
 
-OMNI_API Vec128<uint16_t> operator >> (Vec128<uint16_t> v, Vec128<uint16_t> bits)
+OMNI_API Vec128<uint16_t> operator>>(Vec128<uint16_t> v, Vec128<uint16_t> bits)
 {
     const RebindToSigned<DFromV<decltype(v)>> di;
     const int16x8_t neg_bits = Neg(BitCast(di, bits)).raw;
@@ -1621,14 +1588,14 @@ OMNI_API Vec128<uint16_t> operator >> (Vec128<uint16_t> v, Vec128<uint16_t> bits
 }
 
 template <size_t N, OMNI_IF_V_SIZE_LE(uint16_t, N, 8)>
-OMNI_API Vec128<uint16_t, N> operator >> (Vec128<uint16_t, N> v, Vec128<uint16_t, N> bits)
+OMNI_API Vec128<uint16_t, N> operator>>(Vec128<uint16_t, N> v, Vec128<uint16_t, N> bits)
 {
     const RebindToSigned<DFromV<decltype(v)>> di;
     const int16x4_t neg_bits = Neg(BitCast(di, bits)).raw;
     return Vec128<uint16_t, N>(vshl_u16(v.raw, neg_bits));
 }
 
-OMNI_API Vec128<uint32_t> operator >> (Vec128<uint32_t> v, Vec128<uint32_t> bits)
+OMNI_API Vec128<uint32_t> operator>>(Vec128<uint32_t> v, Vec128<uint32_t> bits)
 {
     const RebindToSigned<DFromV<decltype(v)>> di;
     const int32x4_t neg_bits = Neg(BitCast(di, bits)).raw;
@@ -1636,66 +1603,66 @@ OMNI_API Vec128<uint32_t> operator >> (Vec128<uint32_t> v, Vec128<uint32_t> bits
 }
 
 template <size_t N, OMNI_IF_V_SIZE_LE(uint32_t, N, 8)>
-OMNI_API Vec128<uint32_t, N> operator >> (Vec128<uint32_t, N> v, Vec128<uint32_t, N> bits)
+OMNI_API Vec128<uint32_t, N> operator>>(Vec128<uint32_t, N> v, Vec128<uint32_t, N> bits)
 {
     const RebindToSigned<DFromV<decltype(v)>> di;
     const int32x2_t neg_bits = Neg(BitCast(di, bits)).raw;
     return Vec128<uint32_t, N>(vshl_u32(v.raw, neg_bits));
 }
 
-OMNI_API Vec128<uint64_t> operator >> (Vec128<uint64_t> v, Vec128<uint64_t> bits)
+OMNI_API Vec128<uint64_t> operator>>(Vec128<uint64_t> v, Vec128<uint64_t> bits)
 {
     const RebindToSigned<DFromV<decltype(v)>> di;
     const int64x2_t neg_bits = Neg(BitCast(di, bits)).raw;
     return Vec128<uint64_t>(vshlq_u64(v.raw, neg_bits));
 }
 
-OMNI_API Vec64<uint64_t> operator >> (Vec64<uint64_t> v, Vec64<uint64_t> bits)
+OMNI_API Vec64<uint64_t> operator>>(Vec64<uint64_t> v, Vec64<uint64_t> bits)
 {
     const RebindToSigned<DFromV<decltype(v)>> di;
     const int64x1_t neg_bits = Neg(BitCast(di, bits)).raw;
     return Vec64<uint64_t>(vshl_u64(v.raw, neg_bits));
 }
 
-OMNI_API Vec128<int8_t> operator >> (Vec128<int8_t> v, Vec128<int8_t> bits)
+OMNI_API Vec128<int8_t> operator>>(Vec128<int8_t> v, Vec128<int8_t> bits)
 {
     return Vec128<int8_t>(vshlq_s8(v.raw, Neg(bits).raw));
 }
 
 template <size_t N, OMNI_IF_V_SIZE_LE(int8_t, N, 8)>
-OMNI_API Vec128<int8_t, N> operator >> (Vec128<int8_t, N> v, Vec128<int8_t, N> bits)
+OMNI_API Vec128<int8_t, N> operator>>(Vec128<int8_t, N> v, Vec128<int8_t, N> bits)
 {
     return Vec128<int8_t, N>(vshl_s8(v.raw, Neg(bits).raw));
 }
 
-OMNI_API Vec128<int16_t> operator >> (Vec128<int16_t> v, Vec128<int16_t> bits)
+OMNI_API Vec128<int16_t> operator>>(Vec128<int16_t> v, Vec128<int16_t> bits)
 {
     return Vec128<int16_t>(vshlq_s16(v.raw, Neg(bits).raw));
 }
 
 template <size_t N, OMNI_IF_V_SIZE_LE(int16_t, N, 8)>
-OMNI_API Vec128<int16_t, N> operator >> (Vec128<int16_t, N> v, Vec128<int16_t, N> bits)
+OMNI_API Vec128<int16_t, N> operator>>(Vec128<int16_t, N> v, Vec128<int16_t, N> bits)
 {
     return Vec128<int16_t, N>(vshl_s16(v.raw, Neg(bits).raw));
 }
 
-OMNI_API Vec128<int32_t> operator >> (Vec128<int32_t> v, Vec128<int32_t> bits)
+OMNI_API Vec128<int32_t> operator>>(Vec128<int32_t> v, Vec128<int32_t> bits)
 {
     return Vec128<int32_t>(vshlq_s32(v.raw, Neg(bits).raw));
 }
 
 template <size_t N, OMNI_IF_V_SIZE_LE(int32_t, N, 8)>
-OMNI_API Vec128<int32_t, N> operator >> (Vec128<int32_t, N> v, Vec128<int32_t, N> bits)
+OMNI_API Vec128<int32_t, N> operator>>(Vec128<int32_t, N> v, Vec128<int32_t, N> bits)
 {
     return Vec128<int32_t, N>(vshl_s32(v.raw, Neg(bits).raw));
 }
 
-OMNI_API Vec128<int64_t> operator >> (Vec128<int64_t> v, Vec128<int64_t> bits)
+OMNI_API Vec128<int64_t> operator>>(Vec128<int64_t> v, Vec128<int64_t> bits)
 {
     return Vec128<int64_t>(vshlq_s64(v.raw, Neg(bits).raw));
 }
 
-OMNI_API Vec64<int64_t> operator >> (Vec64<int64_t> v, Vec64<int64_t> bits)
+OMNI_API Vec64<int64_t> operator>>(Vec64<int64_t> v, Vec64<int64_t> bits)
 {
     return Vec64<int64_t>(vshl_s64(v.raw, Neg(bits).raw));
 }
@@ -1840,8 +1807,7 @@ OMNI_NEON_DEF_FUNCTION_ALL_FLOATS(ApproximateReciprocal, vrecpe, _, 1)
 #define OMNI_NATIVE_F64_APPROX_RECIP
 #endif
 
-OMNI_NEON_DEF_FUNCTION_ALL_FLOATS(operator /, vdiv, _, 2)
-
+OMNI_NEON_DEF_FUNCTION_ALL_FLOATS(operator/, vdiv, _, 2)
 
 OMNI_NEON_DEF_FUNCTION_ALL_FLOATS(AbsDiff, vabd, _, 2)
 
@@ -2016,7 +1982,6 @@ template <typename T, size_t N, OMNI_IF_FLOAT(T)> OMNI_API Vec128<T, N> Xor(cons
     return BitCast(d, BitCast(du, a) ^ BitCast(du, b));
 }
 
-
 template <typename T, size_t N> OMNI_API Vec128<T, N> Xor3(Vec128<T, N> x1, Vec128<T, N> x2, Vec128<T, N> x3)
 {
     return Xor(x1, Xor(x2, x3));
@@ -2049,10 +2014,7 @@ OMNI_API Vec128<T, N> IfVecThenElse(Vec128<T, N> mask, Vec128<T, N> yes, Vec128<
 #define OMNI_NATIVE_BITWISE_IF_THEN_ELSE
 #endif
 
-template <class V> OMNI_API V BitwiseIfThenElse(V mask, V yes, V no)
-{
-    return IfVecThenElse(mask, yes, no);
-}
+template <class V> OMNI_API V BitwiseIfThenElse(V mask, V yes, V no) { return IfVecThenElse(mask, yes, no); }
 
 // ------------------------------ Operator overloads (internal-only if float)
 
@@ -2061,12 +2023,12 @@ template <typename T, size_t N> OMNI_API Vec128<T, N> operator&(const Vec128<T, 
     return And(a, b);
 }
 
-template <typename T, size_t N> OMNI_API Vec128<T, N> operator | (const Vec128<T, N> a, const Vec128<T, N> b)
+template <typename T, size_t N> OMNI_API Vec128<T, N> operator|(const Vec128<T, N> a, const Vec128<T, N> b)
 {
     return Or(a, b);
 }
 
-template <typename T, size_t N> OMNI_API Vec128<T, N> operator ^ (const Vec128<T, N> a, const Vec128<T, N> b)
+template <typename T, size_t N> OMNI_API Vec128<T, N> operator^(const Vec128<T, N> a, const Vec128<T, N> b)
 {
     return Xor(a, b);
 }
@@ -2143,7 +2105,7 @@ OMNI_API MFromD<DTo> RebindMask(DTo /* tag */, Mask128<TFrom, NFrom> m)
 
 #define OMNI_NEON_BUILD_TPL_OMNI_IF
 #define OMNI_NEON_BUILD_RET_OMNI_IF(type, size) Vec128<type##_t, size>
-#define OMNI_NEON_BUILD_PARAM_OMNI_IF(type, size) \
+#define OMNI_NEON_BUILD_PARAM_OMNI_IF(type, size)                                                                      \
     const Mask128<type##_t, size> mask, const Vec128<type##_t, size> yes, const Vec128<type##_t, size> no
 #define OMNI_NEON_BUILD_ARG_OMNI_IF mask.raw, yes.raw, no.raw
 
@@ -2240,35 +2202,17 @@ template <typename T, size_t N> OMNI_API Mask128<T, N> Xor(const Mask128<T, N> a
     return MaskFromVec(Xor(VecFromMask(d, a), VecFromMask(d, b)));
 }
 
-OMNI_API Vec64<uint32_t> Shuffle2301(const Vec64<uint32_t> v)
-{
-    return Vec64<uint32_t>(vrev64_u32(v.raw));
-}
+OMNI_API Vec64<uint32_t> Shuffle2301(const Vec64<uint32_t> v) { return Vec64<uint32_t>(vrev64_u32(v.raw)); }
 
-OMNI_API Vec64<int32_t> Shuffle2301(const Vec64<int32_t> v)
-{
-    return Vec64<int32_t>(vrev64_s32(v.raw));
-}
+OMNI_API Vec64<int32_t> Shuffle2301(const Vec64<int32_t> v) { return Vec64<int32_t>(vrev64_s32(v.raw)); }
 
-OMNI_API Vec64<float> Shuffle2301(const Vec64<float> v)
-{
-    return Vec64<float>(vrev64_f32(v.raw));
-}
+OMNI_API Vec64<float> Shuffle2301(const Vec64<float> v) { return Vec64<float>(vrev64_f32(v.raw)); }
 
-OMNI_API Vec128<uint32_t> Shuffle2301(const Vec128<uint32_t> v)
-{
-    return Vec128<uint32_t>(vrev64q_u32(v.raw));
-}
+OMNI_API Vec128<uint32_t> Shuffle2301(const Vec128<uint32_t> v) { return Vec128<uint32_t>(vrev64q_u32(v.raw)); }
 
-OMNI_API Vec128<int32_t> Shuffle2301(const Vec128<int32_t> v)
-{
-    return Vec128<int32_t>(vrev64q_s32(v.raw));
-}
+OMNI_API Vec128<int32_t> Shuffle2301(const Vec128<int32_t> v) { return Vec128<int32_t>(vrev64q_s32(v.raw)); }
 
-OMNI_API Vec128<float> Shuffle2301(const Vec128<float> v)
-{
-    return Vec128<float>(vrev64q_f32(v.raw));
-}
+OMNI_API Vec128<float> Shuffle2301(const Vec128<float> v) { return Vec128<float>(vrev64q_f32(v.raw)); }
 
 #define OMNI_NEON_BUILD_TPL_OMNI_COMPARE
 #define OMNI_NEON_BUILD_RET_OMNI_COMPARE(type, size) Mask128<type##_t, size>
@@ -2286,20 +2230,17 @@ OMNI_API Vec128<uint64_t, 1> EqU64(const Vec128<double, 1> a, const Vec128<doubl
     return Vec128<uint64_t, 1>(vceq_f64(a.raw, b.raw));
 }
 
-OMNI_NEON_DEF_FUNCTION_ALL_FLOATS(operator ==, vceq, _, OMNI_COMPARE)
+OMNI_NEON_DEF_FUNCTION_ALL_FLOATS(operator==, vceq, _, OMNI_COMPARE)
 
-OMNI_NEON_DEF_FUNCTION_INTS_UINTS(operator ==, vceq, _, OMNI_COMPARE)
+OMNI_NEON_DEF_FUNCTION_INTS_UINTS(operator==, vceq, _, OMNI_COMPARE)
 
+OMNI_NEON_DEF_FUNCTION_INTS_UINTS(operator<, vclt, _, OMNI_COMPARE)
 
-OMNI_NEON_DEF_FUNCTION_INTS_UINTS(operator <, vclt, _, OMNI_COMPARE)
+OMNI_NEON_DEF_FUNCTION_ALL_FLOATS(operator<, vclt, _, OMNI_COMPARE)
 
+OMNI_NEON_DEF_FUNCTION_INTS_UINTS(operator<=, vcle, _, OMNI_COMPARE)
 
-OMNI_NEON_DEF_FUNCTION_ALL_FLOATS(operator <, vclt, _, OMNI_COMPARE)
-
-OMNI_NEON_DEF_FUNCTION_INTS_UINTS(operator <=, vcle, _, OMNI_COMPARE)
-
-
-OMNI_NEON_DEF_FUNCTION_ALL_FLOATS(operator <=, vcle, _, OMNI_COMPARE)
+OMNI_NEON_DEF_FUNCTION_ALL_FLOATS(operator<=, vcle, _, OMNI_COMPARE)
 
 #undef OMNI_NEON_BUILD_TPL_OMNI_COMPARE
 #undef OMNI_NEON_BUILD_RET_OMNI_COMPARE
@@ -2308,26 +2249,23 @@ OMNI_NEON_DEF_FUNCTION_ALL_FLOATS(operator <=, vcle, _, OMNI_COMPARE)
 
 #pragma push_macro("OMNI_NEON_DEF_FUNCTION")
 #undef OMNI_NEON_DEF_FUNCTION
-#define OMNI_NEON_DEF_FUNCTION(type, size, name, prefix, infix, suffix, args)                 \
-    OMNI_API Mask128<type##_t, size> name(Vec128<type##_t, size> a, Vec128<type##_t, size> b) \
-    {                                                                                         \
-        return Not(a == b);                                                                   \
-    }
+#define OMNI_NEON_DEF_FUNCTION(type, size, name, prefix, infix, suffix, args)                                          \
+    OMNI_API Mask128<type##_t, size> name(Vec128<type##_t, size> a, Vec128<type##_t, size> b) { return Not(a == b); }
 
-OMNI_NEON_DEF_FUNCTION_ALL_TYPES(operator !=, ignored, ignored, ignored)
+OMNI_NEON_DEF_FUNCTION_ALL_TYPES(operator!=, ignored, ignored, ignored)
 
 #pragma pop_macro("OMNI_NEON_DEF_FUNCTION")
 
 // ------------------------------ Reversed comparisons
 
-template <typename T, size_t N> OMNI_API Mask128<T, N> operator > (Vec128<T, N> a, Vec128<T, N> b)
+template <typename T, size_t N> OMNI_API Mask128<T, N> operator>(Vec128<T, N> a, Vec128<T, N> b)
 {
-    return operator < (b, a);
+    return operator<(b, a);
 }
 
-template <typename T, size_t N> OMNI_API Mask128<T, N> operator >= (Vec128<T, N> a, Vec128<T, N> b)
+template <typename T, size_t N> OMNI_API Mask128<T, N> operator>=(Vec128<T, N> a, Vec128<T, N> b)
 {
-    return operator <= (b, a);
+    return operator<=(b, a);
 }
 
 // ------------------------------ FirstN (Iota, Lt)
@@ -2354,25 +2292,13 @@ OMNI_NEON_DEF_FUNCTION_INTS_UINTS(TestBit, vtst, _, OMNI_TESTBIT)
 #undef OMNI_NEON_BUILD_ARG_OMNI_TESTBIT
 
 // ------------------------------ Abs i64 (IfThenElse, BroadcastSignBit)
-OMNI_API Vec128<int64_t> Abs(const Vec128<int64_t> v)
-{
-    return Vec128<int64_t>(vabsq_s64(v.raw));
-}
+OMNI_API Vec128<int64_t> Abs(const Vec128<int64_t> v) { return Vec128<int64_t>(vabsq_s64(v.raw)); }
 
-OMNI_API Vec64<int64_t> Abs(const Vec64<int64_t> v)
-{
-    return Vec64<int64_t>(vabs_s64(v.raw));
-}
+OMNI_API Vec64<int64_t> Abs(const Vec64<int64_t> v) { return Vec64<int64_t>(vabs_s64(v.raw)); }
 
-OMNI_API Vec128<int64_t> SaturatedAbs(const Vec128<int64_t> v)
-{
-    return Vec128<int64_t>(vqabsq_s64(v.raw));
-}
+OMNI_API Vec128<int64_t> SaturatedAbs(const Vec128<int64_t> v) { return Vec128<int64_t>(vqabsq_s64(v.raw)); }
 
-OMNI_API Vec64<int64_t> SaturatedAbs(const Vec64<int64_t> v)
-{
-    return Vec64<int64_t>(vqabs_s64(v.raw));
-}
+OMNI_API Vec64<int64_t> SaturatedAbs(const Vec64<int64_t> v) { return Vec64<int64_t>(vqabs_s64(v.raw)); }
 
 // ------------------------------ Min (IfThenElse, BroadcastSignBit)
 
@@ -2392,19 +2318,11 @@ template <size_t N> OMNI_API Vec128<int64_t, N> Min(Vec128<int64_t, N> a, Vec128
     return IfThenElse(b < a, b, a);
 }
 
-
 OMNI_NEON_DEF_FUNCTION_FLOAT_16_32(Min, vminnm, _, 2)
 
+OMNI_API Vec64<double> Min(Vec64<double> a, Vec64<double> b) { return Vec64<double>(vminnm_f64(a.raw, b.raw)); }
 
-OMNI_API Vec64<double> Min(Vec64<double> a, Vec64<double> b)
-{
-    return Vec64<double>(vminnm_f64(a.raw, b.raw));
-}
-
-OMNI_API Vec128<double> Min(Vec128<double> a, Vec128<double> b)
-{
-    return Vec128<double>(vminnmq_f64(a.raw, b.raw));
-}
+OMNI_API Vec128<double> Min(Vec128<double> a, Vec128<double> b) { return Vec128<double>(vminnmq_f64(a.raw, b.raw)); }
 
 OMNI_NEON_DEF_FUNCTION_UINT_8_16_32(Max, vmax, _, 2)
 
@@ -2421,20 +2339,11 @@ template <size_t N> OMNI_API Vec128<int64_t, N> Max(Vec128<int64_t, N> a, Vec128
     return IfThenElse(b < a, a, b);
 }
 
-
 OMNI_NEON_DEF_FUNCTION_FLOAT_16_32(Max, vmaxnm, _, 2)
 
+OMNI_API Vec64<double> Max(Vec64<double> a, Vec64<double> b) { return Vec64<double>(vmaxnm_f64(a.raw, b.raw)); }
 
-OMNI_API Vec64<double> Max(Vec64<double> a, Vec64<double> b)
-{
-    return Vec64<double>(vmaxnm_f64(a.raw, b.raw));
-}
-
-OMNI_API Vec128<double> Max(Vec128<double> a, Vec128<double> b)
-{
-    return Vec128<double>(vmaxnmq_f64(a.raw, b.raw));
-}
-
+OMNI_API Vec128<double> Max(Vec128<double> a, Vec128<double> b) { return Vec128<double>(vmaxnmq_f64(a.raw, b.raw)); }
 
 // ================================================== MEMORY
 // UGet
@@ -2685,10 +2594,7 @@ template <class D, OMNI_NEON_IF_EMULATED_D(D)> OMNI_API VFromD<D> LoadU(D d, con
 }
 
 // On Arm, Load is the same as LoadU.
-template <class D> OMNI_API VFromD<D> Load(D d, const TFromD<D> *OMNI_RESTRICT p)
-{
-    return LoadU(d, p);
-}
+template <class D> OMNI_API VFromD<D> Load(D d, const TFromD<D> *OMNI_RESTRICT p) { return LoadU(d, p); }
 
 template <class D> OMNI_API VFromD<D> MaskedLoad(MFromD<D> m, D d, const TFromD<D> *OMNI_RESTRICT aligned)
 {
@@ -2868,7 +2774,6 @@ OMNI_API void StoreU(VFromD<D> v, D d, TFromD<D> *OMNI_RESTRICT p)
     CopyBytes<4>(&buf, p);
 }
 
-
 template <class D, OMNI_IF_V_SIZE_D(D, 2), OMNI_IF_U16_D(D)>
 OMNI_API void StoreU(Vec16<uint16_t> v, D, uint16_t *OMNI_RESTRICT p)
 {
@@ -2917,10 +2822,7 @@ OMNI_DIAGNOSTICS_OFF(disable : 4701, ignored "-Wmaybe-uninitialized")
 #endif
 
 // On Arm, Store is the same as StoreU.
-template <class D> OMNI_API void Store(VFromD<D> v, D d, TFromD<D> *OMNI_RESTRICT aligned)
-{
-    StoreU(v, d, aligned);
-}
+template <class D> OMNI_API void Store(VFromD<D> v, D d, TFromD<D> *OMNI_RESTRICT aligned) { StoreU(v, d, aligned); }
 
 OMNI_DIAGNOSTICS(pop)
 
@@ -3041,16 +2943,16 @@ OMNI_INLINE Vec64<uint64_t> ConvertFToU(D /* tag */, Vec64<double> v)
 } // namespace detail
 
 template <class D, OMNI_IF_SIGNED_D(D),
-    OMNI_IF_T_SIZE_ONE_OF_D(D,
-    (1 << 4) | ((OMNI_ARCH_ARM_A64 && OMNI_HAVE_FLOAT16) ? (1 << 2) : 0) | (OMNI_HAVE_FLOAT64 ? (1 << 8) : 0))>
+          OMNI_IF_T_SIZE_ONE_OF_D(D, (1 << 4) | ((OMNI_ARCH_ARM_A64 && OMNI_HAVE_FLOAT16) ? (1 << 2) : 0) |
+                                         (OMNI_HAVE_FLOAT64 ? (1 << 8) : 0))>
 OMNI_API VFromD<D> ConvertTo(D di, VFromD<RebindToFloat<D>> v)
 {
     return detail::ConvertFToI(di, v);
 }
 
 template <class D, OMNI_IF_UNSIGNED_D(D),
-    OMNI_IF_T_SIZE_ONE_OF_D(D,
-    (1 << 4) | ((OMNI_ARCH_ARM_A64 && OMNI_HAVE_FLOAT16) ? (1 << 2) : 0) | (OMNI_HAVE_FLOAT64 ? (1 << 8) : 0))>
+          OMNI_IF_T_SIZE_ONE_OF_D(D, (1 << 4) | ((OMNI_ARCH_ARM_A64 && OMNI_HAVE_FLOAT16) ? (1 << 2) : 0) |
+                                         (OMNI_HAVE_FLOAT64 ? (1 << 8) : 0))>
 OMNI_API VFromD<D> ConvertTo(D du, VFromD<RebindToFloat<D>> v)
 {
     return detail::ConvertFToU(du, v);
@@ -3161,7 +3063,7 @@ OMNI_API VFromD<D> PromoteTo(D d, VFromD<Rebind<uint32_t, D>> v)
 // U8/U16 to U64/I64: First, zero-extend to U32, and then zero-extend to
 // TFromD<D>
 template <class D, class V, OMNI_IF_UI64_D(D), OMNI_IF_LANES_D(D, OMNI_MAX_LANES_V(V)), OMNI_IF_UNSIGNED_V(V),
-    OMNI_IF_T_SIZE_ONE_OF_V(V, (1 << 1) | (1 << 2))>
+          OMNI_IF_T_SIZE_ONE_OF_V(V, (1 << 1) | (1 << 2))>
 OMNI_API VFromD<D> PromoteTo(D d, V v)
 {
     const Rebind<uint32_t, decltype(d)> du32;
@@ -3217,7 +3119,7 @@ OMNI_API VFromD<D> PromoteTo(D /* tag */, VFromD<Rebind<int32_t, D>> v)
 
 // I8/I16 to I64: First, promote to I32, and then promote to I64
 template <class D, class V, OMNI_IF_I64_D(D), OMNI_IF_LANES_D(D, OMNI_MAX_LANES_V(V)), OMNI_IF_SIGNED_V(V),
-    OMNI_IF_T_SIZE_ONE_OF_V(V, (1 << 1) | (1 << 2))>
+          OMNI_IF_T_SIZE_ONE_OF_V(V, (1 << 1) | (1 << 2))>
 OMNI_API VFromD<D> PromoteTo(D d, V v)
 {
     const Rebind<int32_t, decltype(d)> di32;
@@ -3583,7 +3485,7 @@ template <class D, OMNI_IF_F32_D(D)> OMNI_API VFromD<D> DemoteTo(D df32, VFromD<
 
     const auto k2p64_63 = Set(df64, 27670116110564327424.0);
     const auto f64_hi52 = Xor(BitCast(df64, ShiftRight<12>(BitCast(du64, v))), k2p64_63) - k2p64_63;
-    const auto f64_lo12 = ConvertTo(df64, And(BitCast(du64, v), Set(du64, uint64_t{ 0x00000FFF })));
+    const auto f64_lo12 = ConvertTo(df64, And(BitCast(du64, v), Set(du64, uint64_t{0x00000FFF})));
 
     const auto f64_sum = f64_hi52 + f64_lo12;
     const auto f64_carry = (f64_hi52 - f64_sum) + f64_lo12;
@@ -3603,7 +3505,7 @@ template <class D, OMNI_IF_F32_D(D)> OMNI_API VFromD<D> DemoteTo(D df32, VFromD<
 
     const auto k2p64 = Set(df64, 18446744073709551616.0);
     const auto f64_hi52 = Or(BitCast(df64, ShiftRight<12>(v)), k2p64) - k2p64;
-    const auto f64_lo12 = ConvertTo(df64, And(v, Set(du64, uint64_t{ 0x00000FFF })));
+    const auto f64_lo12 = ConvertTo(df64, And(v, Set(du64, uint64_t{0x00000FFF})));
 
     const auto f64_sum = f64_hi52 + f64_lo12;
     const auto f64_carry = (f64_hi52 - f64_sum) + f64_lo12;
@@ -3646,20 +3548,14 @@ OMNI_NEON_DEF_FUNCTION_ALL_FLOATS(Floor, vrndm, _, 1)
 // ------------------------------ CeilInt/FloorInt
 #if OMNI_ARCH_ARM_A64
 
-OMNI_API Vec128<int32_t> FloorInt(const Vec128<float> v)
-{
-    return Vec128<int32_t>(vcvtmq_s32_f32(v.raw));
-}
+OMNI_API Vec128<int32_t> FloorInt(const Vec128<float> v) { return Vec128<int32_t>(vcvtmq_s32_f32(v.raw)); }
 
 template <size_t N, OMNI_IF_V_SIZE_LE(float, N, 8)> OMNI_API Vec128<int32_t, N> FloorInt(const Vec128<float, N> v)
 {
     return Vec128<int32_t, N>(vcvtm_s32_f32(v.raw));
 }
 
-OMNI_API Vec128<int64_t> FloorInt(const Vec128<double> v)
-{
-    return Vec128<int64_t>(vcvtmq_s64_f64(v.raw));
-}
+OMNI_API Vec128<int64_t> FloorInt(const Vec128<double> v) { return Vec128<int64_t>(vcvtmq_s64_f64(v.raw)); }
 
 template <size_t N, OMNI_IF_V_SIZE_LE(double, N, 8)> OMNI_API Vec128<int64_t, N> FloorInt(const Vec128<double, N> v)
 {
@@ -3669,67 +3565,34 @@ template <size_t N, OMNI_IF_V_SIZE_LE(double, N, 8)> OMNI_API Vec128<int64_t, N>
 #endif // OMNI_ARCH_ARM_A64
 
 // ------------------------------ Floating-point classification
-template <typename T, size_t N> OMNI_API Mask128<T, N> IsNaN(const Vec128<T, N> v)
-{
-    return v != v;
-}
+template <typename T, size_t N> OMNI_API Mask128<T, N> IsNaN(const Vec128<T, N> v) { return v != v; }
 
 template <typename T, size_t N, OMNI_IF_V_SIZE_LE(T, N, 8)> OMNI_API Vec128<T, N / 2> LowerHalf(Vec128<T, N> v)
 {
     return Vec128<T, N / 2>(v.raw);
 }
 
-OMNI_API Vec64<uint8_t> LowerHalf(Vec128<uint8_t> v)
-{
-    return Vec64<uint8_t>(vget_low_u8(v.raw));
-}
+OMNI_API Vec64<uint8_t> LowerHalf(Vec128<uint8_t> v) { return Vec64<uint8_t>(vget_low_u8(v.raw)); }
 
-OMNI_API Vec64<uint16_t> LowerHalf(Vec128<uint16_t> v)
-{
-    return Vec64<uint16_t>(vget_low_u16(v.raw));
-}
+OMNI_API Vec64<uint16_t> LowerHalf(Vec128<uint16_t> v) { return Vec64<uint16_t>(vget_low_u16(v.raw)); }
 
-OMNI_API Vec64<uint32_t> LowerHalf(Vec128<uint32_t> v)
-{
-    return Vec64<uint32_t>(vget_low_u32(v.raw));
-}
+OMNI_API Vec64<uint32_t> LowerHalf(Vec128<uint32_t> v) { return Vec64<uint32_t>(vget_low_u32(v.raw)); }
 
-OMNI_API Vec64<uint64_t> LowerHalf(Vec128<uint64_t> v)
-{
-    return Vec64<uint64_t>(vget_low_u64(v.raw));
-}
+OMNI_API Vec64<uint64_t> LowerHalf(Vec128<uint64_t> v) { return Vec64<uint64_t>(vget_low_u64(v.raw)); }
 
-OMNI_API Vec64<int8_t> LowerHalf(Vec128<int8_t> v)
-{
-    return Vec64<int8_t>(vget_low_s8(v.raw));
-}
+OMNI_API Vec64<int8_t> LowerHalf(Vec128<int8_t> v) { return Vec64<int8_t>(vget_low_s8(v.raw)); }
 
-OMNI_API Vec64<int16_t> LowerHalf(Vec128<int16_t> v)
-{
-    return Vec64<int16_t>(vget_low_s16(v.raw));
-}
+OMNI_API Vec64<int16_t> LowerHalf(Vec128<int16_t> v) { return Vec64<int16_t>(vget_low_s16(v.raw)); }
 
-OMNI_API Vec64<int32_t> LowerHalf(Vec128<int32_t> v)
-{
-    return Vec64<int32_t>(vget_low_s32(v.raw));
-}
+OMNI_API Vec64<int32_t> LowerHalf(Vec128<int32_t> v) { return Vec64<int32_t>(vget_low_s32(v.raw)); }
 
-OMNI_API Vec64<int64_t> LowerHalf(Vec128<int64_t> v)
-{
-    return Vec64<int64_t>(vget_low_s64(v.raw));
-}
+OMNI_API Vec64<int64_t> LowerHalf(Vec128<int64_t> v) { return Vec64<int64_t>(vget_low_s64(v.raw)); }
 
-OMNI_API Vec64<float> LowerHalf(Vec128<float> v)
-{
-    return Vec64<float>(vget_low_f32(v.raw));
-}
+OMNI_API Vec64<float> LowerHalf(Vec128<float> v) { return Vec64<float>(vget_low_f32(v.raw)); }
 
 #if OMNI_HAVE_FLOAT64
 
-OMNI_API Vec64<double> LowerHalf(Vec128<double> v)
-{
-    return Vec64<double>(vget_low_f64(v.raw));
-}
+OMNI_API Vec64<double> LowerHalf(Vec128<double> v) { return Vec64<double>(vget_low_f64(v.raw)); }
 
 #endif // OMNI_HAVE_FLOAT64
 
@@ -3741,10 +3604,7 @@ OMNI_API VFromD<Half<DFromV<V>>> LowerHalf(V v)
     return BitCast(dh, LowerHalf(BitCast(du, v)));
 }
 
-template <class DH> OMNI_API VFromD<DH> LowerHalf(DH /* tag */, VFromD<Twice<DH>> v)
-{
-    return LowerHalf(v);
-}
+template <class DH> OMNI_API VFromD<DH> LowerHalf(DH /* tag */, VFromD<Twice<DH>> v) { return LowerHalf(v); }
 
 // ------------------------------ CombineShiftRightBytes
 
@@ -3768,43 +3628,36 @@ OMNI_API Vec64<T> CombineShiftRightBytes(D d, Vec64<T> hi, Vec64<T> lo)
     return BitCast(d, VFromD<decltype(d8)>(v8));
 }
 
-
 namespace detail {
 template <int kBytes> struct ShiftLeftBytesT {
     // Full
-    template <class T> OMNI_INLINE Vec128<T> operator () (const Vec128<T> v)
+    template <class T> OMNI_INLINE Vec128<T> operator()(const Vec128<T> v)
     {
         const Full128<T> d;
         return CombineShiftRightBytes<16 - kBytes>(d, v, Zero(d));
     }
 
     // Partial
-    template <class T, size_t N, OMNI_IF_V_SIZE_LE(T, N, 8)> OMNI_INLINE Vec128<T, N> operator () (const Vec128<T, N> v)
+    template <class T, size_t N, OMNI_IF_V_SIZE_LE(T, N, 8)> OMNI_INLINE Vec128<T, N> operator()(const Vec128<T, N> v)
     {
         // Expand to 64-bit so we only use the native EXT instruction.
         const Full64<T> d64;
         const auto zero64 = Zero(d64);
-        const decltype(zero64)v64(v.raw);
+        const decltype(zero64) v64(v.raw);
         return Vec128<T, N>(CombineShiftRightBytes<8 - kBytes>(d64, v64, zero64).raw);
     }
 };
 
 template <> struct ShiftLeftBytesT<0> {
-    template <class T, size_t N> OMNI_INLINE Vec128<T, N> operator () (const Vec128<T, N> v)
-    {
-        return v;
-    }
+    template <class T, size_t N> OMNI_INLINE Vec128<T, N> operator()(const Vec128<T, N> v) { return v; }
 };
 
 template <> struct ShiftLeftBytesT<0xFF> {
-    template <class T, size_t N> OMNI_INLINE Vec128<T, N> operator () (const Vec128<T, N> v)
-    {
-        return Xor(v, v);
-    }
+    template <class T, size_t N> OMNI_INLINE Vec128<T, N> operator()(const Vec128<T, N> v) { return Xor(v, v); }
 };
 
 template <int kBytes> struct ShiftRightBytesT {
-    template <class T, size_t N> OMNI_INLINE Vec128<T, N> operator () (Vec128<T, N> v)
+    template <class T, size_t N> OMNI_INLINE Vec128<T, N> operator()(Vec128<T, N> v)
     {
         const DFromV<decltype(v)> d;
         // For < 64-bit vectors, zero undefined lanes so we shift in zeros.
@@ -3818,17 +3671,11 @@ template <int kBytes> struct ShiftRightBytesT {
 };
 
 template <> struct ShiftRightBytesT<0> {
-    template <class T, size_t N> OMNI_INLINE Vec128<T, N> operator () (const Vec128<T, N> v)
-    {
-        return v;
-    }
+    template <class T, size_t N> OMNI_INLINE Vec128<T, N> operator()(const Vec128<T, N> v) { return v; }
 };
 
 template <> struct ShiftRightBytesT<0xFF> {
-    template <class T, size_t N> OMNI_INLINE Vec128<T, N> operator () (const Vec128<T, N> v)
-    {
-        return Xor(v, v);
-    }
+    template <class T, size_t N> OMNI_INLINE Vec128<T, N> operator()(const Vec128<T, N> v) { return Xor(v, v); }
 };
 } // namespace detail
 
@@ -3959,10 +3806,7 @@ template <class DH, OMNI_IF_V_SIZE_LE_D(DH, 4)> OMNI_API VFromD<DH> UpperHalf(DH
 
 // ------------------------------ Broadcast/splat any lane
 
-template <int kLane, typename T> OMNI_API Vec128<T, 1> Broadcast(Vec128<T, 1> v)
-{
-    return v;
-}
+template <int kLane, typename T> OMNI_API Vec128<T, 1> Broadcast(Vec128<T, 1> v) { return v; }
 
 // Unsigned
 template <int kLane> OMNI_API Vec128<uint8_t> Broadcast(Vec128<uint8_t> v)
@@ -4102,8 +3946,8 @@ template <class D, OMNI_IF_T_SIZE_D(D, 2)>
 OMNI_INLINE VFromD<Repartition<uint8_t, D>> IndicesFromVecBroadcastLaneBytes(D d)
 {
     const Repartition<uint8_t, decltype(d)> d8;
-    alignas(16) static constexpr uint8_t kBroadcastLaneBytes[16] = { 0, 0, 2, 2, 4, 4, 6, 6, 8, 8, 10, 10, 12, 12, 14,
-            14 };
+    alignas(16) static constexpr uint8_t kBroadcastLaneBytes[16] = {0, 0, 2,  2,  4,  4,  6,  6,
+                                                                    8, 8, 10, 10, 12, 12, 14, 14};
     return Load(d8, kBroadcastLaneBytes);
 }
 
@@ -4111,8 +3955,7 @@ template <class D, OMNI_IF_T_SIZE_D(D, 4)>
 OMNI_INLINE VFromD<Repartition<uint8_t, D>> IndicesFromVecBroadcastLaneBytes(D d)
 {
     const Repartition<uint8_t, decltype(d)> d8;
-    alignas(16) static constexpr uint8_t kBroadcastLaneBytes[16] = { 0, 0, 0, 0, 4, 4, 4, 4, 8, 8, 8, 8, 12, 12, 12,
-            12 };
+    alignas(16) static constexpr uint8_t kBroadcastLaneBytes[16] = {0, 0, 0, 0, 4, 4, 4, 4, 8, 8, 8, 8, 12, 12, 12, 12};
     return Load(d8, kBroadcastLaneBytes);
 }
 
@@ -4120,7 +3963,7 @@ template <class D, OMNI_IF_T_SIZE_D(D, 8)>
 OMNI_INLINE VFromD<Repartition<uint8_t, D>> IndicesFromVecBroadcastLaneBytes(D d)
 {
     const Repartition<uint8_t, decltype(d)> d8;
-    alignas(16) static constexpr uint8_t kBroadcastLaneBytes[16] = { 0, 0, 0, 0, 0, 0, 0, 0, 8, 8, 8, 8, 8, 8, 8, 8 };
+    alignas(16) static constexpr uint8_t kBroadcastLaneBytes[16] = {0, 0, 0, 0, 0, 0, 0, 0, 8, 8, 8, 8, 8, 8, 8, 8};
     return Load(d8, kBroadcastLaneBytes);
 }
 
@@ -4133,21 +3976,21 @@ template <class D, OMNI_IF_T_SIZE_D(D, 1)> OMNI_INLINE VFromD<Repartition<uint8_
 template <class D, OMNI_IF_T_SIZE_D(D, 2)> OMNI_INLINE VFromD<Repartition<uint8_t, D>> IndicesFromVecByteOffsets(D d)
 {
     const Repartition<uint8_t, decltype(d)> d8;
-    alignas(16) static constexpr uint8_t kByteOffsets[16] = { 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1 };
+    alignas(16) static constexpr uint8_t kByteOffsets[16] = {0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1, 0, 1};
     return Load(d8, kByteOffsets);
 }
 
 template <class D, OMNI_IF_T_SIZE_D(D, 4)> OMNI_INLINE VFromD<Repartition<uint8_t, D>> IndicesFromVecByteOffsets(D d)
 {
     const Repartition<uint8_t, decltype(d)> d8;
-    alignas(16) static constexpr uint8_t kByteOffsets[16] = { 0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3 };
+    alignas(16) static constexpr uint8_t kByteOffsets[16] = {0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3};
     return Load(d8, kByteOffsets);
 }
 
 template <class D, OMNI_IF_T_SIZE_D(D, 8)> OMNI_INLINE VFromD<Repartition<uint8_t, D>> IndicesFromVecByteOffsets(D d)
 {
     const Repartition<uint8_t, decltype(d)> d8;
-    alignas(16) static constexpr uint8_t kByteOffsets[16] = { 0, 1, 2, 3, 4, 5, 6, 7, 0, 1, 2, 3, 4, 5, 6, 7 };
+    alignas(16) static constexpr uint8_t kByteOffsets[16] = {0, 1, 2, 3, 4, 5, 6, 7, 0, 1, 2, 3, 4, 5, 6, 7};
     return Load(d8, kByteOffsets);
 }
 } // namespace detail
@@ -4159,7 +4002,7 @@ OMNI_API Indices128<TFromD<D>, MaxLanes(D())> IndicesFromVec(D d, Vec128<TI, Max
     static_assert(sizeof(T) == sizeof(TI), "Index size must match lane");
 
     (void)d;
-    return Indices128<TFromD<D>, MaxLanes(D())>{ BitCast(d, vec).raw };
+    return Indices128<TFromD<D>, MaxLanes(D())>{BitCast(d, vec).raw};
 }
 
 template <class D, typename TI, OMNI_IF_T_SIZE_ONE_OF_D(D, (1 << 2) | (1 << 4) | (1 << 8))>
@@ -4176,7 +4019,7 @@ OMNI_API Indices128<TFromD<D>, MaxLanes(D())> IndicesFromVec(D d, Vec128<TI, Max
     constexpr int kIndexShiftAmt = static_cast<int>(FloorLog2(sizeof(T)));
     const V8 byte_indices = ShiftLeft<kIndexShiftAmt>(lane_indices);
     const V8 sum = Add(byte_indices, detail::IndicesFromVecByteOffsets(d));
-    return Indices128<TFromD<D>, MaxLanes(D())>{ BitCast(d, sum).raw };
+    return Indices128<TFromD<D>, MaxLanes(D())>{BitCast(d, sum).raw};
 }
 
 template <class D, typename TI> OMNI_API Indices128<TFromD<D>, MaxLanes(D())> SetTableIndices(D d, const TI *idx)
@@ -4189,7 +4032,7 @@ template <typename T, size_t N> OMNI_API Vec128<T, N> TableLookupLanes(Vec128<T,
 {
     const DFromV<decltype(v)> d;
     const RebindToSigned<decltype(d)> di;
-    return BitCast(d, TableLookupBytes(BitCast(di, v), BitCast(di, Vec128<T, N>{ idx.raw })));
+    return BitCast(d, TableLookupBytes(BitCast(di, v), BitCast(di, Vec128<T, N>{idx.raw})));
 }
 
 template <typename T, size_t N, OMNI_IF_V_SIZE_LE(T, N, 4)>
@@ -4198,7 +4041,7 @@ OMNI_API Vec128<T, N> TwoTablesLookupLanes(Vec128<T, N> a, Vec128<T, N> b, Indic
     const DFromV<decltype(a)> d;
     const Twice<decltype(d)> dt;
     // We only keep LowerHalf of the result, which is valid in idx.
-    const Indices128<T, N * 2> idx2{ idx.raw };
+    const Indices128<T, N * 2> idx2{idx.raw};
 }
 
 template <typename T> OMNI_API Vec64<T> TwoTablesLookupLanes(Vec64<T> a, Vec64<T> b, Indices128<T, 8 / sizeof(T)> idx)
@@ -4207,10 +4050,10 @@ template <typename T> OMNI_API Vec64<T> TwoTablesLookupLanes(Vec64<T> a, Vec64<T
     const Repartition<uint8_t, decltype(d)> du8;
     const auto a_u8 = BitCast(du8, a);
     const auto b_u8 = BitCast(du8, b);
-    const auto idx_u8 = BitCast(du8, Vec64<T>{ idx.raw });
+    const auto idx_u8 = BitCast(du8, Vec64<T>{idx.raw});
 
     const Twice<decltype(du8)> dt_u8;
-    return BitCast(d, Vec64<uint8_t>{ vqtbl1_u8(Combine(dt_u8, b_u8, a_u8).raw, idx_u8.raw) });
+    return BitCast(d, Vec64<uint8_t>{vqtbl1_u8(Combine(dt_u8, b_u8, a_u8).raw, idx_u8.raw)});
 }
 
 template <typename T>
@@ -4220,10 +4063,10 @@ OMNI_API Vec128<T> TwoTablesLookupLanes(Vec128<T> a, Vec128<T> b, Indices128<T, 
     const Repartition<uint8_t, decltype(d)> du8;
     const auto a_u8 = BitCast(du8, a);
     const auto b_u8 = BitCast(du8, b);
-    const auto idx_u8 = BitCast(du8, Vec128<T>{ idx.raw });
+    const auto idx_u8 = BitCast(du8, Vec128<T>{idx.raw});
 
-    detail::Tuple2<uint8_t, du8.MaxLanes()> tup = { { { a_u8.raw, b_u8.raw } } };
-    return BitCast(d, Vec128<uint8_t>{ vqtbl2q_u8(tup.raw, idx_u8.raw) });
+    detail::Tuple2<uint8_t, du8.MaxLanes()> tup = {{{a_u8.raw, b_u8.raw}}};
+    return BitCast(d, Vec128<uint8_t>{vqtbl2q_u8(tup.raw, idx_u8.raw)});
 }
 
 // ------------------------------ Reverse2 (CombineShiftRightBytes)
@@ -4406,10 +4249,7 @@ template <typename T> OMNI_API Vec128<T> Shuffle2103(Vec128<T> v)
 }
 
 // Reverse
-template <typename T> OMNI_API Vec128<T> Shuffle0123(Vec128<T> v)
-{
-    return Reverse4(DFromV<decltype(v)>(), v);
-}
+template <typename T> OMNI_API Vec128<T> Shuffle0123(Vec128<T> v) { return Reverse4(DFromV<decltype(v)>(), v); }
 
 OMNI_NEON_DEF_FUNCTION_UIF_8_16_32(InterleaveLower, vzip1, _, 2)
 
@@ -4484,19 +4324,19 @@ namespace detail {
 
 template <class D, OMNI_IF_V_SIZE_LE_D(D, 8)>
 OMNI_INLINE VFromD<D> Per4LaneBlkShufDupSet4xU32(D d, const uint32_t /* x3 */, const uint32_t /* x2 */,
-    const uint32_t x1, const uint32_t x0)
+                                                 const uint32_t x1, const uint32_t x0)
 {
     typedef uint32_t GccU32RawVectType __attribute__((__vector_size__(8)));
-    const GccU32RawVectType raw = { x0, x1 };
+    const GccU32RawVectType raw = {x0, x1};
     return ResizeBitCast(d, Vec64<uint32_t>(reinterpret_cast<uint32x2_t>(raw)));
 }
 
 template <class D, OMNI_IF_V_SIZE_D(D, 16)>
 OMNI_INLINE VFromD<D> Per4LaneBlkShufDupSet4xU32(D d, const uint32_t x3, const uint32_t x2, const uint32_t x1,
-    const uint32_t x0)
+                                                 const uint32_t x0)
 {
     typedef uint32_t GccU32RawVectType __attribute__((__vector_size__(16)));
-    const GccU32RawVectType raw = { x0, x1, x2, x3 };
+    const GccU32RawVectType raw = {x0, x1, x2, x3};
     return ResizeBitCast(d, Vec128<uint32_t>(reinterpret_cast<uint32x4_t>(raw)));
 }
 
@@ -4504,7 +4344,7 @@ OMNI_INLINE VFromD<D> Per4LaneBlkShufDupSet4xU32(D d, const uint32_t x3, const u
 
 template <size_t kLaneSize, size_t kVectSize, class V, OMNI_IF_LANES_GT_D(DFromV<V>, 4)>
 OMNI_INLINE V Per4LaneBlockShuffle(simd::SizeTag<0x88> /* idx_3210_tag */, simd::SizeTag<kLaneSize> /* lane_size_tag */,
-    simd::SizeTag<kVectSize> /* vect_size_tag */, V v)
+                                   simd::SizeTag<kVectSize> /* vect_size_tag */, V v)
 {
     const DFromV<decltype(v)> d;
     const RebindToUnsigned<decltype(d)> du;
@@ -4516,7 +4356,7 @@ OMNI_INLINE V Per4LaneBlockShuffle(simd::SizeTag<0x88> /* idx_3210_tag */, simd:
 
 template <size_t kLaneSize, size_t kVectSize, class V, OMNI_IF_LANES_GT_D(DFromV<V>, 4)>
 OMNI_INLINE V Per4LaneBlockShuffle(simd::SizeTag<0xDD> /* idx_3210_tag */, simd::SizeTag<kLaneSize> /* lane_size_tag */,
-    simd::SizeTag<kVectSize> /* vect_size_tag */, V v)
+                                   simd::SizeTag<kVectSize> /* vect_size_tag */, V v)
 {
     const DFromV<decltype(v)> d;
     const RebindToUnsigned<decltype(d)> du;
@@ -4528,7 +4368,7 @@ OMNI_INLINE V Per4LaneBlockShuffle(simd::SizeTag<0xDD> /* idx_3210_tag */, simd:
 
 template <class V>
 OMNI_INLINE V Per4LaneBlockShuffle(simd::SizeTag<0xFA> /* idx_3210_tag */, simd::SizeTag<2> /* lane_size_tag */,
-    simd::SizeTag<8> /* vect_size_tag */, V v)
+                                   simd::SizeTag<8> /* vect_size_tag */, V v)
 {
     const DFromV<decltype(v)> d;
     return InterleaveUpper(d, v, v);
@@ -4537,24 +4377,25 @@ OMNI_INLINE V Per4LaneBlockShuffle(simd::SizeTag<0xFA> /* idx_3210_tag */, simd:
 
 template <class DI32, OMNI_IF_I32_D(DI32), OMNI_IF_V_SIZE_D(DI32, 16)>
 OMNI_API VFromD<DI32> SatWidenMulAccumFixedPoint(DI32 /* di32 */, VFromD<Rebind<int16_t, DI32>> a,
-    VFromD<Rebind<int16_t, DI32>> b, VFromD<DI32> sum)
+                                                 VFromD<Rebind<int16_t, DI32>> b, VFromD<DI32> sum)
 {
     return VFromD<DI32>(vqdmlal_s16(sum.raw, a.raw, b.raw));
 }
 
 template <class DI32, OMNI_IF_I32_D(DI32), OMNI_IF_V_SIZE_LE_D(DI32, 8)>
 OMNI_API VFromD<DI32> SatWidenMulAccumFixedPoint(DI32 di32, VFromD<Rebind<int16_t, DI32>> a,
-    VFromD<Rebind<int16_t, DI32>> b, VFromD<DI32> sum)
+                                                 VFromD<Rebind<int16_t, DI32>> b, VFromD<DI32> sum)
 {
     const Full128<TFromD<DI32>> di32_full;
     const Rebind<int16_t, decltype(di32_full)> di16_full64;
-    return ResizeBitCast(di32, SatWidenMulAccumFixedPoint(di32_full, ResizeBitCast(di16_full64, a),
-        ResizeBitCast(di16_full64, b), ResizeBitCast(di32_full, sum)));
+    return ResizeBitCast(di32,
+                         SatWidenMulAccumFixedPoint(di32_full, ResizeBitCast(di16_full64, a),
+                                                    ResizeBitCast(di16_full64, b), ResizeBitCast(di32_full, sum)));
 }
 
 template <class D, OMNI_IF_I32_D(D)>
 OMNI_API Vec128<int32_t> ReorderWidenMulAccumulate(D /* d32 */, Vec128<int16_t> a, Vec128<int16_t> b,
-    const Vec128<int32_t> sum0, Vec128<int32_t> &sum1)
+                                                   const Vec128<int32_t> sum0, Vec128<int32_t> &sum1)
 {
     sum1 = Vec128<int32_t>(vmlal_high_s16(sum1.raw, a.raw, b.raw));
     return Vec128<int32_t>(vmlal_s16(sum0.raw, LowerHalf(a).raw, LowerHalf(b).raw));
@@ -4562,7 +4403,7 @@ OMNI_API Vec128<int32_t> ReorderWidenMulAccumulate(D /* d32 */, Vec128<int16_t> 
 
 template <class D, OMNI_IF_I32_D(D)>
 OMNI_API Vec64<int32_t> ReorderWidenMulAccumulate(D d32, Vec64<int16_t> a, Vec64<int16_t> b, const Vec64<int32_t> sum0,
-    Vec64<int32_t> &sum1)
+                                                  Vec64<int32_t> &sum1)
 {
     const Vec128<int32_t> mul_3210(vmull_s16(a.raw, b.raw));
     const Vec64<int32_t> mul_32 = UpperHalf(d32, mul_3210);
@@ -4572,7 +4413,7 @@ OMNI_API Vec64<int32_t> ReorderWidenMulAccumulate(D d32, Vec64<int16_t> a, Vec64
 
 template <class D, OMNI_IF_I32_D(D)>
 OMNI_API Vec32<int32_t> ReorderWidenMulAccumulate(D d32, Vec32<int16_t> a, Vec32<int16_t> b, const Vec32<int32_t> sum0,
-    Vec32<int32_t> &sum1)
+                                                  Vec32<int32_t> &sum1)
 {
     const Vec128<int32_t> mul_xx10(vmull_s16(a.raw, b.raw));
     const Vec64<int32_t> mul_10(LowerHalf(mul_xx10));
@@ -4584,7 +4425,7 @@ OMNI_API Vec32<int32_t> ReorderWidenMulAccumulate(D d32, Vec32<int16_t> a, Vec32
 
 template <class D, OMNI_IF_U32_D(D)>
 OMNI_API Vec128<uint32_t> ReorderWidenMulAccumulate(D /* d32 */, Vec128<uint16_t> a, Vec128<uint16_t> b,
-    const Vec128<uint32_t> sum0, Vec128<uint32_t> &sum1)
+                                                    const Vec128<uint32_t> sum0, Vec128<uint32_t> &sum1)
 {
     sum1 = Vec128<uint32_t>(vmlal_high_u16(sum1.raw, a.raw, b.raw));
     return Vec128<uint32_t>(vmlal_u16(sum0.raw, LowerHalf(a).raw, LowerHalf(b).raw));
@@ -4592,7 +4433,7 @@ OMNI_API Vec128<uint32_t> ReorderWidenMulAccumulate(D /* d32 */, Vec128<uint16_t
 
 template <class D, OMNI_IF_U32_D(D)>
 OMNI_API Vec64<uint32_t> ReorderWidenMulAccumulate(D d32, Vec64<uint16_t> a, Vec64<uint16_t> b,
-    const Vec64<uint32_t> sum0, Vec64<uint32_t> &sum1)
+                                                   const Vec64<uint32_t> sum0, Vec64<uint32_t> &sum1)
 {
     const Vec128<uint32_t> mul_3210(vmull_u16(a.raw, b.raw));
     const Vec64<uint32_t> mul_32 = UpperHalf(d32, mul_3210);
@@ -4602,7 +4443,7 @@ OMNI_API Vec64<uint32_t> ReorderWidenMulAccumulate(D d32, Vec64<uint16_t> a, Vec
 
 template <class D, OMNI_IF_U32_D(D)>
 OMNI_API Vec32<uint32_t> ReorderWidenMulAccumulate(D du32, Vec32<uint16_t> a, Vec32<uint16_t> b,
-    const Vec32<uint32_t> sum0, Vec32<uint32_t> &sum1)
+                                                   const Vec32<uint32_t> sum0, Vec32<uint32_t> &sum1)
 {
     const Vec128<uint32_t> mul_xx10(vmull_u16(a.raw, b.raw));
     const Vec64<uint32_t> mul_10(LowerHalf(mul_xx10));
@@ -4667,7 +4508,7 @@ OMNI_API Vec32<uint32_t> RearrangeToOddPlusEven(Vec32<uint32_t> sum0, Vec32<uint
 
 template <class DF, OMNI_IF_F32_D(DF)>
 OMNI_API VFromD<DF> WidenMulPairwiseAdd(DF df, VFromD<Repartition<bfloat16_t, DF>> a,
-    VFromD<Repartition<bfloat16_t, DF>> b)
+                                        VFromD<Repartition<bfloat16_t, DF>> b)
 {
     return MulAdd(PromoteEvenTo(df, a), PromoteEvenTo(df, b), Mul(PromoteOddTo(df, a), PromoteOddTo(df, b)));
 }
@@ -4909,12 +4750,14 @@ template <typename T, size_t N> OMNI_API Vec128<T, N> OddEven(const Vec128<T, N>
 {
     const DFromV<decltype(a)> d;
     const Repartition<uint8_t, decltype(d)> d8;
-    alignas(16) static constexpr uint8_t kBytes[16] = { ((0 / sizeof(T)) & 1) ? 0 : 0xFF,
-            ((1 / sizeof(T)) & 1) ? 0 : 0xFF, ((2 / sizeof(T)) & 1) ? 0 : 0xFF, ((3 / sizeof(T)) & 1) ? 0 : 0xFF,
-            ((4 / sizeof(T)) & 1) ? 0 : 0xFF, ((5 / sizeof(T)) & 1) ? 0 : 0xFF, ((6 / sizeof(T)) & 1) ? 0 : 0xFF,
-            ((7 / sizeof(T)) & 1) ? 0 : 0xFF, ((8 / sizeof(T)) & 1) ? 0 : 0xFF, ((9 / sizeof(T)) & 1) ? 0 : 0xFF,
-            ((10 / sizeof(T)) & 1) ? 0 : 0xFF, ((11 / sizeof(T)) & 1) ? 0 : 0xFF, ((12 / sizeof(T)) & 1) ? 0 : 0xFF,
-            ((13 / sizeof(T)) & 1) ? 0 : 0xFF, ((14 / sizeof(T)) & 1) ? 0 : 0xFF, ((15 / sizeof(T)) & 1) ? 0 : 0xFF, };
+    alignas(16) static constexpr uint8_t kBytes[16] = {
+        ((0 / sizeof(T)) & 1) ? 0 : 0xFF,  ((1 / sizeof(T)) & 1) ? 0 : 0xFF,  ((2 / sizeof(T)) & 1) ? 0 : 0xFF,
+        ((3 / sizeof(T)) & 1) ? 0 : 0xFF,  ((4 / sizeof(T)) & 1) ? 0 : 0xFF,  ((5 / sizeof(T)) & 1) ? 0 : 0xFF,
+        ((6 / sizeof(T)) & 1) ? 0 : 0xFF,  ((7 / sizeof(T)) & 1) ? 0 : 0xFF,  ((8 / sizeof(T)) & 1) ? 0 : 0xFF,
+        ((9 / sizeof(T)) & 1) ? 0 : 0xFF,  ((10 / sizeof(T)) & 1) ? 0 : 0xFF, ((11 / sizeof(T)) & 1) ? 0 : 0xFF,
+        ((12 / sizeof(T)) & 1) ? 0 : 0xFF, ((13 / sizeof(T)) & 1) ? 0 : 0xFF, ((14 / sizeof(T)) & 1) ? 0 : 0xFF,
+        ((15 / sizeof(T)) & 1) ? 0 : 0xFF,
+    };
     const auto vec = BitCast(d, Load(d8, kBytes));
     return IfThenElse(MaskFromVec(vec), b, a);
 }
@@ -4950,17 +4793,11 @@ template <typename T, size_t N> OMNI_API Vec128<T, N> OddEvenBlocks(Vec128<T, N>
 }
 
 // ------------------------------ SwapAdjacentBlocks
-template <typename T, size_t N> OMNI_API Vec128<T, N> SwapAdjacentBlocks(Vec128<T, N> v)
-{
-    return v;
-}
+template <typename T, size_t N> OMNI_API Vec128<T, N> SwapAdjacentBlocks(Vec128<T, N> v) { return v; }
 
 // ------------------------------ ReverseBlocks
 // Single block: no change
-template <class D, OMNI_IF_V_SIZE_LE_D(D, 16)> OMNI_API VFromD<D> ReverseBlocks(D /* tag */, VFromD<D> v)
-{
-    return v;
-}
+template <class D, OMNI_IF_V_SIZE_LE_D(D, 16)> OMNI_API VFromD<D> ReverseBlocks(D /* tag */, VFromD<D> v) { return v; }
 
 template <class D, OMNI_IF_I32_D(D)>
 OMNI_API Vec128<int32_t> ReorderDemote2To(D d32, Vec128<int64_t> a, Vec128<int64_t> b)
@@ -5124,7 +4961,7 @@ OMNI_API VFromD<D> ReorderDemote2To(D d8, VFromD<Repartition<uint16_t, D>> a, VF
 }
 
 template <class D, class V, OMNI_IF_NOT_FLOAT_NOR_SPECIAL_V(V), OMNI_IF_NOT_FLOAT_NOR_SPECIAL(TFromD<D>),
-    OMNI_IF_LANES_D(D, OMNI_MAX_LANES_D(DFromV<V>) * 2)>
+          OMNI_IF_LANES_D(D, OMNI_MAX_LANES_D(DFromV<V>) * 2)>
 OMNI_API VFromD<D> OrderedDemote2To(D d, V a, V b)
 {
     return ReorderDemote2To(d, a, b);
@@ -5140,11 +4977,11 @@ template <class D, OMNI_IF_F32_D(D)> OMNI_API VFromD<D> PromoteTo(D df32, VFromD
 // ------------------------------ Truncations
 
 template <class DTo, typename TTo = TFromD<DTo>, typename TFrom, OMNI_IF_UNSIGNED(TFrom), OMNI_IF_UNSIGNED(TTo),
-    simd::EnableIf<(sizeof(TTo) < sizeof(TFrom))> * = nullptr>
+          simd::EnableIf<(sizeof(TTo) < sizeof(TFrom))> * = nullptr>
 OMNI_API Vec128<TTo, 1> TruncateTo(DTo /* tag */, Vec128<TFrom, 1> v)
 {
     const Repartition<TTo, DFromV<decltype(v)>> d;
-    return Vec128<TTo, 1>{ BitCast(d, v).raw };
+    return Vec128<TTo, 1>{BitCast(d, v).raw};
 }
 
 template <class D, OMNI_IF_U8_D(D)> OMNI_API Vec16<uint8_t> TruncateTo(D /* tag */, Vec128<uint64_t> v)
@@ -5449,10 +5286,7 @@ OMNI_API Vec128<TI, NI> TableLookupBytes(Vec128<T, N> bytes, Vec128<TI, NI> from
 }
 
 // For all vector widths; Arm anyway zeroes if >= 0x10.
-template <class V, class VI> OMNI_API VI TableLookupBytesOr0(V bytes, VI from)
-{
-    return TableLookupBytes(bytes, from);
-}
+template <class V, class VI> OMNI_API VI TableLookupBytesOr0(V bytes, VI from) { return TableLookupBytes(bytes, from); }
 
 #if OMNI_ARCH_ARM_A64
 
@@ -5462,33 +5296,33 @@ template <class V, class VI> OMNI_API VI TableLookupBytesOr0(V bytes, VI from)
 #define OMNI_NATIVE_REDUCE_SCALAR
 #endif
 
-#define OMNI_NEON_DEF_REDUCTION(type, size, name, prefix, infix, suffix)                                       \
-    template <class D, OMNI_IF_LANES_D(D, size)> OMNI_API type##_t name(D /* tag */, Vec128<type##_t, size> v) \
-    {                                                                                                          \
-        return OMNI_NEON_EVAL(prefix##infix##suffix, v.raw);                                                   \
+#define OMNI_NEON_DEF_REDUCTION(type, size, name, prefix, infix, suffix)                                               \
+    template <class D, OMNI_IF_LANES_D(D, size)> OMNI_API type##_t name(D /* tag */, Vec128<type##_t, size> v)         \
+    {                                                                                                                  \
+        return OMNI_NEON_EVAL(prefix##infix##suffix, v.raw);                                                           \
     }
 
 // Excludes u64/s64 (missing minv/maxv) and f16 (missing addv).
-#define OMNI_NEON_DEF_REDUCTION_CORE_TYPES(name, prefix)         \
-    OMNI_NEON_DEF_REDUCTION(uint8, 8, name, prefix, _, u8)       \
-    OMNI_NEON_DEF_REDUCTION(uint8, 16, name, prefix##q, _, u8)   \
-    OMNI_NEON_DEF_REDUCTION(uint16, 4, name, prefix, _, u16)     \
-    OMNI_NEON_DEF_REDUCTION(uint16, 8, name, prefix##q, _, u16)  \
-    OMNI_NEON_DEF_REDUCTION(uint32, 2, name, prefix, _, u32)     \
-    OMNI_NEON_DEF_REDUCTION(uint32, 4, name, prefix##q, _, u32)  \
-    OMNI_NEON_DEF_REDUCTION(int8, 8, name, prefix, _, s8)        \
-    OMNI_NEON_DEF_REDUCTION(int8, 16, name, prefix##q, _, s8)    \
-    OMNI_NEON_DEF_REDUCTION(int16, 4, name, prefix, _, s16)      \
-    OMNI_NEON_DEF_REDUCTION(int16, 8, name, prefix##q, _, s16)   \
-    OMNI_NEON_DEF_REDUCTION(int32, 2, name, prefix, _, s32)      \
-    OMNI_NEON_DEF_REDUCTION(int32, 4, name, prefix##q, _, s32)   \
-    OMNI_NEON_DEF_REDUCTION(float32, 2, name, prefix, _, f32)    \
-    OMNI_NEON_DEF_REDUCTION(float32, 4, name, prefix##q, _, f32) \
+#define OMNI_NEON_DEF_REDUCTION_CORE_TYPES(name, prefix)                                                               \
+    OMNI_NEON_DEF_REDUCTION(uint8, 8, name, prefix, _, u8)                                                             \
+    OMNI_NEON_DEF_REDUCTION(uint8, 16, name, prefix##q, _, u8)                                                         \
+    OMNI_NEON_DEF_REDUCTION(uint16, 4, name, prefix, _, u16)                                                           \
+    OMNI_NEON_DEF_REDUCTION(uint16, 8, name, prefix##q, _, u16)                                                        \
+    OMNI_NEON_DEF_REDUCTION(uint32, 2, name, prefix, _, u32)                                                           \
+    OMNI_NEON_DEF_REDUCTION(uint32, 4, name, prefix##q, _, u32)                                                        \
+    OMNI_NEON_DEF_REDUCTION(int8, 8, name, prefix, _, s8)                                                              \
+    OMNI_NEON_DEF_REDUCTION(int8, 16, name, prefix##q, _, s8)                                                          \
+    OMNI_NEON_DEF_REDUCTION(int16, 4, name, prefix, _, s16)                                                            \
+    OMNI_NEON_DEF_REDUCTION(int16, 8, name, prefix##q, _, s16)                                                         \
+    OMNI_NEON_DEF_REDUCTION(int32, 2, name, prefix, _, s32)                                                            \
+    OMNI_NEON_DEF_REDUCTION(int32, 4, name, prefix##q, _, s32)                                                         \
+    OMNI_NEON_DEF_REDUCTION(float32, 2, name, prefix, _, f32)                                                          \
+    OMNI_NEON_DEF_REDUCTION(float32, 4, name, prefix##q, _, f32)                                                       \
     OMNI_NEON_DEF_REDUCTION(float64, 2, name, prefix##q, _, f64)
 
 // Different interface than OMNI_NEON_DEF_FUNCTION_FULL_UI_64.
-#define OMNI_NEON_DEF_REDUCTION_UI64(name, prefix)              \
-    OMNI_NEON_DEF_REDUCTION(uint64, 2, name, prefix##q, _, u64) \
+#define OMNI_NEON_DEF_REDUCTION_UI64(name, prefix)                                                                     \
+    OMNI_NEON_DEF_REDUCTION(uint64, 2, name, prefix##q, _, u64)                                                        \
     OMNI_NEON_DEF_REDUCTION(int64, 2, name, prefix##q, _, s64)
 
 #define OMNI_NEON_DEF_REDUCTION_F16(name, prefix)
@@ -5512,14 +5346,14 @@ OMNI_API TFromD<D> ReduceSum(D /* tag */, VFromD<D> v10)
 }
 
 template <class D, OMNI_IF_LANES_D(D, 2), OMNI_IF_NOT_FLOAT_D(D),
-    OMNI_IF_T_SIZE_ONE_OF_D(D, (1 << 1) | (1 << 2) | (1 << 8))>
+          OMNI_IF_T_SIZE_ONE_OF_D(D, (1 << 1) | (1 << 2) | (1 << 8))>
 OMNI_API TFromD<D> ReduceMin(D /* tag */, VFromD<D> v10)
 {
     return OMNI_MIN(GetLane(v10), ExtractLane(v10, 1));
 }
 
 template <class D, OMNI_IF_LANES_D(D, 2), OMNI_IF_NOT_FLOAT_D(D),
-    OMNI_IF_T_SIZE_ONE_OF_D(D, (1 << 1) | (1 << 2) | (1 << 8))>
+          OMNI_IF_T_SIZE_ONE_OF_D(D, (1 << 1) | (1 << 2) | (1 << 8))>
 OMNI_API TFromD<D> ReduceMax(D /* tag */, VFromD<D> v10)
 {
     return OMNI_MAX(GetLane(v10), ExtractLane(v10, 1));
@@ -5549,7 +5383,6 @@ template <class D, OMNI_IF_LANES_GT_D(D, 1)> OMNI_API VFromD<D> MaxOfLanes(D d, 
 
 #else // !OMNI_ARCH_ARM_A64
 
-
 #endif // OMNI_ARCH_ARM_A64
 
 // ------------------------------ LoadMaskBits (TestBit)
@@ -5577,17 +5410,17 @@ template <class D, OMNI_IF_T_SIZE_D(D, 1)> OMNI_INLINE MFromD<D> LoadMaskBits(D 
     const auto vmask_bits = Set64(du, mask_bits);
 
     // Replicate bytes 8x such that each byte contains the bit that governs it.
-    alignas(16) static constexpr uint8_t kRep8[16] = { 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1 };
+    alignas(16) static constexpr uint8_t kRep8[16] = {0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1};
     const auto rep8 = TableLookupBytes(vmask_bits, Load(du, kRep8));
 
-    alignas(16) static constexpr uint8_t kBit[16] = { 1, 2, 4, 8, 16, 32, 64, 128, 1, 2, 4, 8, 16, 32, 64, 128 };
+    alignas(16) static constexpr uint8_t kBit[16] = {1, 2, 4, 8, 16, 32, 64, 128, 1, 2, 4, 8, 16, 32, 64, 128};
     return RebindMask(d, TestBit(rep8, LoadDup128(du, kBit)));
 }
 
 template <class D, OMNI_IF_T_SIZE_D(D, 2)> OMNI_INLINE MFromD<D> LoadMaskBits(D d, uint64_t mask_bits)
 {
     const RebindToUnsigned<decltype(d)> du;
-    alignas(16) static constexpr uint16_t kBit[8] = { 1, 2, 4, 8, 16, 32, 64, 128 };
+    alignas(16) static constexpr uint16_t kBit[8] = {1, 2, 4, 8, 16, 32, 64, 128};
     const auto vmask_bits = Set(du, static_cast<uint16_t>(mask_bits));
     return RebindMask(d, TestBit(vmask_bits, Load(du, kBit)));
 }
@@ -5595,7 +5428,7 @@ template <class D, OMNI_IF_T_SIZE_D(D, 2)> OMNI_INLINE MFromD<D> LoadMaskBits(D 
 template <class D, OMNI_IF_T_SIZE_D(D, 4)> OMNI_INLINE MFromD<D> LoadMaskBits(D d, uint64_t mask_bits)
 {
     const RebindToUnsigned<decltype(d)> du;
-    alignas(16) static constexpr uint32_t kBit[8] = { 1, 2, 4, 8 };
+    alignas(16) static constexpr uint32_t kBit[8] = {1, 2, 4, 8};
     const auto vmask_bits = Set(du, static_cast<uint32_t>(mask_bits));
     return RebindMask(d, TestBit(vmask_bits, Load(du, kBit)));
 }
@@ -5603,7 +5436,7 @@ template <class D, OMNI_IF_T_SIZE_D(D, 4)> OMNI_INLINE MFromD<D> LoadMaskBits(D 
 template <class D, OMNI_IF_T_SIZE_D(D, 8)> OMNI_INLINE MFromD<D> LoadMaskBits(D d, uint64_t mask_bits)
 {
     const RebindToUnsigned<decltype(d)> du;
-    alignas(16) static constexpr uint64_t kBit[8] = { 1, 2 };
+    alignas(16) static constexpr uint64_t kBit[8] = {1, 2};
     return RebindMask(d, TestBit(Set(du, mask_bits), Load(du, kBit)));
 }
 } // namespace detail
@@ -5658,8 +5491,9 @@ template <class D, OMNI_IF_V_SIZE_LE_D(D, 4)> OMNI_INLINE uint64_t NibblesFromMa
 
 template <typename T> OMNI_INLINE uint64_t BitsFromMask(simd::SizeTag<1> /* tag */, Mask128<T> mask)
 {
-    alignas(16) static constexpr uint8_t kSliceLanes[16] = { 1, 2, 4, 8, 0x10, 0x20, 0x40, 0x80, 1, 2, 4, 8, 0x10, 0x20,
-            0x40, 0x80, };
+    alignas(16) static constexpr uint8_t kSliceLanes[16] = {
+        1, 2, 4, 8, 0x10, 0x20, 0x40, 0x80, 1, 2, 4, 8, 0x10, 0x20, 0x40, 0x80,
+    };
     const Full128<uint8_t> du;
     const Vec128<uint8_t> values = BitCast(du, VecFromMask(Full128<T>(), mask)) & Load(du, kSliceLanes);
 
@@ -5675,7 +5509,7 @@ OMNI_INLINE uint64_t BitsFromMask(simd::SizeTag<1> /* tag */, Mask128<T, N> mask
 {
     // Upper lanes of partial loads are undefined. OnlyActive will fix this if
     // we load all kSliceLanes so the upper lanes do not pollute the valid bits.
-    alignas(8) static constexpr uint8_t kSliceLanes[8] = { 1, 2, 4, 8, 0x10, 0x20, 0x40, 0x80 };
+    alignas(8) static constexpr uint8_t kSliceLanes[8] = {1, 2, 4, 8, 0x10, 0x20, 0x40, 0x80};
     const DFromM<decltype(mask)> d;
     const RebindToUnsigned<decltype(d)> du;
     const Vec128<uint8_t, N> slice(Load(Full64<uint8_t>(), kSliceLanes).raw);
@@ -5686,7 +5520,7 @@ OMNI_INLINE uint64_t BitsFromMask(simd::SizeTag<1> /* tag */, Mask128<T, N> mask
 
 template <typename T> OMNI_INLINE uint64_t BitsFromMask(simd::SizeTag<2> /* tag */, Mask128<T> mask)
 {
-    alignas(16) static constexpr uint16_t kSliceLanes[8] = { 1, 2, 4, 8, 0x10, 0x20, 0x40, 0x80 };
+    alignas(16) static constexpr uint16_t kSliceLanes[8] = {1, 2, 4, 8, 0x10, 0x20, 0x40, 0x80};
     const Full128<T> d;
     const Full128<uint16_t> du;
     const Vec128<uint16_t> values = BitCast(du, VecFromMask(d, mask)) & Load(du, kSliceLanes);
@@ -5698,7 +5532,7 @@ OMNI_INLINE uint64_t BitsFromMask(simd::SizeTag<2> /* tag */, Mask128<T, N> mask
 {
     // Upper lanes of partial loads are undefined. OnlyActive will fix this if
     // we load all kSliceLanes so the upper lanes do not pollute the valid bits.
-    alignas(8) static constexpr uint16_t kSliceLanes[4] = { 1, 2, 4, 8 };
+    alignas(8) static constexpr uint16_t kSliceLanes[4] = {1, 2, 4, 8};
     const DFromM<decltype(mask)> d;
     const RebindToUnsigned<decltype(d)> du;
     const Vec128<uint16_t, N> slice(Load(Full64<uint16_t>(), kSliceLanes).raw);
@@ -5708,7 +5542,7 @@ OMNI_INLINE uint64_t BitsFromMask(simd::SizeTag<2> /* tag */, Mask128<T, N> mask
 
 template <typename T> OMNI_INLINE uint64_t BitsFromMask(simd::SizeTag<4> /* tag */, Mask128<T> mask)
 {
-    alignas(16) static constexpr uint32_t kSliceLanes[4] = { 1, 2, 4, 8 };
+    alignas(16) static constexpr uint32_t kSliceLanes[4] = {1, 2, 4, 8};
     const Full128<T> d;
     const Full128<uint32_t> du;
     const Vec128<uint32_t> values = BitCast(du, VecFromMask(d, mask)) & Load(du, kSliceLanes);
@@ -5720,7 +5554,7 @@ OMNI_INLINE uint64_t BitsFromMask(simd::SizeTag<4> /* tag */, Mask128<T, N> mask
 {
     // Upper lanes of partial loads are undefined. OnlyActive will fix this if
     // we load all kSliceLanes so the upper lanes do not pollute the valid bits.
-    alignas(8) static constexpr uint32_t kSliceLanes[2] = { 1, 2 };
+    alignas(8) static constexpr uint32_t kSliceLanes[2] = {1, 2};
     const DFromM<decltype(mask)> d;
     const RebindToUnsigned<decltype(d)> du;
     const Vec128<uint32_t, N> slice(Load(Full64<uint32_t>(), kSliceLanes).raw);
@@ -5730,7 +5564,7 @@ OMNI_INLINE uint64_t BitsFromMask(simd::SizeTag<4> /* tag */, Mask128<T, N> mask
 
 template <typename T> OMNI_INLINE uint64_t BitsFromMask(simd::SizeTag<8> /* tag */, Mask128<T> m)
 {
-    alignas(16) static constexpr uint64_t kSliceLanes[2] = { 1, 2 };
+    alignas(16) static constexpr uint64_t kSliceLanes[2] = {1, 2};
     const Full128<T> d;
     const Full128<uint64_t> du;
     const Vec128<uint64_t> values = BitCast(du, VecFromMask(d, m)) & Load(du, kSliceLanes);
@@ -5840,10 +5674,7 @@ template <class D> OMNI_API size_t StoreMaskBits(D d, MFromD<D> mask, uint8_t *b
     return kNumBytes;
 }
 
-template <class D> OMNI_API bool AllFalse(D d, MFromD<D> m)
-{
-    return detail::NibblesFromMask(d, m) == 0;
-}
+template <class D> OMNI_API bool AllFalse(D d, MFromD<D> m) { return detail::NibblesFromMask(d, m) == 0; }
 
 // Full
 template <class D, typename T = TFromD<D>> OMNI_API bool AllTrue(D d, Mask128<T> m)
@@ -5860,9 +5691,7 @@ template <class D, OMNI_IF_V_SIZE_LE_D(D, 8)> OMNI_API bool AllTrue(D d, MFromD<
 // ------------------------------ Compress
 
 template <typename T> struct CompressIsPartition {
-    enum {
-        value = (sizeof(T) != 1)
-    };
+    enum { value = (sizeof(T) != 1) };
 };
 
 namespace detail {
@@ -5883,22 +5712,22 @@ template <typename T, size_t N> OMNI_INLINE Vec128<T, N> IdxFromBits(simd::SizeT
     // There are only 4 lanes, so we can afford to load the index vector directly.
     alignas(16) static constexpr uint8_t u8_indices[16 * 16] = {
         // PrintCompress32x4Tables
-            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, //
-            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, //
-            4, 5, 6, 7, 0, 1, 2, 3, 8, 9, 10, 11, 12, 13, 14, 15, //
-            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, //
-            8, 9, 10, 11, 0, 1, 2, 3, 4, 5, 6, 7, 12, 13, 14, 15, //
-            0, 1, 2, 3, 8, 9, 10, 11, 4, 5, 6, 7, 12, 13, 14, 15, //
-            4, 5, 6, 7, 8, 9, 10, 11, 0, 1, 2, 3, 12, 13, 14, 15, //
-            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, //
-            12, 13, 14, 15, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, //
-            0, 1, 2, 3, 12, 13, 14, 15, 4, 5, 6, 7, 8, 9, 10, 11, //
-            4, 5, 6, 7, 12, 13, 14, 15, 0, 1, 2, 3, 8, 9, 10, 11, //
-            0, 1, 2, 3, 4, 5, 6, 7, 12, 13, 14, 15, 8, 9, 10, 11, //
-            8, 9, 10, 11, 12, 13, 14, 15, 0, 1, 2, 3, 4, 5, 6, 7,  //
-            0, 1, 2, 3, 8, 9, 10, 11, 12, 13, 14, 15, 4, 5, 6, 7,  //
-            4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 0, 1, 2, 3,  //
-            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 };
+        0,  1,  2,  3,  4,  5,  6,  7,  8,  9,  10, 11, 12, 13, 14, 15, //
+        0,  1,  2,  3,  4,  5,  6,  7,  8,  9,  10, 11, 12, 13, 14, 15, //
+        4,  5,  6,  7,  0,  1,  2,  3,  8,  9,  10, 11, 12, 13, 14, 15, //
+        0,  1,  2,  3,  4,  5,  6,  7,  8,  9,  10, 11, 12, 13, 14, 15, //
+        8,  9,  10, 11, 0,  1,  2,  3,  4,  5,  6,  7,  12, 13, 14, 15, //
+        0,  1,  2,  3,  8,  9,  10, 11, 4,  5,  6,  7,  12, 13, 14, 15, //
+        4,  5,  6,  7,  8,  9,  10, 11, 0,  1,  2,  3,  12, 13, 14, 15, //
+        0,  1,  2,  3,  4,  5,  6,  7,  8,  9,  10, 11, 12, 13, 14, 15, //
+        12, 13, 14, 15, 0,  1,  2,  3,  4,  5,  6,  7,  8,  9,  10, 11, //
+        0,  1,  2,  3,  12, 13, 14, 15, 4,  5,  6,  7,  8,  9,  10, 11, //
+        4,  5,  6,  7,  12, 13, 14, 15, 0,  1,  2,  3,  8,  9,  10, 11, //
+        0,  1,  2,  3,  4,  5,  6,  7,  12, 13, 14, 15, 8,  9,  10, 11, //
+        8,  9,  10, 11, 12, 13, 14, 15, 0,  1,  2,  3,  4,  5,  6,  7,  //
+        0,  1,  2,  3,  8,  9,  10, 11, 12, 13, 14, 15, 4,  5,  6,  7,  //
+        4,  5,  6,  7,  8,  9,  10, 11, 12, 13, 14, 15, 0,  1,  2,  3,  //
+        0,  1,  2,  3,  4,  5,  6,  7,  8,  9,  10, 11, 12, 13, 14, 15};
     const Simd<T, N, 0> d;
     const Repartition<uint8_t, decltype(d)> d8;
     return BitCast(d, Load(d8, u8_indices + 16 * mask_bits));
@@ -5909,15 +5738,16 @@ template <typename T, size_t N> OMNI_INLINE Vec128<T, N> IdxFromNotBits(simd::Si
     // There are only 4 lanes, so we can afford to load the index vector directly.
     alignas(16) static constexpr uint8_t u8_indices[16 * 16] = {
         // PrintCompressNot32x4Tables
-            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 0, 1, 2, 3,
-            0, 1, 2, 3, 8, 9, 10, 11, 12, 13, 14, 15, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 0, 1, 2, 3, 4, 5, 6, 7,
-            0, 1, 2, 3, 4, 5, 6, 7, 12, 13, 14, 15, 8, 9, 10, 11, 4, 5, 6, 7, 12, 13, 14, 15, 0, 1, 2, 3, 8, 9, 10, 11,
-            0, 1, 2, 3, 12, 13, 14, 15, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11,
-            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 4, 5, 6, 7, 8, 9, 10, 11, 0, 1, 2, 3, 12, 13, 14, 15,
-            0, 1, 2, 3, 8, 9, 10, 11, 4, 5, 6, 7, 12, 13, 14, 15, 8, 9, 10, 11, 0, 1, 2, 3, 4, 5, 6, 7, 12, 13, 14, 15,
-            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 4, 5, 6, 7, 0, 1, 2, 3, 8, 9, 10, 11, 12, 13, 14, 15,
-            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14,
-            15 };
+        0,  1,  2,  3,  4,  5,  6,  7,  8,  9,  10, 11, 12, 13, 14, 15, 4,  5,  6,  7,  8,  9,  10, 11, 12, 13,
+        14, 15, 0,  1,  2,  3,  0,  1,  2,  3,  8,  9,  10, 11, 12, 13, 14, 15, 4,  5,  6,  7,  8,  9,  10, 11,
+        12, 13, 14, 15, 0,  1,  2,  3,  4,  5,  6,  7,  0,  1,  2,  3,  4,  5,  6,  7,  12, 13, 14, 15, 8,  9,
+        10, 11, 4,  5,  6,  7,  12, 13, 14, 15, 0,  1,  2,  3,  8,  9,  10, 11, 0,  1,  2,  3,  12, 13, 14, 15,
+        4,  5,  6,  7,  8,  9,  10, 11, 12, 13, 14, 15, 0,  1,  2,  3,  4,  5,  6,  7,  8,  9,  10, 11, 0,  1,
+        2,  3,  4,  5,  6,  7,  8,  9,  10, 11, 12, 13, 14, 15, 4,  5,  6,  7,  8,  9,  10, 11, 0,  1,  2,  3,
+        12, 13, 14, 15, 0,  1,  2,  3,  8,  9,  10, 11, 4,  5,  6,  7,  12, 13, 14, 15, 8,  9,  10, 11, 0,  1,
+        2,  3,  4,  5,  6,  7,  12, 13, 14, 15, 0,  1,  2,  3,  4,  5,  6,  7,  8,  9,  10, 11, 12, 13, 14, 15,
+        4,  5,  6,  7,  0,  1,  2,  3,  8,  9,  10, 11, 12, 13, 14, 15, 0,  1,  2,  3,  4,  5,  6,  7,  8,  9,
+        10, 11, 12, 13, 14, 15, 0,  1,  2,  3,  4,  5,  6,  7,  8,  9,  10, 11, 12, 13, 14, 15};
     const Simd<T, N, 0> d;
     const Repartition<uint8_t, decltype(d)> d8;
     return BitCast(d, Load(d8, u8_indices + 16 * mask_bits));
@@ -5928,10 +5758,11 @@ template <typename T, size_t N> OMNI_INLINE Vec128<T, N> IdxFromNotBits(simd::Si
 template <typename T, size_t N> OMNI_INLINE Vec128<T, N> IdxFromBits(simd::SizeTag<8> /* tag */, uint64_t mask_bits)
 {
     // There are only 2 lanes, so we can afford to load the index vector directly.
-    alignas(16) static constexpr uint8_t u8_indices[64] = { // PrintCompress64x2Tables
-            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
-            8, 9, 10, 11, 12, 13, 14, 15, 0, 1, 2, 3, 4, 5, 6, 7, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14,
-            15 };
+    alignas(16) static constexpr uint8_t u8_indices[64] = {// PrintCompress64x2Tables
+                                                           0, 1, 2,  3,  4,  5,  6,  7,  8, 9, 10, 11, 12, 13, 14, 15,
+                                                           0, 1, 2,  3,  4,  5,  6,  7,  8, 9, 10, 11, 12, 13, 14, 15,
+                                                           8, 9, 10, 11, 12, 13, 14, 15, 0, 1, 2,  3,  4,  5,  6,  7,
+                                                           0, 1, 2,  3,  4,  5,  6,  7,  8, 9, 10, 11, 12, 13, 14, 15};
 
     const Simd<T, N, 0> d;
     const Repartition<uint8_t, decltype(d)> d8;
@@ -5960,10 +5791,7 @@ template <typename T, size_t N> OMNI_INLINE Vec128<T, N> CompressNot(Vec128<T, N
 } // namespace detail
 
 // Single lane: no-op
-template <typename T> OMNI_API Vec128<T, 1> Compress(Vec128<T, 1> v, Mask128<T, 1> /* m */)
-{
-    return v;
-}
+template <typename T> OMNI_API Vec128<T, 1> Compress(Vec128<T, 1> v, Mask128<T, 1> /* m */) { return v; }
 
 // Two lanes: conditional swap
 template <typename T, size_t N, OMNI_IF_T_SIZE(T, 8)> OMNI_API Vec128<T, N> Compress(Vec128<T, N> v, Mask128<T, N> mask)
@@ -5985,10 +5813,7 @@ OMNI_API Vec128<T, N> Compress(Vec128<T, N> v, Mask128<T, N> mask)
 }
 
 // Single lane: no-op
-template <typename T> OMNI_API Vec128<T, 1> CompressNot(Vec128<T, 1> v, Mask128<T, 1> /* m */)
-{
-    return v;
-}
+template <typename T> OMNI_API Vec128<T, 1> CompressNot(Vec128<T, 1> v, Mask128<T, 1> /* m */) { return v; }
 
 // Two lanes: conditional swap
 template <typename T, OMNI_IF_T_SIZE(T, 8)> OMNI_API Vec128<T> CompressNot(Vec128<T> v, Mask128<int64_t> mask)
@@ -6037,10 +5862,7 @@ OMNI_API Vec128<T, N> CompressNot(Vec128<T, N> v, Mask128<T, N> mask)
 }
 
 // ------------------------------ CompressBlocksNot
-OMNI_API Vec128<uint64_t> CompressBlocksNot(Vec128<uint64_t> v, Mask128<uint64_t> /* m */)
-{
-    return v;
-}
+OMNI_API Vec128<uint64_t> CompressBlocksNot(Vec128<uint64_t> v, Mask128<uint64_t> /* m */) { return v; }
 
 // ------------------------------ CompressBits
 
@@ -6083,7 +5905,7 @@ OMNI_API size_t CompressBlendedStore(V v, M m, D d, TFromD<D> *OMNI_RESTRICT una
 
 template <class D, OMNI_IF_NOT_T_SIZE_D(D, 1)>
 OMNI_API size_t CompressBitsStore(VFromD<D> v, const uint8_t *OMNI_RESTRICT bits, D d,
-    TFromD<D> *OMNI_RESTRICT unaligned)
+                                  TFromD<D> *OMNI_RESTRICT unaligned)
 {
     uint64_t mask_bits = 0;
     constexpr size_t kNumBytes = (d.MaxLanes() + 7) / 8;
@@ -6110,8 +5932,8 @@ namespace detail {
 #define OMNI_NEON_BUILD_ARG_OMNI_LOAD_INT from
 
 #define OMNI_IF_LOAD_INT(D) OMNI_IF_V_SIZE_GT_D(D, 4), OMNI_NEON_IF_NOT_EMULATED_D(D)
-#define OMNI_NEON_DEF_FUNCTION_LOAD_INT(name, prefix, infix, args) \
-    OMNI_NEON_DEF_FUNCTION_ALL_TYPES(name, prefix, infix, args)    \
+#define OMNI_NEON_DEF_FUNCTION_LOAD_INT(name, prefix, infix, args)                                                     \
+    OMNI_NEON_DEF_FUNCTION_ALL_TYPES(name, prefix, infix, args)                                                        \
     OMNI_NEON_DEF_FUNCTION_BFLOAT_16(name, prefix, infix, args)
 
 #define OMNI_NEON_BUILD_RET_OMNI_LOAD_INT(type, size) decltype(Tuple2<type##_t, size>().raw)
@@ -6186,10 +6008,9 @@ OMNI_API void LoadInterleaved3(D d, const T *OMNI_RESTRICT unaligned, VFromD<D> 
     v2 = VFromD<D>(raw.val[2]);
 }
 
-
 template <class D, OMNI_IF_LOAD_INT(D), typename T = TFromD<D>>
 OMNI_API void LoadInterleaved4(D d, const T *OMNI_RESTRICT unaligned, VFromD<D> &v0, VFromD<D> &v1, VFromD<D> &v2,
-    VFromD<D> &v3)
+                               VFromD<D> &v3)
 {
     auto raw = detail::LoadInterleaved4(detail::NativeLanePointer(unaligned), detail::Tuple4<T, d.MaxLanes()>());
     v0 = VFromD<D>(raw.val[0]);
@@ -6201,7 +6022,7 @@ OMNI_API void LoadInterleaved4(D d, const T *OMNI_RESTRICT unaligned, VFromD<D> 
 // <= 32 bits: avoid writing more than N bytes by copying to buffer
 template <class D, OMNI_IF_V_SIZE_LE_D(D, 4), OMNI_NEON_IF_NOT_EMULATED_D(D), typename T = TFromD<D>>
 OMNI_API void LoadInterleaved4(D d, const T *OMNI_RESTRICT unaligned, VFromD<D> &v0, VFromD<D> &v1, VFromD<D> &v2,
-    VFromD<D> &v3)
+                               VFromD<D> &v3)
 {
     alignas(16) T buf[4 * 8 / sizeof(T)] = {};
     CopyBytes<d.MaxBytes() * 4>(unaligned, buf);
@@ -6222,8 +6043,8 @@ namespace detail {
 #define OMNI_NEON_BUILD_ARG_OMNI_STORE_INT to, tup.raw
 
 #define OMNI_IF_STORE_INT(D) OMNI_IF_V_SIZE_GT_D(D, 4), OMNI_NEON_IF_NOT_EMULATED_D(D)
-#define OMNI_NEON_DEF_FUNCTION_STORE_INT(name, prefix, infix, args) \
-    OMNI_NEON_DEF_FUNCTION_ALL_TYPES(name, prefix, infix, args)     \
+#define OMNI_NEON_DEF_FUNCTION_STORE_INT(name, prefix, infix, args)                                                    \
+    OMNI_NEON_DEF_FUNCTION_ALL_TYPES(name, prefix, infix, args)                                                        \
     OMNI_NEON_DEF_FUNCTION_BFLOAT_16(name, prefix, infix, args)
 
 #define OMNI_NEON_BUILD_PARAM_OMNI_STORE_INT(type, size) Tuple2<type##_t, size> tup, NativeLaneType<type##_t> *to
@@ -6265,35 +6086,30 @@ template <typename T, size_t N> OMNI_API uint64_t FindMatchMask(T value, const T
     return nib;
 }
 
-template <typename T, size_t N>
-OMNI_INLINE int32_t FindMatch(T value, const T* OMNI_RESTRICT in)
+template <typename T, size_t N> OMNI_INLINE int32_t FindMatch(T value, const T *OMNI_RESTRICT in)
 {
     int8x16_t data = vld1q_s8(in);
     int8x16_t value_vec = vdupq_n_s8(value);
     uint8x16_t mask = vceqq_s8(data, value_vec);
-    static const int8_t kShift[] = {
-        -7, -6, -5, -4, -3, -2, -1, 0, -7, -6, -5, -4, -3, -2, -1, 0};
+    static const int8_t kShift[] = {-7, -6, -5, -4, -3, -2, -1, 0, -7, -6, -5, -4, -3, -2, -1, 0};
     int8x16_t vshift = vld1q_s8(kShift);
     uint8x16_t vmask = vshlq_u8(vandq_u8(mask, vdupq_n_u8(0x80)), vshift);
     return (vaddv_u8(vget_high_u8(vmask)) << 8) | vaddv_u8(vget_low_u8(vmask));
 }
 
-template <typename T, size_t N>
-OMNI_INLINE int32_t FindFirstMatch(T value, const T* OMNI_RESTRICT in)
+template <typename T, size_t N> OMNI_INLINE int32_t FindFirstMatch(T value, const T *OMNI_RESTRICT in)
 {
     int8x16_t data = vld1q_s8(in);
     int8x16_t value_vec = vdupq_n_s8(value);
     uint8x16_t mask = vceqq_s8(data, value_vec);
-    static const int8_t kShift[] = {
-        -7, -6, -5, -4, -3, -2, -1, 0, -7, -6, -5, -4, -3, -2, -1, 0};
+    static const int8_t kShift[] = {-7, -6, -5, -4, -3, -2, -1, 0, -7, -6, -5, -4, -3, -2, -1, 0};
     int8x16_t vshift = vld1q_s8(kShift);
     uint8x16_t vmask = vshlq_u8(vandq_u8(mask, vdupq_n_u8(0x80)), vshift);
     auto res = (vaddv_u8(vget_high_u8(vmask)) << 8) | vaddv_u8(vget_low_u8(vmask));
     return res == 0 ? -1 : __builtin_ctz(res);
 }
 
-template <typename T>
-OMNI_INLINE static unsigned FindFirstSetNonZeroNeon(T mask)
+template <typename T> OMNI_INLINE static unsigned FindFirstSetNonZeroNeon(T mask)
 {
     if (sizeof(mask) == sizeof(unsigned)) {
         return __builtin_ctz(static_cast<unsigned>(mask));
@@ -6302,8 +6118,7 @@ OMNI_INLINE static unsigned FindFirstSetNonZeroNeon(T mask)
     }
 }
 
-template <typename T, size_t N>
-OMNI_INLINE size_t CountLeadingValue(T value, const T* OMNI_RESTRICT in)
+template <typename T, size_t N> OMNI_INLINE size_t CountLeadingValue(T value, const T *OMNI_RESTRICT in)
 {
     uint64_t nib = LeadingValueCountMask<T, N>(value, in);
     return static_cast<size_t>(FindFirstSetNonZeroNeon(nib) >> 2);
@@ -6314,53 +6129,44 @@ using AddrVec = Vec128<uint64_t>;
 using AddrType = uint64_t;
 template <typename T> using SortTag = ScalableTag<T>;
 static const SortTag<AddrType> ADDR_TAG;
-static int64x2_t SMALLEST_VEC1 = { INT64_MIN, INT64_MIN };
-static int64x2_t LARGEST_VEC1 = { INT64_MAX, INT64_MAX };
-static float64x2_t SMALLEST_DOUBLE_VEC1 = { -DBL_MAX, -DBL_MAX };
-static float64x2_t LARGEST_DOUBLE_VEC1 = { DBL_MAX, DBL_MAX };
-enum class SortOrder {
-    ASCENDING,
-    DESCENDING
-};
+static int64x2_t SMALLEST_VEC1 = {INT64_MIN, INT64_MIN};
+static int64x2_t LARGEST_VEC1 = {INT64_MAX, INT64_MAX};
+static float64x2_t SMALLEST_DOUBLE_VEC1 = {-DBL_MAX, -DBL_MAX};
+static float64x2_t LARGEST_DOUBLE_VEC1 = {DBL_MAX, DBL_MAX};
+enum class SortOrder { ASCENDING, DESCENDING };
 
 template <typename TI> constexpr size_t FloorLog2(TI x)
 {
-    return x == TI{ 1 } ? 0 : static_cast<size_t>(FloorLog2(static_cast<TI>(x >> 1)) + 1);
+    return x == TI{1} ? 0 : static_cast<size_t>(FloorLog2(static_cast<TI>(x >> 1)) + 1);
 }
 
 template <typename TI> constexpr size_t CeilLog2(TI x)
 {
-    return x == TI{ 1 } ? 0 : static_cast<size_t>(FloorLog2(static_cast<TI>(x - 1)) + 1);
+    return x == TI{1} ? 0 : static_cast<size_t>(FloorLog2(static_cast<TI>(x - 1)) + 1);
 }
 
 OMNI_API Vec128<uint64_t> GetBlendedVec(const Mask128<uint64_t, 2> &mask, const Vec128<uint64_t> &compressAddrVec,
-    const Vec128<uint64_t> &tmpAddrVec)
+                                        const Vec128<uint64_t> &tmpAddrVec)
 {
     return static_cast<Vec128<uint64_t>>(vbslq_u64(mask.raw, compressAddrVec.raw, tmpAddrVec.raw));
 }
 
 OMNI_API Vec128<uint64_t> GetBlendedVec(const Mask128<double, 2> &mask, const Vec128<uint64_t> &compressAddrVec,
-    const Vec128<uint64_t> &tmpAddrVec)
+                                        const Vec128<uint64_t> &tmpAddrVec)
 {
     return static_cast<Vec128<uint64_t>>(vbslq_u64(mask.raw, compressAddrVec.raw, tmpAddrVec.raw));
 }
 
 OMNI_API Vec128<uint64_t> GetBlendedVec(const Mask128<int64_t, 2> &mask, const Vec128<uint64_t> &compressAddrVec,
-    const Vec128<uint64_t> &tmpAddrVec)
+                                        const Vec128<uint64_t> &tmpAddrVec)
 {
     return static_cast<Vec128<uint64_t>>(vbslq_u64(mask.raw, compressAddrVec.raw, tmpAddrVec.raw));
 }
 
 namespace QuickSortAscending {
-template <class D, OMNI_IF_F64_D(D)> inline VFromD<D> GetSmallestVec(D d)
-{
-    return VFromD<D>(LARGEST_DOUBLE_VEC1);
-}
+template <class D, OMNI_IF_F64_D(D)> inline VFromD<D> GetSmallestVec(D d) { return VFromD<D>(LARGEST_DOUBLE_VEC1); }
 
-template <class D, OMNI_IF_I64_D(D)> inline VFromD<D> GetSmallestVec(D d)
-{
-    return VFromD<D>(LARGEST_VEC1);
-}
+template <class D, OMNI_IF_I64_D(D)> inline VFromD<D> GetSmallestVec(D d) { return VFromD<D>(LARGEST_VEC1); }
 
 template <class D, class V, OMNI_IF_F64_D(D)> inline TFromD<D> GetSmallest(D d, V v)
 {
@@ -6394,15 +6200,9 @@ template <class D, class V, OMNI_IF_I64_D(D)> inline TFromD<D> GetLargest(D d, V
     return compare ? val0 : val1;
 }
 
-template <class D, OMNI_IF_F64_D(D)> inline VFromD<D> GetLargestVec(D)
-{
-    return VFromD<D>(SMALLEST_DOUBLE_VEC1);
-}
+template <class D, OMNI_IF_F64_D(D)> inline VFromD<D> GetLargestVec(D) { return VFromD<D>(SMALLEST_DOUBLE_VEC1); }
 
-template <class D, OMNI_IF_I64_D(D)> inline VFromD<D> GetLargestVec(D)
-{
-    return VFromD<D>(SMALLEST_VEC1);
-}
+template <class D, OMNI_IF_I64_D(D)> inline VFromD<D> GetLargestVec(D) { return VFromD<D>(SMALLEST_VEC1); }
 
 template <class D, class V> static void UpdateMinMax(D, V value, V &smallest, V &largest)
 {
@@ -6428,23 +6228,14 @@ template <class D, OMNI_IF_F64_D(D), class V> MFromD<D> Compare(D d, V v1, V v2)
 {
     return static_cast<MFromD<D>>(vcltq_f64(v1.raw, v2.raw));
 }
-}
+} // namespace QuickSortAscending
 
 namespace QuickSortDescending {
-template <class D, OMNI_IF_F64_D(D)> inline VFromD<D> GetSmallestVec(D d)
-{
-    return VFromD<D>(SMALLEST_DOUBLE_VEC1);
-}
+template <class D, OMNI_IF_F64_D(D)> inline VFromD<D> GetSmallestVec(D d) { return VFromD<D>(SMALLEST_DOUBLE_VEC1); }
 
-template <class D, OMNI_IF_I64_D(D)> inline VFromD<D> GetSmallestVec(D d)
-{
-    return VFromD<D>(SMALLEST_VEC1);
-}
+template <class D, OMNI_IF_I64_D(D)> inline VFromD<D> GetSmallestVec(D d) { return VFromD<D>(SMALLEST_VEC1); }
 
-template <class D, OMNI_IF_F64_D(D)> inline VFromD<D> GetLargestVec(D d)
-{
-    return VFromD<D>(LARGEST_DOUBLE_VEC1);
-}
+template <class D, OMNI_IF_F64_D(D)> inline VFromD<D> GetLargestVec(D d) { return VFromD<D>(LARGEST_DOUBLE_VEC1); }
 
 template <class D, OMNI_IF_I64_D(D)> inline VFromD<D> GetLargestVec(D d)
 {
@@ -6507,17 +6298,14 @@ template <class D, class V, OMNI_IF_I64_D(D)> inline TFromD<D> GetLargest(D d, V
     bool compare = val0 > val1;
     return compare ? val1 : val0;
 }
-};
+}; // namespace QuickSortDescending
 
 template <class D, OMNI_IF_UI64_D(D)> inline Vec128<uint64_t> BitCastFromByte(D /* tag */, Vec128<uint8_t> v)
 {
     return Vec128<uint64_t>(vreinterpretq_u64_u8(v.raw));
 }
 
-template <class D, OMNI_IF_UI8_D(D)> inline VFromD<D> BitCastFromByte(D /* tag */, VFromD<D> v)
-{
-    return v;
-}
+template <class D, OMNI_IF_UI8_D(D)> inline VFromD<D> BitCastFromByte(D /* tag */, VFromD<D> v) { return v; }
 
 template <typename T, size_t N> OMNI_API Mask128<T, N> MaskFromVec(const Vec128<T, N> v)
 {
@@ -6542,10 +6330,7 @@ template <class Base> struct SharedTraits : public Base {
     using SharedTraitsForSortingNetwork = SharedTraits<typename Base::TraitsForSortingNetwork>;
     SortOrder CurrentOrder = Base::Order;
 
-    template <class V, class M> V CompressKeys(V keys, M mask)
-    {
-        return CompressNot(keys, mask);
-    }
+    template <class V, class M> V CompressKeys(V keys, M mask) { return CompressNot(keys, mask); }
 };
 
 template <class Traits, class V> inline V MedianOf3(Traits st, V v0, V v1, V v2)
@@ -6566,20 +6351,11 @@ inline bool NotEqual(const double &pivot, const double &smallest)
     }
 }
 
-inline bool NotEqual(int64_t a, int64_t b)
-{
-    return a != b;
-}
+inline bool NotEqual(int64_t a, int64_t b) { return a != b; }
 
-inline double GetAvg(double a, double b)
-{
-    return (a + b) / 2;
-}
+inline double GetAvg(double a, double b) { return (a + b) / 2; }
 
-inline int64_t GetAvg(int64_t a, int64_t b)
-{
-    return (a & b) + ((a ^ b) >> 1);
-}
+inline int64_t GetAvg(int64_t a, int64_t b) { return (a & b) + ((a ^ b) >> 1); }
 
 template <class D> Vec128<TFromD<D>> GetVec(D d, double buf)
 {
@@ -6607,7 +6383,7 @@ static Mask128<double> inline __attribute__((flatten)) __attribute__((unused)) N
 
 static uint64_t inline __attribute__((flatten)) __attribute__((unused)) BitsFromMask(Mask128<int64_t> maskVec)
 {
-    alignas(16) static constexpr uint64_t kSliceLanes[2] = { 1, 2 };
+    alignas(16) static constexpr uint64_t kSliceLanes[2] = {1, 2};
     auto sliceLaneVec = vld1q_u64(kSliceLanes);
     uint64x2_t values = vandq_u64(maskVec.raw, sliceLaneVec);
     auto result = vaddvq_u64(values);
@@ -6616,7 +6392,7 @@ static uint64_t inline __attribute__((flatten)) __attribute__((unused)) BitsFrom
 
 static uint64_t inline __attribute__((flatten)) __attribute__((unused)) BitsFromMask(Mask128<double> maskVec)
 {
-    alignas(16) static constexpr uint64_t kSliceLanes[2] = { 1, 2 };
+    alignas(16) static constexpr uint64_t kSliceLanes[2] = {1, 2};
     auto sliceLaneVec = vld1q_u64(kSliceLanes);
     uint64x2_t values = vandq_u64(maskVec.raw, sliceLaneVec);
     auto result = vaddvq_u64(values);
@@ -6646,7 +6422,6 @@ static Vec128<double> inline CompressNot(Vec128<double> value, Mask128<double> s
     float64x2_t compressVec = vbslq_f64(swapMask.raw, vreinterpretq_f64_u8(shuffleBytes), value.raw);
     return static_cast<Vec128<double>>(compressVec);
 }
-
 
 static Vec128<int64_t> inline CompressNot(Vec128<int64_t> value, Mask128<int64_t> swapMask)
 {
@@ -6693,7 +6468,7 @@ static int32_t inline CompressStore(D d, V valueVec, AddrVec addrVec, Vmask mask
 
 template <class D>
 OMNI_API size_t CompressBlendedStore(D d, VFromD<D> v, AddrVec addrVec, MFromD<D> m, TFromD<D> *__restrict__ unaligned,
-    AddrType *addrPtr)
+                                     AddrType *addrPtr)
 {
     const RebindToUnsigned<decltype(d)> du;
     const uint64_t mask_bits = BitsFromMask(m);
@@ -6717,7 +6492,7 @@ template <class D, class M> inline MFromD<D> GetAndMask(D d, M a, M b)
 {
     return static_cast<MFromD<D>>(vandq_u64(a.raw, b.raw));
 }
-}
+} // namespace detail
 
 namespace detail { // for code folding
 
@@ -6765,5 +6540,5 @@ namespace detail { // for code folding
 #undef OMNI_NEON_IF_NOT_EMULATED_D
 } // namespace detail
 
-} // namespace omni
+} // namespace simd
 #endif

@@ -1,20 +1,38 @@
-// Copyright 2021 Google LLC
-// Copyright 2023,2024 Arm Limited and/or
-// its affiliates <open-source-office@arm.com>
-// SPDX-License-Identifier: Apache-2.0
-// SPDX-License-Identifier: BSD-3-Clause
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//      http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
+/*
+ * Copyright (c) 2024 Huawei Technologies Co., Ltd. All rights reserved.
+ * The OmniOperator contributions to this file are licensed under Mulan PSL v2.
+ * You can use these contributions according to the terms and conditions of the
+ * Mulan PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ *
+ * This file has been modified for OmniOperator.
+ * The following third-party notices and license terms apply to the
+ * corresponding third-party portions.
+ *
+ * Copyright 2021 Google LLC
+ * Copyright 2023,2024 Arm Limited and/or
+ * its affiliates <open-source-office@arm.com>
+ * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: BSD-3-Clause
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 #ifndef OMNI_GENERIC_OPS_H
 #define OMNI_GENERIC_OPS_H
 
@@ -36,10 +54,7 @@ template <class D> using Vec = decltype(Zero(D()));
 template <class D> using Mask = decltype(MaskFromVec(Zero(D())));
 
 // Returns the closest value to v within [lo, hi].
-template <class V> OMNI_API V Clamp(const V v, const V lo, const V hi)
-{
-    return Min(Max(lo, v), hi);
-}
+template <class V> OMNI_API V Clamp(const V v, const V lo, const V hi) { return Min(Max(lo, v), hi); }
 
 template <size_t kLanes, class D> OMNI_API VFromD<D> CombineShiftRightLanes(D d, VFromD<D> hi, VFromD<D> lo)
 {
@@ -83,7 +98,8 @@ namespace detail {
 #if OMNI_HAVE_SCALABLE
 template <size_t kFromVectSize, size_t kToVectSize, class DTo, class DFrom>
 OMNI_INLINE VFromD<DTo> ZeroExtendResizeBitCast(simd::SizeTag<kFromVectSize> /* from_size_tag */,
-    simd::SizeTag<kToVectSize> /* to_size_tag */, DTo d_to, DFrom d_from, VFromD<DFrom> v)
+                                                simd::SizeTag<kToVectSize> /* to_size_tag */, DTo d_to, DFrom d_from,
+                                                VFromD<DFrom> v)
 {
     const Repartition<uint8_t, DTo> d_to_u8;
     const auto resized = ResizeBitCast(d_to_u8, v);
@@ -95,9 +111,10 @@ OMNI_INLINE VFromD<DTo> ZeroExtendResizeBitCast(simd::SizeTag<kFromVectSize> /* 
 
 // Truncating or same-size resizing cast: same as ResizeBitCast
 template <size_t kFromVectSize, size_t kToVectSize, class DTo, class DFrom,
-    OMNI_IF_LANES_LE(kToVectSize, kFromVectSize)>
+          OMNI_IF_LANES_LE(kToVectSize, kFromVectSize)>
 OMNI_INLINE VFromD<DTo> ZeroExtendResizeBitCast(simd::SizeTag<kFromVectSize> /* from_size_tag */,
-    simd::SizeTag<kToVectSize> /* to_size_tag */, DTo d_to, DFrom /* d_from */, VFromD<DFrom> v)
+                                                simd::SizeTag<kToVectSize> /* to_size_tag */, DTo d_to,
+                                                DFrom /* d_from */, VFromD<DFrom> v)
 {
     return ResizeBitCast(d_to, v);
 }
@@ -105,9 +122,10 @@ OMNI_INLINE VFromD<DTo> ZeroExtendResizeBitCast(simd::SizeTag<kFromVectSize> /* 
 // Resizing cast to vector that has twice the number of lanes of the source
 // vector
 template <size_t kFromVectSize, size_t kToVectSize, class DTo, class DFrom,
-    OMNI_IF_LANES(kToVectSize, kFromVectSize * 2)>
+          OMNI_IF_LANES(kToVectSize, kFromVectSize * 2)>
 OMNI_INLINE VFromD<DTo> ZeroExtendResizeBitCast(simd::SizeTag<kFromVectSize> /* from_size_tag */,
-    simd::SizeTag<kToVectSize> /* to_size_tag */, DTo d_to, DFrom d_from, VFromD<DFrom> v)
+                                                simd::SizeTag<kToVectSize> /* to_size_tag */, DTo d_to, DFrom d_from,
+                                                VFromD<DFrom> v)
 {
     const Twice<decltype(d_from)> dt_from;
     return BitCast(d_to, ZeroExtendVector(dt_from, v));
@@ -116,9 +134,10 @@ OMNI_INLINE VFromD<DTo> ZeroExtendResizeBitCast(simd::SizeTag<kFromVectSize> /* 
 // Resizing cast to vector that has more than twice the number of lanes of the
 // source vector
 template <size_t kFromVectSize, size_t kToVectSize, class DTo, class DFrom,
-    OMNI_IF_LANES_GT(kToVectSize, kFromVectSize * 2)>
+          OMNI_IF_LANES_GT(kToVectSize, kFromVectSize * 2)>
 OMNI_INLINE VFromD<DTo> ZeroExtendResizeBitCast(simd::SizeTag<kFromVectSize> /* from_size_tag */,
-    simd::SizeTag<kToVectSize> /* to_size_tag */, DTo d_to, DFrom /* d_from */, VFromD<DFrom> v)
+                                                simd::SizeTag<kToVectSize> /* to_size_tag */, DTo d_to,
+                                                DFrom /* d_from */, VFromD<DFrom> v)
 {
     using TFrom = TFromD<DFrom>;
     constexpr size_t kNumOfFromLanes = kFromVectSize / sizeof(TFrom);
@@ -132,7 +151,7 @@ OMNI_INLINE VFromD<DTo> ZeroExtendResizeBitCast(simd::SizeTag<kFromVectSize> /* 
 template <class DTo, class DFrom> OMNI_API VFromD<DTo> ZeroExtendResizeBitCast(DTo d_to, DFrom d_from, VFromD<DFrom> v)
 {
     return detail::ZeroExtendResizeBitCast(simd::SizeTag<d_from.MaxBytes()>(), simd::SizeTag<d_to.MaxBytes()>(), d_to,
-        d_from, v);
+                                           d_from, v);
 }
 
 // ------------------------------ SafeFillN
@@ -183,10 +202,7 @@ template <class V, OMNI_IF_NOT_UNSIGNED_V(V)> OMNI_API Mask<DFromV<V>> IsNegativ
 #ifndef OMNI_NATIVE_MASK_FALSE
 #define OMNI_NATIVE_MASK_FALSE
 
-template <class D> OMNI_API Mask<D> MaskFalse(D d)
-{
-    return MaskFromVec(Zero(d));
-}
+template <class D> OMNI_API Mask<D> MaskFalse(D d) { return MaskFromVec(Zero(d)); }
 
 #endif // OMNI_NATIVE_MASK_FALSE
 
@@ -215,19 +231,13 @@ template <class V, OMNI_IF_NOT_UNSIGNED_V(V)> OMNI_API V IfNegativeThenZeroElse(
 // ------------------------------ ZeroIfNegative (IfNegativeThenZeroElse)
 
 // ZeroIfNegative is generic for all vector lengths
-template <class V, OMNI_IF_NOT_UNSIGNED_V(V)> OMNI_API V ZeroIfNegative(V v)
-{
-    return IfNegativeThenZeroElse(v, v);
-}
+template <class V, OMNI_IF_NOT_UNSIGNED_V(V)> OMNI_API V ZeroIfNegative(V v) { return IfNegativeThenZeroElse(v, v); }
 
 // ------------------------------ BitwiseIfThenElse
 #ifndef OMNI_NATIVE_BITWISE_IF_THEN_ELSE
 #define OMNI_NATIVE_BITWISE_IF_THEN_ELSE
 
-template <class V> OMNI_API V BitwiseIfThenElse(V mask, V yes, V no)
-{
-    return Or(And(mask, yes), AndNot(mask, no));
-}
+template <class V> OMNI_API V BitwiseIfThenElse(V mask, V yes, V no) { return Or(And(mask, yes), AndNot(mask, no)); }
 
 #endif // OMNI_NATIVE_BITWISE_IF_THEN_ELSE
 
@@ -239,9 +249,9 @@ template <class V> OMNI_API V BitwiseIfThenElse(V mask, V yes, V no)
 template <class DTo, class DFrom> OMNI_API Mask<DTo> PromoteMaskTo(DTo d_to, DFrom d_from, Mask<DFrom> m)
 {
     static_assert(sizeof(TFromD<DTo>) > sizeof(TFromD<DFrom>),
-        "sizeof(TFromD<DTo>) must be greater than sizeof(TFromD<DFrom>)");
+                  "sizeof(TFromD<DTo>) must be greater than sizeof(TFromD<DFrom>)");
     static_assert(IsSame<Mask<DFrom>, Mask<Rebind<TFromD<DFrom>, DTo>>>(),
-        "Mask<DFrom> must be the same type as Mask<Rebind<TFromD<DFrom>, DTo>>");
+                  "Mask<DFrom> must be the same type as Mask<Rebind<TFromD<DFrom>, DTo>>");
 
     const RebindToSigned<decltype(d_to)> di_to;
     const RebindToSigned<decltype(d_from)> di_from;
@@ -259,9 +269,9 @@ template <class DTo, class DFrom> OMNI_API Mask<DTo> PromoteMaskTo(DTo d_to, DFr
 template <class DTo, class DFrom> OMNI_API Mask<DTo> DemoteMaskTo(DTo d_to, DFrom d_from, Mask<DFrom> m)
 {
     static_assert(sizeof(TFromD<DTo>) < sizeof(TFromD<DFrom>),
-        "sizeof(TFromD<DTo>) must be less than sizeof(TFromD<DFrom>)");
+                  "sizeof(TFromD<DTo>) must be less than sizeof(TFromD<DFrom>)");
     static_assert(IsSame<Mask<DFrom>, Mask<Rebind<TFromD<DFrom>, DTo>>>(),
-        "Mask<DFrom> must be the same type as Mask<Rebind<TFromD<DFrom>, DTo>>");
+                  "Mask<DFrom> must be the same type as Mask<Rebind<TFromD<DFrom>, DTo>>");
 
     const RebindToSigned<decltype(d_to)> di_to;
     const RebindToSigned<decltype(d_from)> di_from;
@@ -323,9 +333,10 @@ template <class DTo, class DFrom>
 OMNI_API Mask<DTo> OrderedDemote2MasksTo(DTo d_to, DFrom d_from, Mask<DFrom> a, Mask<DFrom> b)
 {
     static_assert(sizeof(TFromD<DTo>) == sizeof(TFromD<DFrom>) / 2,
-        "sizeof(TFromD<DTo>) must be equal to sizeof(TFromD<DFrom>) / 2");
-    static_assert(IsSame<Mask<DTo>, Mask<Repartition<TFromD<DTo>, DFrom>>>(), "Mask<DTo> must be the same type as "
-        "Mask<Repartition<TFromD<DTo>, DFrom>>>()");
+                  "sizeof(TFromD<DTo>) must be equal to sizeof(TFromD<DFrom>) / 2");
+    static_assert(IsSame<Mask<DTo>, Mask<Repartition<TFromD<DTo>, DFrom>>>(),
+                  "Mask<DTo> must be the same type as "
+                  "Mask<Repartition<TFromD<DTo>, DFrom>>>()");
 
     const RebindToSigned<decltype(d_from)> di_from;
     const RebindToSigned<decltype(d_to)> di_to;
@@ -367,19 +378,13 @@ template <class D, OMNI_IF_V_SIZE_LE_D(D, 16)> OMNI_API VFromD<D> InterleaveWhol
 
 // The InterleaveWholeLower without the optional D parameter is generic for all
 // vector lengths.
-template <class V> OMNI_API V InterleaveWholeLower(V a, V b)
-{
-    return InterleaveWholeLower(DFromV<V>(), a, b);
-}
+template <class V> OMNI_API V InterleaveWholeLower(V a, V b) { return InterleaveWholeLower(DFromV<V>(), a, b); }
 
 // ------------------------------ InterleaveEven
 
 // InterleaveEven without the optional D parameter is generic for all vector
 // lengths
-template <class V> OMNI_API V InterleaveEven(V a, V b)
-{
-    return InterleaveEven(DFromV<V>(), a, b);
-}
+template <class V> OMNI_API V InterleaveEven(V a, V b) { return InterleaveEven(DFromV<V>(), a, b); }
 
 // ------------------------------ AddSub
 
@@ -409,40 +414,19 @@ template <class V, OMNI_IF_ADDSUB_V(V)> OMNI_API V AddSub(V a, V b)
 #ifndef OMNI_NATIVE_MASKED_ARITH
 #define OMNI_NATIVE_MASKED_ARITH
 
-template <class V, class M> OMNI_API V MaskedMinOr(V no, M m, V a, V b)
-{
-    return IfThenElse(m, Min(a, b), no);
-}
+template <class V, class M> OMNI_API V MaskedMinOr(V no, M m, V a, V b) { return IfThenElse(m, Min(a, b), no); }
 
-template <class V, class M> OMNI_API V MaskedMaxOr(V no, M m, V a, V b)
-{
-    return IfThenElse(m, Max(a, b), no);
-}
+template <class V, class M> OMNI_API V MaskedMaxOr(V no, M m, V a, V b) { return IfThenElse(m, Max(a, b), no); }
 
-template <class V, class M> OMNI_API V MaskedAddOr(V no, M m, V a, V b)
-{
-    return IfThenElse(m, Add(a, b), no);
-}
+template <class V, class M> OMNI_API V MaskedAddOr(V no, M m, V a, V b) { return IfThenElse(m, Add(a, b), no); }
 
-template <class V, class M> OMNI_API V MaskedSubOr(V no, M m, V a, V b)
-{
-    return IfThenElse(m, Sub(a, b), no);
-}
+template <class V, class M> OMNI_API V MaskedSubOr(V no, M m, V a, V b) { return IfThenElse(m, Sub(a, b), no); }
 
-template <class V, class M> OMNI_API V MaskedMulOr(V no, M m, V a, V b)
-{
-    return IfThenElse(m, Mul(a, b), no);
-}
+template <class V, class M> OMNI_API V MaskedMulOr(V no, M m, V a, V b) { return IfThenElse(m, Mul(a, b), no); }
 
-template <class V, class M> OMNI_API V MaskedDivOr(V no, M m, V a, V b)
-{
-    return IfThenElse(m, Div(a, b), no);
-}
+template <class V, class M> OMNI_API V MaskedDivOr(V no, M m, V a, V b) { return IfThenElse(m, Div(a, b), no); }
 
-template <class V, class M> OMNI_API V MaskedModOr(V no, M m, V a, V b)
-{
-    return IfThenElse(m, Mod(a, b), no);
-}
+template <class V, class M> OMNI_API V MaskedModOr(V no, M m, V a, V b) { return IfThenElse(m, Mod(a, b), no); }
 
 template <class V, class M> OMNI_API V MaskedSatAddOr(V no, M m, V a, V b)
 {
@@ -523,10 +507,7 @@ template <class V, OMNI_IF_I64(TFromV<V>)> OMNI_API V SaturatedNeg(V v)
 #ifndef OMNI_NATIVE_SATURATED_ABS
 #define OMNI_NATIVE_SATURATED_ABS
 
-template <class V, OMNI_IF_SIGNED_V(V)> OMNI_API V SaturatedAbs(V v)
-{
-    return Max(v, SaturatedNeg(v));
-}
+template <class V, OMNI_IF_SIGNED_V(V)> OMNI_API V SaturatedAbs(V v) { return Max(v, SaturatedNeg(v)); }
 
 #endif
 
@@ -543,24 +524,15 @@ template <class V, OMNI_IF_SIGNED_V(V)> OMNI_API V SaturatedAbs(V v)
 namespace detail {
 // Allows reusing the same shuffle code for SumOfLanes/MinOfLanes/MaxOfLanes.
 struct AddFunc {
-    template <class V> V operator () (V a, V b) const
-    {
-        return Add(a, b);
-    }
+    template <class V> V operator()(V a, V b) const { return Add(a, b); }
 };
 
 struct MinFunc {
-    template <class V> V operator () (V a, V b) const
-    {
-        return Min(a, b);
-    }
+    template <class V> V operator()(V a, V b) const { return Min(a, b); }
 };
 
 struct MaxFunc {
-    template <class V> V operator () (V a, V b) const
-    {
-        return Max(a, b);
-    }
+    template <class V> V operator()(V a, V b) const { return Max(a, b); }
 };
 
 // No-op for vectors of at most one block.
@@ -677,35 +649,17 @@ template <class D, OMNI_IF_REDUCE_D(D)> OMNI_API TFromD<D> ReduceMax(D d, VFromD
 
 // Corner cases for both generic and native implementations:
 // N=1 (native covers N=2 e.g. for u64x2 and even u32x2 on Arm)
-template <class D, OMNI_IF_LANES_D(D, 1)> OMNI_API TFromD<D> ReduceSum(D /* d */, VFromD<D> v)
-{
-    return GetLane(v);
-}
+template <class D, OMNI_IF_LANES_D(D, 1)> OMNI_API TFromD<D> ReduceSum(D /* d */, VFromD<D> v) { return GetLane(v); }
 
-template <class D, OMNI_IF_LANES_D(D, 1)> OMNI_API TFromD<D> ReduceMin(D /* d */, VFromD<D> v)
-{
-    return GetLane(v);
-}
+template <class D, OMNI_IF_LANES_D(D, 1)> OMNI_API TFromD<D> ReduceMin(D /* d */, VFromD<D> v) { return GetLane(v); }
 
-template <class D, OMNI_IF_LANES_D(D, 1)> OMNI_API TFromD<D> ReduceMax(D /* d */, VFromD<D> v)
-{
-    return GetLane(v);
-}
+template <class D, OMNI_IF_LANES_D(D, 1)> OMNI_API TFromD<D> ReduceMax(D /* d */, VFromD<D> v) { return GetLane(v); }
 
-template <class D, OMNI_IF_LANES_D(D, 1)> OMNI_API VFromD<D> SumOfLanes(D /* tag */, VFromD<D> v)
-{
-    return v;
-}
+template <class D, OMNI_IF_LANES_D(D, 1)> OMNI_API VFromD<D> SumOfLanes(D /* tag */, VFromD<D> v) { return v; }
 
-template <class D, OMNI_IF_LANES_D(D, 1)> OMNI_API VFromD<D> MinOfLanes(D /* tag */, VFromD<D> v)
-{
-    return v;
-}
+template <class D, OMNI_IF_LANES_D(D, 1)> OMNI_API VFromD<D> MinOfLanes(D /* tag */, VFromD<D> v) { return v; }
 
-template <class D, OMNI_IF_LANES_D(D, 1)> OMNI_API VFromD<D> MaxOfLanes(D /* tag */, VFromD<D> v)
-{
-    return v;
-}
+template <class D, OMNI_IF_LANES_D(D, 1)> OMNI_API VFromD<D> MaxOfLanes(D /* tag */, VFromD<D> v) { return v; }
 
 // N=4 for 8-bit is still less than the minimum native size.
 
@@ -840,7 +794,7 @@ template <class V, OMNI_IF_FLOAT_V(V)> OMNI_API V MulByPow2(V v, VFromD<RebindTo
     using TExpSatSub = If<(sizeof(TF) == 4), uint8_t, TU>;
 
     static_assert(kExpBias <= static_cast<TI>(LimitsMax<TExpMinMax>() / 3),
-        "kExpBias <= LimitsMax<TExpMinMax>() / 3 must be true");
+                  "kExpBias <= LimitsMax<TExpMinMax>() / 3 must be true");
 
     const Repartition<TExpMinMax, decltype(df)> d_exp_min_max;
     const Repartition<TExpSatSub, decltype(df)> d_sat_exp_sub;
@@ -863,8 +817,7 @@ template <class V, OMNI_IF_FLOAT_V(V)> OMNI_API V MulByPow2(V v, VFromD<RebindTo
 
     // Otherwise, if kZeroOutSignUsingSatSub is false, kExpDecrBy1Bits will be
     // equal to 1.
-    constexpr TU kExpDecrBy1Bits =
-        static_cast<TU>(TU{ 1 } - (static_cast<TU>(kZeroOutSignUsingSatSub) << kNumOfExpBits));
+    constexpr TU kExpDecrBy1Bits = static_cast<TU>(TU{1} - (static_cast<TU>(kZeroOutSignUsingSatSub) << kNumOfExpBits));
 
     VF val_for_exp_sub = v;
     OMNI_IF_CONSTEXPR(!kZeroOutSignUsingSatSub)
@@ -878,17 +831,20 @@ template <class V, OMNI_IF_FLOAT_V(V)> OMNI_API V MulByPow2(V v, VFromD<RebindTo
     // min_exp1_plus_min_exp2[i] >= 2 - kExpBias * 2 and
     // std::ldexp(v[i], min_exp1_plus_min_exp2[i]) is a normal floating-point
     // number if v[i] is a normal number
-    const VI min_exp1_plus_min_exp2 = BitCast(di, Max(BitCast(d_exp_min_max,
-        Neg(BitCast(di, SaturatedSub(BitCast(d_sat_exp_sub, ShiftRight<kNumOfMantBits>(BitCast(du, val_for_exp_sub))),
-        BitCast(d_sat_exp_sub, Set(du, kExpDecrBy1Bits)))))),
-        BitCast(d_exp_min_max, Set(di, static_cast<TI>(2 - kExpBias - kExpBias)))));
+    const VI min_exp1_plus_min_exp2 = BitCast(
+        di, Max(BitCast(d_exp_min_max,
+                        Neg(BitCast(di, SaturatedSub(BitCast(d_sat_exp_sub,
+                                                             ShiftRight<kNumOfMantBits>(BitCast(du, val_for_exp_sub))),
+                                                     BitCast(d_sat_exp_sub, Set(du, kExpDecrBy1Bits)))))),
+                BitCast(d_exp_min_max, Set(di, static_cast<TI>(2 - kExpBias - kExpBias)))));
 
     const VI clamped_exp = Max(Min(exp, Set(di, static_cast<TI>(kExpBias * 3))),
-        Add(min_exp1_plus_min_exp2, Set(di, static_cast<TI>(1 - kExpBias))));
+                               Add(min_exp1_plus_min_exp2, Set(di, static_cast<TI>(1 - kExpBias))));
 
-    const VI exp1_plus_exp2 = BitCast(di, Max(Min(BitCast(d_exp_min_max, Sub(clamped_exp, ShiftRight<2>(clamped_exp))),
-        BitCast(d_exp_min_max, Set(di, static_cast<TI>(kExpBias + kExpBias)))),
-        BitCast(d_exp_min_max, min_exp1_plus_min_exp2)));
+    const VI exp1_plus_exp2 =
+        BitCast(di, Max(Min(BitCast(d_exp_min_max, Sub(clamped_exp, ShiftRight<2>(clamped_exp))),
+                            BitCast(d_exp_min_max, Set(di, static_cast<TI>(kExpBias + kExpBias)))),
+                        BitCast(d_exp_min_max, min_exp1_plus_min_exp2)));
 
     const VI exp1 = ShiftRight<1>(exp1_plus_exp2);
     const VI exp2 = Sub(exp1_plus_exp2, exp1);
@@ -919,7 +875,6 @@ template <class V, OMNI_IF_FLOAT_V(V)> OMNI_API V MulByFloorPow2(V v, V exp)
 }
 
 #endif // OMNI_NATIVE_MUL_BY_POW2
-
 
 // Load/StoreInterleaved for special floats. Requires OMNI_GENERIC_IF_EMULATED_D
 // is defined such that it is true only for types that actually require these
@@ -954,7 +909,7 @@ OMNI_API void LoadInterleaved3(D d, const T *OMNI_RESTRICT unaligned, VFromD<D> 
 
 template <class D, OMNI_GENERIC_IF_EMULATED_D(D), typename T = TFromD<D>>
 OMNI_API void LoadInterleaved4(D d, const T *OMNI_RESTRICT unaligned, VFromD<D> &v0, VFromD<D> &v1, VFromD<D> &v2,
-    VFromD<D> &v3)
+                               VFromD<D> &v3)
 {
     const RebindToUnsigned<decltype(d)> du;
     VFromD<decltype(du)> vu0, vu1, vu2, vu3;
@@ -984,7 +939,7 @@ OMNI_API void StoreInterleaved4(VFromD<D> v0, VFromD<D> v1, VFromD<D> v2, VFromD
 {
     const RebindToUnsigned<decltype(d)> du;
     StoreInterleaved4(BitCast(du, v0), BitCast(du, v1), BitCast(du, v2), BitCast(du, v3), du,
-        detail::U16LanePointer(unaligned));
+                      detail::U16LanePointer(unaligned));
 }
 #endif // OMNI_NATIVE_LOAD_STORE_SPECIAL_FLOAT_INTERLEAVED
 
@@ -1132,7 +1087,7 @@ OMNI_API VFromD<D> LoadNOr(VFromD<D> no, D d, const TFromD<D> *OMNI_RESTRICT p, 
         if ((num_lanes & 1) != 0) {
             v_trailing =
                 Combine(d4, InterleaveLower(ResizeBitCast(d2, LoadU(d1, p + leading_len + 2)), ResizeBitCast(d2, no)),
-                v_trailing_lo2);
+                        v_trailing_lo2);
         } else {
             v_trailing = ConcatUpperLower(d4, ResizeBitCast(d4, no), ResizeBitCast(d4, v_trailing_lo2));
         }
@@ -1179,9 +1134,9 @@ OMNI_API VFromD<D> LoadN(D d, const TFromD<D> *OMNI_RESTRICT p, size_t num_lanes
 
     if (leading_len != 0) {
         if (leading_len >= 8) {
-            const VFromD<decltype(d8)> v_hi7 = ((leading_len & 4) != 0) ?
-                Combine(d8, v_trailing, LoadU(d4, p + 8)) :
-                detail::LoadNResizeBitCast(d8, d4, v_trailing);
+            const VFromD<decltype(d8)> v_hi7 = ((leading_len & 4) != 0)
+                                                   ? Combine(d8, v_trailing, LoadU(d4, p + 8))
+                                                   : detail::LoadNResizeBitCast(d8, d4, v_trailing);
             return Combine(d, v_hi7, LoadU(d8, p));
         } else {
             return detail::LoadNResizeBitCast(d, d8, Combine(d8, v_trailing, LoadU(d4, p)));
@@ -1214,7 +1169,7 @@ OMNI_API VFromD<D> LoadNOr(VFromD<D> no, D d, const TFromD<D> *OMNI_RESTRICT p, 
         if ((num_lanes & 1) != 0) {
             v_trailing =
                 Combine(d4, InterleaveLower(ResizeBitCast(d2, LoadU(d1, p + leading_len + 2)), ResizeBitCast(d2, no)),
-                v_trailing_lo2);
+                        v_trailing_lo2);
         } else {
             v_trailing = ConcatUpperLower(d4, ResizeBitCast(d4, no), ResizeBitCast(d4, v_trailing_lo2));
         }
@@ -1224,9 +1179,9 @@ OMNI_API VFromD<D> LoadNOr(VFromD<D> no, D d, const TFromD<D> *OMNI_RESTRICT p, 
 
     if (leading_len != 0) {
         if (leading_len >= 8) {
-            const VFromD<decltype(d8)> v_hi7 = ((leading_len & 4) != 0) ?
-                Combine(d8, v_trailing, LoadU(d4, p + 8)) :
-                ConcatUpperLower(d8, ResizeBitCast(d8, no), ResizeBitCast(d8, v_trailing));
+            const VFromD<decltype(d8)> v_hi7 =
+                ((leading_len & 4) != 0) ? Combine(d8, v_trailing, LoadU(d4, p + 8))
+                                         : ConcatUpperLower(d8, ResizeBitCast(d8, no), ResizeBitCast(d8, v_trailing));
             return Combine(d, v_hi7, LoadU(d8, p));
         } else {
             return ConcatUpperLower(d, ResizeBitCast(d, no), ResizeBitCast(d, Combine(d8, v_trailing, LoadU(d4, p))));
@@ -1526,7 +1481,7 @@ OMNI_API void MaskedScatterIndex(VFromD<D> v, MFromD<D> m, D d, T *OMNI_RESTRICT
 
 template <class D, typename T = TFromD<D>>
 OMNI_API void ScatterIndexN(VFromD<D> v, D d, T *OMNI_RESTRICT base, VFromD<RebindToSigned<D>> index,
-    const size_t max_lanes_to_store)
+                            const size_t max_lanes_to_store)
 {
     const RebindToSigned<decltype(d)> di;
     using TI = TFromD<decltype(di)>;
@@ -1541,7 +1496,7 @@ OMNI_API void ScatterIndexN(VFromD<D> v, D d, T *OMNI_RESTRICT base, VFromD<Rebi
 
 template <class D, typename T = TFromD<D>>
 OMNI_API void ScatterIndexN(VFromD<D> v, D d, T *OMNI_RESTRICT base, VFromD<RebindToSigned<D>> index,
-    const size_t max_lanes_to_store)
+                            const size_t max_lanes_to_store)
 {
     MaskedScatterIndex(v, FirstN(d, max_lanes_to_store), d, base, index);
 }
@@ -1603,14 +1558,14 @@ OMNI_API VFromD<D> MaskedGatherIndex(MFromD<D> m, D d, const T *OMNI_RESTRICT ba
 
     OMNI_ALIGN T lanes[MaxLanes(d)];
     for (size_t i = 0; i < MaxLanes(d); ++i) {
-        lanes[i] = mask_lanes[i] ? base[index_lanes[i]] : T{ 0 };
+        lanes[i] = mask_lanes[i] ? base[index_lanes[i]] : T{0};
     }
     return Load(d, lanes);
 }
 
 template <class D, typename T = TFromD<D>>
 OMNI_API VFromD<D> MaskedGatherIndexOr(VFromD<D> no, MFromD<D> m, D d, const T *OMNI_RESTRICT base,
-    VFromD<RebindToSigned<D>> index)
+                                       VFromD<RebindToSigned<D>> index)
 {
     const RebindToSigned<D> di;
     using TI = TFromD<decltype(di)>;
@@ -1634,7 +1589,7 @@ OMNI_API VFromD<D> MaskedGatherIndexOr(VFromD<D> no, MFromD<D> m, D d, const T *
 
 template <class D, typename T = TFromD<D>>
 OMNI_API VFromD<D> GatherIndexN(D d, const T *OMNI_RESTRICT base, VFromD<RebindToSigned<D>> index,
-    const size_t max_lanes_to_load)
+                                const size_t max_lanes_to_load)
 {
     const RebindToSigned<D> di;
     using TI = TFromD<decltype(di)>;
@@ -1649,7 +1604,7 @@ OMNI_API VFromD<D> GatherIndexN(D d, const T *OMNI_RESTRICT base, VFromD<RebindT
 
 template <class D, typename T = TFromD<D>>
 OMNI_API VFromD<D> GatherIndexNOr(VFromD<D> no, D d, const T *OMNI_RESTRICT base, VFromD<RebindToSigned<D>> index,
-    const size_t max_lanes_to_load)
+                                  const size_t max_lanes_to_load)
 {
     const RebindToSigned<D> di;
     using TI = TFromD<decltype(di)>;
@@ -1665,14 +1620,14 @@ OMNI_API VFromD<D> GatherIndexNOr(VFromD<D> no, D d, const T *OMNI_RESTRICT base
 
 template <class D, typename T = TFromD<D>>
 OMNI_API VFromD<D> GatherIndexN(D d, const T *OMNI_RESTRICT base, VFromD<RebindToSigned<D>> index,
-    const size_t max_lanes_to_load)
+                                const size_t max_lanes_to_load)
 {
     return MaskedGatherIndex(FirstN(d, max_lanes_to_load), d, base, index);
 }
 
 template <class D, typename T = TFromD<D>>
 OMNI_API VFromD<D> GatherIndexNOr(VFromD<D> no, D d, const T *OMNI_RESTRICT base, VFromD<RebindToSigned<D>> index,
-    const size_t max_lanes_to_load)
+                                  const size_t max_lanes_to_load)
 {
     return MaskedGatherIndexOr(no, FirstN(d, max_lanes_to_load), d, base, index);
 }
@@ -1705,8 +1660,9 @@ OMNI_API Vec<RepartitionToWideX3<DFromV<V>>> SumsOf8AbsDiff(V a, V b)
 
 // ------------------------------ Unsigned to signed demotions
 template <class DN, OMNI_IF_SIGNED_D(DN), class V, OMNI_IF_UNSIGNED_V(V), OMNI_IF_U2I_DEMOTE_FROM_LANE_SIZE_V(V),
-    class V2 = VFromD<Rebind<TFromV<V>, DN>>, simd::EnableIf<(sizeof(TFromD<DN>) < sizeof(TFromV<V>))> * = nullptr,
-    OMNI_IF_LANES_D(DFromV<V>, OMNI_MAX_LANES_D(DFromV<V2>))>
+          class V2 = VFromD<Rebind<TFromV<V>, DN>>,
+          simd::EnableIf<(sizeof(TFromD<DN>) < sizeof(TFromV<V>))> * = nullptr,
+          OMNI_IF_LANES_D(DFromV<V>, OMNI_MAX_LANES_D(DFromV<V2>))>
 OMNI_API VFromD<DN> DemoteTo(DN dn, V v)
 {
     const DFromV<decltype(v)> d;
@@ -1726,8 +1682,8 @@ OMNI_API VFromD<DN> DemoteTo(DN dn, V v)
 }
 
 template <class DN, OMNI_IF_SIGNED_D(DN), class V, OMNI_IF_UNSIGNED_V(V), OMNI_IF_U2I_DEMOTE_FROM_LANE_SIZE_V(V),
-    class V2 = VFromD<Repartition<TFromV<V>, DN>>, OMNI_IF_T_SIZE_V(V, sizeof(TFromD<DN>) * 2),
-    OMNI_IF_LANES_D(DFromV<V>, OMNI_MAX_LANES_D(DFromV<V2>))>
+          class V2 = VFromD<Repartition<TFromV<V>, DN>>, OMNI_IF_T_SIZE_V(V, sizeof(TFromD<DN>) * 2),
+          OMNI_IF_LANES_D(DFromV<V>, OMNI_MAX_LANES_D(DFromV<V2>))>
 OMNI_API VFromD<DN> ReorderDemote2To(DN dn, V a, V b)
 {
     const DFromV<decltype(a)> d;
@@ -1772,9 +1728,10 @@ template <class D, OMNI_IF_F16_D(D)> OMNI_API VFromD<D> DemoteTo(D df16, VFromD<
     // the nearest F64 value that has the lower 29 bits zeroed out to ensure that
     // the result is correctly rounded to a F16.
 
-    const auto vf64_rounded = OrAnd(And(v, BitCast(df64, Set(du64, static_cast<uint64_t>(0xFFFFFFFFE0000000u)))),
-        BitCast(df64, Add(BitCast(du64, v), Set(du64, static_cast<uint64_t>(0x000000001FFFFFFFu)))),
-        BitCast(df64, Set(du64, static_cast<uint64_t>(0x0000000020000000ULL))));
+    const auto vf64_rounded =
+        OrAnd(And(v, BitCast(df64, Set(du64, static_cast<uint64_t>(0xFFFFFFFFE0000000u)))),
+              BitCast(df64, Add(BitCast(du64, v), Set(du64, static_cast<uint64_t>(0x000000001FFFFFFFu)))),
+              BitCast(df64, Set(du64, static_cast<uint64_t>(0x0000000020000000ULL))));
 
     return DemoteTo(df16, DemoteTo(df32, vf64_rounded));
 }
@@ -1810,9 +1767,8 @@ template <class V, OMNI_IF_F32(TFromV<V>)> OMNI_INLINE VFromD<RebindToUnsigned<D
     const auto is_non_nan = Not(IsNaN(v));
     const auto bits32 = BitCast(du32, v);
 
-    const auto round_incr = Add(And(ShiftRight<16>(bits32), Set(du32, uint32_t{ 1 })), Set(du32, uint32_t{ 0x7FFFu }));
-    return MaskedAddOr(Or(bits32, Set(du32, uint32_t{ 0x00400000u })), RebindMask(du32, is_non_nan), bits32,
-        round_incr);
+    const auto round_incr = Add(And(ShiftRight<16>(bits32), Set(du32, uint32_t{1})), Set(du32, uint32_t{0x7FFFu}));
+    return MaskedAddOr(Or(bits32, Set(du32, uint32_t{0x00400000u})), RebindMask(du32, is_non_nan), bits32, round_incr);
 }
 } // namespace detail
 
@@ -1881,7 +1837,8 @@ template <class D64, OMNI_IF_UI64_D(D64)> OMNI_API VFromD<D64> PromoteInRangeTo(
 #define OMNI_NATIVE_F2I_CONVERT_IN_RANGE_TO
 
 template <class DI, OMNI_IF_NOT_FLOAT_NOR_SPECIAL_D(DI),
-    OMNI_IF_T_SIZE_ONE_OF_D(DI, (OMNI_HAVE_FLOAT16 ? (1 << 2) : 0) | (1 << 4) | (OMNI_HAVE_FLOAT64 ? (1 << 8) : 0))>
+          OMNI_IF_T_SIZE_ONE_OF_D(DI,
+                                  (OMNI_HAVE_FLOAT16 ? (1 << 2) : 0) | (1 << 4) | (OMNI_HAVE_FLOAT64 ? (1 << 8) : 0))>
 OMNI_API VFromD<DI> ConvertInRangeTo(DI di, VFromD<RebindToFloat<DI>> v)
 {
     return ConvertTo(di, v);
@@ -1946,7 +1903,7 @@ template <class D, OMNI_IF_UI64_D(D), class V, OMNI_IF_F32(TFromV<V>)> OMNI_API 
 namespace detail {
 template <class TypeTag, size_t kLaneSize, class V>
 OMNI_INLINE VFromD<RepartitionToWide<DFromV<V>>> SumsOf2(TypeTag /* type_tag */,
-    simd::SizeTag<kLaneSize> /* lane_size_tag */, V v)
+                                                         simd::SizeTag<kLaneSize> /* lane_size_tag */, V v)
 {
     const DFromV<decltype(v)> d;
     const RepartitionToWide<decltype(d)> dw;
@@ -1964,7 +1921,7 @@ template <class V> OMNI_API VFromD<RepartitionToWide<DFromV<V>>> SumsOf2(V v)
 namespace detail {
 template <class TypeTag, size_t kLaneSize, class V>
 OMNI_INLINE VFromD<RepartitionToWideX2<DFromV<V>>> SumsOf4(TypeTag /* type_tag */,
-    simd::SizeTag<kLaneSize> /* lane_size_tag */, V v)
+                                                           simd::SizeTag<kLaneSize> /* lane_size_tag */, V v)
 {
     using simd::SumsOf2;
     return SumsOf2(SumsOf2(v));
@@ -1985,7 +1942,7 @@ template <class V> OMNI_API VFromD<RepartitionToWideX2<DFromV<V>>> SumsOf4(V v)
 
 // (Must come after OMNI_TARGET_TOGGLE, else we don't reset it for scalar)
 template <class DN, OMNI_IF_UNSIGNED_D(DN), class V, OMNI_IF_UNSIGNED_V(V), OMNI_IF_T_SIZE_V(V, sizeof(TFromD<DN>) * 2),
-    OMNI_IF_LANES_D(DFromV<VFromD<DN>>, OMNI_MAX_LANES_D(DFromV<V>) * 2)>
+          OMNI_IF_LANES_D(DFromV<VFromD<DN>>, OMNI_MAX_LANES_D(DFromV<V>) * 2)>
 OMNI_API VFromD<DN> OrderedTruncate2To(DN dn, V a, V b)
 {
     return ConcatEven(dn, BitCast(dn, b), BitCast(dn, a));
@@ -2003,14 +1960,14 @@ template <class V>
 OMNI_INLINE V SubBytesMulInverseAndAffineLookup(V state, V affine_tblL, V affine_tblU)
 {
     const DFromV<V> du;
-    const auto mask = Set(du, uint8_t{ 0xF });
+    const auto mask = Set(du, uint8_t{0xF});
 
     // Change polynomial basis to GF(2^4)
     {
         const VFromD<decltype(du)> basisL = Dup128VecFromValues(du, 0x00, 0x70, 0x2A, 0x5A, 0x98, 0xE8, 0xB2, 0xC2,
-            0x08, 0x78, 0x22, 0x52, 0x90, 0xE0, 0xBA, 0xCA);
+                                                                0x08, 0x78, 0x22, 0x52, 0x90, 0xE0, 0xBA, 0xCA);
         const VFromD<decltype(du)> basisU = Dup128VecFromValues(du, 0x00, 0x4D, 0x7C, 0x31, 0x7D, 0x30, 0x01, 0x4C,
-            0x81, 0xCC, 0xFD, 0xB0, 0xFC, 0xB1, 0x80, 0xCD);
+                                                                0x81, 0xCC, 0xFD, 0xB0, 0xFC, 0xB1, 0x80, 0xCD);
         const auto sL = And(state, mask);
         const auto sU = ShiftRight<4>(state); // byte shift => upper bits are zero
         const auto gf4L = TableLookupBytes(basisL, sL);
@@ -2045,10 +2002,10 @@ OMNI_INLINE V SubBytes(V state)
     // Linear skew (cannot bake 0x63 bias into the table because out* indices
     // may have the infinity flag set).
     const VFromD<decltype(du)> affineL = Dup128VecFromValues(du, 0x00, 0xC7, 0xBD, 0x6F, 0x17, 0x6D, 0xD2, 0xD0, 0x78,
-        0xA8, 0x02, 0xC5, 0x7A, 0xBF, 0xAA, 0x15);
+                                                             0xA8, 0x02, 0xC5, 0x7A, 0xBF, 0xAA, 0x15);
     const VFromD<decltype(du)> affineU = Dup128VecFromValues(du, 0x00, 0x6A, 0xBB, 0x5F, 0xA5, 0x74, 0xE4, 0xCF, 0xFA,
-        0x35, 0x2B, 0x41, 0xD1, 0x90, 0x1E, 0x8E);
-    return Xor(SubBytesMulInverseAndAffineLookup(state, affineL, affineU), Set(du, uint8_t{ 0x63 }));
+                                                             0x35, 0x2B, 0x41, 0xD1, 0x90, 0x1E, 0x8E);
+    return Xor(SubBytesMulInverseAndAffineLookup(state, affineL, affineU), Set(du, uint8_t{0x63}));
 }
 
 template <class V>
@@ -2056,15 +2013,16 @@ template <class V>
 OMNI_INLINE V InvSubBytes(V state)
 {
     const DFromV<V> du;
-    const VFromD<decltype(du)> gF2P4InvToGF2P8InvL = Dup128VecFromValues(du, 0x00, 0x40, 0xF9, 0x7E, 0x53, 0xEA, 0x87,
-        0x13, 0x2D, 0x3E, 0x94, 0xD4, 0xB9, 0x6D, 0xAA, 0xC7);
-    const VFromD<decltype(du)> gF2P4InvToGF2P8InvU = Dup128VecFromValues(du, 0x00, 0x1D, 0x44, 0x93, 0x0F, 0x56, 0xD7,
-        0x12, 0x9C, 0x8E, 0xC5, 0xD8, 0x59, 0x81, 0x4B, 0xCA);
+    const VFromD<decltype(du)> gF2P4InvToGF2P8InvL = Dup128VecFromValues(
+        du, 0x00, 0x40, 0xF9, 0x7E, 0x53, 0xEA, 0x87, 0x13, 0x2D, 0x3E, 0x94, 0xD4, 0xB9, 0x6D, 0xAA, 0xC7);
+    const VFromD<decltype(du)> gF2P4InvToGF2P8InvU = Dup128VecFromValues(
+        du, 0x00, 0x1D, 0x44, 0x93, 0x0F, 0x56, 0xD7, 0x12, 0x9C, 0x8E, 0xC5, 0xD8, 0x59, 0x81, 0x4B, 0xCA);
 
     // Apply the inverse affine transformation
-    const auto b = Xor(Xor3(Or(ShiftLeft<1>(state), ShiftRight<7>(state)),
-        Or(ShiftLeft<3>(state), ShiftRight<5>(state)), Or(ShiftLeft<6>(state), ShiftRight<2>(state))),
-        Set(du, uint8_t{ 0x05 }));
+    const auto b =
+        Xor(Xor3(Or(ShiftLeft<1>(state), ShiftRight<7>(state)), Or(ShiftLeft<3>(state), ShiftRight<5>(state)),
+                 Or(ShiftLeft<6>(state), ShiftRight<2>(state))),
+            Set(du, uint8_t{0x05}));
 
     // The GF(2^8) multiplicative inverse is computed as follows:
     // - Changing the polynomial basis to GF(2^4)
@@ -2113,7 +2071,7 @@ OMNI_INLINE V GF2P8Mod11BMulBy2(V v)
     const DFromV<V> du;
     const RebindToSigned<decltype(du)> di; // can only do signed comparisons
     const auto msb = Lt(BitCast(di, v), Zero(di));
-    const auto overflow = BitCast(du, IfThenElseZero(msb, Set(di, int8_t{ 0x1B })));
+    const auto overflow = BitCast(du, IfThenElseZero(msb, Set(di, int8_t{0x1B})));
     return Xor(Add(v, v), overflow); // = v*2 in GF(2^8).
 }
 
@@ -2189,10 +2147,7 @@ OMNI_API V AESLastRound(V state, const V round_key)
     return state;
 }
 
-template <class V> OMNI_API V AESInvMixColumns(V state)
-{
-    return detail::InvMixColumns(state);
-}
+template <class V> OMNI_API V AESInvMixColumns(V state) { return detail::InvMixColumns(state); }
 
 template <class V>
 // u8
@@ -2388,7 +2343,7 @@ template <class D, class V, OMNI_IF_T_SIZE_D(D, sizeof(TFromV<V>))> OMNI_INLINE 
 }
 
 template <size_t kOrigLaneSize, class V, OMNI_IF_NOT_FLOAT_NOR_SPECIAL_V(V),
-    OMNI_IF_T_SIZE_GT(TFromV<V>, kOrigLaneSize)>
+          OMNI_IF_T_SIZE_GT(TFromV<V>, kOrigLaneSize)>
 OMNI_INLINE V IntDivUsingFloatDiv(V a, V b)
 {
     const DFromV<decltype(a)> d;
@@ -2423,7 +2378,7 @@ OMNI_INLINE V IntDivUsingFloatDiv(V a, V b)
 }
 
 template <size_t kOrigLaneSize, class V, OMNI_IF_NOT_FLOAT_NOR_SPECIAL_V(V), OMNI_IF_T_SIZE(TFromV<V>, kOrigLaneSize),
-    OMNI_IF_T_SIZE_ONE_OF_V(V, (1 << 4) | (1 << 8))>
+          OMNI_IF_T_SIZE_ONE_OF_V(V, (1 << 4) | (1 << 8))>
 OMNI_INLINE V IntDivUsingFloatDiv(V a, V b)
 {
     // If kOrigLaneSize == sizeof(T) is true, at least two reciprocal
@@ -2442,9 +2397,9 @@ OMNI_INLINE V IntDivUsingFloatDiv(V a, V b)
         // If T is unsigned, set a[i] to (a[i] >= b[i] ? 1 : 0) and set b[i] to 1 if
         // b[i] > LimitsMax<MakeSigned<T>>() is true
 
-        const auto one = Set(di, MakeSigned<T>{ 1 });
+        const auto one = Set(di, MakeSigned<T>{1});
         a = BitCast(d,
-            IfNegativeThenElse(BitCast(di, b), IfThenElseZero(RebindMask(di, Ge(a, b)), one), BitCast(di, a)));
+                    IfNegativeThenElse(BitCast(di, b), IfThenElseZero(RebindMask(di, Ge(a, b)), one), BitCast(di, a)));
         b = BitCast(d, IfNegativeThenElse(BitCast(di, b), one, BitCast(di, b)));
     }
 
@@ -2531,7 +2486,7 @@ OMNI_INLINE V IntDivUsingFloatDiv(V a, V b)
 }
 
 template <size_t kOrigLaneSize, class V, OMNI_IF_T_SIZE_ONE_OF_V(V, (1 << 1) | (1 << 2)),
-    OMNI_IF_V_SIZE_LE_V(V, OMNI_MAX_BYTES / ((!OMNI_HAVE_FLOAT16 && sizeof(TFromV<V>) == 1) ? 4 : 2))>
+          OMNI_IF_V_SIZE_LE_V(V, OMNI_MAX_BYTES / ((!OMNI_HAVE_FLOAT16 && sizeof(TFromV<V>) == 1) ? 4 : 2))>
 OMNI_INLINE V IntDiv(V a, V b)
 {
     using T = TFromV<V>;
@@ -2543,27 +2498,28 @@ OMNI_INLINE V IntDiv(V a, V b)
     const Rebind<TW, decltype(d)> dw;
 
     // On other targets, promote to TW and demote to T
-    const decltype(dw)dw_i;
-    const decltype(d)d_demote_to;
+    const decltype(dw) dw_i;
+    const decltype(d) d_demote_to;
 
     return BitCast(d,
-        DemoteTo(d_demote_to, IntDivUsingFloatDiv<kOrigLaneSize>(PromoteTo(dw_i, a), PromoteTo(dw_i, b))));
+                   DemoteTo(d_demote_to, IntDivUsingFloatDiv<kOrigLaneSize>(PromoteTo(dw_i, a), PromoteTo(dw_i, b))));
 }
 
 template <size_t kOrigLaneSize, class V, OMNI_IF_T_SIZE_ONE_OF_V(V, (OMNI_HAVE_FLOAT16 ? (1 << 1) : 0) | (1 << 2)),
-    OMNI_IF_V_SIZE_GT_V(V, OMNI_MAX_BYTES / 2)>
+          OMNI_IF_V_SIZE_GT_V(V, OMNI_MAX_BYTES / 2)>
 OMNI_INLINE V IntDiv(V a, V b)
 {
     const DFromV<decltype(a)> d;
     const RepartitionToWide<decltype(d)> dw;
 
     // On other targets, promote to MakeWide<TFromV<V>> and demote to TFromV<V>
-    const decltype(dw)dw_i;
-    const decltype(d)d_demote_to;
+    const decltype(dw) dw_i;
+    const decltype(d) d_demote_to;
 
-    return BitCast(d, OrderedDemote2To(d_demote_to,
-        IntDivUsingFloatDiv<kOrigLaneSize>(PromoteLowerTo(dw_i, a), PromoteLowerTo(dw_i, b)),
-        IntDivUsingFloatDiv<kOrigLaneSize>(PromoteUpperTo(dw_i, a), PromoteUpperTo(dw_i, b))));
+    return BitCast(
+        d, OrderedDemote2To(d_demote_to,
+                            IntDivUsingFloatDiv<kOrigLaneSize>(PromoteLowerTo(dw_i, a), PromoteLowerTo(dw_i, b)),
+                            IntDivUsingFloatDiv<kOrigLaneSize>(PromoteUpperTo(dw_i, a), PromoteUpperTo(dw_i, b))));
 }
 
 #if !OMNI_HAVE_FLOAT16
@@ -2574,7 +2530,7 @@ OMNI_INLINE V IntDiv(V a, V b)
     const Rebind<MakeWide<TFromV<V>>, decltype(d)> dw;
 
     // On other targets, demote from MakeWide<TFromV<V>> to TFromV<V>
-    const decltype(dw)dw_i;
+    const decltype(dw) dw_i;
 
     return DemoteTo(d, BitCast(dw_i, IntDiv<1>(PromoteTo(dw, a), PromoteTo(dw, b))));
 }
@@ -2585,10 +2541,10 @@ OMNI_INLINE V IntDiv(V a, V b)
     const RepartitionToWide<decltype(d)> dw;
 
     // On other targets, demote from MakeWide<TFromV<V>> to TFromV<V>
-    const decltype(dw)dw_i;
+    const decltype(dw) dw_i;
 
     return OrderedDemote2To(d, BitCast(dw_i, IntDiv<1>(PromoteLowerTo(dw, a), PromoteLowerTo(dw, b))),
-        BitCast(dw_i, IntDiv<1>(PromoteUpperTo(dw, a), PromoteUpperTo(dw, b))));
+                            BitCast(dw_i, IntDiv<1>(PromoteUpperTo(dw, a), PromoteUpperTo(dw, b))));
 }
 #endif // !OMNI_HAVE_FLOAT16
 
@@ -2629,7 +2585,7 @@ OMNI_INLINE V IntDiv(V a, V b)
 }
 
 template <size_t kOrigLaneSize, class V, OMNI_IF_NOT_FLOAT_NOR_SPECIAL_V(V),
-    OMNI_IF_T_SIZE_ONE_OF_V(V, (1 << 1) | (1 << 2) | (1 << 4) | (1 << 8))>
+          OMNI_IF_T_SIZE_ONE_OF_V(V, (1 << 1) | (1 << 2) | (1 << 4) | (1 << 8))>
 OMNI_INLINE V IntMod(V a, V b)
 {
     return simd::NegMulAdd(IntDiv<kOrigLaneSize>(a, b), b, a);
@@ -2637,13 +2593,13 @@ OMNI_INLINE V IntMod(V a, V b)
 } // namespace detail
 
 template <class T, size_t N, OMNI_IF_NOT_FLOAT_NOR_SPECIAL(T)>
-OMNI_API Vec128<T, N> operator / (Vec128<T, N> a, Vec128<T, N> b)
+OMNI_API Vec128<T, N> operator/(Vec128<T, N> a, Vec128<T, N> b)
 {
     return detail::IntDiv<sizeof(T)>(a, b);
 }
 
 template <class T, size_t N, OMNI_IF_NOT_FLOAT_NOR_SPECIAL(T)>
-OMNI_API Vec128<T, N> operator % (Vec128<T, N> a, Vec128<T, N> b)
+OMNI_API Vec128<T, N> operator%(Vec128<T, N> a, Vec128<T, N> b)
 {
     return detail::IntMod<sizeof(T)>(a, b);
 }
@@ -2658,7 +2614,7 @@ template <class V, OMNI_IF_UI64(TFromV<V>)> OMNI_API V AverageRound(V a, V b)
 {
     using T = TFromV<V>;
     const DFromV<decltype(a)> d;
-    return Add(Add(ShiftRight<1>(a), ShiftRight<1>(b)), And(Or(a, b), Set(d, T{ 1 })));
+    return Add(Add(ShiftRight<1>(a), ShiftRight<1>(b)), And(Or(a, b), Set(d, T{1})));
 }
 
 #endif // OMNI_NATIVE_AVERAGE_ROUND_UI64
@@ -2678,15 +2634,9 @@ template <int kShiftAmt, class V, OMNI_IF_NOT_FLOAT_NOR_SPECIAL_V(V)> OMNI_API V
     constexpr int kScaleDownShrAmt = OMNI_MAX(kShiftAmt - 1, 0);
 
     auto scaled_down_v = v;
-    OMNI_IF_CONSTEXPR(kScaleDownShrAmt > 0)
-    {
-        scaled_down_v = ShiftRight<kScaleDownShrAmt>(v);
-    }
+    OMNI_IF_CONSTEXPR(kScaleDownShrAmt > 0) { scaled_down_v = ShiftRight<kScaleDownShrAmt>(v); }
 
-    OMNI_IF_CONSTEXPR(kShiftAmt == 0)
-    {
-        return scaled_down_v;
-    }
+    OMNI_IF_CONSTEXPR(kShiftAmt == 0) { return scaled_down_v; }
 
     return AverageRound(scaled_down_v, Zero(d));
 }
@@ -2698,8 +2648,8 @@ template <class V, OMNI_IF_NOT_FLOAT_NOR_SPECIAL_V(V)> OMNI_API V RoundingShiftR
 
     const int shift_amt_is_zero_mask = -static_cast<int>(shift_amt == 0);
 
-    const auto scaled_down_v = ShiftRightSame(v,
-        static_cast<int>(static_cast<unsigned>(shift_amt) + static_cast<unsigned>(~shift_amt_is_zero_mask)));
+    const auto scaled_down_v = ShiftRightSame(
+        v, static_cast<int>(static_cast<unsigned>(shift_amt) + static_cast<unsigned>(~shift_amt_is_zero_mask)));
 
     return AverageRound(scaled_down_v, And(scaled_down_v, Set(d, static_cast<T>(shift_amt_is_zero_mask))));
 }
@@ -2712,7 +2662,7 @@ template <class V, OMNI_IF_NOT_FLOAT_NOR_SPECIAL_V(V)> OMNI_API V RoundingShr(V 
     using TU = MakeUnsigned<T>;
 
     const auto unsigned_amt = BitCast(du, amt);
-    const auto scale_down_shr_amt = BitCast(d, SaturatedSub(unsigned_amt, Set(du, TU{ 1 })));
+    const auto scale_down_shr_amt = BitCast(d, SaturatedSub(unsigned_amt, Set(du, TU{1})));
 
     const auto scaled_down_v = Shr(v, scale_down_shr_amt);
     return AverageRound(scaled_down_v, IfThenElseZero(Eq(amt, Zero(d)), scaled_down_v));
@@ -2780,8 +2730,8 @@ OMNI_API VFromD<D> WidenMulAccumulate(D d, VFromD<DN> mul, VFromD<DN> x, VFromD<
 #define OMNI_NATIVE_U8_I8_SATWIDENMULPAIRWISEADD
 
 template <class DI16, class VU8, class VI8, class VU8_2 = Vec<Repartition<uint8_t, DI16>>, OMNI_IF_I16_D(DI16),
-    OMNI_IF_U8_D(DFromV<VU8>), OMNI_IF_I8_D(DFromV<VI8>), OMNI_IF_LANES_D(DFromV<VU8>, OMNI_MAX_LANES_V(VI8)),
-    OMNI_IF_LANES_D(DFromV<VU8>, OMNI_MAX_LANES_V(VU8_2))>
+          OMNI_IF_U8_D(DFromV<VU8>), OMNI_IF_I8_D(DFromV<VI8>), OMNI_IF_LANES_D(DFromV<VU8>, OMNI_MAX_LANES_V(VI8)),
+          OMNI_IF_LANES_D(DFromV<VU8>, OMNI_MAX_LANES_V(VU8_2))>
 OMNI_API Vec<DI16> SatWidenMulPairwiseAdd(DI16 di16, VU8 a, VI8 b)
 {
     const RebindToUnsigned<decltype(di16)> du16;
@@ -2804,7 +2754,7 @@ OMNI_API Vec<DI16> SatWidenMulPairwiseAdd(DI16 di16, VU8 a, VI8 b)
 
 template <class DI32, OMNI_IF_I32_D(DI32)>
 OMNI_API VFromD<DI32> SatWidenMulPairwiseAccumulate(DI32 di32, VFromD<Repartition<int16_t, DI32>> a,
-    VFromD<Repartition<int16_t, DI32>> b, VFromD<DI32> sum)
+                                                    VFromD<Repartition<int16_t, DI32>> b, VFromD<DI32> sum)
 {
     // WidenMulPairwiseAdd(di32, a, b) is okay here as
     // a[0]*b[0]+a[1]*b[1] is between -2147418112 and 2147483648 and as
@@ -2827,7 +2777,7 @@ OMNI_API VFromD<DI32> SatWidenMulPairwiseAccumulate(DI32 di32, VFromD<Repartitio
 
 template <class DI32, OMNI_IF_I32_D(DI32)>
 OMNI_API VFromD<DI32> SatWidenMulAccumFixedPoint(DI32 di32, VFromD<Rebind<int16_t, DI32>> a,
-    VFromD<Rebind<int16_t, DI32>> b, VFromD<DI32> sum)
+                                                 VFromD<Rebind<int16_t, DI32>> b, VFromD<DI32> sum)
 {
     const Repartition<int16_t, DI32> dt_i16;
 
@@ -2854,7 +2804,7 @@ OMNI_API VFromD<DI32> SatWidenMulAccumFixedPoint(DI32 di32, VFromD<Rebind<int16_
 
 template <class DI32, OMNI_IF_I32_D(DI32)>
 OMNI_API VFromD<DI32> SumOfMulQuadAccumulate(DI32 di32, VFromD<Repartition<int8_t, DI32>> a,
-    VFromD<Repartition<int8_t, DI32>> b, VFromD<DI32> sum)
+                                             VFromD<Repartition<int8_t, DI32>> b, VFromD<DI32> sum)
 {
     const Repartition<int16_t, decltype(di32)> di16;
 
@@ -2879,13 +2829,13 @@ OMNI_API VFromD<DI32> SumOfMulQuadAccumulate(DI32 di32, VFromD<Repartition<int8_
 
 template <class DU32, OMNI_IF_U32_D(DU32)>
 OMNI_API VFromD<DU32> SumOfMulQuadAccumulate(DU32 du32, VFromD<Repartition<uint8_t, DU32>> a,
-    VFromD<Repartition<uint8_t, DU32>> b, VFromD<DU32> sum)
+                                             VFromD<Repartition<uint8_t, DU32>> b, VFromD<DU32> sum)
 {
     const Repartition<uint16_t, decltype(du32)> du16;
     const RebindToSigned<decltype(du16)> di16;
     const RebindToSigned<decltype(du32)> di32;
 
-    const auto lo8_mask = Set(di16, int16_t{ 0x00FF });
+    const auto lo8_mask = Set(di16, int16_t{0x00FF});
     const auto a0 = And(BitCast(di16, a), lo8_mask);
     const auto b0 = And(BitCast(di16, b), lo8_mask);
 
@@ -2893,7 +2843,7 @@ OMNI_API VFromD<DU32> SumOfMulQuadAccumulate(DU32 du32, VFromD<Repartition<uint8
     const auto b1 = BitCast(di16, ShiftRight<8>(BitCast(du16, b)));
 
     return Add(sum,
-        Add(BitCast(du32, WidenMulPairwiseAdd(di32, a0, b0)), BitCast(du32, WidenMulPairwiseAdd(di32, a1, b1))));
+               Add(BitCast(du32, WidenMulPairwiseAdd(di32, a0, b0)), BitCast(du32, WidenMulPairwiseAdd(di32, a1, b1))));
 }
 
 #endif
@@ -2908,12 +2858,12 @@ OMNI_API VFromD<DU32> SumOfMulQuadAccumulate(DU32 du32, VFromD<Repartition<uint8
 
 template <class DI32, OMNI_IF_I32_D(DI32)>
 OMNI_API VFromD<DI32> SumOfMulQuadAccumulate(DI32 di32, VFromD<Repartition<uint8_t, DI32>> a_u,
-    VFromD<Repartition<int8_t, DI32>> b_i, VFromD<DI32> sum)
+                                             VFromD<Repartition<int8_t, DI32>> b_i, VFromD<DI32> sum)
 {
     const Repartition<int16_t, decltype(di32)> di16;
     const RebindToUnsigned<decltype(di16)> du16;
 
-    const auto a0 = And(BitCast(di16, a_u), Set(di16, int16_t{ 0x00FF }));
+    const auto a0 = And(BitCast(di16, a_u), Set(di16, int16_t{0x00FF}));
     const auto b0 = ShiftRight<8>(ShiftLeft<8>(BitCast(di16, b_i)));
 
     const auto a1 = BitCast(di16, ShiftRight<8>(BitCast(du16, a_u)));
@@ -2935,7 +2885,7 @@ OMNI_API VFromD<DI32> SumOfMulQuadAccumulate(DI32 di32, VFromD<Repartition<uint8
 
 template <class DI64, OMNI_IF_I64_D(DI64)>
 OMNI_API VFromD<DI64> SumOfMulQuadAccumulate(DI64 di64, VFromD<Repartition<int16_t, DI64>> a,
-    VFromD<Repartition<int16_t, DI64>> b, VFromD<DI64> sum)
+                                             VFromD<Repartition<int16_t, DI64>> b, VFromD<DI64> sum)
 {
     const Repartition<int32_t, decltype(di64)> di32;
 
@@ -2949,7 +2899,7 @@ OMNI_API VFromD<DI64> SumOfMulQuadAccumulate(DI64 di64, VFromD<Repartition<int16
 
     // The upper 32 bits of sum0 and sum1 need to be zeroed out in the case of
     // overflow.
-    const auto hi32_mask = Set(di64, static_cast<int64_t>(~int64_t{ 0xFFFFFFFF }));
+    const auto hi32_mask = Set(di64, static_cast<int64_t>(~int64_t{0xFFFFFFFF}));
     const auto p0_zero_out_mask = ShiftLeft<32>(BitCast(di64, i32_pairwise_sum_overflow));
     const auto p1_zero_out_mask = And(BitCast(di64, i32_pairwise_sum_overflow), hi32_mask);
 
@@ -2965,7 +2915,7 @@ OMNI_API VFromD<DI64> SumOfMulQuadAccumulate(DI64 di64, VFromD<Repartition<int16
 
 template <class DU64, OMNI_IF_U64_D(DU64)>
 OMNI_API VFromD<DU64> SumOfMulQuadAccumulate(DU64 du64, VFromD<Repartition<uint16_t, DU64>> a,
-    VFromD<Repartition<uint16_t, DU64>> b, VFromD<DU64> sum)
+                                             VFromD<Repartition<uint16_t, DU64>> b, VFromD<DU64> sum)
 {
     const auto u32_even_prod = MulEven(a, b);
     const auto u32_odd_prod = MulOdd(a, b);
@@ -2991,134 +2941,63 @@ OMNI_API size_t CompressBitsStore(V v, const uint8_t *OMNI_RESTRICT bits, D d, T
     const Simd<T, OMNI_MIN(MaxLanes(d), 8), 0> d8;
     T *OMNI_RESTRICT pos = unaligned;
 
-    OMNI_ALIGN constexpr T table[2048] = { 0, 1, 2, 3, 4, 5, 6, 7, 0, 1, 2, 3, 4, 5, 6, 7,
-            1, 0, 2, 3, 4, 5, 6, 7, 0, 1, 2, 3, 4, 5, 6, 7,
-            2, 0, 1, 3, 4, 5, 6, 7, 0, 2, 1, 3, 4, 5, 6, 7,
-            1, 2, 0, 3, 4, 5, 6, 7, 0, 1, 2, 3, 4, 5, 6, 7,
-            3, 0, 1, 2, 4, 5, 6, 7, 0, 3, 1, 2, 4, 5, 6, 7,
-            1, 3, 0, 2, 4, 5, 6, 7, 0, 1, 3, 2, 4, 5, 6, 7,
-            2, 3, 0, 1, 4, 5, 6, 7, 0, 2, 3, 1, 4, 5, 6, 7,
-            1, 2, 3, 0, 4, 5, 6, 7, 0, 1, 2, 3, 4, 5, 6, 7,
-            4, 0, 1, 2, 3, 5, 6, 7, 0, 4, 1, 2, 3, 5, 6, 7,
-            1, 4, 0, 2, 3, 5, 6, 7, 0, 1, 4, 2, 3, 5, 6, 7,
-            2, 4, 0, 1, 3, 5, 6, 7, 0, 2, 4, 1, 3, 5, 6, 7,
-            1, 2, 4, 0, 3, 5, 6, 7, 0, 1, 2, 4, 3, 5, 6, 7,
-            3, 4, 0, 1, 2, 5, 6, 7, 0, 3, 4, 1, 2, 5, 6, 7,
-            1, 3, 4, 0, 2, 5, 6, 7, 0, 1, 3, 4, 2, 5, 6, 7,
-            2, 3, 4, 0, 1, 5, 6, 7, 0, 2, 3, 4, 1, 5, 6, 7,
-            1, 2, 3, 4, 0, 5, 6, 7, 0, 1, 2, 3, 4, 5, 6, 7,
-            5, 0, 1, 2, 3, 4, 6, 7, 0, 5, 1, 2, 3, 4, 6, 7,
-            1, 5, 0, 2, 3, 4, 6, 7, 0, 1, 5, 2, 3, 4, 6, 7,
-            2, 5, 0, 1, 3, 4, 6, 7, 0, 2, 5, 1, 3, 4, 6, 7,
-            1, 2, 5, 0, 3, 4, 6, 7, 0, 1, 2, 5, 3, 4, 6, 7,
-            3, 5, 0, 1, 2, 4, 6, 7, 0, 3, 5, 1, 2, 4, 6, 7,
-            1, 3, 5, 0, 2, 4, 6, 7, 0, 1, 3, 5, 2, 4, 6, 7,
-            2, 3, 5, 0, 1, 4, 6, 7, 0, 2, 3, 5, 1, 4, 6, 7,
-            1, 2, 3, 5, 0, 4, 6, 7, 0, 1, 2, 3, 5, 4, 6, 7,
-            4, 5, 0, 1, 2, 3, 6, 7, 0, 4, 5, 1, 2, 3, 6, 7,
-            1, 4, 5, 0, 2, 3, 6, 7, 0, 1, 4, 5, 2, 3, 6, 7,
-            2, 4, 5, 0, 1, 3, 6, 7, 0, 2, 4, 5, 1, 3, 6, 7,
-            1, 2, 4, 5, 0, 3, 6, 7, 0, 1, 2, 4, 5, 3, 6, 7,
-            3, 4, 5, 0, 1, 2, 6, 7, 0, 3, 4, 5, 1, 2, 6, 7,
-            1, 3, 4, 5, 0, 2, 6, 7, 0, 1, 3, 4, 5, 2, 6, 7,
-            2, 3, 4, 5, 0, 1, 6, 7, 0, 2, 3, 4, 5, 1, 6, 7,
-            1, 2, 3, 4, 5, 0, 6, 7, 0, 1, 2, 3, 4, 5, 6, 7,
-            6, 0, 1, 2, 3, 4, 5, 7, 0, 6, 1, 2, 3, 4, 5, 7,
-            1, 6, 0, 2, 3, 4, 5, 7, 0, 1, 6, 2, 3, 4, 5, 7,
-            2, 6, 0, 1, 3, 4, 5, 7, 0, 2, 6, 1, 3, 4, 5, 7,
-            1, 2, 6, 0, 3, 4, 5, 7, 0, 1, 2, 6, 3, 4, 5, 7,
-            3, 6, 0, 1, 2, 4, 5, 7, 0, 3, 6, 1, 2, 4, 5, 7,
-            1, 3, 6, 0, 2, 4, 5, 7, 0, 1, 3, 6, 2, 4, 5, 7,
-            2, 3, 6, 0, 1, 4, 5, 7, 0, 2, 3, 6, 1, 4, 5, 7,
-            1, 2, 3, 6, 0, 4, 5, 7, 0, 1, 2, 3, 6, 4, 5, 7,
-            4, 6, 0, 1, 2, 3, 5, 7, 0, 4, 6, 1, 2, 3, 5, 7,
-            1, 4, 6, 0, 2, 3, 5, 7, 0, 1, 4, 6, 2, 3, 5, 7,
-            2, 4, 6, 0, 1, 3, 5, 7, 0, 2, 4, 6, 1, 3, 5, 7,
-            1, 2, 4, 6, 0, 3, 5, 7, 0, 1, 2, 4, 6, 3, 5, 7,
-            3, 4, 6, 0, 1, 2, 5, 7, 0, 3, 4, 6, 1, 2, 5, 7,
-            1, 3, 4, 6, 0, 2, 5, 7, 0, 1, 3, 4, 6, 2, 5, 7,
-            2, 3, 4, 6, 0, 1, 5, 7, 0, 2, 3, 4, 6, 1, 5, 7,
-            1, 2, 3, 4, 6, 0, 5, 7, 0, 1, 2, 3, 4, 6, 5, 7,
-            5, 6, 0, 1, 2, 3, 4, 7, 0, 5, 6, 1, 2, 3, 4, 7,
-            1, 5, 6, 0, 2, 3, 4, 7, 0, 1, 5, 6, 2, 3, 4, 7,
-            2, 5, 6, 0, 1, 3, 4, 7, 0, 2, 5, 6, 1, 3, 4, 7,
-            1, 2, 5, 6, 0, 3, 4, 7, 0, 1, 2, 5, 6, 3, 4, 7,
-            3, 5, 6, 0, 1, 2, 4, 7, 0, 3, 5, 6, 1, 2, 4, 7,
-            1, 3, 5, 6, 0, 2, 4, 7, 0, 1, 3, 5, 6, 2, 4, 7,
-            2, 3, 5, 6, 0, 1, 4, 7, 0, 2, 3, 5, 6, 1, 4, 7,
-            1, 2, 3, 5, 6, 0, 4, 7, 0, 1, 2, 3, 5, 6, 4, 7,
-            4, 5, 6, 0, 1, 2, 3, 7, 0, 4, 5, 6, 1, 2, 3, 7,
-            1, 4, 5, 6, 0, 2, 3, 7, 0, 1, 4, 5, 6, 2, 3, 7,
-            2, 4, 5, 6, 0, 1, 3, 7, 0, 2, 4, 5, 6, 1, 3, 7,
-            1, 2, 4, 5, 6, 0, 3, 7, 0, 1, 2, 4, 5, 6, 3, 7,
-            3, 4, 5, 6, 0, 1, 2, 7, 0, 3, 4, 5, 6, 1, 2, 7,
-            1, 3, 4, 5, 6, 0, 2, 7, 0, 1, 3, 4, 5, 6, 2, 7,
-            2, 3, 4, 5, 6, 0, 1, 7, 0, 2, 3, 4, 5, 6, 1, 7,
-            1, 2, 3, 4, 5, 6, 0, 7, 0, 1, 2, 3, 4, 5, 6, 7,
-            7, 0, 1, 2, 3, 4, 5, 6, 0, 7, 1, 2, 3, 4, 5, 6,
-            1, 7, 0, 2, 3, 4, 5, 6, 0, 1, 7, 2, 3, 4, 5, 6,
-            2, 7, 0, 1, 3, 4, 5, 6, 0, 2, 7, 1, 3, 4, 5, 6,
-            1, 2, 7, 0, 3, 4, 5, 6, 0, 1, 2, 7, 3, 4, 5, 6,
-            3, 7, 0, 1, 2, 4, 5, 6, 0, 3, 7, 1, 2, 4, 5, 6,
-            1, 3, 7, 0, 2, 4, 5, 6, 0, 1, 3, 7, 2, 4, 5, 6,
-            2, 3, 7, 0, 1, 4, 5, 6, 0, 2, 3, 7, 1, 4, 5, 6,
-            1, 2, 3, 7, 0, 4, 5, 6, 0, 1, 2, 3, 7, 4, 5, 6,
-            4, 7, 0, 1, 2, 3, 5, 6, 0, 4, 7, 1, 2, 3, 5, 6,
-            1, 4, 7, 0, 2, 3, 5, 6, 0, 1, 4, 7, 2, 3, 5, 6,
-            2, 4, 7, 0, 1, 3, 5, 6, 0, 2, 4, 7, 1, 3, 5, 6,
-            1, 2, 4, 7, 0, 3, 5, 6, 0, 1, 2, 4, 7, 3, 5, 6,
-            3, 4, 7, 0, 1, 2, 5, 6, 0, 3, 4, 7, 1, 2, 5, 6,
-            1, 3, 4, 7, 0, 2, 5, 6, 0, 1, 3, 4, 7, 2, 5, 6,
-            2, 3, 4, 7, 0, 1, 5, 6, 0, 2, 3, 4, 7, 1, 5, 6,
-            1, 2, 3, 4, 7, 0, 5, 6, 0, 1, 2, 3, 4, 7, 5, 6,
-            5, 7, 0, 1, 2, 3, 4, 6, 0, 5, 7, 1, 2, 3, 4, 6,
-            1, 5, 7, 0, 2, 3, 4, 6, 0, 1, 5, 7, 2, 3, 4, 6,
-            2, 5, 7, 0, 1, 3, 4, 6, 0, 2, 5, 7, 1, 3, 4, 6,
-            1, 2, 5, 7, 0, 3, 4, 6, 0, 1, 2, 5, 7, 3, 4, 6,
-            3, 5, 7, 0, 1, 2, 4, 6, 0, 3, 5, 7, 1, 2, 4, 6,
-            1, 3, 5, 7, 0, 2, 4, 6, 0, 1, 3, 5, 7, 2, 4, 6,
-            2, 3, 5, 7, 0, 1, 4, 6, 0, 2, 3, 5, 7, 1, 4, 6,
-            1, 2, 3, 5, 7, 0, 4, 6, 0, 1, 2, 3, 5, 7, 4, 6,
-            4, 5, 7, 0, 1, 2, 3, 6, 0, 4, 5, 7, 1, 2, 3, 6,
-            1, 4, 5, 7, 0, 2, 3, 6, 0, 1, 4, 5, 7, 2, 3, 6,
-            2, 4, 5, 7, 0, 1, 3, 6, 0, 2, 4, 5, 7, 1, 3, 6,
-            1, 2, 4, 5, 7, 0, 3, 6, 0, 1, 2, 4, 5, 7, 3, 6,
-            3, 4, 5, 7, 0, 1, 2, 6, 0, 3, 4, 5, 7, 1, 2, 6,
-            1, 3, 4, 5, 7, 0, 2, 6, 0, 1, 3, 4, 5, 7, 2, 6,
-            2, 3, 4, 5, 7, 0, 1, 6, 0, 2, 3, 4, 5, 7, 1, 6,
-            1, 2, 3, 4, 5, 7, 0, 6, 0, 1, 2, 3, 4, 5, 7, 6,
-            6, 7, 0, 1, 2, 3, 4, 5, 0, 6, 7, 1, 2, 3, 4, 5,
-            1, 6, 7, 0, 2, 3, 4, 5, 0, 1, 6, 7, 2, 3, 4, 5,
-            2, 6, 7, 0, 1, 3, 4, 5, 0, 2, 6, 7, 1, 3, 4, 5,
-            1, 2, 6, 7, 0, 3, 4, 5, 0, 1, 2, 6, 7, 3, 4, 5,
-            3, 6, 7, 0, 1, 2, 4, 5, 0, 3, 6, 7, 1, 2, 4, 5,
-            1, 3, 6, 7, 0, 2, 4, 5, 0, 1, 3, 6, 7, 2, 4, 5,
-            2, 3, 6, 7, 0, 1, 4, 5, 0, 2, 3, 6, 7, 1, 4, 5,
-            1, 2, 3, 6, 7, 0, 4, 5, 0, 1, 2, 3, 6, 7, 4, 5,
-            4, 6, 7, 0, 1, 2, 3, 5, 0, 4, 6, 7, 1, 2, 3, 5,
-            1, 4, 6, 7, 0, 2, 3, 5, 0, 1, 4, 6, 7, 2, 3, 5,
-            2, 4, 6, 7, 0, 1, 3, 5, 0, 2, 4, 6, 7, 1, 3, 5,
-            1, 2, 4, 6, 7, 0, 3, 5, 0, 1, 2, 4, 6, 7, 3, 5,
-            3, 4, 6, 7, 0, 1, 2, 5, 0, 3, 4, 6, 7, 1, 2, 5,
-            1, 3, 4, 6, 7, 0, 2, 5, 0, 1, 3, 4, 6, 7, 2, 5,
-            2, 3, 4, 6, 7, 0, 1, 5, 0, 2, 3, 4, 6, 7, 1, 5,
-            1, 2, 3, 4, 6, 7, 0, 5, 0, 1, 2, 3, 4, 6, 7, 5,
-            5, 6, 7, 0, 1, 2, 3, 4, 0, 5, 6, 7, 1, 2, 3, 4,
-            1, 5, 6, 7, 0, 2, 3, 4, 0, 1, 5, 6, 7, 2, 3, 4,
-            2, 5, 6, 7, 0, 1, 3, 4, 0, 2, 5, 6, 7, 1, 3, 4,
-            1, 2, 5, 6, 7, 0, 3, 4, 0, 1, 2, 5, 6, 7, 3, 4,
-            3, 5, 6, 7, 0, 1, 2, 4, 0, 3, 5, 6, 7, 1, 2, 4,
-            1, 3, 5, 6, 7, 0, 2, 4, 0, 1, 3, 5, 6, 7, 2, 4,
-            2, 3, 5, 6, 7, 0, 1, 4, 0, 2, 3, 5, 6, 7, 1, 4,
-            1, 2, 3, 5, 6, 7, 0, 4, 0, 1, 2, 3, 5, 6, 7, 4,
-            4, 5, 6, 7, 0, 1, 2, 3, 0, 4, 5, 6, 7, 1, 2, 3,
-            1, 4, 5, 6, 7, 0, 2, 3, 0, 1, 4, 5, 6, 7, 2, 3,
-            2, 4, 5, 6, 7, 0, 1, 3, 0, 2, 4, 5, 6, 7, 1, 3,
-            1, 2, 4, 5, 6, 7, 0, 3, 0, 1, 2, 4, 5, 6, 7, 3,
-            3, 4, 5, 6, 7, 0, 1, 2, 0, 3, 4, 5, 6, 7, 1, 2,
-            1, 3, 4, 5, 6, 7, 0, 2, 0, 1, 3, 4, 5, 6, 7, 2,
-            2, 3, 4, 5, 6, 7, 0, 1, 0, 2, 3, 4, 5, 6, 7, 1,
-            1, 2, 3, 4, 5, 6, 7, 0, 0, 1, 2, 3, 4, 5, 6, 7 };
+    OMNI_ALIGN constexpr T table[2048] = {
+        0, 1, 2, 3, 4, 5, 6, 7, 0, 1, 2, 3, 4, 5, 6, 7, 1, 0, 2, 3, 4, 5, 6, 7, 0, 1, 2, 3, 4, 5, 6, 7, 2, 0, 1, 3, 4,
+        5, 6, 7, 0, 2, 1, 3, 4, 5, 6, 7, 1, 2, 0, 3, 4, 5, 6, 7, 0, 1, 2, 3, 4, 5, 6, 7, 3, 0, 1, 2, 4, 5, 6, 7, 0, 3,
+        1, 2, 4, 5, 6, 7, 1, 3, 0, 2, 4, 5, 6, 7, 0, 1, 3, 2, 4, 5, 6, 7, 2, 3, 0, 1, 4, 5, 6, 7, 0, 2, 3, 1, 4, 5, 6,
+        7, 1, 2, 3, 0, 4, 5, 6, 7, 0, 1, 2, 3, 4, 5, 6, 7, 4, 0, 1, 2, 3, 5, 6, 7, 0, 4, 1, 2, 3, 5, 6, 7, 1, 4, 0, 2,
+        3, 5, 6, 7, 0, 1, 4, 2, 3, 5, 6, 7, 2, 4, 0, 1, 3, 5, 6, 7, 0, 2, 4, 1, 3, 5, 6, 7, 1, 2, 4, 0, 3, 5, 6, 7, 0,
+        1, 2, 4, 3, 5, 6, 7, 3, 4, 0, 1, 2, 5, 6, 7, 0, 3, 4, 1, 2, 5, 6, 7, 1, 3, 4, 0, 2, 5, 6, 7, 0, 1, 3, 4, 2, 5,
+        6, 7, 2, 3, 4, 0, 1, 5, 6, 7, 0, 2, 3, 4, 1, 5, 6, 7, 1, 2, 3, 4, 0, 5, 6, 7, 0, 1, 2, 3, 4, 5, 6, 7, 5, 0, 1,
+        2, 3, 4, 6, 7, 0, 5, 1, 2, 3, 4, 6, 7, 1, 5, 0, 2, 3, 4, 6, 7, 0, 1, 5, 2, 3, 4, 6, 7, 2, 5, 0, 1, 3, 4, 6, 7,
+        0, 2, 5, 1, 3, 4, 6, 7, 1, 2, 5, 0, 3, 4, 6, 7, 0, 1, 2, 5, 3, 4, 6, 7, 3, 5, 0, 1, 2, 4, 6, 7, 0, 3, 5, 1, 2,
+        4, 6, 7, 1, 3, 5, 0, 2, 4, 6, 7, 0, 1, 3, 5, 2, 4, 6, 7, 2, 3, 5, 0, 1, 4, 6, 7, 0, 2, 3, 5, 1, 4, 6, 7, 1, 2,
+        3, 5, 0, 4, 6, 7, 0, 1, 2, 3, 5, 4, 6, 7, 4, 5, 0, 1, 2, 3, 6, 7, 0, 4, 5, 1, 2, 3, 6, 7, 1, 4, 5, 0, 2, 3, 6,
+        7, 0, 1, 4, 5, 2, 3, 6, 7, 2, 4, 5, 0, 1, 3, 6, 7, 0, 2, 4, 5, 1, 3, 6, 7, 1, 2, 4, 5, 0, 3, 6, 7, 0, 1, 2, 4,
+        5, 3, 6, 7, 3, 4, 5, 0, 1, 2, 6, 7, 0, 3, 4, 5, 1, 2, 6, 7, 1, 3, 4, 5, 0, 2, 6, 7, 0, 1, 3, 4, 5, 2, 6, 7, 2,
+        3, 4, 5, 0, 1, 6, 7, 0, 2, 3, 4, 5, 1, 6, 7, 1, 2, 3, 4, 5, 0, 6, 7, 0, 1, 2, 3, 4, 5, 6, 7, 6, 0, 1, 2, 3, 4,
+        5, 7, 0, 6, 1, 2, 3, 4, 5, 7, 1, 6, 0, 2, 3, 4, 5, 7, 0, 1, 6, 2, 3, 4, 5, 7, 2, 6, 0, 1, 3, 4, 5, 7, 0, 2, 6,
+        1, 3, 4, 5, 7, 1, 2, 6, 0, 3, 4, 5, 7, 0, 1, 2, 6, 3, 4, 5, 7, 3, 6, 0, 1, 2, 4, 5, 7, 0, 3, 6, 1, 2, 4, 5, 7,
+        1, 3, 6, 0, 2, 4, 5, 7, 0, 1, 3, 6, 2, 4, 5, 7, 2, 3, 6, 0, 1, 4, 5, 7, 0, 2, 3, 6, 1, 4, 5, 7, 1, 2, 3, 6, 0,
+        4, 5, 7, 0, 1, 2, 3, 6, 4, 5, 7, 4, 6, 0, 1, 2, 3, 5, 7, 0, 4, 6, 1, 2, 3, 5, 7, 1, 4, 6, 0, 2, 3, 5, 7, 0, 1,
+        4, 6, 2, 3, 5, 7, 2, 4, 6, 0, 1, 3, 5, 7, 0, 2, 4, 6, 1, 3, 5, 7, 1, 2, 4, 6, 0, 3, 5, 7, 0, 1, 2, 4, 6, 3, 5,
+        7, 3, 4, 6, 0, 1, 2, 5, 7, 0, 3, 4, 6, 1, 2, 5, 7, 1, 3, 4, 6, 0, 2, 5, 7, 0, 1, 3, 4, 6, 2, 5, 7, 2, 3, 4, 6,
+        0, 1, 5, 7, 0, 2, 3, 4, 6, 1, 5, 7, 1, 2, 3, 4, 6, 0, 5, 7, 0, 1, 2, 3, 4, 6, 5, 7, 5, 6, 0, 1, 2, 3, 4, 7, 0,
+        5, 6, 1, 2, 3, 4, 7, 1, 5, 6, 0, 2, 3, 4, 7, 0, 1, 5, 6, 2, 3, 4, 7, 2, 5, 6, 0, 1, 3, 4, 7, 0, 2, 5, 6, 1, 3,
+        4, 7, 1, 2, 5, 6, 0, 3, 4, 7, 0, 1, 2, 5, 6, 3, 4, 7, 3, 5, 6, 0, 1, 2, 4, 7, 0, 3, 5, 6, 1, 2, 4, 7, 1, 3, 5,
+        6, 0, 2, 4, 7, 0, 1, 3, 5, 6, 2, 4, 7, 2, 3, 5, 6, 0, 1, 4, 7, 0, 2, 3, 5, 6, 1, 4, 7, 1, 2, 3, 5, 6, 0, 4, 7,
+        0, 1, 2, 3, 5, 6, 4, 7, 4, 5, 6, 0, 1, 2, 3, 7, 0, 4, 5, 6, 1, 2, 3, 7, 1, 4, 5, 6, 0, 2, 3, 7, 0, 1, 4, 5, 6,
+        2, 3, 7, 2, 4, 5, 6, 0, 1, 3, 7, 0, 2, 4, 5, 6, 1, 3, 7, 1, 2, 4, 5, 6, 0, 3, 7, 0, 1, 2, 4, 5, 6, 3, 7, 3, 4,
+        5, 6, 0, 1, 2, 7, 0, 3, 4, 5, 6, 1, 2, 7, 1, 3, 4, 5, 6, 0, 2, 7, 0, 1, 3, 4, 5, 6, 2, 7, 2, 3, 4, 5, 6, 0, 1,
+        7, 0, 2, 3, 4, 5, 6, 1, 7, 1, 2, 3, 4, 5, 6, 0, 7, 0, 1, 2, 3, 4, 5, 6, 7, 7, 0, 1, 2, 3, 4, 5, 6, 0, 7, 1, 2,
+        3, 4, 5, 6, 1, 7, 0, 2, 3, 4, 5, 6, 0, 1, 7, 2, 3, 4, 5, 6, 2, 7, 0, 1, 3, 4, 5, 6, 0, 2, 7, 1, 3, 4, 5, 6, 1,
+        2, 7, 0, 3, 4, 5, 6, 0, 1, 2, 7, 3, 4, 5, 6, 3, 7, 0, 1, 2, 4, 5, 6, 0, 3, 7, 1, 2, 4, 5, 6, 1, 3, 7, 0, 2, 4,
+        5, 6, 0, 1, 3, 7, 2, 4, 5, 6, 2, 3, 7, 0, 1, 4, 5, 6, 0, 2, 3, 7, 1, 4, 5, 6, 1, 2, 3, 7, 0, 4, 5, 6, 0, 1, 2,
+        3, 7, 4, 5, 6, 4, 7, 0, 1, 2, 3, 5, 6, 0, 4, 7, 1, 2, 3, 5, 6, 1, 4, 7, 0, 2, 3, 5, 6, 0, 1, 4, 7, 2, 3, 5, 6,
+        2, 4, 7, 0, 1, 3, 5, 6, 0, 2, 4, 7, 1, 3, 5, 6, 1, 2, 4, 7, 0, 3, 5, 6, 0, 1, 2, 4, 7, 3, 5, 6, 3, 4, 7, 0, 1,
+        2, 5, 6, 0, 3, 4, 7, 1, 2, 5, 6, 1, 3, 4, 7, 0, 2, 5, 6, 0, 1, 3, 4, 7, 2, 5, 6, 2, 3, 4, 7, 0, 1, 5, 6, 0, 2,
+        3, 4, 7, 1, 5, 6, 1, 2, 3, 4, 7, 0, 5, 6, 0, 1, 2, 3, 4, 7, 5, 6, 5, 7, 0, 1, 2, 3, 4, 6, 0, 5, 7, 1, 2, 3, 4,
+        6, 1, 5, 7, 0, 2, 3, 4, 6, 0, 1, 5, 7, 2, 3, 4, 6, 2, 5, 7, 0, 1, 3, 4, 6, 0, 2, 5, 7, 1, 3, 4, 6, 1, 2, 5, 7,
+        0, 3, 4, 6, 0, 1, 2, 5, 7, 3, 4, 6, 3, 5, 7, 0, 1, 2, 4, 6, 0, 3, 5, 7, 1, 2, 4, 6, 1, 3, 5, 7, 0, 2, 4, 6, 0,
+        1, 3, 5, 7, 2, 4, 6, 2, 3, 5, 7, 0, 1, 4, 6, 0, 2, 3, 5, 7, 1, 4, 6, 1, 2, 3, 5, 7, 0, 4, 6, 0, 1, 2, 3, 5, 7,
+        4, 6, 4, 5, 7, 0, 1, 2, 3, 6, 0, 4, 5, 7, 1, 2, 3, 6, 1, 4, 5, 7, 0, 2, 3, 6, 0, 1, 4, 5, 7, 2, 3, 6, 2, 4, 5,
+        7, 0, 1, 3, 6, 0, 2, 4, 5, 7, 1, 3, 6, 1, 2, 4, 5, 7, 0, 3, 6, 0, 1, 2, 4, 5, 7, 3, 6, 3, 4, 5, 7, 0, 1, 2, 6,
+        0, 3, 4, 5, 7, 1, 2, 6, 1, 3, 4, 5, 7, 0, 2, 6, 0, 1, 3, 4, 5, 7, 2, 6, 2, 3, 4, 5, 7, 0, 1, 6, 0, 2, 3, 4, 5,
+        7, 1, 6, 1, 2, 3, 4, 5, 7, 0, 6, 0, 1, 2, 3, 4, 5, 7, 6, 6, 7, 0, 1, 2, 3, 4, 5, 0, 6, 7, 1, 2, 3, 4, 5, 1, 6,
+        7, 0, 2, 3, 4, 5, 0, 1, 6, 7, 2, 3, 4, 5, 2, 6, 7, 0, 1, 3, 4, 5, 0, 2, 6, 7, 1, 3, 4, 5, 1, 2, 6, 7, 0, 3, 4,
+        5, 0, 1, 2, 6, 7, 3, 4, 5, 3, 6, 7, 0, 1, 2, 4, 5, 0, 3, 6, 7, 1, 2, 4, 5, 1, 3, 6, 7, 0, 2, 4, 5, 0, 1, 3, 6,
+        7, 2, 4, 5, 2, 3, 6, 7, 0, 1, 4, 5, 0, 2, 3, 6, 7, 1, 4, 5, 1, 2, 3, 6, 7, 0, 4, 5, 0, 1, 2, 3, 6, 7, 4, 5, 4,
+        6, 7, 0, 1, 2, 3, 5, 0, 4, 6, 7, 1, 2, 3, 5, 1, 4, 6, 7, 0, 2, 3, 5, 0, 1, 4, 6, 7, 2, 3, 5, 2, 4, 6, 7, 0, 1,
+        3, 5, 0, 2, 4, 6, 7, 1, 3, 5, 1, 2, 4, 6, 7, 0, 3, 5, 0, 1, 2, 4, 6, 7, 3, 5, 3, 4, 6, 7, 0, 1, 2, 5, 0, 3, 4,
+        6, 7, 1, 2, 5, 1, 3, 4, 6, 7, 0, 2, 5, 0, 1, 3, 4, 6, 7, 2, 5, 2, 3, 4, 6, 7, 0, 1, 5, 0, 2, 3, 4, 6, 7, 1, 5,
+        1, 2, 3, 4, 6, 7, 0, 5, 0, 1, 2, 3, 4, 6, 7, 5, 5, 6, 7, 0, 1, 2, 3, 4, 0, 5, 6, 7, 1, 2, 3, 4, 1, 5, 6, 7, 0,
+        2, 3, 4, 0, 1, 5, 6, 7, 2, 3, 4, 2, 5, 6, 7, 0, 1, 3, 4, 0, 2, 5, 6, 7, 1, 3, 4, 1, 2, 5, 6, 7, 0, 3, 4, 0, 1,
+        2, 5, 6, 7, 3, 4, 3, 5, 6, 7, 0, 1, 2, 4, 0, 3, 5, 6, 7, 1, 2, 4, 1, 3, 5, 6, 7, 0, 2, 4, 0, 1, 3, 5, 6, 7, 2,
+        4, 2, 3, 5, 6, 7, 0, 1, 4, 0, 2, 3, 5, 6, 7, 1, 4, 1, 2, 3, 5, 6, 7, 0, 4, 0, 1, 2, 3, 5, 6, 7, 4, 4, 5, 6, 7,
+        0, 1, 2, 3, 0, 4, 5, 6, 7, 1, 2, 3, 1, 4, 5, 6, 7, 0, 2, 3, 0, 1, 4, 5, 6, 7, 2, 3, 2, 4, 5, 6, 7, 0, 1, 3, 0,
+        2, 4, 5, 6, 7, 1, 3, 1, 2, 4, 5, 6, 7, 0, 3, 0, 1, 2, 4, 5, 6, 7, 3, 3, 4, 5, 6, 7, 0, 1, 2, 0, 3, 4, 5, 6, 7,
+        1, 2, 1, 3, 4, 5, 6, 7, 0, 2, 0, 1, 3, 4, 5, 6, 7, 2, 2, 3, 4, 5, 6, 7, 0, 1, 0, 2, 3, 4, 5, 6, 7, 1, 1, 2, 3,
+        4, 5, 6, 7, 0, 0, 1, 2, 3, 4, 5, 6, 7};
 
     for (size_t i = 0; i < Lanes(d); i += 8) {
         // Each byte worth of bits is the index of one of 256 8-byte ranges, and its
@@ -3135,7 +3014,7 @@ OMNI_API size_t CompressBitsStore(V v, const uint8_t *OMNI_RESTRICT bits, D d, T
 template <class V, class M, class D, typename T, OMNI_IF_T_SIZE(T, 1)>
 OMNI_API size_t CompressStore(V v, M mask, D d, T *OMNI_RESTRICT unaligned)
 {
-    uint8_t bits[OMNI_MAX(size_t{ 8 }, MaxLanes(d) / 8)];
+    uint8_t bits[OMNI_MAX(size_t{8}, MaxLanes(d) / 8)];
     (void)StoreMaskBits(d, mask, bits);
     return CompressBitsStore(v, bits, d, unaligned);
 }
@@ -3186,263 +3065,102 @@ template <size_t N> OMNI_INLINE Vec128<uint8_t, N> IndicesForExpandFromBits(uint
 {
     static_assert(N <= 8, "Should only be called for half-vectors");
     const Simd<uint8_t, N, 0> du8;
-    alignas(16) static constexpr uint8_t table[2048] = {                                         // PrintExpand8x8Tables
-        128, 128, 128, 128, 128, 128, 128, 128,
-        0,   128, 128, 128, 128, 128, 128, 128,
-        128, 0,   128, 128, 128, 128, 128, 128,
-        0,   1,   128, 128, 128, 128, 128, 128,
-        128, 128, 0,   128, 128, 128, 128, 128,
-        0,   128, 1,   128, 128, 128, 128, 128,
-        128, 0,   1,   128, 128, 128, 128, 128,
-        0,   1,   2,   128, 128, 128, 128, 128,
-        128, 128, 128, 0,   128, 128, 128, 128,
-        0,   128, 128, 1,   128, 128, 128, 128,
-        128, 0,   128, 1,   128, 128, 128, 128,
-        0,   1,   128, 2,   128, 128, 128, 128,
-        128, 128, 0,   1,   128, 128, 128, 128,
-        0,   128, 1,   2,   128, 128, 128, 128,
-        128, 0,   1,   2,   128, 128, 128, 128,
-        0,   1,   2,   3,   128, 128, 128, 128,
-        128, 128, 128, 128, 0,   128, 128, 128,
-        0,   128, 128, 128, 1,   128, 128, 128,
-        128, 0,   128, 128, 1,   128, 128, 128,
-        0,   1,   128, 128, 2,   128, 128, 128,
-        128, 128, 0,   128, 1,   128, 128, 128,
-        0,   128, 1,   128, 2,   128, 128, 128,
-        128, 0,   1,   128, 2,   128, 128, 128,
-        0,   1,   2,   128, 3,   128, 128, 128,
-        128, 128, 128, 0,   1,   128, 128, 128,
-        0,   128, 128, 1,   2,   128, 128, 128,
-        128, 0,   128, 1,   2,   128, 128, 128,
-        0,   1,   128, 2,   3,   128, 128, 128,
-        128, 128, 0,   1,   2,   128, 128, 128,
-        0,   128, 1,   2,   3,   128, 128, 128,
-        128, 0,   1,   2,   3,   128, 128, 128,
-        0,   1,   2,   3,   4,   128, 128, 128,
-        128, 128, 128, 128, 128, 0,   128, 128,
-        0,   128, 128, 128, 128, 1,   128, 128,
-        128, 0,   128, 128, 128, 1,   128, 128,
-        0,   1,   128, 128, 128, 2,   128, 128,
-        128, 128, 0,   128, 128, 1,   128, 128,
-        0,   128, 1,   128, 128, 2,   128, 128,
-        128, 0,   1,   128, 128, 2,   128, 128,
-        0,   1,   2,   128, 128, 3,   128, 128,
-        128, 128, 128, 0,   128, 1,   128, 128,
-        0,   128, 128, 1,   128, 2,   128, 128,
-        128, 0,   128, 1,   128, 2,   128, 128,
-        0,   1,   128, 2,   128, 3,   128, 128,
-        128, 128, 0,   1,   128, 2,   128, 128,
-        0,   128, 1,   2,   128, 3,   128, 128,
-        128, 0,   1,   2,   128, 3,   128, 128,
-        0,   1,   2,   3,   128, 4,   128, 128,
-        128, 128, 128, 128, 0,   1,   128, 128,
-        0,   128, 128, 128, 1,   2,   128, 128,
-        128, 0,   128, 128, 1,   2,   128, 128,
-        0,   1,   128, 128, 2,   3,   128, 128,
-        128, 128, 0,   128, 1,   2,   128, 128,
-        0,   128, 1,   128, 2,   3,   128, 128,
-        128, 0,   1,   128, 2,   3,   128, 128,
-        0,   1,   2,   128, 3,   4,   128, 128,
-        128, 128, 128, 0,   1,   2,   128, 128,
-        0,   128, 128, 1,   2,   3,   128, 128,
-        128, 0,   128, 1,   2,   3,   128, 128,
-        0,   1,   128, 2,   3,   4,   128, 128,
-        128, 128, 0,   1,   2,   3,   128, 128,
-        0,   128, 1,   2,   3,   4,   128, 128,
-        128, 0,   1,   2,   3,   4,   128, 128,
-        0,   1,   2,   3,   4,   5,   128, 128,
-        128, 128, 128, 128, 128, 128, 0,   128,
-        0,   128, 128, 128, 128, 128, 1,   128,
-        128, 0,   128, 128, 128, 128, 1,   128,
-        0,   1,   128, 128, 128, 128, 2,   128,
-        128, 128, 0,   128, 128, 128, 1,   128,
-        0,   128, 1,   128, 128, 128, 2,   128,
-        128, 0,   1,   128, 128, 128, 2,   128,
-        0,   1,   2,   128, 128, 128, 3,   128,
-        128, 128, 128, 0,   128, 128, 1,   128,
-        0,   128, 128, 1,   128, 128, 2,   128,
-        128, 0,   128, 1,   128, 128, 2,   128,
-        0,   1,   128, 2,   128, 128, 3,   128,
-        128, 128, 0,   1,   128, 128, 2,   128,
-        0,   128, 1,   2,   128, 128, 3,   128,
-        128, 0,   1,   2,   128, 128, 3,   128,
-        0,   1,   2,   3,   128, 128, 4,   128,
-        128, 128, 128, 128, 0,   128, 1,   128,
-        0,   128, 128, 128, 1,   128, 2,   128,
-        128, 0,   128, 128, 1,   128, 2,   128,
-        0,   1,   128, 128, 2,   128, 3,   128,
-        128, 128, 0,   128, 1,   128, 2,   128,
-        0,   128, 1,   128, 2,   128, 3,   128,
-        128, 0,   1,   128, 2,   128, 3,   128,
-        0,   1,   2,   128, 3,   128, 4,   128,
-        128, 128, 128, 0,   1,   128, 2,   128,
-        0,   128, 128, 1,   2,   128, 3,   128,
-        128, 0,   128, 1,   2,   128, 3,   128,
-        0,   1,   128, 2,   3,   128, 4,   128,
-        128, 128, 0,   1,   2,   128, 3,   128,
-        0,   128, 1,   2,   3,   128, 4,   128,
-        128, 0,   1,   2,   3,   128, 4,   128,
-        0,   1,   2,   3,   4,   128, 5,   128,
-        128, 128, 128, 128, 128, 0,   1,   128,
-        0,   128, 128, 128, 128, 1,   2,   128,
-        128, 0,   128, 128, 128, 1,   2,   128,
-        0,   1,   128, 128, 128, 2,   3,   128,
-        128, 128, 0,   128, 128, 1,   2,   128,
-        0,   128, 1,   128, 128, 2,   3,   128,
-        128, 0,   1,   128, 128, 2,   3,   128,
-        0,   1,   2,   128, 128, 3,   4,   128,
-        128, 128, 128, 0,   128, 1,   2,   128,
-        0,   128, 128, 1,   128, 2,   3,   128,
-        128, 0,   128, 1,   128, 2,   3,   128,
-        0,   1,   128, 2,   128, 3,   4,   128,
-        128, 128, 0,   1,   128, 2,   3,   128,
-        0,   128, 1,   2,   128, 3,   4,   128,
-        128, 0,   1,   2,   128, 3,   4,   128,
-        0,   1,   2,   3,   128, 4,   5,   128,
-        128, 128, 128, 128, 0,   1,   2,   128,
-        0,   128, 128, 128, 1,   2,   3,   128,
-        128, 0,   128, 128, 1,   2,   3,   128,
-        0,   1,   128, 128, 2,   3,   4,   128,
-        128, 128, 0,   128, 1,   2,   3,   128,
-        0,   128, 1,   128, 2,   3,   4,   128,
-        128, 0,   1,   128, 2,   3,   4,   128,
-        0,   1,   2,   128, 3,   4,   5,   128,
-        128, 128, 128, 0,   1,   2,   3,   128,
-        0,   128, 128, 1,   2,   3,   4,   128,
-        128, 0,   128, 1,   2,   3,   4,   128,
-        0,   1,   128, 2,   3,   4,   5,   128,
-        128, 128, 0,   1,   2,   3,   4,   128,
-        0,   128, 1,   2,   3,   4,   5,   128,
-        128, 0,   1,   2,   3,   4,   5,   128,
-        0,   1,   2,   3,   4,   5,   6,   128,
-        128, 128, 128, 128, 128, 128, 128, 0,
-        0,   128, 128, 128, 128, 128, 128, 1,
-        128, 0,   128, 128, 128, 128, 128, 1,
-        0,   1,   128, 128, 128, 128, 128, 2,
-        128, 128, 0,   128, 128, 128, 128, 1,
-        0,   128, 1,   128, 128, 128, 128, 2,
-        128, 0,   1,   128, 128, 128, 128, 2,
-        0,   1,   2,   128, 128, 128, 128, 3,
-        128, 128, 128, 0,   128, 128, 128, 1,
-        0,   128, 128, 1,   128, 128, 128, 2,
-        128, 0,   128, 1,   128, 128, 128, 2,
-        0,   1,   128, 2,   128, 128, 128, 3,
-        128, 128, 0,   1,   128, 128, 128, 2,
-        0,   128, 1,   2,   128, 128, 128, 3,
-        128, 0,   1,   2,   128, 128, 128, 3,
-        0,   1,   2,   3,   128, 128, 128, 4,
-        128, 128, 128, 128, 0,   128, 128, 1,
-        0,   128, 128, 128, 1,   128, 128, 2,
-        128, 0,   128, 128, 1,   128, 128, 2,
-        0,   1,   128, 128, 2,   128, 128, 3,
-        128, 128, 0,   128, 1,   128, 128, 2,
-        0,   128, 1,   128, 2,   128, 128, 3,
-        128, 0,   1,   128, 2,   128, 128, 3,
-        0,   1,   2,   128, 3,   128, 128, 4,
-        128, 128, 128, 0,   1,   128, 128, 2,
-        0,   128, 128, 1,   2,   128, 128, 3,
-        128, 0,   128, 1,   2,   128, 128, 3,
-        0,   1,   128, 2,   3,   128, 128, 4,
-        128, 128, 0,   1,   2,   128, 128, 3,
-        0,   128, 1,   2,   3,   128, 128, 4,
-        128, 0,   1,   2,   3,   128, 128, 4,
-        0,   1,   2,   3,   4,   128, 128, 5,
-        128, 128, 128, 128, 128, 0,   128, 1,
-        0,   128, 128, 128, 128, 1,   128, 2,
-        128, 0,   128, 128, 128, 1,   128, 2,
-        0,   1,   128, 128, 128, 2,   128, 3,
-        128, 128, 0,   128, 128, 1,   128, 2,
-        0,   128, 1,   128, 128, 2,   128, 3,
-        128, 0,   1,   128, 128, 2,   128, 3,
-        0,   1,   2,   128, 128, 3,   128, 4,
-        128, 128, 128, 0,   128, 1,   128, 2,
-        0,   128, 128, 1,   128, 2,   128, 3,
-        128, 0,   128, 1,   128, 2,   128, 3,
-        0,   1,   128, 2,   128, 3,   128, 4,
-        128, 128, 0,   1,   128, 2,   128, 3,
-        0,   128, 1,   2,   128, 3,   128, 4,
-        128, 0,   1,   2,   128, 3,   128, 4,
-        0,   1,   2,   3,   128, 4,   128, 5,
-        128, 128, 128, 128, 0,   1,   128, 2,
-        0,   128, 128, 128, 1,   2,   128, 3,
-        128, 0,   128, 128, 1,   2,   128, 3,
-        0,   1,   128, 128, 2,   3,   128, 4,
-        128, 128, 0,   128, 1,   2,   128, 3,
-        0,   128, 1,   128, 2,   3,   128, 4,
-        128, 0,   1,   128, 2,   3,   128, 4,
-        0,   1,   2,   128, 3,   4,   128, 5,
-        128, 128, 128, 0,   1,   2,   128, 3,
-        0,   128, 128, 1,   2,   3,   128, 4,
-        128, 0,   128, 1,   2,   3,   128, 4,
-        0,   1,   128, 2,   3,   4,   128, 5,
-        128, 128, 0,   1,   2,   3,   128, 4,
-        0,   128, 1,   2,   3,   4,   128, 5,
-        128, 0,   1,   2,   3,   4,   128, 5,
-        0,   1,   2,   3,   4,   5,   128, 6,
-        128, 128, 128, 128, 128, 128, 0,   1,
-        0,   128, 128, 128, 128, 128, 1,   2,
-        128, 0,   128, 128, 128, 128, 1,   2,
-        0,   1,   128, 128, 128, 128, 2,   3,
-        128, 128, 0,   128, 128, 128, 1,   2,
-        0,   128, 1,   128, 128, 128, 2,   3,
-        128, 0,   1,   128, 128, 128, 2,   3,
-        0,   1,   2,   128, 128, 128, 3,   4,
-        128, 128, 128, 0,   128, 128, 1,   2,
-        0,   128, 128, 1,   128, 128, 2,   3,
-        128, 0,   128, 1,   128, 128, 2,   3,
-        0,   1,   128, 2,   128, 128, 3,   4,
-        128, 128, 0,   1,   128, 128, 2,   3,
-        0,   128, 1,   2,   128, 128, 3,   4,
-        128, 0,   1,   2,   128, 128, 3,   4,
-        0,   1,   2,   3,   128, 128, 4,   5,
-        128, 128, 128, 128, 0,   128, 1,   2,
-        0,   128, 128, 128, 1,   128, 2,   3,
-        128, 0,   128, 128, 1,   128, 2,   3,
-        0,   1,   128, 128, 2,   128, 3,   4,
-        128, 128, 0,   128, 1,   128, 2,   3,
-        0,   128, 1,   128, 2,   128, 3,   4,
-        128, 0,   1,   128, 2,   128, 3,   4,
-        0,   1,   2,   128, 3,   128, 4,   5,
-        128, 128, 128, 0,   1,   128, 2,   3,
-        0,   128, 128, 1,   2,   128, 3,   4,
-        128, 0,   128, 1,   2,   128, 3,   4,
-        0,   1,   128, 2,   3,   128, 4,   5,
-        128, 128, 0,   1,   2,   128, 3,   4,
-        0,   128, 1,   2,   3,   128, 4,   5,
-        128, 0,   1,   2,   3,   128, 4,   5,
-        0,   1,   2,   3,   4,   128, 5,   6,
-        128, 128, 128, 128, 128, 0,   1,   2,
-        0,   128, 128, 128, 128, 1,   2,   3,
-        128, 0,   128, 128, 128, 1,   2,   3,
-        0,   1,   128, 128, 128, 2,   3,   4,
-        128, 128, 0,   128, 128, 1,   2,   3,
-        0,   128, 1,   128, 128, 2,   3,   4,
-        128, 0,   1,   128, 128, 2,   3,   4,
-        0,   1,   2,   128, 128, 3,   4,   5,
-        128, 128, 128, 0,   128, 1,   2,   3,
-        0,   128, 128, 1,   128, 2,   3,   4,
-        128, 0,   128, 1,   128, 2,   3,   4,
-        0,   1,   128, 2,   128, 3,   4,   5,
-        128, 128, 0,   1,   128, 2,   3,   4,
-        0,   128, 1,   2,   128, 3,   4,   5,
-        128, 0,   1,   2,   128, 3,   4,   5,
-        0,   1,   2,   3,   128, 4,   5,   6,
-        128, 128, 128, 128, 0,   1,   2,   3,
-        0,   128, 128, 128, 1,   2,   3,   4,
-        128, 0,   128, 128, 1,   2,   3,   4,
-        0,   1,   128, 128, 2,   3,   4,   5,
-        128, 128, 0,   128, 1,   2,   3,   4,
-        0,   128, 1,   128, 2,   3,   4,   5,
-        128, 0,   1,   128, 2,   3,   4,   5,
-        0,   1,   2,   128, 3,   4,   5,   6,
-        128, 128, 128, 0,   1,   2,   3,   4,
-        0,   128, 128, 1,   2,   3,   4,   5,
-        128, 0,   128, 1,   2,   3,   4,   5,
-        0,   1,   128, 2,   3,   4,   5,   6,
-        128, 128, 0,   1,   2,   3,   4,   5,
-        0,   128, 1,   2,   3,   4,   5,   6,
-        128, 0,   1,   2,   3,   4,   5,   6,
-        0,   1,   2,   3,   4,   5,   6,   7};
+    alignas(16) static constexpr uint8_t table[2048] = {
+        // PrintExpand8x8Tables
+        128, 128, 128, 128, 128, 128, 128, 128, 0,   128, 128, 128, 128, 128, 128, 128, 128, 0,   128, 128, 128, 128,
+        128, 128, 0,   1,   128, 128, 128, 128, 128, 128, 128, 128, 0,   128, 128, 128, 128, 128, 0,   128, 1,   128,
+        128, 128, 128, 128, 128, 0,   1,   128, 128, 128, 128, 128, 0,   1,   2,   128, 128, 128, 128, 128, 128, 128,
+        128, 0,   128, 128, 128, 128, 0,   128, 128, 1,   128, 128, 128, 128, 128, 0,   128, 1,   128, 128, 128, 128,
+        0,   1,   128, 2,   128, 128, 128, 128, 128, 128, 0,   1,   128, 128, 128, 128, 0,   128, 1,   2,   128, 128,
+        128, 128, 128, 0,   1,   2,   128, 128, 128, 128, 0,   1,   2,   3,   128, 128, 128, 128, 128, 128, 128, 128,
+        0,   128, 128, 128, 0,   128, 128, 128, 1,   128, 128, 128, 128, 0,   128, 128, 1,   128, 128, 128, 0,   1,
+        128, 128, 2,   128, 128, 128, 128, 128, 0,   128, 1,   128, 128, 128, 0,   128, 1,   128, 2,   128, 128, 128,
+        128, 0,   1,   128, 2,   128, 128, 128, 0,   1,   2,   128, 3,   128, 128, 128, 128, 128, 128, 0,   1,   128,
+        128, 128, 0,   128, 128, 1,   2,   128, 128, 128, 128, 0,   128, 1,   2,   128, 128, 128, 0,   1,   128, 2,
+        3,   128, 128, 128, 128, 128, 0,   1,   2,   128, 128, 128, 0,   128, 1,   2,   3,   128, 128, 128, 128, 0,
+        1,   2,   3,   128, 128, 128, 0,   1,   2,   3,   4,   128, 128, 128, 128, 128, 128, 128, 128, 0,   128, 128,
+        0,   128, 128, 128, 128, 1,   128, 128, 128, 0,   128, 128, 128, 1,   128, 128, 0,   1,   128, 128, 128, 2,
+        128, 128, 128, 128, 0,   128, 128, 1,   128, 128, 0,   128, 1,   128, 128, 2,   128, 128, 128, 0,   1,   128,
+        128, 2,   128, 128, 0,   1,   2,   128, 128, 3,   128, 128, 128, 128, 128, 0,   128, 1,   128, 128, 0,   128,
+        128, 1,   128, 2,   128, 128, 128, 0,   128, 1,   128, 2,   128, 128, 0,   1,   128, 2,   128, 3,   128, 128,
+        128, 128, 0,   1,   128, 2,   128, 128, 0,   128, 1,   2,   128, 3,   128, 128, 128, 0,   1,   2,   128, 3,
+        128, 128, 0,   1,   2,   3,   128, 4,   128, 128, 128, 128, 128, 128, 0,   1,   128, 128, 0,   128, 128, 128,
+        1,   2,   128, 128, 128, 0,   128, 128, 1,   2,   128, 128, 0,   1,   128, 128, 2,   3,   128, 128, 128, 128,
+        0,   128, 1,   2,   128, 128, 0,   128, 1,   128, 2,   3,   128, 128, 128, 0,   1,   128, 2,   3,   128, 128,
+        0,   1,   2,   128, 3,   4,   128, 128, 128, 128, 128, 0,   1,   2,   128, 128, 0,   128, 128, 1,   2,   3,
+        128, 128, 128, 0,   128, 1,   2,   3,   128, 128, 0,   1,   128, 2,   3,   4,   128, 128, 128, 128, 0,   1,
+        2,   3,   128, 128, 0,   128, 1,   2,   3,   4,   128, 128, 128, 0,   1,   2,   3,   4,   128, 128, 0,   1,
+        2,   3,   4,   5,   128, 128, 128, 128, 128, 128, 128, 128, 0,   128, 0,   128, 128, 128, 128, 128, 1,   128,
+        128, 0,   128, 128, 128, 128, 1,   128, 0,   1,   128, 128, 128, 128, 2,   128, 128, 128, 0,   128, 128, 128,
+        1,   128, 0,   128, 1,   128, 128, 128, 2,   128, 128, 0,   1,   128, 128, 128, 2,   128, 0,   1,   2,   128,
+        128, 128, 3,   128, 128, 128, 128, 0,   128, 128, 1,   128, 0,   128, 128, 1,   128, 128, 2,   128, 128, 0,
+        128, 1,   128, 128, 2,   128, 0,   1,   128, 2,   128, 128, 3,   128, 128, 128, 0,   1,   128, 128, 2,   128,
+        0,   128, 1,   2,   128, 128, 3,   128, 128, 0,   1,   2,   128, 128, 3,   128, 0,   1,   2,   3,   128, 128,
+        4,   128, 128, 128, 128, 128, 0,   128, 1,   128, 0,   128, 128, 128, 1,   128, 2,   128, 128, 0,   128, 128,
+        1,   128, 2,   128, 0,   1,   128, 128, 2,   128, 3,   128, 128, 128, 0,   128, 1,   128, 2,   128, 0,   128,
+        1,   128, 2,   128, 3,   128, 128, 0,   1,   128, 2,   128, 3,   128, 0,   1,   2,   128, 3,   128, 4,   128,
+        128, 128, 128, 0,   1,   128, 2,   128, 0,   128, 128, 1,   2,   128, 3,   128, 128, 0,   128, 1,   2,   128,
+        3,   128, 0,   1,   128, 2,   3,   128, 4,   128, 128, 128, 0,   1,   2,   128, 3,   128, 0,   128, 1,   2,
+        3,   128, 4,   128, 128, 0,   1,   2,   3,   128, 4,   128, 0,   1,   2,   3,   4,   128, 5,   128, 128, 128,
+        128, 128, 128, 0,   1,   128, 0,   128, 128, 128, 128, 1,   2,   128, 128, 0,   128, 128, 128, 1,   2,   128,
+        0,   1,   128, 128, 128, 2,   3,   128, 128, 128, 0,   128, 128, 1,   2,   128, 0,   128, 1,   128, 128, 2,
+        3,   128, 128, 0,   1,   128, 128, 2,   3,   128, 0,   1,   2,   128, 128, 3,   4,   128, 128, 128, 128, 0,
+        128, 1,   2,   128, 0,   128, 128, 1,   128, 2,   3,   128, 128, 0,   128, 1,   128, 2,   3,   128, 0,   1,
+        128, 2,   128, 3,   4,   128, 128, 128, 0,   1,   128, 2,   3,   128, 0,   128, 1,   2,   128, 3,   4,   128,
+        128, 0,   1,   2,   128, 3,   4,   128, 0,   1,   2,   3,   128, 4,   5,   128, 128, 128, 128, 128, 0,   1,
+        2,   128, 0,   128, 128, 128, 1,   2,   3,   128, 128, 0,   128, 128, 1,   2,   3,   128, 0,   1,   128, 128,
+        2,   3,   4,   128, 128, 128, 0,   128, 1,   2,   3,   128, 0,   128, 1,   128, 2,   3,   4,   128, 128, 0,
+        1,   128, 2,   3,   4,   128, 0,   1,   2,   128, 3,   4,   5,   128, 128, 128, 128, 0,   1,   2,   3,   128,
+        0,   128, 128, 1,   2,   3,   4,   128, 128, 0,   128, 1,   2,   3,   4,   128, 0,   1,   128, 2,   3,   4,
+        5,   128, 128, 128, 0,   1,   2,   3,   4,   128, 0,   128, 1,   2,   3,   4,   5,   128, 128, 0,   1,   2,
+        3,   4,   5,   128, 0,   1,   2,   3,   4,   5,   6,   128, 128, 128, 128, 128, 128, 128, 128, 0,   0,   128,
+        128, 128, 128, 128, 128, 1,   128, 0,   128, 128, 128, 128, 128, 1,   0,   1,   128, 128, 128, 128, 128, 2,
+        128, 128, 0,   128, 128, 128, 128, 1,   0,   128, 1,   128, 128, 128, 128, 2,   128, 0,   1,   128, 128, 128,
+        128, 2,   0,   1,   2,   128, 128, 128, 128, 3,   128, 128, 128, 0,   128, 128, 128, 1,   0,   128, 128, 1,
+        128, 128, 128, 2,   128, 0,   128, 1,   128, 128, 128, 2,   0,   1,   128, 2,   128, 128, 128, 3,   128, 128,
+        0,   1,   128, 128, 128, 2,   0,   128, 1,   2,   128, 128, 128, 3,   128, 0,   1,   2,   128, 128, 128, 3,
+        0,   1,   2,   3,   128, 128, 128, 4,   128, 128, 128, 128, 0,   128, 128, 1,   0,   128, 128, 128, 1,   128,
+        128, 2,   128, 0,   128, 128, 1,   128, 128, 2,   0,   1,   128, 128, 2,   128, 128, 3,   128, 128, 0,   128,
+        1,   128, 128, 2,   0,   128, 1,   128, 2,   128, 128, 3,   128, 0,   1,   128, 2,   128, 128, 3,   0,   1,
+        2,   128, 3,   128, 128, 4,   128, 128, 128, 0,   1,   128, 128, 2,   0,   128, 128, 1,   2,   128, 128, 3,
+        128, 0,   128, 1,   2,   128, 128, 3,   0,   1,   128, 2,   3,   128, 128, 4,   128, 128, 0,   1,   2,   128,
+        128, 3,   0,   128, 1,   2,   3,   128, 128, 4,   128, 0,   1,   2,   3,   128, 128, 4,   0,   1,   2,   3,
+        4,   128, 128, 5,   128, 128, 128, 128, 128, 0,   128, 1,   0,   128, 128, 128, 128, 1,   128, 2,   128, 0,
+        128, 128, 128, 1,   128, 2,   0,   1,   128, 128, 128, 2,   128, 3,   128, 128, 0,   128, 128, 1,   128, 2,
+        0,   128, 1,   128, 128, 2,   128, 3,   128, 0,   1,   128, 128, 2,   128, 3,   0,   1,   2,   128, 128, 3,
+        128, 4,   128, 128, 128, 0,   128, 1,   128, 2,   0,   128, 128, 1,   128, 2,   128, 3,   128, 0,   128, 1,
+        128, 2,   128, 3,   0,   1,   128, 2,   128, 3,   128, 4,   128, 128, 0,   1,   128, 2,   128, 3,   0,   128,
+        1,   2,   128, 3,   128, 4,   128, 0,   1,   2,   128, 3,   128, 4,   0,   1,   2,   3,   128, 4,   128, 5,
+        128, 128, 128, 128, 0,   1,   128, 2,   0,   128, 128, 128, 1,   2,   128, 3,   128, 0,   128, 128, 1,   2,
+        128, 3,   0,   1,   128, 128, 2,   3,   128, 4,   128, 128, 0,   128, 1,   2,   128, 3,   0,   128, 1,   128,
+        2,   3,   128, 4,   128, 0,   1,   128, 2,   3,   128, 4,   0,   1,   2,   128, 3,   4,   128, 5,   128, 128,
+        128, 0,   1,   2,   128, 3,   0,   128, 128, 1,   2,   3,   128, 4,   128, 0,   128, 1,   2,   3,   128, 4,
+        0,   1,   128, 2,   3,   4,   128, 5,   128, 128, 0,   1,   2,   3,   128, 4,   0,   128, 1,   2,   3,   4,
+        128, 5,   128, 0,   1,   2,   3,   4,   128, 5,   0,   1,   2,   3,   4,   5,   128, 6,   128, 128, 128, 128,
+        128, 128, 0,   1,   0,   128, 128, 128, 128, 128, 1,   2,   128, 0,   128, 128, 128, 128, 1,   2,   0,   1,
+        128, 128, 128, 128, 2,   3,   128, 128, 0,   128, 128, 128, 1,   2,   0,   128, 1,   128, 128, 128, 2,   3,
+        128, 0,   1,   128, 128, 128, 2,   3,   0,   1,   2,   128, 128, 128, 3,   4,   128, 128, 128, 0,   128, 128,
+        1,   2,   0,   128, 128, 1,   128, 128, 2,   3,   128, 0,   128, 1,   128, 128, 2,   3,   0,   1,   128, 2,
+        128, 128, 3,   4,   128, 128, 0,   1,   128, 128, 2,   3,   0,   128, 1,   2,   128, 128, 3,   4,   128, 0,
+        1,   2,   128, 128, 3,   4,   0,   1,   2,   3,   128, 128, 4,   5,   128, 128, 128, 128, 0,   128, 1,   2,
+        0,   128, 128, 128, 1,   128, 2,   3,   128, 0,   128, 128, 1,   128, 2,   3,   0,   1,   128, 128, 2,   128,
+        3,   4,   128, 128, 0,   128, 1,   128, 2,   3,   0,   128, 1,   128, 2,   128, 3,   4,   128, 0,   1,   128,
+        2,   128, 3,   4,   0,   1,   2,   128, 3,   128, 4,   5,   128, 128, 128, 0,   1,   128, 2,   3,   0,   128,
+        128, 1,   2,   128, 3,   4,   128, 0,   128, 1,   2,   128, 3,   4,   0,   1,   128, 2,   3,   128, 4,   5,
+        128, 128, 0,   1,   2,   128, 3,   4,   0,   128, 1,   2,   3,   128, 4,   5,   128, 0,   1,   2,   3,   128,
+        4,   5,   0,   1,   2,   3,   4,   128, 5,   6,   128, 128, 128, 128, 128, 0,   1,   2,   0,   128, 128, 128,
+        128, 1,   2,   3,   128, 0,   128, 128, 128, 1,   2,   3,   0,   1,   128, 128, 128, 2,   3,   4,   128, 128,
+        0,   128, 128, 1,   2,   3,   0,   128, 1,   128, 128, 2,   3,   4,   128, 0,   1,   128, 128, 2,   3,   4,
+        0,   1,   2,   128, 128, 3,   4,   5,   128, 128, 128, 0,   128, 1,   2,   3,   0,   128, 128, 1,   128, 2,
+        3,   4,   128, 0,   128, 1,   128, 2,   3,   4,   0,   1,   128, 2,   128, 3,   4,   5,   128, 128, 0,   1,
+        128, 2,   3,   4,   0,   128, 1,   2,   128, 3,   4,   5,   128, 0,   1,   2,   128, 3,   4,   5,   0,   1,
+        2,   3,   128, 4,   5,   6,   128, 128, 128, 128, 0,   1,   2,   3,   0,   128, 128, 128, 1,   2,   3,   4,
+        128, 0,   128, 128, 1,   2,   3,   4,   0,   1,   128, 128, 2,   3,   4,   5,   128, 128, 0,   128, 1,   2,
+        3,   4,   0,   128, 1,   128, 2,   3,   4,   5,   128, 0,   1,   128, 2,   3,   4,   5,   0,   1,   2,   128,
+        3,   4,   5,   6,   128, 128, 128, 0,   1,   2,   3,   4,   0,   128, 128, 1,   2,   3,   4,   5,   128, 0,
+        128, 1,   2,   3,   4,   5,   0,   1,   128, 2,   3,   4,   5,   6,   128, 128, 0,   1,   2,   3,   4,   5,
+        0,   128, 1,   2,   3,   4,   5,   6,   128, 0,   1,   2,   3,   4,   5,   6,   0,   1,   2,   3,   4,   5,
+        6,   7};
     return LoadU(du8, table + mask_bits * 8);
 }
 } // namespace detail
@@ -3475,10 +3193,9 @@ template <typename T, OMNI_IF_T_SIZE(T, 1)> OMNI_API Vec128<T> Expand(Vec128<T> 
     // but would involve a store-load forwarding stall. We instead shuffle using
     // loaded indices. multishift_epi64_epi8 would also help, but if we have that,
     // we probably also have native 8-bit Expand.
-    alignas(16) static constexpr uint8_t iota[32] = {
-        0,   1,   2,   3,   4,   5,   6,   7,   8,   9,   10,
-        11,  12,  13,  14,  15,  128, 128, 128, 128, 128, 128,
-        128, 128, 128, 128, 128, 128, 128, 128, 128, 128};
+    alignas(16) static constexpr uint8_t iota[32] = {0,   1,   2,   3,   4,   5,   6,   7,   8,   9,   10,
+                                                     11,  12,  13,  14,  15,  128, 128, 128, 128, 128, 128,
+                                                     128, 128, 128, 128, 128, 128, 128, 128, 128, 128};
     const VFromD<decltype(du)> shift = LoadU(du, iota + PopCount(maskL));
     const VFromD<decltype(duh)> vL = LowerHalf(duh, vu);
     const VFromD<decltype(duh)> vH = LowerHalf(duh, TableLookupBytesOr0(vu, shift));
@@ -3501,267 +3218,267 @@ template <typename T, size_t N, OMNI_IF_T_SIZE(T, 2)> OMNI_API Vec128<T, N> Expa
 
     // Storing as 8-bit reduces table size from 4 KiB to 2 KiB. We cannot apply
     // the nibble trick used below because not all indices fit within one lane.
-    alignas(16) static constexpr uint8_t table[2048] = { // PrintExpand16x8ByteTables
-        128, 128, 128, 128, 128, 128, 128, 128, //
-        0,   128, 128, 128, 128, 128, 128, 128, //
-        128, 0,   128, 128, 128, 128, 128, 128, //
-        0,   2,   128, 128, 128, 128, 128, 128, //
-        128, 128, 0,   128, 128, 128, 128, 128, //
-        0,   128, 2,   128, 128, 128, 128, 128, //
-        128, 0,   2,   128, 128, 128, 128, 128, //
-        0,   2,   4,   128, 128, 128, 128, 128, //
-        128, 128, 128, 0,   128, 128, 128, 128, //
-        0,   128, 128, 2,   128, 128, 128, 128, //
-        128, 0,   128, 2,   128, 128, 128, 128, //
-        0,   2,   128, 4,   128, 128, 128, 128, //
-        128, 128, 0,   2,   128, 128, 128, 128, //
-        0,   128, 2,   4,   128, 128, 128, 128, //
-        128, 0,   2,   4,   128, 128, 128, 128, //
-        0,   2,   4,   6,   128, 128, 128, 128, //
-        128, 128, 128, 128, 0,   128, 128, 128, //
-        0,   128, 128, 128, 2,   128, 128, 128, //
-        128, 0,   128, 128, 2,   128, 128, 128, //
-        0,   2,   128, 128, 4,   128, 128, 128, //
-        128, 128, 0,   128, 2,   128, 128, 128, //
-        0,   128, 2,   128, 4,   128, 128, 128, //
-        128, 0,   2,   128, 4,   128, 128, 128, //
-        0,   2,   4,   128, 6,   128, 128, 128, //
-        128, 128, 128, 0,   2,   128, 128, 128, //
-        0,   128, 128, 2,   4,   128, 128, 128, //
-        128, 0,   128, 2,   4,   128, 128, 128, //
-        0,   2,   128, 4,   6,   128, 128, 128, //
-        128, 128, 0,   2,   4,   128, 128, 128, //
-        0,   128, 2,   4,   6,   128, 128, 128, //
-        128, 0,   2,   4,   6,   128, 128, 128, //
-        0,   2,   4,   6,   8,   128, 128, 128, //
-        128, 128, 128, 128, 128, 0,   128, 128, //
-        0,   128, 128, 128, 128, 2,   128, 128, //
-        128, 0,   128, 128, 128, 2,   128, 128, //
-        0,   2,   128, 128, 128, 4,   128, 128, //
-        128, 128, 0,   128, 128, 2,   128, 128, //
-        0,   128, 2,   128, 128, 4,   128, 128, //
-        128, 0,   2,   128, 128, 4,   128, 128, //
-        0,   2,   4,   128, 128, 6,   128, 128, //
-        128, 128, 128, 0,   128, 2,   128, 128, //
-        0,   128, 128, 2,   128, 4,   128, 128, //
-        128, 0,   128, 2,   128, 4,   128, 128, //
-        0,   2,   128, 4,   128, 6,   128, 128, //
-        128, 128, 0,   2,   128, 4,   128, 128, //
-        0,   128, 2,   4,   128, 6,   128, 128, //
-        128, 0,   2,   4,   128, 6,   128, 128, //
-        0,   2,   4,   6,   128, 8,   128, 128, //
-        128, 128, 128, 128, 0,   2,   128, 128, //
-        0,   128, 128, 128, 2,   4,   128, 128, //
-        128, 0,   128, 128, 2,   4,   128, 128, //
-        0,   2,   128, 128, 4,   6,   128, 128, //
-        128, 128, 0,   128, 2,   4,   128, 128, //
-        0,   128, 2,   128, 4,   6,   128, 128, //
-        128, 0,   2,   128, 4,   6,   128, 128, //
-        0,   2,   4,   128, 6,   8,   128, 128, //
-        128, 128, 128, 0,   2,   4,   128, 128, //
-        0,   128, 128, 2,   4,   6,   128, 128, //
-        128, 0,   128, 2,   4,   6,   128, 128, //
-        0,   2,   128, 4,   6,   8,   128, 128, //
-        128, 128, 0,   2,   4,   6,   128, 128, //
-        0,   128, 2,   4,   6,   8,   128, 128, //
-        128, 0,   2,   4,   6,   8,   128, 128, //
-        0,   2,   4,   6,   8,   10,  128, 128, //
-        128, 128, 128, 128, 128, 128, 0,   128, //
-        0,   128, 128, 128, 128, 128, 2,   128, //
-        128, 0,   128, 128, 128, 128, 2,   128, //
-        0,   2,   128, 128, 128, 128, 4,   128, //
-        128, 128, 0,   128, 128, 128, 2,   128, //
-        0,   128, 2,   128, 128, 128, 4,   128, //
-        128, 0,   2,   128, 128, 128, 4,   128, //
-        0,   2,   4,   128, 128, 128, 6,   128, //
-        128, 128, 128, 0,   128, 128, 2,   128, //
-        0,   128, 128, 2,   128, 128, 4,   128, //
-        128, 0,   128, 2,   128, 128, 4,   128, //
-        0,   2,   128, 4,   128, 128, 6,   128, //
-        128, 128, 0,   2,   128, 128, 4,   128, //
-        0,   128, 2,   4,   128, 128, 6,   128, //
-        128, 0,   2,   4,   128, 128, 6,   128, //
-        0,   2,   4,   6,   128, 128, 8,   128, //
-        128, 128, 128, 128, 0,   128, 2,   128, //
-        0,   128, 128, 128, 2,   128, 4,   128, //
-        128, 0,   128, 128, 2,   128, 4,   128, //
-        0,   2,   128, 128, 4,   128, 6,   128, //
-        128, 128, 0,   128, 2,   128, 4,   128, //
-        0,   128, 2,   128, 4,   128, 6,   128, //
-        128, 0,   2,   128, 4,   128, 6,   128, //
-        0,   2,   4,   128, 6,   128, 8,   128, //
-        128, 128, 128, 0,   2,   128, 4,   128, //
-        0,   128, 128, 2,   4,   128, 6,   128, //
-        128, 0,   128, 2,   4,   128, 6,   128, //
-        0,   2,   128, 4,   6,   128, 8,   128, //
-        128, 128, 0,   2,   4,   128, 6,   128, //
-        0,   128, 2,   4,   6,   128, 8,   128, //
-        128, 0,   2,   4,   6,   128, 8,   128, //
-        0,   2,   4,   6,   8,   128, 10,  128, //
-        128, 128, 128, 128, 128, 0,   2,   128, //
-        0,   128, 128, 128, 128, 2,   4,   128, //
-        128, 0,   128, 128, 128, 2,   4,   128, //
-        0,   2,   128, 128, 128, 4,   6,   128, //
-        128, 128, 0,   128, 128, 2,   4,   128, //
-        0,   128, 2,   128, 128, 4,   6,   128, //
-        128, 0,   2,   128, 128, 4,   6,   128, //
-        0,   2,   4,   128, 128, 6,   8,   128, //
-        128, 128, 128, 0,   128, 2,   4,   128, //
-        0,   128, 128, 2,   128, 4,   6,   128, //
-        128, 0,   128, 2,   128, 4,   6,   128, //
-        0,   2,   128, 4,   128, 6,   8,   128, //
-        128, 128, 0,   2,   128, 4,   6,   128, //
-        0,   128, 2,   4,   128, 6,   8,   128, //
-        128, 0,   2,   4,   128, 6,   8,   128, //
-        0,   2,   4,   6,   128, 8,   10,  128, //
-        128, 128, 128, 128, 0,   2,   4,   128, //
-        0,   128, 128, 128, 2,   4,   6,   128, //
-        128, 0,   128, 128, 2,   4,   6,   128, //
-        0,   2,   128, 128, 4,   6,   8,   128, //
-        128, 128, 0,   128, 2,   4,   6,   128, //
-        0,   128, 2,   128, 4,   6,   8,   128, //
-        128, 0,   2,   128, 4,   6,   8,   128, //
-        0,   2,   4,   128, 6,   8,   10,  128, //
-        128, 128, 128, 0,   2,   4,   6,   128, //
-        0,   128, 128, 2,   4,   6,   8,   128, //
-        128, 0,   128, 2,   4,   6,   8,   128, //
-        0,   2,   128, 4,   6,   8,   10,  128, //
-        128, 128, 0,   2,   4,   6,   8,   128, //
-        0,   128, 2,   4,   6,   8,   10,  128, //
-        128, 0,   2,   4,   6,   8,   10,  128, //
-        0,   2,   4,   6,   8,   10,  12,  128, //
-        128, 128, 128, 128, 128, 128, 128, 0,   //
-        0,   128, 128, 128, 128, 128, 128, 2,   //
-        128, 0,   128, 128, 128, 128, 128, 2,   //
-        0,   2,   128, 128, 128, 128, 128, 4,   //
-        128, 128, 0,   128, 128, 128, 128, 2,   //
-        0,   128, 2,   128, 128, 128, 128, 4,   //
-        128, 0,   2,   128, 128, 128, 128, 4,   //
-        0,   2,   4,   128, 128, 128, 128, 6,   //
-        128, 128, 128, 0,   128, 128, 128, 2,   //
-        0,   128, 128, 2,   128, 128, 128, 4,   //
-        128, 0,   128, 2,   128, 128, 128, 4,   //
-        0,   2,   128, 4,   128, 128, 128, 6,   //
-        128, 128, 0,   2,   128, 128, 128, 4,   //
-        0,   128, 2,   4,   128, 128, 128, 6,   //
-        128, 0,   2,   4,   128, 128, 128, 6,   //
-        0,   2,   4,   6,   128, 128, 128, 8,   //
-        128, 128, 128, 128, 0,   128, 128, 2,   //
-        0,   128, 128, 128, 2,   128, 128, 4,   //
-        128, 0,   128, 128, 2,   128, 128, 4,   //
-        0,   2,   128, 128, 4,   128, 128, 6,   //
-        128, 128, 0,   128, 2,   128, 128, 4,   //
-        0,   128, 2,   128, 4,   128, 128, 6,   //
-        128, 0,   2,   128, 4,   128, 128, 6,   //
-        0,   2,   4,   128, 6,   128, 128, 8,   //
-        128, 128, 128, 0,   2,   128, 128, 4,   //
-        0,   128, 128, 2,   4,   128, 128, 6,   //
-        128, 0,   128, 2,   4,   128, 128, 6,   //
-        0,   2,   128, 4,   6,   128, 128, 8,   //
-        128, 128, 0,   2,   4,   128, 128, 6,   //
-        0,   128, 2,   4,   6,   128, 128, 8,   //
-        128, 0,   2,   4,   6,   128, 128, 8,   //
-        0,   2,   4,   6,   8,   128, 128, 10,  //
-        128, 128, 128, 128, 128, 0,   128, 2,   //
-        0,   128, 128, 128, 128, 2,   128, 4,   //
-        128, 0,   128, 128, 128, 2,   128, 4,   //
-        0,   2,   128, 128, 128, 4,   128, 6,   //
-        128, 128, 0,   128, 128, 2,   128, 4,   //
-        0,   128, 2,   128, 128, 4,   128, 6,   //
-        128, 0,   2,   128, 128, 4,   128, 6,   //
-        0,   2,   4,   128, 128, 6,   128, 8,   //
-        128, 128, 128, 0,   128, 2,   128, 4,   //
-        0,   128, 128, 2,   128, 4,   128, 6,   //
-        128, 0,   128, 2,   128, 4,   128, 6,   //
-        0,   2,   128, 4,   128, 6,   128, 8,   //
-        128, 128, 0,   2,   128, 4,   128, 6,   //
-        0,   128, 2,   4,   128, 6,   128, 8,   //
-        128, 0,   2,   4,   128, 6,   128, 8,   //
-        0,   2,   4,   6,   128, 8,   128, 10,  //
-        128, 128, 128, 128, 0,   2,   128, 4,   //
-        0,   128, 128, 128, 2,   4,   128, 6,   //
-        128, 0,   128, 128, 2,   4,   128, 6,   //
-        0,   2,   128, 128, 4,   6,   128, 8,   //
-        128, 128, 0,   128, 2,   4,   128, 6,   //
-        0,   128, 2,   128, 4,   6,   128, 8,   //
-        128, 0,   2,   128, 4,   6,   128, 8,   //
-        0,   2,   4,   128, 6,   8,   128, 10,  //
-        128, 128, 128, 0,   2,   4,   128, 6,   //
-        0,   128, 128, 2,   4,   6,   128, 8,   //
-        128, 0,   128, 2,   4,   6,   128, 8,   //
-        0,   2,   128, 4,   6,   8,   128, 10,  //
-        128, 128, 0,   2,   4,   6,   128, 8,   //
-        0,   128, 2,   4,   6,   8,   128, 10,  //
-        128, 0,   2,   4,   6,   8,   128, 10,  //
-        0,   2,   4,   6,   8,   10,  128, 12,  //
-        128, 128, 128, 128, 128, 128, 0,   2,   //
-        0,   128, 128, 128, 128, 128, 2,   4,   //
-        128, 0,   128, 128, 128, 128, 2,   4,   //
-        0,   2,   128, 128, 128, 128, 4,   6,   //
-        128, 128, 0,   128, 128, 128, 2,   4,   //
-        0,   128, 2,   128, 128, 128, 4,   6,   //
-        128, 0,   2,   128, 128, 128, 4,   6,   //
-        0,   2,   4,   128, 128, 128, 6,   8,   //
-        128, 128, 128, 0,   128, 128, 2,   4,   //
-        0,   128, 128, 2,   128, 128, 4,   6,   //
-        128, 0,   128, 2,   128, 128, 4,   6,   //
-        0,   2,   128, 4,   128, 128, 6,   8,   //
-        128, 128, 0,   2,   128, 128, 4,   6,   //
-        0,   128, 2,   4,   128, 128, 6,   8,   //
-        128, 0,   2,   4,   128, 128, 6,   8,   //
-        0,   2,   4,   6,   128, 128, 8,   10,  //
-        128, 128, 128, 128, 0,   128, 2,   4,   //
-        0,   128, 128, 128, 2,   128, 4,   6,   //
-        128, 0,   128, 128, 2,   128, 4,   6,   //
-        0,   2,   128, 128, 4,   128, 6,   8,   //
-        128, 128, 0,   128, 2,   128, 4,   6,   //
-        0,   128, 2,   128, 4,   128, 6,   8,   //
-        128, 0,   2,   128, 4,   128, 6,   8,   //
-        0,   2,   4,   128, 6,   128, 8,   10,  //
-        128, 128, 128, 0,   2,   128, 4,   6,   //
-        0,   128, 128, 2,   4,   128, 6,   8,   //
-        128, 0,   128, 2,   4,   128, 6,   8,   //
-        0,   2,   128, 4,   6,   128, 8,   10,  //
-        128, 128, 0,   2,   4,   128, 6,   8,   //
-        0,   128, 2,   4,   6,   128, 8,   10,  //
-        128, 0,   2,   4,   6,   128, 8,   10,  //
-        0,   2,   4,   6,   8,   128, 10,  12,  //
-        128, 128, 128, 128, 128, 0,   2,   4,   //
-        0,   128, 128, 128, 128, 2,   4,   6,   //
-        128, 0,   128, 128, 128, 2,   4,   6,   //
-        0,   2,   128, 128, 128, 4,   6,   8,   //
-        128, 128, 0,   128, 128, 2,   4,   6,   //
-        0,   128, 2,   128, 128, 4,   6,   8,   //
-        128, 0,   2,   128, 128, 4,   6,   8,   //
-        0,   2,   4,   128, 128, 6,   8,   10,  //
-        128, 128, 128, 0,   128, 2,   4,   6,   //
-        0,   128, 128, 2,   128, 4,   6,   8,   //
-        128, 0,   128, 2,   128, 4,   6,   8,   //
-        0,   2,   128, 4,   128, 6,   8,   10,  //
-        128, 128, 0,   2,   128, 4,   6,   8,   //
-        0,   128, 2,   4,   128, 6,   8,   10,  //
-        128, 0,   2,   4,   128, 6,   8,   10,  //
-        0,   2,   4,   6,   128, 8,   10,  12,  //
-        128, 128, 128, 128, 0,   2,   4,   6,   //
-        0,   128, 128, 128, 2,   4,   6,   8,   //
-        128, 0,   128, 128, 2,   4,   6,   8,   //
-        0,   2,   128, 128, 4,   6,   8,   10,  //
-        128, 128, 0,   128, 2,   4,   6,   8,   //
-        0,   128, 2,   128, 4,   6,   8,   10,  //
-        128, 0,   2,   128, 4,   6,   8,   10,  //
-        0,   2,   4,   128, 6,   8,   10,  12,  //
-        128, 128, 128, 0,   2,   4,   6,   8,   //
-        0,   128, 128, 2,   4,   6,   8,   10,  //
-        128, 0,   128, 2,   4,   6,   8,   10,  //
-        0,   2,   128, 4,   6,   8,   10,  12,  //
-        128, 128, 0,   2,   4,   6,   8,   10,  //
-        0,   128, 2,   4,   6,   8,   10,  12,  //
-        128, 0,   2,   4,   6,   8,   10,  12,  //
-        0,   2,   4,   6,   8,   10,  12,  14};
+    alignas(16) static constexpr uint8_t table[2048] = {// PrintExpand16x8ByteTables
+                                                        128, 128, 128, 128, 128, 128, 128, 128, //
+                                                        0,   128, 128, 128, 128, 128, 128, 128, //
+                                                        128, 0,   128, 128, 128, 128, 128, 128, //
+                                                        0,   2,   128, 128, 128, 128, 128, 128, //
+                                                        128, 128, 0,   128, 128, 128, 128, 128, //
+                                                        0,   128, 2,   128, 128, 128, 128, 128, //
+                                                        128, 0,   2,   128, 128, 128, 128, 128, //
+                                                        0,   2,   4,   128, 128, 128, 128, 128, //
+                                                        128, 128, 128, 0,   128, 128, 128, 128, //
+                                                        0,   128, 128, 2,   128, 128, 128, 128, //
+                                                        128, 0,   128, 2,   128, 128, 128, 128, //
+                                                        0,   2,   128, 4,   128, 128, 128, 128, //
+                                                        128, 128, 0,   2,   128, 128, 128, 128, //
+                                                        0,   128, 2,   4,   128, 128, 128, 128, //
+                                                        128, 0,   2,   4,   128, 128, 128, 128, //
+                                                        0,   2,   4,   6,   128, 128, 128, 128, //
+                                                        128, 128, 128, 128, 0,   128, 128, 128, //
+                                                        0,   128, 128, 128, 2,   128, 128, 128, //
+                                                        128, 0,   128, 128, 2,   128, 128, 128, //
+                                                        0,   2,   128, 128, 4,   128, 128, 128, //
+                                                        128, 128, 0,   128, 2,   128, 128, 128, //
+                                                        0,   128, 2,   128, 4,   128, 128, 128, //
+                                                        128, 0,   2,   128, 4,   128, 128, 128, //
+                                                        0,   2,   4,   128, 6,   128, 128, 128, //
+                                                        128, 128, 128, 0,   2,   128, 128, 128, //
+                                                        0,   128, 128, 2,   4,   128, 128, 128, //
+                                                        128, 0,   128, 2,   4,   128, 128, 128, //
+                                                        0,   2,   128, 4,   6,   128, 128, 128, //
+                                                        128, 128, 0,   2,   4,   128, 128, 128, //
+                                                        0,   128, 2,   4,   6,   128, 128, 128, //
+                                                        128, 0,   2,   4,   6,   128, 128, 128, //
+                                                        0,   2,   4,   6,   8,   128, 128, 128, //
+                                                        128, 128, 128, 128, 128, 0,   128, 128, //
+                                                        0,   128, 128, 128, 128, 2,   128, 128, //
+                                                        128, 0,   128, 128, 128, 2,   128, 128, //
+                                                        0,   2,   128, 128, 128, 4,   128, 128, //
+                                                        128, 128, 0,   128, 128, 2,   128, 128, //
+                                                        0,   128, 2,   128, 128, 4,   128, 128, //
+                                                        128, 0,   2,   128, 128, 4,   128, 128, //
+                                                        0,   2,   4,   128, 128, 6,   128, 128, //
+                                                        128, 128, 128, 0,   128, 2,   128, 128, //
+                                                        0,   128, 128, 2,   128, 4,   128, 128, //
+                                                        128, 0,   128, 2,   128, 4,   128, 128, //
+                                                        0,   2,   128, 4,   128, 6,   128, 128, //
+                                                        128, 128, 0,   2,   128, 4,   128, 128, //
+                                                        0,   128, 2,   4,   128, 6,   128, 128, //
+                                                        128, 0,   2,   4,   128, 6,   128, 128, //
+                                                        0,   2,   4,   6,   128, 8,   128, 128, //
+                                                        128, 128, 128, 128, 0,   2,   128, 128, //
+                                                        0,   128, 128, 128, 2,   4,   128, 128, //
+                                                        128, 0,   128, 128, 2,   4,   128, 128, //
+                                                        0,   2,   128, 128, 4,   6,   128, 128, //
+                                                        128, 128, 0,   128, 2,   4,   128, 128, //
+                                                        0,   128, 2,   128, 4,   6,   128, 128, //
+                                                        128, 0,   2,   128, 4,   6,   128, 128, //
+                                                        0,   2,   4,   128, 6,   8,   128, 128, //
+                                                        128, 128, 128, 0,   2,   4,   128, 128, //
+                                                        0,   128, 128, 2,   4,   6,   128, 128, //
+                                                        128, 0,   128, 2,   4,   6,   128, 128, //
+                                                        0,   2,   128, 4,   6,   8,   128, 128, //
+                                                        128, 128, 0,   2,   4,   6,   128, 128, //
+                                                        0,   128, 2,   4,   6,   8,   128, 128, //
+                                                        128, 0,   2,   4,   6,   8,   128, 128, //
+                                                        0,   2,   4,   6,   8,   10,  128, 128, //
+                                                        128, 128, 128, 128, 128, 128, 0,   128, //
+                                                        0,   128, 128, 128, 128, 128, 2,   128, //
+                                                        128, 0,   128, 128, 128, 128, 2,   128, //
+                                                        0,   2,   128, 128, 128, 128, 4,   128, //
+                                                        128, 128, 0,   128, 128, 128, 2,   128, //
+                                                        0,   128, 2,   128, 128, 128, 4,   128, //
+                                                        128, 0,   2,   128, 128, 128, 4,   128, //
+                                                        0,   2,   4,   128, 128, 128, 6,   128, //
+                                                        128, 128, 128, 0,   128, 128, 2,   128, //
+                                                        0,   128, 128, 2,   128, 128, 4,   128, //
+                                                        128, 0,   128, 2,   128, 128, 4,   128, //
+                                                        0,   2,   128, 4,   128, 128, 6,   128, //
+                                                        128, 128, 0,   2,   128, 128, 4,   128, //
+                                                        0,   128, 2,   4,   128, 128, 6,   128, //
+                                                        128, 0,   2,   4,   128, 128, 6,   128, //
+                                                        0,   2,   4,   6,   128, 128, 8,   128, //
+                                                        128, 128, 128, 128, 0,   128, 2,   128, //
+                                                        0,   128, 128, 128, 2,   128, 4,   128, //
+                                                        128, 0,   128, 128, 2,   128, 4,   128, //
+                                                        0,   2,   128, 128, 4,   128, 6,   128, //
+                                                        128, 128, 0,   128, 2,   128, 4,   128, //
+                                                        0,   128, 2,   128, 4,   128, 6,   128, //
+                                                        128, 0,   2,   128, 4,   128, 6,   128, //
+                                                        0,   2,   4,   128, 6,   128, 8,   128, //
+                                                        128, 128, 128, 0,   2,   128, 4,   128, //
+                                                        0,   128, 128, 2,   4,   128, 6,   128, //
+                                                        128, 0,   128, 2,   4,   128, 6,   128, //
+                                                        0,   2,   128, 4,   6,   128, 8,   128, //
+                                                        128, 128, 0,   2,   4,   128, 6,   128, //
+                                                        0,   128, 2,   4,   6,   128, 8,   128, //
+                                                        128, 0,   2,   4,   6,   128, 8,   128, //
+                                                        0,   2,   4,   6,   8,   128, 10,  128, //
+                                                        128, 128, 128, 128, 128, 0,   2,   128, //
+                                                        0,   128, 128, 128, 128, 2,   4,   128, //
+                                                        128, 0,   128, 128, 128, 2,   4,   128, //
+                                                        0,   2,   128, 128, 128, 4,   6,   128, //
+                                                        128, 128, 0,   128, 128, 2,   4,   128, //
+                                                        0,   128, 2,   128, 128, 4,   6,   128, //
+                                                        128, 0,   2,   128, 128, 4,   6,   128, //
+                                                        0,   2,   4,   128, 128, 6,   8,   128, //
+                                                        128, 128, 128, 0,   128, 2,   4,   128, //
+                                                        0,   128, 128, 2,   128, 4,   6,   128, //
+                                                        128, 0,   128, 2,   128, 4,   6,   128, //
+                                                        0,   2,   128, 4,   128, 6,   8,   128, //
+                                                        128, 128, 0,   2,   128, 4,   6,   128, //
+                                                        0,   128, 2,   4,   128, 6,   8,   128, //
+                                                        128, 0,   2,   4,   128, 6,   8,   128, //
+                                                        0,   2,   4,   6,   128, 8,   10,  128, //
+                                                        128, 128, 128, 128, 0,   2,   4,   128, //
+                                                        0,   128, 128, 128, 2,   4,   6,   128, //
+                                                        128, 0,   128, 128, 2,   4,   6,   128, //
+                                                        0,   2,   128, 128, 4,   6,   8,   128, //
+                                                        128, 128, 0,   128, 2,   4,   6,   128, //
+                                                        0,   128, 2,   128, 4,   6,   8,   128, //
+                                                        128, 0,   2,   128, 4,   6,   8,   128, //
+                                                        0,   2,   4,   128, 6,   8,   10,  128, //
+                                                        128, 128, 128, 0,   2,   4,   6,   128, //
+                                                        0,   128, 128, 2,   4,   6,   8,   128, //
+                                                        128, 0,   128, 2,   4,   6,   8,   128, //
+                                                        0,   2,   128, 4,   6,   8,   10,  128, //
+                                                        128, 128, 0,   2,   4,   6,   8,   128, //
+                                                        0,   128, 2,   4,   6,   8,   10,  128, //
+                                                        128, 0,   2,   4,   6,   8,   10,  128, //
+                                                        0,   2,   4,   6,   8,   10,  12,  128, //
+                                                        128, 128, 128, 128, 128, 128, 128, 0,   //
+                                                        0,   128, 128, 128, 128, 128, 128, 2,   //
+                                                        128, 0,   128, 128, 128, 128, 128, 2,   //
+                                                        0,   2,   128, 128, 128, 128, 128, 4,   //
+                                                        128, 128, 0,   128, 128, 128, 128, 2,   //
+                                                        0,   128, 2,   128, 128, 128, 128, 4,   //
+                                                        128, 0,   2,   128, 128, 128, 128, 4,   //
+                                                        0,   2,   4,   128, 128, 128, 128, 6,   //
+                                                        128, 128, 128, 0,   128, 128, 128, 2,   //
+                                                        0,   128, 128, 2,   128, 128, 128, 4,   //
+                                                        128, 0,   128, 2,   128, 128, 128, 4,   //
+                                                        0,   2,   128, 4,   128, 128, 128, 6,   //
+                                                        128, 128, 0,   2,   128, 128, 128, 4,   //
+                                                        0,   128, 2,   4,   128, 128, 128, 6,   //
+                                                        128, 0,   2,   4,   128, 128, 128, 6,   //
+                                                        0,   2,   4,   6,   128, 128, 128, 8,   //
+                                                        128, 128, 128, 128, 0,   128, 128, 2,   //
+                                                        0,   128, 128, 128, 2,   128, 128, 4,   //
+                                                        128, 0,   128, 128, 2,   128, 128, 4,   //
+                                                        0,   2,   128, 128, 4,   128, 128, 6,   //
+                                                        128, 128, 0,   128, 2,   128, 128, 4,   //
+                                                        0,   128, 2,   128, 4,   128, 128, 6,   //
+                                                        128, 0,   2,   128, 4,   128, 128, 6,   //
+                                                        0,   2,   4,   128, 6,   128, 128, 8,   //
+                                                        128, 128, 128, 0,   2,   128, 128, 4,   //
+                                                        0,   128, 128, 2,   4,   128, 128, 6,   //
+                                                        128, 0,   128, 2,   4,   128, 128, 6,   //
+                                                        0,   2,   128, 4,   6,   128, 128, 8,   //
+                                                        128, 128, 0,   2,   4,   128, 128, 6,   //
+                                                        0,   128, 2,   4,   6,   128, 128, 8,   //
+                                                        128, 0,   2,   4,   6,   128, 128, 8,   //
+                                                        0,   2,   4,   6,   8,   128, 128, 10,  //
+                                                        128, 128, 128, 128, 128, 0,   128, 2,   //
+                                                        0,   128, 128, 128, 128, 2,   128, 4,   //
+                                                        128, 0,   128, 128, 128, 2,   128, 4,   //
+                                                        0,   2,   128, 128, 128, 4,   128, 6,   //
+                                                        128, 128, 0,   128, 128, 2,   128, 4,   //
+                                                        0,   128, 2,   128, 128, 4,   128, 6,   //
+                                                        128, 0,   2,   128, 128, 4,   128, 6,   //
+                                                        0,   2,   4,   128, 128, 6,   128, 8,   //
+                                                        128, 128, 128, 0,   128, 2,   128, 4,   //
+                                                        0,   128, 128, 2,   128, 4,   128, 6,   //
+                                                        128, 0,   128, 2,   128, 4,   128, 6,   //
+                                                        0,   2,   128, 4,   128, 6,   128, 8,   //
+                                                        128, 128, 0,   2,   128, 4,   128, 6,   //
+                                                        0,   128, 2,   4,   128, 6,   128, 8,   //
+                                                        128, 0,   2,   4,   128, 6,   128, 8,   //
+                                                        0,   2,   4,   6,   128, 8,   128, 10,  //
+                                                        128, 128, 128, 128, 0,   2,   128, 4,   //
+                                                        0,   128, 128, 128, 2,   4,   128, 6,   //
+                                                        128, 0,   128, 128, 2,   4,   128, 6,   //
+                                                        0,   2,   128, 128, 4,   6,   128, 8,   //
+                                                        128, 128, 0,   128, 2,   4,   128, 6,   //
+                                                        0,   128, 2,   128, 4,   6,   128, 8,   //
+                                                        128, 0,   2,   128, 4,   6,   128, 8,   //
+                                                        0,   2,   4,   128, 6,   8,   128, 10,  //
+                                                        128, 128, 128, 0,   2,   4,   128, 6,   //
+                                                        0,   128, 128, 2,   4,   6,   128, 8,   //
+                                                        128, 0,   128, 2,   4,   6,   128, 8,   //
+                                                        0,   2,   128, 4,   6,   8,   128, 10,  //
+                                                        128, 128, 0,   2,   4,   6,   128, 8,   //
+                                                        0,   128, 2,   4,   6,   8,   128, 10,  //
+                                                        128, 0,   2,   4,   6,   8,   128, 10,  //
+                                                        0,   2,   4,   6,   8,   10,  128, 12,  //
+                                                        128, 128, 128, 128, 128, 128, 0,   2,   //
+                                                        0,   128, 128, 128, 128, 128, 2,   4,   //
+                                                        128, 0,   128, 128, 128, 128, 2,   4,   //
+                                                        0,   2,   128, 128, 128, 128, 4,   6,   //
+                                                        128, 128, 0,   128, 128, 128, 2,   4,   //
+                                                        0,   128, 2,   128, 128, 128, 4,   6,   //
+                                                        128, 0,   2,   128, 128, 128, 4,   6,   //
+                                                        0,   2,   4,   128, 128, 128, 6,   8,   //
+                                                        128, 128, 128, 0,   128, 128, 2,   4,   //
+                                                        0,   128, 128, 2,   128, 128, 4,   6,   //
+                                                        128, 0,   128, 2,   128, 128, 4,   6,   //
+                                                        0,   2,   128, 4,   128, 128, 6,   8,   //
+                                                        128, 128, 0,   2,   128, 128, 4,   6,   //
+                                                        0,   128, 2,   4,   128, 128, 6,   8,   //
+                                                        128, 0,   2,   4,   128, 128, 6,   8,   //
+                                                        0,   2,   4,   6,   128, 128, 8,   10,  //
+                                                        128, 128, 128, 128, 0,   128, 2,   4,   //
+                                                        0,   128, 128, 128, 2,   128, 4,   6,   //
+                                                        128, 0,   128, 128, 2,   128, 4,   6,   //
+                                                        0,   2,   128, 128, 4,   128, 6,   8,   //
+                                                        128, 128, 0,   128, 2,   128, 4,   6,   //
+                                                        0,   128, 2,   128, 4,   128, 6,   8,   //
+                                                        128, 0,   2,   128, 4,   128, 6,   8,   //
+                                                        0,   2,   4,   128, 6,   128, 8,   10,  //
+                                                        128, 128, 128, 0,   2,   128, 4,   6,   //
+                                                        0,   128, 128, 2,   4,   128, 6,   8,   //
+                                                        128, 0,   128, 2,   4,   128, 6,   8,   //
+                                                        0,   2,   128, 4,   6,   128, 8,   10,  //
+                                                        128, 128, 0,   2,   4,   128, 6,   8,   //
+                                                        0,   128, 2,   4,   6,   128, 8,   10,  //
+                                                        128, 0,   2,   4,   6,   128, 8,   10,  //
+                                                        0,   2,   4,   6,   8,   128, 10,  12,  //
+                                                        128, 128, 128, 128, 128, 0,   2,   4,   //
+                                                        0,   128, 128, 128, 128, 2,   4,   6,   //
+                                                        128, 0,   128, 128, 128, 2,   4,   6,   //
+                                                        0,   2,   128, 128, 128, 4,   6,   8,   //
+                                                        128, 128, 0,   128, 128, 2,   4,   6,   //
+                                                        0,   128, 2,   128, 128, 4,   6,   8,   //
+                                                        128, 0,   2,   128, 128, 4,   6,   8,   //
+                                                        0,   2,   4,   128, 128, 6,   8,   10,  //
+                                                        128, 128, 128, 0,   128, 2,   4,   6,   //
+                                                        0,   128, 128, 2,   128, 4,   6,   8,   //
+                                                        128, 0,   128, 2,   128, 4,   6,   8,   //
+                                                        0,   2,   128, 4,   128, 6,   8,   10,  //
+                                                        128, 128, 0,   2,   128, 4,   6,   8,   //
+                                                        0,   128, 2,   4,   128, 6,   8,   10,  //
+                                                        128, 0,   2,   4,   128, 6,   8,   10,  //
+                                                        0,   2,   4,   6,   128, 8,   10,  12,  //
+                                                        128, 128, 128, 128, 0,   2,   4,   6,   //
+                                                        0,   128, 128, 128, 2,   4,   6,   8,   //
+                                                        128, 0,   128, 128, 2,   4,   6,   8,   //
+                                                        0,   2,   128, 128, 4,   6,   8,   10,  //
+                                                        128, 128, 0,   128, 2,   4,   6,   8,   //
+                                                        0,   128, 2,   128, 4,   6,   8,   10,  //
+                                                        128, 0,   2,   128, 4,   6,   8,   10,  //
+                                                        0,   2,   4,   128, 6,   8,   10,  12,  //
+                                                        128, 128, 128, 0,   2,   4,   6,   8,   //
+                                                        0,   128, 128, 2,   4,   6,   8,   10,  //
+                                                        128, 0,   128, 2,   4,   6,   8,   10,  //
+                                                        0,   2,   128, 4,   6,   8,   10,  12,  //
+                                                        128, 128, 0,   2,   4,   6,   8,   10,  //
+                                                        0,   128, 2,   4,   6,   8,   10,  12,  //
+                                                        128, 0,   2,   4,   6,   8,   10,  12,  //
+                                                        0,   2,   4,   6,   8,   10,  12,  14};
     // Extend to double length because InterleaveLower will only use the (valid)
     // lower half, and we want N u16.
     const Twice<decltype(du8)> du8x2;
-    const Vec128<uint8_t, 2 *N> indices8 = ZeroExtendVector(du8x2, Load(du8, table + mask_bits * 8));
+    const Vec128<uint8_t, 2 * N> indices8 = ZeroExtendVector(du8x2, Load(du8, table + mask_bits * 8));
     const Vec128<uint16_t, N> indices16 = BitCast(du, InterleaveLower(du8x2, indices8, indices8));
     // TableLookupBytesOr0 operates on bytes. To convert u16 lane indices to byte
     // indices, add 0 to even and 1 to odd byte lanes.
@@ -3779,9 +3496,8 @@ template <typename T, size_t N, OMNI_IF_T_SIZE(T, 4)> OMNI_API Vec128<T, N> Expa
 
     alignas(16) static constexpr uint32_t packed_array[16] = {
         // PrintExpand64x4Nibble - same for 32x4.
-        0x0000ffff, 0x0000fff0, 0x0000ff0f, 0x0000ff10, 0x0000f0ff, 0x0000f1f0,
-        0x0000f10f, 0x0000f210, 0x00000fff, 0x00001ff0, 0x00001f0f, 0x00002f10,
-        0x000010ff, 0x000021f0, 0x0000210f, 0x00003210};
+        0x0000ffff, 0x0000fff0, 0x0000ff0f, 0x0000ff10, 0x0000f0ff, 0x0000f1f0, 0x0000f10f, 0x0000f210,
+        0x00000fff, 0x00001ff0, 0x00001f0f, 0x00002f10, 0x000010ff, 0x000021f0, 0x0000210f, 0x00003210};
 
     // For lane i, shift the i-th 4-bit index down to bits [0, 2).
     const Vec128<uint32_t, N> packed = Set(du, packed_array[mask_bits]);
@@ -3888,7 +3604,7 @@ OMNI_API V ReverseBits(V v)
 namespace detail {
 template <class D>
 OMNI_INLINE Vec<D> Per4LaneBlkShufDupSet4xU32(D d, const uint32_t x3, const uint32_t x2, const uint32_t x1,
-    const uint32_t x0)
+                                              const uint32_t x0)
 {
 #if OMNI_TARGET == OMNI_RVV
     constexpr int kPow2 = d.Pow2();
@@ -3912,10 +3628,7 @@ OMNI_INLINE Vec<D> Per4LaneBlkShufDupSet4xU32(D d, const uint32_t x3, const uint
 #endif // OMNI_NATIVE_PER4LANEBLKSHUF_DUP32
 
 namespace detail {
-template <class V> OMNI_INLINE V Per2LaneBlockShuffle(simd::SizeTag<0> /* idx_10_tag */, V v)
-{
-    return DupEven(v);
-}
+template <class V> OMNI_INLINE V Per2LaneBlockShuffle(simd::SizeTag<0> /* idx_10_tag */, V v) { return DupEven(v); }
 
 template <class V> OMNI_INLINE V Per2LaneBlockShuffle(simd::SizeTag<1> /* idx_10_tag */, V v)
 {
@@ -3923,18 +3636,12 @@ template <class V> OMNI_INLINE V Per2LaneBlockShuffle(simd::SizeTag<1> /* idx_10
     return Reverse2(d, v);
 }
 
-template <class V> OMNI_INLINE V Per2LaneBlockShuffle(simd::SizeTag<2> /* idx_10_tag */, V v)
-{
-    return v;
-}
+template <class V> OMNI_INLINE V Per2LaneBlockShuffle(simd::SizeTag<2> /* idx_10_tag */, V v) { return v; }
 
-template <class V> OMNI_INLINE V Per2LaneBlockShuffle(simd::SizeTag<3> /* idx_10_tag */, V v)
-{
-    return DupOdd(v);
-}
+template <class V> OMNI_INLINE V Per2LaneBlockShuffle(simd::SizeTag<3> /* idx_10_tag */, V v) { return DupOdd(v); }
 
 OMNI_INLINE uint32_t U8x4Per4LaneBlkIndices(const uint32_t idx3, const uint32_t idx2, const uint32_t idx1,
-    const uint32_t idx0)
+                                            const uint32_t idx0)
 {
 #if OMNI_IS_LITTLE_ENDIAN
     return static_cast<uint32_t>((idx3 << 24) | (idx2 << 16) | (idx1 << 8) | idx0);
@@ -3945,7 +3652,7 @@ OMNI_INLINE uint32_t U8x4Per4LaneBlkIndices(const uint32_t idx3, const uint32_t 
 
 template <class D>
 OMNI_INLINE Vec<D> TblLookupPer4LaneBlkU8IdxInBlk(D d, const uint32_t idx3, const uint32_t idx2, const uint32_t idx1,
-    const uint32_t idx0)
+                                                  const uint32_t idx0)
 {
     const Repartition<uint32_t, D> du32;
     return ResizeBitCast(d, Set(du32, U8x4Per4LaneBlkIndices(idx3, idx2, idx1, idx0)));
@@ -3966,70 +3673,70 @@ OMNI_INLINE V Per4LaneBlkShufDoTblLookup(V v, V idx)
 
 template <class D, OMNI_IF_T_SIZE_D(D, 1)>
 OMNI_INLINE Vec<D> TblLookupPer4LaneBlkShufIdx(D d, const uint32_t idx3, const uint32_t idx2, const uint32_t idx1,
-    const uint32_t idx0)
+                                               const uint32_t idx0)
 {
     const Repartition<uint32_t, decltype(d)> du32;
     const uint32_t idx3210 = U8x4Per4LaneBlkIndices(idx3, idx2, idx1, idx0);
-    const auto v_byte_idx = Per4LaneBlkShufDupSet4xU32(du32, static_cast<uint32_t>(idx3210 + 0x0C0C0C0C),
-        static_cast<uint32_t>(idx3210 + 0x08080808), static_cast<uint32_t>(idx3210 + 0x04040404),
-        static_cast<uint32_t>(idx3210));
+    const auto v_byte_idx = Per4LaneBlkShufDupSet4xU32(
+        du32, static_cast<uint32_t>(idx3210 + 0x0C0C0C0C), static_cast<uint32_t>(idx3210 + 0x08080808),
+        static_cast<uint32_t>(idx3210 + 0x04040404), static_cast<uint32_t>(idx3210));
     return ResizeBitCast(d, v_byte_idx);
 }
 
 template <class D, OMNI_IF_T_SIZE_D(D, 2)>
 OMNI_INLINE Vec<D> TblLookupPer4LaneBlkShufIdx(D d, const uint32_t idx3, const uint32_t idx2, const uint32_t idx1,
-    const uint32_t idx0)
+                                               const uint32_t idx0)
 {
     const Repartition<uint32_t, decltype(d)> du32;
 #if OMNI_IS_LITTLE_ENDIAN
     const uint32_t idx10 = static_cast<uint32_t>((idx1 << 16) | idx0);
     const uint32_t idx32 = static_cast<uint32_t>((idx3 << 16) | idx2);
-    constexpr uint32_t kLaneByteOffsets{ 0x01000100 };
+    constexpr uint32_t kLaneByteOffsets{0x01000100};
 #else
     const uint32_t idx10 = static_cast<uint32_t>(idx1 | (idx0 << 16));
     const uint32_t idx32 = static_cast<uint32_t>(idx3 | (idx2 << 16));
-    constexpr uint32_t kLaneByteOffsets{ 0x00010001 };
+    constexpr uint32_t kLaneByteOffsets{0x00010001};
 #endif
-    constexpr uint32_t kHiLaneByteOffsets{ kLaneByteOffsets + 0x08080808u };
+    constexpr uint32_t kHiLaneByteOffsets{kLaneByteOffsets + 0x08080808u};
 
     const auto v_byte_idx =
         Per4LaneBlkShufDupSet4xU32(du32, static_cast<uint32_t>(idx32 * 0x0202u + kHiLaneByteOffsets),
-        static_cast<uint32_t>(idx10 * 0x0202u + kHiLaneByteOffsets),
-        static_cast<uint32_t>(idx32 * 0x0202u + kLaneByteOffsets),
-        static_cast<uint32_t>(idx10 * 0x0202u + kLaneByteOffsets));
+                                   static_cast<uint32_t>(idx10 * 0x0202u + kHiLaneByteOffsets),
+                                   static_cast<uint32_t>(idx32 * 0x0202u + kLaneByteOffsets),
+                                   static_cast<uint32_t>(idx10 * 0x0202u + kLaneByteOffsets));
     return ResizeBitCast(d, v_byte_idx);
 }
 
 template <class D, OMNI_IF_T_SIZE_D(D, 4)>
 OMNI_INLINE Vec<D> TblLookupPer4LaneBlkShufIdx(D d, const uint32_t idx3, const uint32_t idx2, const uint32_t idx1,
-    const uint32_t idx0)
+                                               const uint32_t idx0)
 {
     const Repartition<uint32_t, decltype(d)> du32;
 #if OMNI_IS_LITTLE_ENDIAN
-    constexpr uint32_t kLaneByteOffsets{ 0x03020100 };
+    constexpr uint32_t kLaneByteOffsets{0x03020100};
 #else
-    constexpr uint32_t kLaneByteOffsets{ 0x00010203 };
+    constexpr uint32_t kLaneByteOffsets{0x00010203};
 #endif
 
     const auto v_byte_idx =
         Per4LaneBlkShufDupSet4xU32(du32, static_cast<uint32_t>(idx3 * 0x04040404u + kLaneByteOffsets),
-        static_cast<uint32_t>(idx2 * 0x04040404u + kLaneByteOffsets),
-        static_cast<uint32_t>(idx1 * 0x04040404u + kLaneByteOffsets),
-        static_cast<uint32_t>(idx0 * 0x04040404u + kLaneByteOffsets));
+                                   static_cast<uint32_t>(idx2 * 0x04040404u + kLaneByteOffsets),
+                                   static_cast<uint32_t>(idx1 * 0x04040404u + kLaneByteOffsets),
+                                   static_cast<uint32_t>(idx0 * 0x04040404u + kLaneByteOffsets));
     return ResizeBitCast(d, v_byte_idx);
 }
 #endif
 
 template <class D, OMNI_IF_T_SIZE_D(D, 1)>
 OMNI_INLINE VFromD<D> TblLookupPer4LaneBlkIdxInBlk(D d, const uint32_t idx3, const uint32_t idx2, const uint32_t idx1,
-    const uint32_t idx0)
+                                                   const uint32_t idx0)
 {
     return TblLookupPer4LaneBlkU8IdxInBlk(d, idx3, idx2, idx1, idx0);
 }
 
 template <class D, OMNI_IF_T_SIZE_D(D, 2)>
 OMNI_INLINE VFromD<D> TblLookupPer4LaneBlkIdxInBlk(D d, const uint32_t idx3, const uint32_t idx2, const uint32_t idx1,
-    const uint32_t idx0)
+                                                   const uint32_t idx0)
 {
     const uint16_t u16_idx0 = static_cast<uint16_t>(idx0);
     const uint16_t u16_idx1 = static_cast<uint16_t>(idx1);
@@ -4042,20 +3749,20 @@ OMNI_INLINE VFromD<D> TblLookupPer4LaneBlkIdxInBlk(D d, const uint32_t idx3, con
 #endif
     constexpr size_t kNumToLoad = OMNI_MAX(OMNI_MAX_LANES_D(D), kMinLanesToLoad);
     const CappedTag<uint16_t, kNumToLoad> d_load;
-    return ResizeBitCast(d,
-        Dup128VecFromValues(d_load, u16_idx0, u16_idx1, u16_idx2, u16_idx3, u16_idx0, u16_idx1, u16_idx2, u16_idx3));
+    return ResizeBitCast(
+        d, Dup128VecFromValues(d_load, u16_idx0, u16_idx1, u16_idx2, u16_idx3, u16_idx0, u16_idx1, u16_idx2, u16_idx3));
 }
 
 template <class D, OMNI_IF_T_SIZE_D(D, 4)>
 OMNI_INLINE VFromD<D> TblLookupPer4LaneBlkIdxInBlk(D d, const uint32_t idx3, const uint32_t idx2, const uint32_t idx1,
-    const uint32_t idx0)
+                                                   const uint32_t idx0)
 {
     return Per4LaneBlkShufDupSet4xU32(d, idx3, idx2, idx1, idx0);
 }
 
 template <class D, OMNI_IF_T_SIZE_D(D, 8)>
 OMNI_INLINE VFromD<D> TblLookupPer4LaneBlkIdxInBlk(D d, const uint32_t idx3, const uint32_t idx2, const uint32_t idx1,
-    const uint32_t idx0)
+                                                   const uint32_t idx0)
 {
     const RebindToUnsigned<decltype(d)> du;
     const Rebind<uint32_t, decltype(d)> du32;
@@ -4064,7 +3771,7 @@ OMNI_INLINE VFromD<D> TblLookupPer4LaneBlkIdxInBlk(D d, const uint32_t idx3, con
 
 template <class D, OMNI_PER_4_BLK_TBL_LOOKUP_LANES_ENABLE(D)>
 OMNI_INLINE IndicesFromD<D> TblLookupPer4LaneBlkShufIdx(D d, const uint32_t idx3, const uint32_t idx2,
-    const uint32_t idx1, const uint32_t idx0)
+                                                        const uint32_t idx1, const uint32_t idx0)
 {
     const RebindToUnsigned<decltype(d)> du;
     using TU = TFromD<decltype(du)>;
@@ -4075,7 +3782,7 @@ OMNI_INLINE IndicesFromD<D> TblLookupPer4LaneBlkShufIdx(D d, const uint32_t idx3
         idx_in_blk = And(idx_in_blk, Set(du, static_cast<TU>(kN - 1)));
     }
 
-    const auto blk_offsets = And(Iota(du, TU{ 0 }), Set(du, static_cast<TU>(~TU{ 3 })));
+    const auto blk_offsets = And(Iota(du, TU{0}), Set(du, static_cast<TU>(~TU{3})));
     return IndicesFromVec(d, Add(idx_in_blk, blk_offsets));
 }
 
@@ -4103,14 +3810,15 @@ template <class V> OMNI_INLINE V TblLookupPer4LaneBlkShuf(V v, size_t idx3210)
 // least 4 lanes (or scalable vectors that might possibly have 4 or more lanes)
 template <size_t kIdx3210, size_t kLaneSize, size_t kVectSize, class V>
 OMNI_INLINE V Per4LaneBlockShuffle(simd::SizeTag<kIdx3210> /* idx_3210_tag */,
-    simd::SizeTag<kLaneSize> /* lane_size_tag */, simd::SizeTag<kVectSize> /* vect_size_tag */, V v)
+                                   simd::SizeTag<kLaneSize> /* lane_size_tag */,
+                                   simd::SizeTag<kVectSize> /* vect_size_tag */, V v)
 {
     return TblLookupPer4LaneBlkShuf(v, kIdx3210);
 }
 
 template <class V>
 OMNI_INLINE VFromD<RepartitionToWide<DFromV<V>>> Per4LaneBlockShufCastToWide(simd::FloatTag /* type_tag */,
-    simd::SizeTag<4> /* lane_size_tag */, V v)
+                                                                             simd::SizeTag<4> /* lane_size_tag */, V v)
 {
     const DFromV<decltype(v)> d;
     const RepartitionToWide<decltype(d)> dw;
@@ -4118,8 +3826,8 @@ OMNI_INLINE VFromD<RepartitionToWide<DFromV<V>>> Per4LaneBlockShufCastToWide(sim
 }
 
 template <size_t kLaneSize, class V>
-OMNI_INLINE VFromD<RepartitionToWide<RebindToUnsigned<DFromV<V>>>> Per4LaneBlockShufCastToWide(
-    simd::FloatTag /* type_tag */, simd::SizeTag<kLaneSize> /* lane_size_tag */, V v)
+OMNI_INLINE VFromD<RepartitionToWide<RebindToUnsigned<DFromV<V>>>>
+Per4LaneBlockShufCastToWide(simd::FloatTag /* type_tag */, simd::SizeTag<kLaneSize> /* lane_size_tag */, V v)
 {
     const DFromV<decltype(v)> d;
     const RebindToUnsigned<decltype(d)> du;
@@ -4128,8 +3836,8 @@ OMNI_INLINE VFromD<RepartitionToWide<RebindToUnsigned<DFromV<V>>>> Per4LaneBlock
 }
 
 template <size_t kLaneSize, class V>
-OMNI_INLINE VFromD<RepartitionToWide<DFromV<V>>> Per4LaneBlockShufCastToWide(simd::NonFloatTag /* type_tag */,
-    simd::SizeTag<kLaneSize> /* lane_size_tag */, V v)
+OMNI_INLINE VFromD<RepartitionToWide<DFromV<V>>>
+Per4LaneBlockShufCastToWide(simd::NonFloatTag /* type_tag */, simd::SizeTag<kLaneSize> /* lane_size_tag */, V v)
 {
     const DFromV<decltype(v)> d;
     const RepartitionToWide<decltype(d)> dw;
@@ -4208,10 +3916,7 @@ OMNI_INLINE V Per4LaneBlockShuffle(simd::SizeTag<0xDD> /* idx_3210_tag */, V v)
     return ConcatOdd(d, v, v);
 }
 
-template <class V> OMNI_INLINE V Per4LaneBlockShuffle(simd::SizeTag<0xE4> /* idx_3210_tag */, V v)
-{
-    return v;
-}
+template <class V> OMNI_INLINE V Per4LaneBlockShuffle(simd::SizeTag<0xE4> /* idx_3210_tag */, V v) { return v; }
 
 template <class V, OMNI_IF_T_SIZE_ONE_OF_V(V, (1 << 1) | (1 << 2) | (OMNI_HAVE_INTEGER64 ? (1 << 4) : 0))>
 OMNI_INLINE V Per4LaneBlockShuffle(simd::SizeTag<0xEE> /* idx_3210_tag */, V v)
@@ -4221,10 +3926,7 @@ OMNI_INLINE V Per4LaneBlockShuffle(simd::SizeTag<0xEE> /* idx_3210_tag */, V v)
     return BitCast(d, DupOdd(vw));
 }
 
-template <class V> OMNI_INLINE V Per4LaneBlockShuffle(simd::SizeTag<0xF5> /* idx_3210_tag */, V v)
-{
-    return DupOdd(v);
-}
+template <class V> OMNI_INLINE V Per4LaneBlockShuffle(simd::SizeTag<0xF5> /* idx_3210_tag */, V v) { return DupOdd(v); }
 
 template <class V, OMNI_IF_T_SIZE_V(V, 4)>
 OMNI_INLINE V Per4LaneBlockShuffle(simd::SizeTag<0xFA> /* idx_3210_tag */, V v)
@@ -4315,10 +4017,7 @@ template <int kBlockIdx, class V, OMNI_IF_V_SIZE_LE_V(V, 16)> OMNI_API V Broadca
 #ifndef OMNI_NATIVE_BROADCASTLANE
 #define OMNI_NATIVE_BROADCASTLANE
 
-template <int kLane, class V, OMNI_IF_V_SIZE_LE_V(V, 16)> OMNI_API V BroadcastLane(V v)
-{
-    return Broadcast<kLane>(v);
-}
+template <int kLane, class V, OMNI_IF_V_SIZE_LE_V(V, 16)> OMNI_API V BroadcastLane(V v) { return Broadcast<kLane>(v); }
 
 #endif // OMNI_NATIVE_BROADCASTLANE
 
@@ -4326,14 +4025,8 @@ template <int kLane, class V, OMNI_IF_V_SIZE_LE_V(V, 16)> OMNI_API V BroadcastLa
 #ifndef OMNI_NATIVE_SLIDE1_UP_DOWN
 #define OMNI_NATIVE_SLIDE1_UP_DOWN
 
-template <class D, OMNI_IF_LANES_D(D, 1)> OMNI_API VFromD<D> Slide1Up(D d, VFromD<D> /* v */)
-{
-    return Zero(d);
-}
-template <class D, OMNI_IF_LANES_D(D, 1)> OMNI_API VFromD<D> Slide1Down(D d, VFromD<D> /* v */)
-{
-    return Zero(d);
-}
+template <class D, OMNI_IF_LANES_D(D, 1)> OMNI_API VFromD<D> Slide1Up(D d, VFromD<D> /* v */) { return Zero(d); }
+template <class D, OMNI_IF_LANES_D(D, 1)> OMNI_API VFromD<D> Slide1Down(D d, VFromD<D> /* v */) { return Zero(d); }
 
 #if OMNI_TARGET != OMNI_SCALAR || OMNI_IDE
 template <class D, OMNI_IF_V_SIZE_LE_D(D, 16), OMNI_IF_LANES_GT_D(D, 1)> OMNI_API VFromD<D> Slide1Up(D d, VFromD<D> v)
@@ -4361,7 +4054,7 @@ template <int kBlocks, class D, OMNI_IF_V_SIZE_LE_D(D, 16)> OMNI_API VFromD<D> S
 template <int kBlocks, class D, OMNI_IF_V_SIZE_GT_D(D, 16)> OMNI_API VFromD<D> SlideUpBlocks(D d, VFromD<D> v)
 {
     static_assert(0 <= kBlocks && static_cast<size_t>(kBlocks) < d.MaxBlocks(),
-        "kBlocks must be between 0 and d.MaxBlocks() - 1");
+                  "kBlocks must be between 0 and d.MaxBlocks() - 1");
     constexpr size_t kLanesPerBlock = 16 / sizeof(TFromD<D>);
     return SlideUpLanes(d, v, static_cast<size_t>(kBlocks) * kLanesPerBlock);
 }
@@ -4381,7 +4074,7 @@ template <int kBlocks, class D, OMNI_IF_V_SIZE_LE_D(D, 16)> OMNI_API VFromD<D> S
 template <int kBlocks, class D, OMNI_IF_V_SIZE_GT_D(D, 16)> OMNI_API VFromD<D> SlideDownBlocks(D d, VFromD<D> v)
 {
     static_assert(0 <= kBlocks && static_cast<size_t>(kBlocks) < d.MaxBlocks(),
-        "kBlocks must be between 0 and d.MaxBlocks() - 1");
+                  "kBlocks must be between 0 and d.MaxBlocks() - 1");
     constexpr size_t kLanesPerBlock = 16 / sizeof(TFromD<D>);
     return SlideDownLanes(d, v, static_cast<size_t>(kBlocks) * kLanesPerBlock);
 }
@@ -4392,10 +4085,7 @@ template <int kBlocks, class D, OMNI_IF_V_SIZE_GT_D(D, 16)> OMNI_API VFromD<D> S
 #ifndef OMNI_NATIVE_SLIDE_MASK
 #define OMNI_NATIVE_SLIDE_MASK
 
-template <class D> OMNI_API Mask<D> SlideMask1Up(D d, Mask<D> m)
-{
-    return MaskFromVec(Slide1Up(d, VecFromMask(d, m)));
-}
+template <class D> OMNI_API Mask<D> SlideMask1Up(D d, Mask<D> m) { return MaskFromVec(Slide1Up(d, VecFromMask(d, m))); }
 
 template <class D> OMNI_API Mask<D> SlideMask1Down(D d, Mask<D> m)
 {
@@ -4447,7 +4137,7 @@ OMNI_API Vec<RepartitionToWide<DFromV<V8>>> SumsOfAdjQuadAbsDiff(V8 a, V8 b)
 #else
     // On targets that use non-scalable vector types, Lanes(d8_interleave) is
     // equal to OMNI_MAX(Lanes(d8), size_t{8} << kAOffset).
-    constexpr size_t kInterleaveLanes = OMNI_MAX(OMNI_MAX_LANES_D(D8), size_t{ 8 } << kAOffset);
+    constexpr size_t kInterleaveLanes = OMNI_MAX(OMNI_MAX_LANES_D(D8), size_t{8} << kAOffset);
     const FixedTag<TFromD<D8>, kInterleaveLanes> d8_interleave;
 #endif
 
@@ -4544,8 +4234,8 @@ OMNI_API Vec<RepartitionToWide<DFromV<V8>>> SumsOfShuffledQuadAbsDiff(V8 a, V8 b
     // shifted into an adjacent 16-byte block by Slide1Up/Slide1Down will be
     // replaced by the OddEven operation.
     const auto a_0123_2345 = BitCast(d8, OddEven(BitCast(d32, Slide1Up(d16, BitCast(d16, a_shuf))), a_shuf));
-    const auto a_1234_3456 = BitCast(d8,
-        OddEven(BitCast(d32, Slide1Up(d8, BitCast(d8, a_shuf))), BitCast(d32, Slide1Down(d8, BitCast(d8, a_shuf)))));
+    const auto a_1234_3456 = BitCast(d8, OddEven(BitCast(d32, Slide1Up(d8, BitCast(d8, a_shuf))),
+                                                 BitCast(d32, Slide1Down(d8, BitCast(d8, a_shuf)))));
 #else
     const auto a_0123_2345 = BitCast(d8, OddEven(ShiftLeftBytes<2>(d32, a_shuf), a_shuf));
     const auto a_1234_3456 = BitCast(d8, OddEven(ShiftLeftBytes<1>(d32, a_shuf), ShiftRightBytes<1>(d32, a_shuf)));
@@ -4578,16 +4268,16 @@ template <class V, class VI, OMNI_IF_UI64(TFromV<V>), OMNI_IF_UI8(TFromV<VI>)> O
     const Repartition<uint8_t, decltype(d64)> d_idx_shr;
     constexpr uint64_t kExtractedBitsMask = static_cast<uint64_t>(0x8040201008040201u);
 
-    const auto k7 = Set(du8, uint8_t{ 0x07 });
+    const auto k7 = Set(du8, uint8_t{0x07});
 
     auto unmasked_byte_idx = BitCast(du8, ShiftRight<3>(BitCast(d_idx_shr, idx)));
 
-    const auto byte_idx = BitwiseIfThenElse(k7, unmasked_byte_idx,
-        BitCast(du8, Dup128VecFromValues(du64, uint64_t{ 0 }, uint64_t{ 0x0808080808080808u })));
+    const auto byte_idx = BitwiseIfThenElse(
+        k7, unmasked_byte_idx, BitCast(du8, Dup128VecFromValues(du64, uint64_t{0}, uint64_t{0x0808080808080808u})));
     // We want to shift right by idx & 7 to extract the desired bit in `bytes`,
     // and left by iota & 7 to put it in the correct output bit. To correctly
     // handle shift counts from -7 to 7, we rotate.
-    const auto rotate_left_bits = Sub(Iota(du8, uint8_t{ 0 }), BitCast(du8, idx));
+    const auto rotate_left_bits = Sub(Iota(du8, uint8_t{0}), BitCast(du8, idx));
 
     const auto extracted_bits =
         And(Rol(TableLookupBytes(v, byte_idx), rotate_left_bits), BitCast(du8, Set(du64, kExtractedBitsMask)));
@@ -4604,68 +4294,29 @@ template <class V, class VI, OMNI_IF_UI64(TFromV<V>), OMNI_IF_UI8(TFromV<VI>)> O
 #ifndef OMNI_NATIVE_OPERATOR_REPLACEMENTS
 #define OMNI_NATIVE_OPERATOR_REPLACEMENTS
 
-template <class V> OMNI_API V Add(V a, V b)
-{
-    return a + b;
-}
-template <class V> OMNI_API V Sub(V a, V b)
-{
-    return a - b;
-}
+template <class V> OMNI_API V Add(V a, V b) { return a + b; }
+template <class V> OMNI_API V Sub(V a, V b) { return a - b; }
 
-template <class V> OMNI_API V Mul(V a, V b)
-{
-    return a * b;
-}
-template <class V> OMNI_API V Div(V a, V b)
-{
-    return a / b;
-}
-template <class V> OMNI_API V Mod(V a, V b)
-{
-    return a % b;
-}
+template <class V> OMNI_API V Mul(V a, V b) { return a * b; }
+template <class V> OMNI_API V Div(V a, V b) { return a / b; }
+template <class V> OMNI_API V Mod(V a, V b) { return a % b; }
 
-template <class V> V Shl(V a, V b)
-{
-    return a << b;
-}
-template <class V> V Shr(V a, V b)
-{
-    return a >> b;
-}
+template <class V> V Shl(V a, V b) { return a << b; }
+template <class V> V Shr(V a, V b) { return a >> b; }
 
-template <class V> OMNI_API auto Eq(V a, V b) -> decltype(a == b)
-{
-    return a == b;
-}
-template <class V> OMNI_API auto Ne(V a, V b) -> decltype(a == b)
-{
-    return a != b;
-}
-template <class V> OMNI_API auto Lt(V a, V b) -> decltype(a == b)
-{
-    return a < b;
-}
+template <class V> OMNI_API auto Eq(V a, V b) -> decltype(a == b) { return a == b; }
+template <class V> OMNI_API auto Ne(V a, V b) -> decltype(a == b) { return a != b; }
+template <class V> OMNI_API auto Lt(V a, V b) -> decltype(a == b) { return a < b; }
 
-template <class V> OMNI_API auto Gt(V a, V b) -> decltype(a == b)
-{
-    return a > b;
-}
-template <class V> OMNI_API auto Ge(V a, V b) -> decltype(a == b)
-{
-    return a >= b;
-}
+template <class V> OMNI_API auto Gt(V a, V b) -> decltype(a == b) { return a > b; }
+template <class V> OMNI_API auto Ge(V a, V b) -> decltype(a == b) { return a >= b; }
 
-template <class V> OMNI_API auto Le(V a, V b) -> decltype(a == b)
-{
-    return a <= b;
-}
+template <class V> OMNI_API auto Le(V a, V b) -> decltype(a == b) { return a <= b; }
 
 #endif // OMNI_NATIVE_OPERATOR_REPLACEMENTS
 
 #undef OMNI_GENERIC_IF_EMULATED_D
 
-} // namespace omni
+} // namespace simd
 
 #endif // OMNI_GENERIC_OPS_H

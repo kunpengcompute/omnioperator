@@ -1,7 +1,20 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2021-2021. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ */
+
+/*
  * Description:
  */
+
 #ifndef __EXPRESSIONS_H__
 #define __EXPRESSIONS_H__
 
@@ -61,12 +74,25 @@ enum class ExprType {
     INVALID_E,
 };
 
-const std::map<std::string, Operator> OPERATOR_FROM_STRING = {{"EQUAL", Operator::EQ}, {"LESS_THAN", Operator::LT},
-    {"LESS_THAN_OR_EQUAL", Operator::LTE}, {"GREATER_THAN_OR_EQUAL", Operator::GTE}, {"GREATER_THAN", Operator::GT},
-    {"NOT_EQUAL", Operator::NEQ}, {"AND", Operator::AND}, {"OR", Operator::OR}, {"NOT", Operator::NOT},
-    {"not", Operator::NOT}, {"ADD", Operator::ADD}, {"SUBTRACT", Operator::SUB}, {"MULTIPLY", Operator::MUL},
-    {"DIVIDE", Operator::DIV}, {"MODULUS", Operator::MOD}, {"TRY_ADD", Operator::TRY_ADD},
-    {"TRY_SUBTRACT", Operator::TRY_SUB}, {"TRY_MULTIPLY", Operator::TRY_MUL}, {"TRY_DIVIDE", Operator::TRY_DIV}};
+const std::map<std::string, Operator> OPERATOR_FROM_STRING = {{"EQUAL", Operator::EQ},
+                                                              {"LESS_THAN", Operator::LT},
+                                                              {"LESS_THAN_OR_EQUAL", Operator::LTE},
+                                                              {"GREATER_THAN_OR_EQUAL", Operator::GTE},
+                                                              {"GREATER_THAN", Operator::GT},
+                                                              {"NOT_EQUAL", Operator::NEQ},
+                                                              {"AND", Operator::AND},
+                                                              {"OR", Operator::OR},
+                                                              {"NOT", Operator::NOT},
+                                                              {"not", Operator::NOT},
+                                                              {"ADD", Operator::ADD},
+                                                              {"SUBTRACT", Operator::SUB},
+                                                              {"MULTIPLY", Operator::MUL},
+                                                              {"DIVIDE", Operator::DIV},
+                                                              {"MODULUS", Operator::MOD},
+                                                              {"TRY_ADD", Operator::TRY_ADD},
+                                                              {"TRY_SUBTRACT", Operator::TRY_SUB},
+                                                              {"TRY_MULTIPLY", Operator::TRY_MUL},
+                                                              {"TRY_DIVIDE", Operator::TRY_DIV}};
 
 bool IsNullLiteral(const std::string &value);
 bool IsComparisonOperator(Operator op);
@@ -109,7 +135,7 @@ public:
     explicit LiteralExpr(std::string *val, DataTypePtr colType);
     void Accept(ExprVisitor &visitor) const override;
     ExprType GetType() const override;
-    LiteralExpr* Copy()
+    LiteralExpr *Copy()
     {
         auto newExpr = new LiteralExpr();
         newExpr->dataType = dataType;
@@ -250,18 +276,18 @@ public:
     FuncExpr();
     ~FuncExpr() override;
     FuncExpr(const std::string &fnName, const std::vector<Expr *> &args, DataTypePtr returnType);
-    FuncExpr(
-        const std::string &fnName, const std::vector<Expr *> &args, DataTypePtr returnType, const Function *function);
     FuncExpr(const std::string &fnName, const std::vector<Expr *> &args, DataTypePtr returnType,
-        ExprFunctionType functionType);
+             const Function *function);
+    FuncExpr(const std::string &fnName, const std::vector<Expr *> &args, DataTypePtr returnType,
+             ExprFunctionType functionType);
 
     void Accept(ExprVisitor &visitor) const override;
     ExprType GetType() const override;
     static inline bool IsCastStrStr(const omniruntime::expressions::FuncExpr &e)
     {
         return (e.funcName == "CAST" || e.funcName == "CAST_null") &&
-            e.arguments[0]->GetReturnTypeId() == omniruntime::type::OMNI_VARCHAR &&
-            e.GetReturnTypeId() == omniruntime::type::OMNI_VARCHAR;
+               e.arguments[0]->GetReturnTypeId() == omniruntime::type::OMNI_VARCHAR &&
+               e.GetReturnTypeId() == omniruntime::type::OMNI_VARCHAR;
     }
 };
 } // namespace expressions

@@ -1,6 +1,16 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2022-2022. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
  */
+
 #ifndef OMNI_RUNTIME_STRING_REF_H
 #define OMNI_RUNTIME_STRING_REF_H
 #include <string>
@@ -18,7 +28,8 @@ struct StringRef {
 
     template <typename T, typename = std::enable_if_t<sizeof(T) == 1>>
     StringRef(const T *d, size_t s) : data(reinterpret_cast<char *>(d)), size(s)
-    {}
+    {
+    }
 
     StringRef(const std::string &s) : data(const_cast<char *>(s.data())), size(s.size()) {}
 
@@ -26,12 +37,12 @@ struct StringRef {
 
     explicit StringRef(char *data_, size_t sz) : data(data_), size(sz) {}
 
-    friend bool ALWAYS_INLINE operator == (const StringRef &lhs, const StringRef &rhs)
+    friend bool ALWAYS_INLINE operator==(const StringRef &lhs, const StringRef &rhs)
     {
         auto leftSize = lhs.size;
         auto rightSize = rhs.size;
-        const char* leftData = lhs.data;
-        const char* rightData = rhs.data;
+        const char *leftData = lhs.data;
+        const char *rightData = rhs.data;
         if (leftSize != rightSize) {
             return false;
         }
@@ -42,7 +53,7 @@ struct StringRef {
         constexpr size_t simd_size = 16;
         size_t i = 0;
 
-        for (;i + simd_size <= leftSize;i += simd_size) {
+        for (; i + simd_size <= leftSize; i += simd_size) {
             uint8x16_t lhs_vec = vld1q_u8(leftData + i);
             uint8x16_t rhs_vec = vld1q_u8(rightData + i);
 
@@ -61,12 +72,9 @@ struct StringRef {
         return true;
     }
 
-    friend bool operator != (const StringRef &lhs, const StringRef &rhs)
-    {
-        return !(lhs == rhs);
-    }
+    friend bool operator!=(const StringRef &lhs, const StringRef &rhs) { return !(lhs == rhs); }
 
-    friend bool operator < (const StringRef &lhs, const StringRef &rhs)
+    friend bool operator<(const StringRef &lhs, const StringRef &rhs)
     {
         auto leftSize = lhs.size;
         auto rightSize = rhs.size;
@@ -74,7 +82,7 @@ struct StringRef {
         return cmp < 0 || (cmp == 0 && leftSize < rightSize);
     }
 
-    friend bool operator > (const StringRef &lhs, const StringRef &rhs)
+    friend bool operator>(const StringRef &lhs, const StringRef &rhs)
     {
         auto leftSize = lhs.size;
         auto rightSize = rhs.size;
@@ -82,11 +90,8 @@ struct StringRef {
         return cmp > 0 || (cmp == 0 && leftSize > rightSize);
     }
 
-    std::string ToString() const
-    {
-        return std::string(data, size);
-    }
+    std::string ToString() const { return std::string(data, size); }
 };
-}
-}
+} // namespace type
+} // namespace omniruntime
 #endif // OMNI_RUNTIME_STRING_REF_H

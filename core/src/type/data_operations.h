@@ -1,5 +1,17 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2021-2024. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ */
+
+/*
  * Description: decimal128 utils
  */
 
@@ -18,21 +30,25 @@
 namespace omniruntime {
 namespace type {
 static std::regex g_decimalRegex("[+-]?[[:digit:]]+([.][[:digit:]]+)?([eE][+-]?[[:digit:]]+)?");
-static std::regex g_doubleRegex(
-    "[[:blank:]]*([+-])?[[:digit:]]+([.][[:digit:]]+)?([eE][+-]?[[:digit:]]+)?[[:blank:]]*");
+static std::regex
+    g_doubleRegex("[[:blank:]]*([+-])?[[:digit:]]+([.][[:digit:]]+)?([eE][+-]?[[:digit:]]+)?[[:blank:]]*");
 static std::regex g_dateRegex(R"([[:blank:]]*\d{1,5}-\d{2}-\d{2}[[:blank:]]*$)");
 
-template<typename T, bool allowTruncate = true>
+template <typename T, bool allowTruncate = true>
 inline Status ConvertStringToInteger(T &result, const char *bytes, int length)
 {
     static_assert(std::is_same_v<T, int8_t> || std::is_same_v<T, int16_t> || std::is_same_v<T, int32_t> ||
-        std::is_same_v<T, int64_t>, "Only integer type is allowed");
+                      std::is_same_v<T, int64_t>,
+                  "Only integer type is allowed");
     int offset = 0;
-    while (offset < length && bytes[offset] == ' ') offset++;
-    if (offset == length) return Status::IS_NOT_A_NUMBER;
+    while (offset < length && bytes[offset] == ' ')
+        offset++;
+    if (offset == length)
+        return Status::IS_NOT_A_NUMBER;
 
     int end = length - 1;
-    while (end > offset && bytes[end] == ' ') end--;
+    while (end > offset && bytes[end] == ' ')
+        end--;
 
     char b = bytes[offset];
     bool negative = b == '-';
@@ -45,8 +61,10 @@ inline Status ConvertStringToInteger(T &result, const char *bytes, int length)
 
     char separator = '.';
     constexpr int radix = 10;
-    constexpr T minValue = std::is_same_v<T, int8_t> ? INT8_MIN : std::is_same_v<T, int16_t> ? INT16_MIN
-        : std::is_same_v<T, int32_t> ? INT32_MIN : INT64_MIN;
+    constexpr T minValue = std::is_same_v<T, int8_t>    ? INT8_MIN
+                           : std::is_same_v<T, int16_t> ? INT16_MIN
+                           : std::is_same_v<T, int32_t> ? INT32_MIN
+                                                        : INT64_MIN;
     constexpr T stopValue = minValue / radix;
 
     result = 0;
@@ -90,36 +108,45 @@ inline Status ConvertStringToInteger(T &result, const char *bytes, int length)
     return Status::CONVERT_SUCCESS;
 }
 
-inline Status ConvertDateStringToInteger(int64_t& result, const char* bytes, int length)
+inline Status ConvertDateStringToInteger(int64_t &result, const char *bytes, int length)
 {
     int offset = 0;
-    while (offset < length && bytes[offset] == ' ') offset++;
-    if (offset == length) return Status::IS_NOT_A_NUMBER;
+    while (offset < length && bytes[offset] == ' ')
+        offset++;
+    if (offset == length)
+        return Status::IS_NOT_A_NUMBER;
 
     int end = length - 1;
-    while (end > offset && bytes[end] == ' ') end--;
+    while (end > offset && bytes[end] == ' ')
+        end--;
     end++;
 
     int contentLen = end - offset;
-    if (contentLen < 10) return Status::IS_NOT_A_NUMBER;
+    if (contentLen < 10)
+        return Status::IS_NOT_A_NUMBER;
 
     int dash1 = -1, dash2 = -1;
     for (int i = offset; i < end; i++) {
         char c = bytes[i];
         if (c == '-') {
-            if (dash1 == -1) dash1 = i;
-            else if (dash2 == -1) dash2 = i;
-            else return Status::IS_NOT_A_NUMBER;
+            if (dash1 == -1)
+                dash1 = i;
+            else if (dash2 == -1)
+                dash2 = i;
+            else
+                return Status::IS_NOT_A_NUMBER;
         } else if (c < '0' || c > '9') {
             return Status::IS_NOT_A_NUMBER;
         }
     }
-    if (dash1 == -1 || dash2 == -1) return Status::IS_NOT_A_NUMBER;
+    if (dash1 == -1 || dash2 == -1)
+        return Status::IS_NOT_A_NUMBER;
 
     int yearLen = dash1 - offset;
     int monthLen = dash2 - dash1 - 1;
     int dayLen = end - dash2 - 1;
-    if (yearLen < 1 || monthLen != 2 || dayLen != 2) return Status::IS_NOT_A_NUMBER;
+    if (yearLen < 1 || monthLen != 2 || dayLen != 2)
+        return Status::IS_NOT_A_NUMBER;
 
     int year, month, day;
     char temp[16];
@@ -186,11 +213,14 @@ inline Status ConvertStringToDouble(double &result, const char *bytes, int32_t l
 {
     const int kMaxSignificantDigits = 772;
     int offset = 0;
-    while (offset < length && bytes[offset] == ' ') offset++;
-    if (offset == length) return Status::IS_NOT_A_NUMBER;
+    while (offset < length && bytes[offset] == ' ')
+        offset++;
+    if (offset == length)
+        return Status::IS_NOT_A_NUMBER;
 
     int end = length - 1;
-    while (end > offset && bytes[end] == ' ') end--;
+    while (end > offset && bytes[end] == ' ')
+        end--;
     end++;
 
     int exponent = 0;
@@ -244,7 +274,8 @@ inline Status ConvertStringToDouble(double &result, const char *bytes, int32_t l
     }
     leadingZero = true;
 
-    while (offset < length && bytes[offset] == '0') offset++;
+    while (offset < length && bytes[offset] == '0')
+        offset++;
     if (offset == length) {
         result = sign ? -0.0 : 0.0;
         return Status::CONVERT_SUCCESS;
@@ -259,11 +290,12 @@ inline Status ConvertStringToDouble(double &result, const char *bytes, int32_t l
             significantDigits++;
             // Will later check if it's an octal in the buffer.
         } else {
-            insignificantDigits++;  // Move the digit into the exponential part.
+            insignificantDigits++; // Move the digit into the exponential part.
             nonzeroDigitDropped = nonzeroDigitDropped || bytes[offset] != '0';
         }
         offset++;
-        if (offset == end) goto parsing_done;
+        if (offset == end)
+            goto parsing_done;
     }
 
     if (bytes[offset] == '.') {
@@ -285,7 +317,7 @@ inline Status ConvertStringToDouble(double &result, const char *bytes, int32_t l
                     result = sign ? -0.0 : 0.0;
                     return Status::CONVERT_SUCCESS;
                 }
-                exponent--;  // Move this 0 into the exponent.
+                exponent--; // Move this 0 into the exponent.
             }
         }
 
@@ -301,7 +333,8 @@ inline Status ConvertStringToDouble(double &result, const char *bytes, int32_t l
                 nonzeroDigitDropped = nonzeroDigitDropped || bytes[offset] != '0';
             }
             offset++;
-            if (offset == end) goto parsing_done;
+            if (offset == end)
+                goto parsing_done;
         }
     }
 
@@ -328,8 +361,7 @@ inline Status ConvertStringToDouble(double &result, const char *bytes, int32_t l
         do {
             // Check overflow.
             int digit = bytes[offset] - '0';
-            if (num >= maxExponent / 10
-                && !(num == maxExponent / 10 && digit <= maxExponent % 10)) {
+            if (num >= maxExponent / 10 && !(num == maxExponent / 10 && digit <= maxExponent % 10)) {
                 num = maxExponent;
             } else {
                 num = num * 10 + digit;
@@ -344,7 +376,7 @@ inline Status ConvertStringToDouble(double &result, const char *bytes, int32_t l
         return Status::IS_NOT_A_NUMBER;
     }
 
-    parsing_done:
+parsing_done:
     exponent += insignificantDigits;
 
     if (nonzeroDigitDropped) {
@@ -364,6 +396,6 @@ inline Status ConvertStringToDouble(double &result, std::string s)
 {
     return ConvertStringToDouble(result, s.c_str(), static_cast<int32_t>(s.length()));
 }
-}
-}
+} // namespace type
+} // namespace omniruntime
 #endif // OMNI_RUNTIME_DATA_OPERATIONS_H

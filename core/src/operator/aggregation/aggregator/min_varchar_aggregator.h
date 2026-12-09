@@ -1,7 +1,20 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2021-2024. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ */
+
+/*
  * Description: Min aggregate for varchar
  */
+
 #ifndef OMNI_RUNTIME_MIN_VARCHAR_AGGREGATOR_H
 #define OMNI_RUNTIME_MIN_VARCHAR_AGGREGATOR_H
 
@@ -24,10 +37,7 @@ struct VarcharState {
         return reinterpret_cast<const VarcharState *>(state);
     }
 
-    static VarcharState *CastState(AggregateState *state)
-    {
-        return reinterpret_cast<VarcharState *>(state);
-    }
+    static VarcharState *CastState(AggregateState *state) { return reinterpret_cast<VarcharState *>(state); }
 };
 #pragma pack(pop)
 
@@ -64,7 +74,7 @@ inline void MinDictCharOp(VarcharState *state, BaseVector *vector, const int32_t
 
 template <void (*OP)(VarcharState *, BaseVector *, const int32_t)>
 VECTORIZE_LOOP inline void AddChar(AggregateState *state, BaseVector *vector, const int32_t rowOffset,
-    const int32_t rowCount)
+                                   const int32_t rowCount)
 {
     auto *rawVector = reinterpret_cast<Vector<LargeStringContainer<std::string_view>> *>(vector);
     if (rowCount > 0) {
@@ -85,7 +95,7 @@ VECTORIZE_LOOP inline void AddChar(AggregateState *state, BaseVector *vector, co
 
 template <void (*OP)(VarcharState *state, BaseVector *, const int32_t)>
 VECTORIZE_LOOP inline void AddDictChar(AggregateState *state, BaseVector *vector, const int32_t rowOffset,
-    const int32_t rowCount)
+                                       const int32_t rowCount)
 {
     if (rowCount > 0) {
         auto rawVector = reinterpret_cast<Vector<DictionaryContainer<std::string_view>> *>(vector);
@@ -107,7 +117,7 @@ VECTORIZE_LOOP inline void AddDictChar(AggregateState *state, BaseVector *vector
 
 template <void (*OP)(VarcharState *, BaseVector *, const int32_t)>
 VECTORIZE_LOOP inline void AddConditionalChar(AggregateState *state, BaseVector *vector, const int32_t rowOffset,
-    const int32_t rowCount, const NullsHelper &condition)
+                                              const int32_t rowCount, const NullsHelper &condition)
 {
     if (rowCount > 0) {
         auto rawVector = reinterpret_cast<Vector<LargeStringContainer<std::string_view>> *>(vector);
@@ -145,7 +155,7 @@ VECTORIZE_LOOP inline void AddConditionalChar(AggregateState *state, BaseVector 
 
 template <void (*OP)(VarcharState *, BaseVector *, const int32_t)>
 VECTORIZE_LOOP inline void AddDictConditionalChar(AggregateState *state, BaseVector *vector, const int32_t rowOffset,
-    const int32_t rowCount, const NullsHelper &condition)
+                                                  const int32_t rowCount, const NullsHelper &condition)
 {
     if (rowCount > 0) {
         auto *rawVector = reinterpret_cast<Vector<DictionaryContainer<std::string_view>> *>(vector);
@@ -178,7 +188,7 @@ VECTORIZE_LOOP inline void AddDictConditionalChar(AggregateState *state, BaseVec
 
 template <void (*OP)(VarcharState *, BaseVector *, const int32_t)>
 VECTORIZE_LOOP inline void AddUseRowIndexChar(std::vector<AggregateState *> &rowStates, const size_t aggStateOffset,
-    BaseVector *vector, const int32_t rowOffset)
+                                              BaseVector *vector, const int32_t rowOffset)
 {
     const size_t rowCount = rowStates.size();
     if (rowCount > 0) {
@@ -201,7 +211,7 @@ VECTORIZE_LOOP inline void AddUseRowIndexChar(std::vector<AggregateState *> &row
 
 template <void (*OP)(VarcharState *, BaseVector *, const int32_t)>
 VECTORIZE_LOOP inline void AddDictUseRowIndexChar(std::vector<AggregateState *> &rowStates, const size_t aggStateOffset,
-    const int32_t rowOffset, BaseVector *vector)
+                                                  const int32_t rowOffset, BaseVector *vector)
 {
     const size_t rowCount = rowStates.size();
     if (rowCount > 0) {
@@ -225,7 +235,8 @@ VECTORIZE_LOOP inline void AddDictUseRowIndexChar(std::vector<AggregateState *> 
 
 template <void (*OP)(VarcharState *, BaseVector *, const int32_t)>
 VECTORIZE_LOOP inline void AddConditionalUseRowIndexChar(std::vector<AggregateState *> &rowStates,
-    const size_t aggStateOffset, BaseVector *vector, const int32_t rowOffset, const NullsHelper &condition)
+                                                         const size_t aggStateOffset, BaseVector *vector,
+                                                         const int32_t rowOffset, const NullsHelper &condition)
 {
     const size_t rowCount = rowStates.size();
     if (rowCount > 0) {
@@ -251,7 +262,8 @@ VECTORIZE_LOOP inline void AddConditionalUseRowIndexChar(std::vector<AggregateSt
 
 template <void (*OP)(VarcharState *, BaseVector *, const int32_t)>
 VECTORIZE_LOOP inline void AddDictConditionalUseRowIndexChar(std::vector<AggregateState *> &rowStates,
-    const size_t aggStateOffset, const int32_t rowOffset, BaseVector *vector, const NullsHelper &condition)
+                                                             const size_t aggStateOffset, const int32_t rowOffset,
+                                                             BaseVector *vector, const NullsHelper &condition)
 {
     const size_t rowCount = rowStates.size();
     if (rowCount > 0) {
@@ -280,7 +292,7 @@ public:
 
     void ExtractValues(const AggregateState *state, std::vector<BaseVector *> &vectors, int32_t rowIndex) override;
     void ExtractValuesBatch(std::vector<AggregateState *> &groupStates, std::vector<BaseVector *> &vectors,
-        int32_t rowOffset, int32_t rowCount) override;
+                            int32_t rowOffset, int32_t rowCount) override;
 
     std::vector<DataTypePtr> GetSpillType() override
     {
@@ -289,10 +301,7 @@ public:
         return spillTypes;
     }
 
-    size_t GetStateSize() override
-    {
-        return sizeof(VarcharState);
-    }
+    size_t GetStateSize() override { return sizeof(VarcharState); }
 
     void InitState(AggregateState *state) override
     {
@@ -312,15 +321,16 @@ public:
     void ExtractValuesForSpill(std::vector<AggregateState *> &groupStates, std::vector<BaseVector *> &vectors) override;
 
     static std::unique_ptr<Aggregator> Create(const DataTypes &inputTypes, const DataTypes &outputTypes,
-        std::vector<int32_t> &channels, bool rawIn, bool partialOut, bool isOverflowAsNull)
+                                              std::vector<int32_t> &channels, bool rawIn, bool partialOut,
+                                              bool isOverflowAsNull)
     {
         if constexpr (!(IN_ID == OMNI_CHAR || IN_ID == OMNI_VARCHAR)) {
             LogError("Error in min_varchar aggregator: Unsupported input type %s",
-                TypeUtil::TypeToStringLog(IN_ID).c_str());
+                     TypeUtil::TypeToStringLog(IN_ID).c_str());
             return nullptr;
         } else if constexpr (!(OUT_ID == OMNI_CHAR || OUT_ID == OMNI_VARCHAR)) {
             LogError("Error in min_varchar aggregator: Unsupported output type %s",
-                TypeUtil::TypeToStringLog(OUT_ID).c_str());
+                     TypeUtil::TypeToStringLog(OUT_ID).c_str());
             return nullptr;
         } else if constexpr (IN_ID != OUT_ID) {
             LogError(
@@ -340,29 +350,30 @@ public:
     void ProcessGroupUnspill(std::vector<UnspillRowInfo> &unspillRows, int32_t rowCount, int32_t &vectorIndex) override;
 
     void ProcessAlignAggSchema(VectorBatch *result, BaseVector *originVector,
-        const std::shared_ptr<NullsHelper> nullMap, const bool aggFilter) override;
+                               const std::shared_ptr<NullsHelper> nullMap, const bool aggFilter) override;
 
 protected:
     MinVarcharAggregator(const DataTypes &inputTypes, const DataTypes &outputTypes, std::vector<int32_t> &channels,
-        const bool inputRaw, const bool outputPartial, const bool isOverflowAsNull)
+                         const bool inputRaw, const bool outputPartial, const bool isOverflowAsNull)
         : TypedAggregator(OMNI_AGGREGATION_TYPE_MIN, inputTypes, outputTypes, channels, inputRaw, outputPartial,
-        isOverflowAsNull)
-    {}
+                          isOverflowAsNull)
+    {
+    }
 
     void ProcessSingleInternal(AggregateState *state, BaseVector *v, const int32_t rowOffset, const int32_t rowCount,
-        const std::shared_ptr<NullsHelper> nullMap) override;
+                               const std::shared_ptr<NullsHelper> nullMap) override;
 
     void ProcessGroupInternal(std::vector<AggregateState *> &rowStates, BaseVector *v, const int32_t rowOffset,
-        const std::shared_ptr<NullsHelper> nullMap) override;
+                              const std::shared_ptr<NullsHelper> nullMap) override;
 
-    template<typename T>
+    template <typename T>
     void ProcessAlignAggSchemaInternal(VectorBatch *result, BaseVector *originVector,
-        const std::shared_ptr<NullsHelper> nullMap);
+                                       const std::shared_ptr<NullsHelper> nullMap);
 
 private:
     ALWAYS_INLINE void SaveState(VarcharState *state);
     ALWAYS_INLINE void SaveState(AggregateState *state);
 };
-}
-}
+} // namespace op
+} // namespace omniruntime
 #endif // OMNI_RUNTIME_MIN_VARCHAR_AGGREGATOR_H

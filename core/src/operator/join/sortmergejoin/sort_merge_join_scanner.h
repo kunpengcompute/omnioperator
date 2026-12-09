@@ -1,7 +1,20 @@
 /*
- * @Copyright: Copyright (c) Huawei Technologies Co., Ltd. 2021-2021. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ */
+
+/*
  * @Description: sort merge join scanner implementations
  */
+
 #ifndef __SORT_MERGE_JOIN_SCANNER_H__
 #define __SORT_MERGE_JOIN_SCANNER_H__
 
@@ -23,10 +36,7 @@ enum class JoinTableCode {
     INVALID = 3        // Init status
 };
 
-enum class JoinResultCode {
-    NO_RESULT = 0,
-    HAS_RESULT = 1
-};
+enum class JoinResultCode { NO_RESULT = 0, HAS_RESULT = 1 };
 
 constexpr uint32_t STREAM_SHIFT_24 = 24;
 constexpr uint32_t BUFFER_SHIFT_16 = 16;
@@ -51,20 +61,21 @@ class JoinStatus {
 public:
     JoinStatus(JoinTableCode streamedCode, JoinTableCode bufferedCode, JoinResultCode resultCode)
         : streamedCode(streamedCode), bufferedCode(bufferedCode), resultCode(resultCode)
-    {}
+    {
+    }
 
     JoinStatus(JoinTableCode streamedCode, JoinTableCode bufferedCode, bool hasResult)
-        : streamedCode(streamedCode),
-          bufferedCode(bufferedCode),
+        : streamedCode(streamedCode), bufferedCode(bufferedCode),
           resultCode(hasResult ? JoinResultCode::HAS_RESULT : JoinResultCode::NO_RESULT)
-    {}
+    {
+    }
 
     virtual ~JoinStatus() {}
 
     ALWAYS_INLINE uint32_t GenerateStatus()
     {
         return (static_cast<uint32_t>(streamedCode) << STREAM_SHIFT_24) |
-            (static_cast<uint32_t>(bufferedCode) << BUFFER_SHIFT_16) | static_cast<uint32_t>(resultCode);
+               (static_cast<uint32_t>(bufferedCode) << BUFFER_SHIFT_16) | static_cast<uint32_t>(resultCode);
     }
 
     ALWAYS_INLINE void Set(JoinTableCode inputStreamedCode, JoinTableCode inputBufferedCode, bool hasResult)
@@ -80,8 +91,8 @@ public:
             // Inner Join Unique logic, need refactor
             Set(JoinTableCode::SCAN_FINISHED, JoinTableCode::SCAN_FINISHED, hasResult);
         } else {
-            auto bufferedStatus = (bufferedCode == JoinTableCode::SCAN_FINISHED) ? JoinTableCode::SCAN_FINISHED :
-                                                                                   JoinTableCode::NEED_SCAN;
+            auto bufferedStatus = (bufferedCode == JoinTableCode::SCAN_FINISHED) ? JoinTableCode::SCAN_FINISHED
+                                                                                 : JoinTableCode::NEED_SCAN;
             Set(JoinTableCode::NEED_DATA, bufferedStatus, hasResult);
         }
     }
@@ -92,21 +103,15 @@ public:
             // Inner Join Unique logic, need refactor
             Set(JoinTableCode::SCAN_FINISHED, JoinTableCode::SCAN_FINISHED, hasResult);
         } else {
-            auto streamStatus = (streamedCode == JoinTableCode::SCAN_FINISHED) ? JoinTableCode::SCAN_FINISHED :
-                                                                                 JoinTableCode::NEED_SCAN;
+            auto streamStatus = (streamedCode == JoinTableCode::SCAN_FINISHED) ? JoinTableCode::SCAN_FINISHED
+                                                                               : JoinTableCode::NEED_SCAN;
             Set(streamStatus, JoinTableCode::NEED_DATA, hasResult);
         }
     }
 
-    ALWAYS_INLINE bool NewStreamedDataAdded()
-    {
-        return streamedCode == JoinTableCode::NEED_DATA;
-    }
+    ALWAYS_INLINE bool NewStreamedDataAdded() { return streamedCode == JoinTableCode::NEED_DATA; }
 
-    ALWAYS_INLINE bool NewBufferedDataAdded()
-    {
-        return bufferedCode == JoinTableCode::NEED_DATA;
-    }
+    ALWAYS_INLINE bool NewBufferedDataAdded() { return bufferedCode == JoinTableCode::NEED_DATA; }
 
     ALWAYS_INLINE void Reset()
     {
@@ -129,15 +134,16 @@ public:
 class SortMergeJoinScanner {
 public:
     SortMergeJoinScanner(const omniruntime::type::DataTypes &streamedTableKeysTypes, int32_t *streamedTableKeysCols,
-        int32_t keyColsCount, DynamicPagesIndex *streamedTablePagesIndex,
-        const omniruntime::type::DataTypes &bufferedTableKeysTypes, int32_t *bufferedTableKeysCols,
-        DynamicPagesIndex *bufferedTablePagesIndex, JoinType joinType, bool onlyBufferedFirstMatch);
+                         int32_t keyColsCount, DynamicPagesIndex *streamedTablePagesIndex,
+                         const omniruntime::type::DataTypes &bufferedTableKeysTypes, int32_t *bufferedTableKeysCols,
+                         DynamicPagesIndex *bufferedTablePagesIndex, JoinType joinType, bool onlyBufferedFirstMatch);
 
     int64_t FindNextJoinRows();
 
     int32_t GetMatchedValueAddresses(std::vector<int8_t> &isPreKeyMatched,
-        std::vector<int64_t> &streamedTblValueAddresses, std::vector<int64_t> &bufferedTblValueAddresses,
-        std::vector<int8_t> &isSameBufferedKeyMatched);
+                                     std::vector<int64_t> &streamedTblValueAddresses,
+                                     std::vector<int64_t> &bufferedTblValueAddresses,
+                                     std::vector<int8_t> &isSameBufferedKeyMatched);
 
     ~SortMergeJoinScanner();
 
@@ -167,16 +173,10 @@ private:
     bool AdvancedBufferedJoinKey();
 
     /* * Returns true if there are any NULL values in this row. */
-    ALWAYS_INLINE bool CurStreamedHasNull()
-    {
-        return streamedPagesIndex->HaveNull(streamedPagesIndexPosition);
-    }
+    ALWAYS_INLINE bool CurStreamedHasNull() { return streamedPagesIndex->HaveNull(streamedPagesIndexPosition); }
 
     /* * Returns true if there are any NULL values in this row. */
-    ALWAYS_INLINE bool CurBufferedHasNull()
-    {
-        return bufferedPagesIndex->HaveNull(bufferedPagesIndexPosition);
-    }
+    ALWAYS_INLINE bool CurBufferedHasNull() { return bufferedPagesIndex->HaveNull(bufferedPagesIndexPosition); }
 
     template <JoinType templateJoinType> void RunInnerJoin();
 
@@ -225,10 +225,7 @@ private:
     bool PreKeyMatchedWithNullValue();
 
     // return true if streamedValueAddress bufferedValueAddress both not empty
-    ALWAYS_INLINE bool HasResult()
-    {
-        return !streamedValueAddress.empty() && !bufferedValueAddress.empty();
-    }
+    ALWAYS_INLINE bool HasResult() { return !streamedValueAddress.empty() && !bufferedValueAddress.empty(); }
 
     ALWAYS_INLINE int32_t CompareCurRowKeys()
     {
@@ -262,7 +259,7 @@ private:
     }
 
     ALWAYS_INLINE int32_t CompareRowKeys(uint32_t streamedBatchId, uint32_t streamedRowId, uint32_t bufferedBatchId,
-        uint32_t bufferedRowId)
+                                         uint32_t bufferedRowId)
     {
         for (int i = 0; i < keyColsCount; ++i) {
             auto streamColId = streamedTableKeysCols[i];
@@ -282,7 +279,7 @@ private:
     void (SortMergeJoinScanner::*scanFindNextRow)() = nullptr;
 
     using CompareFunc = int32_t (*)(vec::BaseVector *leftColumn, int32_t leftColumnPosition,
-        vec::BaseVector *rightColumn, int32_t rightColumnPosition);
+                                    vec::BaseVector *rightColumn, int32_t rightColumnPosition);
 
     std::vector<CompareFunc> keyCompareFuncs;
 
@@ -314,7 +311,7 @@ private:
     std::vector<int64_t> preBufferedValueAddress;
     bool streamedLastScanFinished = false;
 };
-}
-}
+} // namespace op
+} // namespace omniruntime
 
 #endif // __SORT_MERGE_JOIN_SCANNER_H__

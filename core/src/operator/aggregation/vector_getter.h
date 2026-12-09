@@ -1,6 +1,16 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2022-2023. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
  */
+
 #ifndef OMNI_RUNTIME_VECTOR_GETTER_H
 #define OMNI_RUNTIME_VECTOR_GETTER_H
 
@@ -68,12 +78,12 @@ template <> ALWAYS_INLINE void NewUniqueVector<type::DataTypeId::OMNI_CONTAINER>
     std::vector<int64_t> vectorAddresses(AVG_VECTOR_COUNT);
     vectorAddresses[0] = reinterpret_cast<int64_t>(doubleVector);
     vectorAddresses[1] = reinterpret_cast<int64_t>(longVector);
-    std::vector<DataTypePtr> dataTypes{ DoubleType(), LongType() };
+    std::vector<DataTypePtr> dataTypes{DoubleType(), LongType()};
     auto containerVector = std::make_unique<ContainerVector>(size, vectorAddresses, dataTypes);
     vectorBatch->Append(containerVector.release());
 }
 
-const std::vector<NewUniqueVectorFunction> newUniqueVectorFunctions {
+const std::vector<NewUniqueVectorFunction> newUniqueVectorFunctions{
     nullptr,                          // OMNI_NONE
     NewUniqueVector<OMNI_INT>,        // OMNI_INT
     NewUniqueVector<OMNI_LONG>,       // OMNI_LONG
@@ -96,7 +106,7 @@ const std::vector<NewUniqueVectorFunction> newUniqueVectorFunctions {
 };
 
 static ALWAYS_INLINE void GetDecimalValue(BaseVector *vector, const int32_t &dataTypeId, const int32_t &rowIndex,
-    int128_t &decimalValue)
+                                          int128_t &decimalValue)
 {
     if (vector->GetEncoding() == OMNI_DICTIONARY) {
         if (dataTypeId == OMNI_DECIMAL64) {
@@ -113,6 +123,6 @@ static ALWAYS_INLINE void GetDecimalValue(BaseVector *vector, const int32_t &dat
         }
     }
 }
-}
-}
+} // namespace op
+} // namespace omniruntime
 #endif // OMNI_RUNTIME_VECTOR_GETTER_H

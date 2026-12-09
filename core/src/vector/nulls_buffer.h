@@ -1,5 +1,17 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2025-2025. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ */
+
+/*
  * Description: Row buffer Header
  */
 
@@ -55,15 +67,13 @@ public:
         }
     }
 
-    void ALWAYS_INLINE SetNull(int32_t index) {
+    void ALWAYS_INLINE SetNull(int32_t index)
+    {
         BitUtil::SetBit(nulls, index);
         hasNull = true;
     }
 
-    void ALWAYS_INLINE SetNotNull(int32_t index)
-    {
-        BitUtil::ClearBit(nulls, index);
-    }
+    void ALWAYS_INLINE SetNotNull(int32_t index) { BitUtil::ClearBit(nulls, index); }
 
     void ALWAYS_INLINE SetNulls(int startIndex, NullsBuffer *nullsPtr, int length)
     {
@@ -78,15 +88,9 @@ public:
         }
     }
 
-    bool ALWAYS_INLINE IsNull(int32_t index)
-    {
-        return BitUtil::IsBitSet(nulls, index);
-    }
+    bool ALWAYS_INLINE IsNull(int32_t index) { return BitUtil::IsBitSet(nulls, index); }
 
-    void ALWAYS_INLINE SetNullFlag(bool newHasNull)
-    {
-        hasNull = newHasNull;
-    }
+    void ALWAYS_INLINE SetNullFlag(bool newHasNull) { hasNull = newHasNull; }
 
     bool ALWAYS_INLINE HasNull()
     {
@@ -97,15 +101,9 @@ public:
         return hasNull;
     }
 
-    int32_t ALWAYS_INLINE GetNullCount()
-    {
-        return HasNull() ? BitUtil::CountBits(nulls, 0, size) : 0;
-    }
+    int32_t ALWAYS_INLINE GetNullCount() { return HasNull() ? BitUtil::CountBits(nulls, 0, size) : 0; }
 
-    ALWAYS_INLINE uint64_t *GetNulls()
-    {
-        return nulls;
-    }
+    ALWAYS_INLINE uint64_t *GetNulls() { return nulls; }
 
 private:
     int32_t size;
@@ -132,20 +130,11 @@ public:
         }
     }
 
-    uint8_t ALWAYS_INLINE operator[](int32_t index) const
-    {
-        return nullsBuffer->IsNull(offset + index);
-    }
+    uint8_t ALWAYS_INLINE operator[](int32_t index) const { return nullsBuffer->IsNull(offset + index); }
 
-    void ALWAYS_INLINE operator += (int32_t addOffset)
-    {
-        offset += addOffset;
-    }
+    void ALWAYS_INLINE operator+=(int32_t addOffset) { offset += addOffset; }
 
-    ALWAYS_INLINE uint8_t *GetNulls()
-    {
-        return reinterpret_cast<uint8_t *>(nullsBuffer->GetNulls());
-    }
+    ALWAYS_INLINE uint8_t *GetNulls() { return reinterpret_cast<uint8_t *>(nullsBuffer->GetNulls()); }
 
     std::vector<uint8_t> ALWAYS_INLINE convertToArray(int32_t length)
     {
@@ -162,6 +151,6 @@ private:
 
     int32_t offset;
 };
-}
+} // namespace omniruntime::vec
 
 #endif // OMNI_RUNTIME_NULLS_BUFFER_H

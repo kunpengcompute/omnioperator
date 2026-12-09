@@ -1,5 +1,17 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2024-2024. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ */
+
+/*
  * Description: Metrics memory info header
  */
 
@@ -33,11 +45,12 @@ private:
 
     void FillMemoryInfoStr(const std::unique_ptr<omniruntime::op::ExecutionContext> &executionContext)
     {
-        memoryInfoStr = "processUsedMemory=" + std::to_string(processAllocMemory) +
+        memoryInfoStr =
+            "processUsedMemory=" + std::to_string(processAllocMemory) +
             ".ThreadInfo:"
             "allocMemory=" +
-            std::to_string(threadAllocMemory) + ",freeMemory=" + std::to_string(threadFreeMemory) + ",remainMemory=" +
-            std::to_string(threadAllocMemory - threadFreeMemory) +
+            std::to_string(threadAllocMemory) + ",freeMemory=" + std::to_string(threadFreeMemory) +
+            ",remainMemory=" + std::to_string(threadAllocMemory - threadFreeMemory) +
             ".ArenaInfo:"
             "totalBytes=" +
             std::to_string(executionContext->GetArena()->TotalBytes()) +
@@ -46,6 +59,6 @@ private:
             ".";
     }
 };
-}
-}
+} // namespace op
+} // namespace omniruntime
 #endif // OMNI_RUNTIME_MEMORY_INFO_H

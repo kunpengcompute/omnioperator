@@ -1,5 +1,17 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2024-2024. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ */
+
+/*
  * Description: Row buffer Header
  */
 
@@ -61,10 +73,7 @@ public:
      *
      * @return The total size of the buffer needed to store the compressed data and metadata.
      */
-    virtual int32_t CompactLength()
-    {
-        throw exception::OmniException("BaseSerialize", "not implement");
-    }
+    virtual int32_t CompactLength() { throw exception::OmniException("BaseSerialize", "not implement"); }
 
     /* *
      * @brief Writes the locally stored data into the specified memory buffer and returns the
@@ -85,20 +94,11 @@ public:
     /* *
      * @brief just for debug print in ut or e2e test
      */
-    virtual void Print()
-    {
-        throw exception::OmniException("BaseSerialize", "Print not implement");
-    }
+    virtual void Print() { throw exception::OmniException("BaseSerialize", "Print not implement"); }
 
-    void Reset()
-    {
-        isNull = false;
-    }
+    void Reset() { isNull = false; }
 
-    void SetNull()
-    {
-        isNull = true;
-    }
+    void SetNull() { isNull = true; }
 
     virtual ~BaseSerialize() = default;
 
@@ -211,14 +211,14 @@ public:
                 *writeBuffer = (FIX_BIT | (0x0 << NULL_POS) | BIT_16);
                 ++writeBuffer;
                 std::copy(reinterpret_cast<uint8_t *>(&value), reinterpret_cast<uint8_t *>(&value) + BIT_16,
-                    writeBuffer);
+                          writeBuffer);
                 return writeBuffer + BIT_16;
             } else if constexpr (std::is_same_v<T, double>) {
                 // fix len for decimal
                 *writeBuffer = (FIX_BIT | (0x0 << NULL_POS) | BIT_8);
                 ++writeBuffer;
                 std::copy(reinterpret_cast<uint8_t *>(&value), reinterpret_cast<uint8_t *>(&value) + BIT_8,
-                    writeBuffer);
+                          writeBuffer);
 #ifdef DEBUG
                 LogDebug("double offset is %d\n", 1 + BIT_8);
 #endif
@@ -266,7 +266,7 @@ private:
         std::copy(reinterpret_cast<uint8_t *>(&len), reinterpret_cast<uint8_t *>(&len) + rowLenSize, writeBuffer);
         writeBuffer += rowLenSize;
         std::copy(reinterpret_cast<const uint8_t *>(value.data()),
-            reinterpret_cast<const uint8_t *>(value.data()) + value.size(), writeBuffer);
+                  reinterpret_cast<const uint8_t *>(value.data()) + value.size(), writeBuffer);
 #ifdef DEBUG
         LogDebug("row write str value: offset in writebuffer is %d\n", 1 + rowLenSize + value.size());
 #endif
@@ -274,10 +274,10 @@ private:
     }
 
     using VectorType = std::conditional_t<std::is_same_v<T, std::string_view>,
-        Vector<LargeStringContainer<std::string_view>>, Vector<T>>;
+                                          Vector<LargeStringContainer<std::string_view>>, Vector<T>>;
     using DicVectorType = Vector<DictionaryContainer<T>>;
     T value;
 };
-}
-}
+} // namespace vec
+} // namespace omniruntime
 #endif // OMNI_RUNTIME_OMNI_ROW_VALUE_H

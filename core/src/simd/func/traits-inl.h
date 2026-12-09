@@ -1,17 +1,35 @@
-// Copyright 2021 Google LLC
-// SPDX-License-Identifier: Apache-2.0
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//      http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
+/*
+ * Copyright (c) 2024 Huawei Technologies Co., Ltd. All rights reserved.
+ * The OmniOperator contributions to this file are licensed under Mulan PSL v2.
+ * You can use these contributions according to the terms and conditions of the
+ * Mulan PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ *
+ * This file has been modified for OmniOperator.
+ * The following third-party notices and license terms apply to the
+ * corresponding third-party portions.
+ *
+ * Copyright 2021 Google LLC
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 #ifndef DEMO_TRAITS_H
 #define DEMO_TRAITS_H
 
@@ -24,15 +42,9 @@ template <class D, OMNI_IF_NOT_FLOAT_NOR_SPECIAL_D(D)> Vec<D> LargestSortValue(D
     return Set(d, HighestValue<TFromD<D>>());
 }
 
-template <class D, OMNI_IF_FLOAT_OR_SPECIAL_D(D)> Vec<D> LargestSortValue(D d)
-{
-    return Inf(d);
-}
+template <class D, OMNI_IF_FLOAT_OR_SPECIAL_D(D)> Vec<D> LargestSortValue(D d) { return Inf(d); }
 
-template <class D, OMNI_IF_FLOAT_OR_SPECIAL_D(D)> Vec<D> SmallestSortValue(D d)
-{
-    return Neg(Inf(d));
-}
+template <class D, OMNI_IF_FLOAT_OR_SPECIAL_D(D)> Vec<D> SmallestSortValue(D d) { return Neg(Inf(d)); }
 
 template <class D, OMNI_IF_NOT_FLOAT_NOR_SPECIAL_D(D)> Vec<D> SmallestSortValue(D d)
 {
@@ -40,15 +52,9 @@ template <class D, OMNI_IF_NOT_FLOAT_NOR_SPECIAL_D(D)> Vec<D> SmallestSortValue(
 }
 
 template <typename LaneTypeArg, typename KeyTypeArg> struct KeyLaneBase {
-    static constexpr bool Is128()
-    {
-        return false;
-    }
+    static constexpr bool Is128() { return false; }
 
-    constexpr size_t LanesPerKey() const
-    {
-        return 1;
-    }
+    constexpr size_t LanesPerKey() const { return 1; }
 
     // What type bench_sort should allocate for generating inputs.
     using LaneType = LaneTypeArg;
@@ -65,26 +71,14 @@ template <typename LaneType, typename KeyType> struct KeyLane : public KeyLaneBa
         *b = temp;
     }
 
-    template <class V, class M> OMNI_INLINE V CompressKeys(V keys, M mask) const
-    {
-        return CompressNot(keys, mask);
-    }
+    template <class V, class M> OMNI_INLINE V CompressKeys(V keys, M mask) const { return CompressNot(keys, mask); }
 
     // Broadcasts one key into a vector
-    template <class D> OMNI_INLINE Vec<D> SetKey(D d, const LaneType *key) const
-    {
-        return Set(d, *key);
-    }
+    template <class D> OMNI_INLINE Vec<D> SetKey(D d, const LaneType *key) const { return Set(d, *key); }
 
-    template <class D> OMNI_INLINE Mask<D> EqualKeys(D /* tag */, Vec<D> a, Vec<D> b) const
-    {
-        return Eq(a, b);
-    }
+    template <class D> OMNI_INLINE Mask<D> EqualKeys(D /* tag */, Vec<D> a, Vec<D> b) const { return Eq(a, b); }
 
-    template <class D> OMNI_INLINE Mask<D> NotEqualKeys(D /* tag */, Vec<D> a, Vec<D> b) const
-    {
-        return Ne(a, b);
-    }
+    template <class D> OMNI_INLINE Mask<D> NotEqualKeys(D /* tag */, Vec<D> a, Vec<D> b) const { return Ne(a, b); }
 
     // For keys=lanes, any difference counts.
     template <class D> OMNI_INLINE bool NoKeyDifference(D /* tag */, Vec<D> diff) const
@@ -94,40 +88,19 @@ template <typename LaneType, typename KeyType> struct KeyLane : public KeyLaneBa
         return AllTrue(du, Eq(BitCast(du, diff), Zero(du)));
     }
 
-    OMNI_INLINE bool Equal1(const LaneType *a, const LaneType *b) const
-    {
-        return *a == *b;
-    }
+    OMNI_INLINE bool Equal1(const LaneType *a, const LaneType *b) const { return *a == *b; }
 
-    template <class D> OMNI_INLINE Vec<D> ReverseKeys(D d, Vec<D> v) const
-    {
-        return Reverse(d, v);
-    }
+    template <class D> OMNI_INLINE Vec<D> ReverseKeys(D d, Vec<D> v) const { return Reverse(d, v); }
 
-    template <class D> OMNI_INLINE Vec<D> ReverseKeys2(D d, Vec<D> v) const
-    {
-        return Reverse2(d, v);
-    }
+    template <class D> OMNI_INLINE Vec<D> ReverseKeys2(D d, Vec<D> v) const { return Reverse2(d, v); }
 
-    template <class D> OMNI_INLINE Vec<D> ReverseKeys4(D d, Vec<D> v) const
-    {
-        return Reverse4(d, v);
-    }
+    template <class D> OMNI_INLINE Vec<D> ReverseKeys4(D d, Vec<D> v) const { return Reverse4(d, v); }
 
-    template <class D> OMNI_INLINE Vec<D> ReverseKeys8(D d, Vec<D> v) const
-    {
-        return Reverse8(d, v);
-    }
+    template <class D> OMNI_INLINE Vec<D> ReverseKeys8(D d, Vec<D> v) const { return Reverse8(d, v); }
 
-    template <class D> OMNI_INLINE Vec<D> ReverseKeys16(D d, Vec<D> v) const
-    {
-        return ReverseKeys(d, v);
-    }
+    template <class D> OMNI_INLINE Vec<D> ReverseKeys16(D d, Vec<D> v) const { return ReverseKeys(d, v); }
 
-    template <class V> OMNI_INLINE V OddEvenKeys(const V odd, const V even) const
-    {
-        return OddEven(odd, even);
-    }
+    template <class V> OMNI_INLINE V OddEvenKeys(const V odd, const V even) const { return OddEven(odd, even); }
 
     template <class D, OMNI_IF_T_SIZE_D(D, 2)> OMNI_INLINE Vec<D> SwapAdjacentPairs(D d, const Vec<D> v) const
     {
@@ -319,5 +292,5 @@ template <class Base> struct TraitsLane : public Base {
         return base->OddEvenQuads(d, swapped, v);
     }
 };
-}
+} // namespace simd
 #endif // DEMO_TRAITS_H

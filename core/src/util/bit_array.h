@@ -1,7 +1,16 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2023-2023. All rights reserved.
- *
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
  */
+
 #ifndef OMNI_RUNTIME_BIT_ARRAY_H
 #define OMNI_RUNTIME_BIT_ARRAY_H
 
@@ -15,10 +24,7 @@ using namespace std;
 
 class BitArray {
 public:
-    uint64_t GetBitSize()
-    {
-        return wordsNum * sizeof(uint64_t) * 8;
-    }
+    uint64_t GetBitSize() { return wordsNum * sizeof(uint64_t) * 8; }
 
     /* * Returns true if the bit changed value. */
     bool Set(uint64_t index)
@@ -31,10 +37,7 @@ public:
         return false;
     }
 
-    bool Get(uint64_t index)
-    {
-        return ((reinterpret_cast<uint64_t *>(data))[index >> 6] & (1L << (index % 64))) != 0;
-    }
+    bool Get(uint64_t index) { return ((reinterpret_cast<uint64_t *>(data))[index >> 6] & (1L << (index % 64))) != 0; }
 
     BitArray(int8_t *dataInput)
     {
@@ -42,10 +45,7 @@ public:
         data = dataInput + 4;                                   // offset is 4 Bytes
     }
 
-    int32_t GetWordsNum()
-    {
-        return wordsNum;
-    }
+    int32_t GetWordsNum() { return wordsNum; }
 
 private:
     int8_t *data;

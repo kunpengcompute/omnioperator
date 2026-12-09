@@ -1,5 +1,17 @@
 /*
- * @Copyright: Copyright (c) Huawei Technologies Co., Ltd. 2023-2023. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ */
+
+/*
  * @Description: Integer256
  */
 
@@ -17,24 +29,24 @@ class Integer256 {
 public:
     Integer256() = default;
 
-    template<typename T, typename = std::enable_if<std::is_same_v<T, uint32_t> || std::is_same_v<T, uint64_t>>>
-    Integer256(T x) : data { x }, size(1), sign(false)
-    {}
+    template <typename T, typename = std::enable_if<std::is_same_v<T, uint32_t> || std::is_same_v<T, uint64_t>>>
+    Integer256(T x) : data{x}, size(1), sign(false)
+    {
+    }
 
-    Integer256(int64_t x) : data { static_cast<uint64_t>(std::abs(x)) }, size(1), sign(x < 0)
-    {}
+    Integer256(int64_t x) : data{static_cast<uint64_t>(std::abs(x))}, size(1), sign(x < 0) {}
 
-    Integer256(int32_t x) : data { static_cast<uint64_t>(std::abs(x)) }, size(1), sign(x < 0)
-    {}
+    Integer256(int32_t x) : data{static_cast<uint64_t>(std::abs(x))}, size(1), sign(x < 0) {}
 
-    Integer256(uint128_t x) :size(x > UINT64_MAX ? 2 : 1), sign(false)
+    Integer256(uint128_t x) : size(x > UINT64_MAX ? 2 : 1), sign(false)
     {
         data[0] = static_cast<uint64_t>(x & UINT64_MAX);
         data[1] = static_cast<uint64_t>(x >> BITS_64);
     }
 
-    Integer256(int128_t x) : size(
-        x < 0 ? (static_cast<uint128_t>(std::abs(x)) > UINT64_MAX ? 2 : 1) : (x > UINT64_MAX ? 2 : 1)), sign(x < 0)
+    Integer256(int128_t x)
+        : size(x < 0 ? (static_cast<uint128_t>(std::abs(x)) > UINT64_MAX ? 2 : 1) : (x > UINT64_MAX ? 2 : 1)),
+          sign(x < 0)
     {
         uint128_t k = static_cast<uint128_t>(std::abs(x));
         data[0] = static_cast<uint64_t>(k & UINT64_MAX);
@@ -45,7 +57,7 @@ public:
     {
         sign = !sign;
         if (sign && size == 1 && data[0] == 0) {
-                sign = false;
+            sign = false;
         }
     }
 
@@ -80,25 +92,13 @@ public:
         }
     }
 
-    static bool IsZero(const Integer256 &x)
-    {
-        return (x.size == 1) && (x.data[0] == 0);
-    }
+    static bool IsZero(const Integer256 &x) { return (x.size == 1) && (x.data[0] == 0); }
 
-    static inline int ComputeSign(const Integer256 &x)
-    {
-        return IsZero(x) ? 0 : x.sign ? -1 : 1;
-    }
+    static inline int ComputeSign(const Integer256 &x) { return IsZero(x) ? 0 : x.sign ? -1 : 1; }
 
-    bool inline GetSign() const
-    {
-        return sign;
-    }
+    bool inline GetSign() const { return sign; }
 
-    void inline ReSign(bool inputSign)
-    {
-        sign = inputSign;
-    }
+    void inline ReSign(bool inputSign) { sign = inputSign; }
 
     void inline Swap(Integer256 &x)
     {
@@ -184,7 +184,7 @@ public:
             std::swap(px, py);
             swapped = true;
         } else if (c == 0) {
-            result = Integer256((int64_t) 0);
+            result = Integer256((int64_t)0);
             return;
         }
 
@@ -222,10 +222,7 @@ public:
         SubtractUnsigned(x, y, result);
     }
 
-    static inline void Subtract(Integer256 &result, const Integer256 &x)
-    {
-        Subtract(result, x, result);
-    }
+    static inline void Subtract(Integer256 &result, const Integer256 &x) { Subtract(result, x, result); }
 
     static inline void Add(const Integer256 &x, const Integer256 &y, Integer256 &result)
     {
@@ -236,10 +233,7 @@ public:
         AddUnsigned(x, y, result);
     }
 
-    static inline void Add(Integer256 &result, const Integer256 &x)
-    {
-        Add(x, result, result);
-    }
+    static inline void Add(Integer256 &result, const Integer256 &x) { Add(x, result, result); }
 
     static void Multiply(const Integer256 &x, const Integer256 &y, Integer256 &result);
 
@@ -249,7 +243,7 @@ public:
             result = static_cast<uint64_t>(0);
             return;
         }
-        if ((void *) &x != (void *) &result) {
+        if ((void *)&x != (void *)&result) {
             result.size = x.size;
         }
         uint128_t carry = 0;
@@ -298,8 +292,7 @@ public:
         result.ReSign(x.GetSign());
     }
 
-    template<typename T>
-    inline T ConvertTo()
+    template <typename T> inline T ConvertTo()
     {
         if constexpr (std::is_same_v<T, uint64_t>) {
             return data[0];
@@ -356,7 +349,7 @@ private:
         }
     }
 
-    uint64_t data[4] { 0 };
+    uint64_t data[4]{0};
     std::size_t size = 1;
     bool sign = false;
 };
@@ -380,6 +373,6 @@ bool operator==(const Integer256 &x, const Integer256 &y);
 bool operator>=(const Integer256 &x, const Integer256 &y);
 
 bool operator<=(const Integer256 &x, const Integer256 &y);
-}
+} // namespace omniruntime::type
 
 #endif // OMNI_RUNTIME_INTEGER256_H

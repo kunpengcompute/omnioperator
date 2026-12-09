@@ -1,5 +1,17 @@
 /*
- * @Copyright: Copyright (c) Huawei Technologies Co., Ltd. 2021-2021. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ */
+
+/*
  * @Description: join result builder implementations
  */
 
@@ -18,16 +30,18 @@ namespace omniruntime {
 namespace op {
 class JoinResultBuilder {
 public:
-    JoinResultBuilder(const std::vector<DataTypePtr>& leftTableOutputTypes, int32_t* leftTableOutputCols,
-        int32_t leftTableOutputColsCount, int32_t originalLeftTableColsCount, DynamicPagesIndex* leftTablePagesIndex,
-        const std::vector<DataTypePtr>& rightTableOutputTypes, int32_t* rightTableOutputCols,
-        int32_t rightTableOutputColsCount, int32_t originalRightTableColsCount, DynamicPagesIndex* rightTablePagesIndex,
-        std::string& filter, JoinType joinType, OverflowConfig* overflowConfig);
-    JoinResultBuilder(const std::vector<DataTypePtr>& leftTableOutputTypes, int32_t* leftTableOutputCols,
-        int32_t leftTableOutputColsCount, int32_t originalLeftTableColsCount, DynamicPagesIndex* leftTablePagesIndex,
-        const std::vector<DataTypePtr>& rightTableOutputTypes, int32_t* rightTableOutputCols,
-        int32_t rightTableOutputColsCount, int32_t originalRightTableColsCount, DynamicPagesIndex* rightTablePagesIndex,
-        Expr* filter, JoinType joinType, OverflowConfig* overflowConfig);
+    JoinResultBuilder(const std::vector<DataTypePtr> &leftTableOutputTypes, int32_t *leftTableOutputCols,
+                      int32_t leftTableOutputColsCount, int32_t originalLeftTableColsCount,
+                      DynamicPagesIndex *leftTablePagesIndex, const std::vector<DataTypePtr> &rightTableOutputTypes,
+                      int32_t *rightTableOutputCols, int32_t rightTableOutputColsCount,
+                      int32_t originalRightTableColsCount, DynamicPagesIndex *rightTablePagesIndex, std::string &filter,
+                      JoinType joinType, OverflowConfig *overflowConfig);
+    JoinResultBuilder(const std::vector<DataTypePtr> &leftTableOutputTypes, int32_t *leftTableOutputCols,
+                      int32_t leftTableOutputColsCount, int32_t originalLeftTableColsCount,
+                      DynamicPagesIndex *leftTablePagesIndex, const std::vector<DataTypePtr> &rightTableOutputTypes,
+                      int32_t *rightTableOutputCols, int32_t rightTableOutputColsCount,
+                      int32_t originalRightTableColsCount, DynamicPagesIndex *rightTablePagesIndex, Expr *filter,
+                      JoinType joinType, OverflowConfig *overflowConfig);
 
     void ParsingAndOrganizationResultsForLeftTable(int32_t leftBatchId, int32_t leftRowId);
 
@@ -53,35 +67,17 @@ public:
 
     void Finish();
 
-    ALWAYS_INLINE std::vector<int8_t> &GetPreKeyMatched()
-    {
-        return isPreKeyMatched;
-    }
+    ALWAYS_INLINE std::vector<int8_t> &GetPreKeyMatched() { return isPreKeyMatched; }
 
-    ALWAYS_INLINE std::vector<int32_t> &GetStartBufferedBatchIds()
-    {
-        return startBufferedBatchIds;
-    }
+    ALWAYS_INLINE std::vector<int32_t> &GetStartBufferedBatchIds() { return startBufferedBatchIds; }
 
-    ALWAYS_INLINE std::vector<int64_t> &GetBufferedTableValueAddresses()
-    {
-        return bufferedTableValueAddresses;
-    }
+    ALWAYS_INLINE std::vector<int64_t> &GetBufferedTableValueAddresses() { return bufferedTableValueAddresses; }
 
-    ALWAYS_INLINE std::vector<int64_t> &GetStreamedTableValueAddresses()
-    {
-        return streamedTableValueAddresses;
-    }
+    ALWAYS_INLINE std::vector<int64_t> &GetStreamedTableValueAddresses() { return streamedTableValueAddresses; }
 
-    ALWAYS_INLINE std::vector<int8_t> &GetSameBufferedKeyMatched()
-    {
-        return isSameBufferedKeyMatched;
-    }
+    ALWAYS_INLINE std::vector<int8_t> &GetSameBufferedKeyMatched() { return isSameBufferedKeyMatched; }
 
-    ALWAYS_INLINE bool HasNext()
-    {
-        return buildVectorBatchRowCount != 0;
-    }
+    ALWAYS_INLINE bool HasNext() { return buildVectorBatchRowCount != 0; }
 
     ALWAYS_INLINE void Clear()
     {
@@ -102,16 +98,13 @@ public:
 
     bool IsJoinPositionEligible(int32_t leftBatchId, int32_t leftRowId, int32_t rightBatchId, int32_t rightRowId) const;
     int32_t CollectRowsInfo(std::vector<std::pair<int32_t, int32_t>> &leftMeta,
-        std::vector<std::pair<int32_t, int32_t>> &rightMeta,
-        std::vector<bool> &canFreeRightBatches, int32_t inputSize, int32_t &counter);
+                            std::vector<std::pair<int32_t, int32_t>> &rightMeta, std::vector<bool> &canFreeRightBatches,
+                            int32_t inputSize, int32_t &counter);
 
-    ALWAYS_INLINE bool NeedDoFilter() const
-    {
-        return simpleFilter != nullptr;
-    }
+    ALWAYS_INLINE bool NeedDoFilter() const { return simpleFilter != nullptr; }
 
     void GroupByMeta(std::vector<std::pair<int32_t, std::vector<int32_t>>> &output,
-        const std::vector<std::pair<int32_t, int32_t>> &meta)
+                     const std::vector<std::pair<int32_t, int32_t>> &meta)
     {
         auto metaSize = meta.size();
         if (metaSize == 0) {
@@ -151,7 +144,7 @@ private:
     VectorBatch *NewEmptyVectorBatch() const;
 
     void UpdateLeftAntiJoinHandler(int32_t addressPosition, std::vector<int8_t> &isSameBufferedKeyMatched,
-        int32_t inputSize);
+                                   int32_t inputSize);
 
     ALWAYS_INLINE void PaddingLeftTableNull()
     {
@@ -190,7 +183,7 @@ private:
     int32_t originalRightTableColsCount;
     DynamicPagesIndex *rightTablePagesIndex;
     std::string filterExpStr;
-    Expr* filterExpr = nullptr;
+    Expr *filterExpr = nullptr;
 
     int32_t lastUnMatchedStreamedBatchId = -1;
     int32_t lastUnMatchedBufferedBatchId = -1;
@@ -229,6 +222,6 @@ private:
     LeftAntiJoinHandler leftAntiJoinHandler;
     std::vector<DataTypePtr> allTypes;
 };
-}
-}
+} // namespace op
+} // namespace omniruntime
 #endif // __SORT_MERGE_JOIN_RESULT_BUILDER_H__

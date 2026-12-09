@@ -1,5 +1,19 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2025-2025. All rights reserved.
+ * Copyright (c) 2025 Huawei Technologies Co., Ltd. All rights reserved.
+ * The OmniOperator contributions to this file are licensed under Mulan PSL v2.
+ * You can use these contributions according to the terms and conditions of the
+ * Mulan PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ *
+ * This file has been modified for OmniOperator.
+ * The following third-party notices and license terms apply to the
+ * corresponding third-party portions.
+ *
  * Copyright (c) Facebook, Inc. and its affiliates.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -14,6 +28,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+
 #ifndef __REASON_H__
 #define __REASON_H__
 
@@ -35,18 +50,18 @@ public:
         return std::move(emptyFuture);
     }
 
-    static bool isReady(const ContinueFuture& future)
+    static bool isReady(const ContinueFuture &future)
     {
         try {
             return future.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
-        } catch (const std::future_error& e) {
+        } catch (const std::future_error &e) {
             return false;
         }
     }
 
     static ContinueFuture collectAll(std::vector<ContinueFuture> futures)
     {
-        for (auto& future : futures) {
+        for (auto &future : futures) {
             future.get();
         }
 
@@ -72,7 +87,6 @@ public:
     }
 };
 
- 
 enum class StopReason {
     /// Keep running.
     kNone,
@@ -92,7 +106,7 @@ enum class StopReason {
     kAtEnd,
     kAlreadyOnThread
 };
- 
+
 enum class BlockingReason {
     kNotBlocked,
     kWaitForConsumer,
@@ -126,6 +140,6 @@ enum class BlockingReason {
     kWaitForArbitration,
     kWaitForUnionBuild,
 };
-} // end of compute
-} // end of omniruntime
+} // namespace compute
+} // namespace omniruntime
 #endif

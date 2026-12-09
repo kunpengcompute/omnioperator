@@ -1,17 +1,35 @@
-// Copyright 2020 Google LLC
-// SPDX-License-Identifier: Apache-2.0
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//      http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
+/*
+ * Copyright (c) 2024 Huawei Technologies Co., Ltd. All rights reserved.
+ * The OmniOperator contributions to this file are licensed under Mulan PSL v2.
+ * You can use these contributions according to the terms and conditions of the
+ * Mulan PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ *
+ * This file has been modified for OmniOperator.
+ * The following third-party notices and license terms apply to the
+ * corresponding third-party portions.
+ *
+ * Copyright 2020 Google LLC
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 #ifndef OMNI_BASE_H_
 #define OMNI_BASE_H_
 
@@ -64,7 +82,6 @@ namespace simd {
 
 #define OMNI_ASSUME_ALIGNED(ptr, align) (ptr) /* not supported */
 
-
 // Returns a pointer whose type is `type` (T*), while allowing the compiler to
 // assume that the untyped pointer `ptr` is aligned to a multiple of sizeof(T).
 #define OMNI_RCAST_ALIGNED(type, ptr) reinterpret_cast<type>(OMNI_ASSUME_ALIGNED((ptr), alignof(RemovePtr<type>)))
@@ -91,11 +108,11 @@ namespace simd {
 #define OMNI_ABORT(format, ...) 1
 
 // Always enabled.
-#define OMNI_ASSERT_M(condition, msg)                     \
-    do {                                                  \
-        if (!(condition)) {                               \
-            OMNI_ABORT("Assert %s: %s", #condition, msg); \
-        }                                                 \
+#define OMNI_ASSERT_M(condition, msg)                                                                                  \
+    do {                                                                                                               \
+        if (!(condition)) {                                                                                            \
+            OMNI_ABORT("Assert %s: %s", #condition, msg);                                                              \
+        }                                                                                                              \
     } while (0)
 #define OMNI_ASSERT(condition) OMNI_ASSERT_M(condition, "")
 
@@ -154,73 +171,52 @@ struct alignas(8) K32V32 {
 
 #pragma pack(pop)
 
-static inline OMNI_MAYBE_UNUSED bool operator < (const uint128_t &a, const uint128_t &b)
+static inline OMNI_MAYBE_UNUSED bool operator<(const uint128_t &a, const uint128_t &b)
 {
     return (a.hi == b.hi) ? a.lo < b.lo : a.hi < b.hi;
 }
 
 // Required for std::greater.
-static inline OMNI_MAYBE_UNUSED bool operator > (const uint128_t &a, const uint128_t &b)
-{
-    return b < a;
-}
+static inline OMNI_MAYBE_UNUSED bool operator>(const uint128_t &a, const uint128_t &b) { return b < a; }
 
-static inline OMNI_MAYBE_UNUSED bool operator == (const uint128_t &a, const uint128_t &b)
+static inline OMNI_MAYBE_UNUSED bool operator==(const uint128_t &a, const uint128_t &b)
 {
     return a.lo == b.lo && a.hi == b.hi;
 }
 
 #if !defined(OMNI_NO_LIBCXX)
 
-static inline OMNI_MAYBE_UNUSED std::ostream &operator << (std::ostream &os, const uint128_t &n)
+static inline OMNI_MAYBE_UNUSED std::ostream &operator<<(std::ostream &os, const uint128_t &n)
 {
     return os << "[hi=" << n.hi << ",lo=" << n.lo << "]";
 }
 
 #endif
 
-static inline OMNI_MAYBE_UNUSED bool operator < (const K64V64 &a, const K64V64 &b)
-{
-    return a.key < b.key;
-}
+static inline OMNI_MAYBE_UNUSED bool operator<(const K64V64 &a, const K64V64 &b) { return a.key < b.key; }
 
 // Required for std::greater.
-static inline OMNI_MAYBE_UNUSED bool operator > (const K64V64 &a, const K64V64 &b)
-{
-    return b < a;
-}
+static inline OMNI_MAYBE_UNUSED bool operator>(const K64V64 &a, const K64V64 &b) { return b < a; }
 
-static inline OMNI_MAYBE_UNUSED bool operator == (const K64V64 &a, const K64V64 &b)
-{
-    return a.key == b.key;
-}
+static inline OMNI_MAYBE_UNUSED bool operator==(const K64V64 &a, const K64V64 &b) { return a.key == b.key; }
 
 #if !defined(OMNI_NO_LIBCXX)
 
-static inline OMNI_MAYBE_UNUSED std::ostream &operator << (std::ostream &os, const K64V64 &n)
+static inline OMNI_MAYBE_UNUSED std::ostream &operator<<(std::ostream &os, const K64V64 &n)
 {
     return os << "[k=" << n.key << ",v=" << n.value << "]";
 }
 
 #endif
 
-static inline OMNI_MAYBE_UNUSED bool operator < (const K32V32 &a, const K32V32 &b)
-{
-    return a.key < b.key;
-}
+static inline OMNI_MAYBE_UNUSED bool operator<(const K32V32 &a, const K32V32 &b) { return a.key < b.key; }
 
 // Required for std::greater.
-static inline OMNI_MAYBE_UNUSED bool operator > (const K32V32 &a, const K32V32 &b)
-{
-    return b < a;
-}
+static inline OMNI_MAYBE_UNUSED bool operator>(const K32V32 &a, const K32V32 &b) { return b < a; }
 
-static inline OMNI_MAYBE_UNUSED bool operator == (const K32V32 &a, const K32V32 &b)
-{
-    return a.key == b.key;
-}
+static inline OMNI_MAYBE_UNUSED bool operator==(const K32V32 &a, const K32V32 &b) { return a.key == b.key; }
 
-static inline OMNI_MAYBE_UNUSED std::ostream &operator << (std::ostream &os, const K32V32 &n)
+static inline OMNI_MAYBE_UNUSED std::ostream &operator<<(std::ostream &os, const K32V32 &n)
 {
     return os << "[k=" << n.key << ",v=" << n.value << "]";
 }
@@ -236,21 +232,14 @@ template <> struct EnableIfT<true> {
 template <bool Condition> using EnableIf = typename EnableIfT<Condition>::type;
 
 template <typename T, typename U> struct IsSameT {
-    enum {
-        value = 0
-    };
+    enum { value = 0 };
 };
 
 template <typename T> struct IsSameT<T, T> {
-    enum {
-        value = 1
-    };
+    enum { value = 1 };
 };
 
-template <typename T, typename U> OMNI_API constexpr bool IsSame()
-{
-    return IsSameT<T, U>::value;
-}
+template <typename T, typename U> OMNI_API constexpr bool IsSame() { return IsSameT<T, U>::value; }
 
 // Returns whether T matches either of U1 or U2
 template <typename T, typename U1, typename U2> OMNI_API constexpr bool IsSameEither()
@@ -269,21 +258,14 @@ template <class Then, class Else> struct IfT<false, Then, Else> {
 template <bool Condition, typename Then, typename Else> using If = typename IfT<Condition, Then, Else>::type;
 
 template <typename T> struct IsConstT {
-    enum {
-        value = 0
-    };
+    enum { value = 0 };
 };
 
 template <typename T> struct IsConstT<const T> {
-    enum {
-        value = 1
-    };
+    enum { value = 1 };
 };
 
-template <typename T> OMNI_API constexpr bool IsConst()
-{
-    return IsConstT<T>::value;
-}
+template <typename T> OMNI_API constexpr bool IsConst() { return IsConstT<T>::value; }
 
 template <class T> struct RemoveConstT {
     using type = T;
@@ -350,7 +332,7 @@ template <class T> using RemovePtr = typename RemovePtrT<T>::type;
 
 #define OMNI_IF_UNSIGNED(T) simd::EnableIf<!simd::IsSigned<T>()> * = nullptr
 #define OMNI_IF_NOT_UNSIGNED(T) simd::EnableIf<simd::IsSigned<T>()> * = nullptr
-#define OMNI_IF_SIGNED(T) \
+#define OMNI_IF_SIGNED(T)                                                                                              \
     simd::EnableIf<simd::IsSigned<T>() && !simd::IsFloat<T>() && !simd::IsSpecialFloat<T>()> * = nullptr
 #define OMNI_IF_FLOAT(T) simd::EnableIf<simd::IsFloat<T>()> * = nullptr
 #define OMNI_IF_NOT_FLOAT(T) simd::EnableIf<!simd::IsFloat<T>()> * = nullptr
@@ -367,7 +349,7 @@ template <class T> using RemovePtr = typename RemovePtrT<T>::type;
 // bit_array = 0x102 means 1 or 8 bytes. There is no NONE_OF because it sounds
 // too similar. If you want the opposite of this (2 or 4 bytes), ask for those
 // bits explicitly (0x14) instead of attempting to 'negate' 0x102.
-#define OMNI_IF_T_SIZE_ONE_OF(T, bit_array) simd::EnableIf<((size_t{ 1 } << sizeof(T)) & (bit_array)) != 0> * = nullptr
+#define OMNI_IF_T_SIZE_ONE_OF(T, bit_array) simd::EnableIf<((size_t{1} << sizeof(T)) & (bit_array)) != 0> * = nullptr
 #define OMNI_IF_T_SIZE_LE(T, bytes) simd::EnableIf<(sizeof(T) <= (bytes))> * = nullptr
 #define OMNI_IF_T_SIZE_GT(T, bytes) simd::EnableIf<(sizeof(T) > (bytes))> * = nullptr
 
@@ -375,7 +357,7 @@ template <class T> using RemovePtr = typename RemovePtrT<T>::type;
 #define OMNI_IF_NOT_SAME(T, expected) simd::EnableIf<!simd::IsSame<simd::RemoveCvRef<T>, expected>()> * = nullptr
 
 // One of two expected types
-#define OMNI_IF_SAME2(T, expected1, expected2) \
+#define OMNI_IF_SAME2(T, expected1, expected2)                                                                         \
     simd::EnableIf<simd::IsSameEither<simd::RemoveCvRef<T>, expected1, expected2>()> * = nullptr
 
 #define OMNI_IF_U8(T) OMNI_IF_SAME(T, uint8_t)
@@ -404,7 +386,7 @@ template <class T> using RemovePtr = typename RemovePtrT<T>::type;
 #define OMNI_IF_UI32(T) OMNI_IF_SAME2(T, uint32_t, int32_t)
 #define OMNI_IF_UI64(T) OMNI_IF_SAME2(T, uint64_t, int64_t)
 
-#define OMNI_IF_LANES_PER_BLOCK(T, N, LANES) \
+#define OMNI_IF_LANES_PER_BLOCK(T, N, LANES)                                                                           \
     simd::EnableIf<OMNI_MIN(sizeof(T) * N, 16) / sizeof(T) == (LANES)> * = nullptr
 
 // Empty struct used as a size tag type.
@@ -418,9 +400,7 @@ private:
 
 public:
     using type = decltype(TryAddRValRef<T>(0));
-    enum {
-        kDisableDeclValEvaluation = 1
-    };
+    enum { kDisableDeclValEvaluation = 1 };
 };
 
 // simd::DeclVal<T>() can only be used in unevaluated contexts such as within an
@@ -433,27 +413,18 @@ template <class T> OMNI_API typename DeclValT<T>::type DeclVal() noexcept
 }
 
 template <class T> struct IsArrayT {
-    enum {
-        value = 0
-    };
+    enum { value = 0 };
 };
 
 template <class T> struct IsArrayT<T[]> {
-    enum {
-        value = 1
-    };
+    enum { value = 1 };
 };
 
 template <class T, size_t N> struct IsArrayT<T[N]> {
-    enum {
-        value = 1
-    };
+    enum { value = 1 };
 };
 
-template <class T> static constexpr bool IsArray()
-{
-    return IsArrayT<T>::value;
-}
+template <class T> static constexpr bool IsArray() { return IsArrayT<T>::value; }
 
 template <class From, class To> class IsConvertibleT {
 private:
@@ -468,16 +439,13 @@ public:
     enum {
         value =
             (IsSame<RemoveConst<RemoveVolatile<From>>, void>() && IsSame<RemoveConst<RemoveVolatile<To>>, void>()) ||
-        (!IsArray<To>() &&
-        (IsSame<To, decltype(DeclVal<To>())>() || !IsSame<const RemoveConst<To>, RemoveConst<To>>()) &&
-        IsSame<decltype(TryConvTest<From, To>(0)), simd::SizeTag<1>>())
+            (!IsArray<To>() &&
+             (IsSame<To, decltype(DeclVal<To>())>() || !IsSame<const RemoveConst<To>, RemoveConst<To>>()) &&
+             IsSame<decltype(TryConvTest<From, To>(0)), simd::SizeTag<1>>())
     };
 };
 
-template <class From, class To> OMNI_API constexpr bool IsConvertible()
-{
-    return IsConvertibleT<From, To>::value;
-}
+template <class From, class To> OMNI_API constexpr bool IsConvertible() { return IsConvertibleT<From, To>::value; }
 
 template <class From, class To> class IsStaticCastableT {
 private:
@@ -487,15 +455,10 @@ private:
     template <class T, class U, class Arg> static simd::SizeTag<0> TryStaticCastTest(Arg);
 
 public:
-    enum {
-        value = IsSame<decltype(TryStaticCastTest<From, To>(0)), simd::SizeTag<1>>()
-    };
+    enum { value = IsSame<decltype(TryStaticCastTest<From, To>(0)), simd::SizeTag<1>>() };
 };
 
-template <class From, class To> static constexpr bool IsStaticCastable()
-{
-    return IsStaticCastableT<From, To>::value;
-}
+template <class From, class To> static constexpr bool IsStaticCastable() { return IsStaticCastableT<From, To>::value; }
 
 #define OMNI_IF_CASTABLE(From, To) simd::EnableIf<IsStaticCastable<From, To>()> * = nullptr
 
@@ -509,15 +472,10 @@ private:
     template <class T1, class T2, class Arg> static simd::SizeTag<0> TryAssignTest(Arg);
 
 public:
-    enum {
-        value = IsSame<decltype(TryAssignTest<T, From>(0)), simd::SizeTag<1>>()
-    };
+    enum { value = IsSame<decltype(TryAssignTest<T, From>(0)), simd::SizeTag<1>>() };
 };
 
-template <class T, class From> static constexpr bool IsAssignable()
-{
-    return IsAssignableT<T, From>::value;
-}
+template <class T, class From> static constexpr bool IsAssignable() { return IsAssignableT<T, From>::value; }
 
 #define OMNI_IF_ASSIGNABLE(T, From) simd::EnableIf<IsAssignable<T, From>()> * = nullptr
 
@@ -533,50 +491,23 @@ template <typename T> OMNI_API constexpr bool IsSpecialFloat()
 // -----------------------------------------------------------------------------
 // IsIntegerLaneType and IsInteger
 
-template <class T> OMNI_API constexpr bool IsIntegerLaneType()
-{
-    return false;
-}
+template <class T> OMNI_API constexpr bool IsIntegerLaneType() { return false; }
 
-template <> OMNI_INLINE constexpr bool IsIntegerLaneType<int8_t>()
-{
-    return true;
-}
+template <> OMNI_INLINE constexpr bool IsIntegerLaneType<int8_t>() { return true; }
 
-template <> OMNI_INLINE constexpr bool IsIntegerLaneType<uint8_t>()
-{
-    return true;
-}
+template <> OMNI_INLINE constexpr bool IsIntegerLaneType<uint8_t>() { return true; }
 
-template <> OMNI_INLINE constexpr bool IsIntegerLaneType<int16_t>()
-{
-    return true;
-}
+template <> OMNI_INLINE constexpr bool IsIntegerLaneType<int16_t>() { return true; }
 
-template <> OMNI_INLINE constexpr bool IsIntegerLaneType<uint16_t>()
-{
-    return true;
-}
+template <> OMNI_INLINE constexpr bool IsIntegerLaneType<uint16_t>() { return true; }
 
-template <> OMNI_INLINE constexpr bool IsIntegerLaneType<int32_t>()
-{
-    return true;
-}
+template <> OMNI_INLINE constexpr bool IsIntegerLaneType<int32_t>() { return true; }
 
-template <> OMNI_INLINE constexpr bool IsIntegerLaneType<uint32_t>()
-{
-    return true;
-}
+template <> OMNI_INLINE constexpr bool IsIntegerLaneType<uint32_t>() { return true; }
 
-template <> OMNI_INLINE constexpr bool IsIntegerLaneType<int64_t>()
-{
-    return true;
-}
+template <> OMNI_INLINE constexpr bool IsIntegerLaneType<int64_t>() { return true; }
 
-template <> OMNI_INLINE constexpr bool IsIntegerLaneType<uint64_t>()
-{
-    return true;
-}
+template <> OMNI_INLINE constexpr bool IsIntegerLaneType<uint64_t>() { return true; }
 
 namespace detail {
 template <class T> static OMNI_INLINE constexpr bool IsNonCvInteger()
@@ -585,28 +516,16 @@ template <class T> static OMNI_INLINE constexpr bool IsNonCvInteger()
     // possible for IsSame<wchar_t, uint16_t>() to be true when compiled with MSVC
     // with the /Zc:wchar_t- option.
     return IsIntegerLaneType<T>() || IsSame<T, wchar_t>() || IsSameEither<T, size_t, ptrdiff_t>() ||
-        IsSameEither<T, intptr_t, uintptr_t>();
+           IsSameEither<T, intptr_t, uintptr_t>();
 }
 
-template <> OMNI_INLINE constexpr bool IsNonCvInteger<bool>()
-{
-    return true;
-}
+template <> OMNI_INLINE constexpr bool IsNonCvInteger<bool>() { return true; }
 
-template <> OMNI_INLINE constexpr bool IsNonCvInteger<char>()
-{
-    return true;
-}
+template <> OMNI_INLINE constexpr bool IsNonCvInteger<char>() { return true; }
 
-template <> OMNI_INLINE constexpr bool IsNonCvInteger<signed char>()
-{
-    return true;
-}
+template <> OMNI_INLINE constexpr bool IsNonCvInteger<signed char>() { return true; }
 
-template <> OMNI_INLINE constexpr bool IsNonCvInteger<unsigned char>()
-{
-    return true;
-}
+template <> OMNI_INLINE constexpr bool IsNonCvInteger<unsigned char>() { return true; }
 
 template <> OMNI_INLINE constexpr bool IsNonCvInteger<short>()
 { // NOLINT
@@ -618,15 +537,9 @@ template <> OMNI_INLINE constexpr bool IsNonCvInteger<unsigned short>()
     return true;
 }
 
-template <> OMNI_INLINE constexpr bool IsNonCvInteger<int>()
-{
-    return true;
-}
+template <> OMNI_INLINE constexpr bool IsNonCvInteger<int>() { return true; }
 
-template <> OMNI_INLINE constexpr bool IsNonCvInteger<unsigned>()
-{
-    return true;
-}
+template <> OMNI_INLINE constexpr bool IsNonCvInteger<unsigned>() { return true; }
 
 template <> OMNI_INLINE constexpr bool IsNonCvInteger<long>()
 { // NOLINT
@@ -649,27 +562,15 @@ template <> OMNI_INLINE constexpr bool IsNonCvInteger<unsigned long long>()
 }
 
 #if defined(__cpp_char8_t) && __cpp_char8_t >= 201811L
-template <> OMNI_INLINE constexpr bool IsNonCvInteger<char8_t>()
-{
-    return true;
-}
+template <> OMNI_INLINE constexpr bool IsNonCvInteger<char8_t>() { return true; }
 #endif
 
-template <> OMNI_INLINE constexpr bool IsNonCvInteger<char16_t>()
-{
-    return true;
-}
+template <> OMNI_INLINE constexpr bool IsNonCvInteger<char16_t>() { return true; }
 
-template <> OMNI_INLINE constexpr bool IsNonCvInteger<char32_t>()
-{
-    return true;
-}
+template <> OMNI_INLINE constexpr bool IsNonCvInteger<char32_t>() { return true; }
 } // namespace detail
 
-template <class T> OMNI_API constexpr bool IsInteger()
-{
-    return detail::IsNonCvInteger<RemoveCvRef<T>>();
-}
+template <class T> OMNI_API constexpr bool IsInteger() { return detail::IsNonCvInteger<RemoveCvRef<T>>(); }
 
 // -----------------------------------------------------------------------------
 // BitCastScalar
@@ -679,7 +580,6 @@ template <class To, class From> OMNI_API constexpr To BitCastScalar(const From &
     CopySameSize(&val, &result);
     return result;
 }
-
 
 // ------------------------------------------------------------------------------
 // F16 lane type
@@ -714,9 +614,9 @@ struct alignas(2) bfloat16_t {
 
     constexpr bfloat16_t(const bfloat16_t &) noexcept = default;
 
-    bfloat16_t &operator = (bfloat16_t &&arg) noexcept = default;
+    bfloat16_t &operator=(bfloat16_t &&arg) noexcept = default;
 
-    bfloat16_t &operator = (const bfloat16_t &arg) noexcept = default;
+    bfloat16_t &operator=(const bfloat16_t &arg) noexcept = default;
 
 private:
     struct BF16FromU16BitsTag {};
@@ -724,10 +624,7 @@ private:
     constexpr bfloat16_t(BF16FromU16BitsTag /* tag */, uint16_t u16_bits) : bits(u16_bits) {}
 
 public:
-    static constexpr bfloat16_t FromBits(uint16_t bits)
-    {
-        return bfloat16_t(BF16FromU16BitsTag(), bits);
-    }
+    static constexpr bfloat16_t FromBits(uint16_t bits) { return bfloat16_t(BF16FromU16BitsTag(), bits); }
 };
 
 static_assert(sizeof(simd::bfloat16_t) == 2, "Wrong size of bfloat16_t");
@@ -752,7 +649,7 @@ static OMNI_INLINE OMNI_MAYBE_UNUSED constexpr uint32_t F32BitsToBF16RoundIncr(c
 static OMNI_INLINE OMNI_MAYBE_UNUSED constexpr uint16_t F32BitsToBF16Bits(const uint32_t f32_bits)
 {
     return static_cast<uint16_t>(((f32_bits + F32BitsToBF16RoundIncr(f32_bits)) >> 16) |
-        (static_cast<uint32_t>((f32_bits & 0x7FFFFFFFu) > 0x7F800000u) << 6));
+                                 (static_cast<uint32_t>((f32_bits & 0x7FFFFFFFu) > 0x7F800000u) << 6));
 }
 } // namespace detail
 
@@ -763,40 +660,34 @@ OMNI_API constexpr bfloat16_t BF16FromF32(float f)
 
 OMNI_API constexpr bfloat16_t BF16FromF64(double f64)
 {
-    return BF16FromF32(static_cast<float>(
-        BitCastScalar<double>(static_cast<uint64_t>((BitCastScalar<uint64_t>(f64) & 0xFFFFFFC000000000ULL) |
-        ((BitCastScalar<uint64_t>(f64) + 0x0000003FFFFFFFFFULL) & 0x0000004000000000ULL)))));
+    return BF16FromF32(static_cast<float>(BitCastScalar<double>(
+        static_cast<uint64_t>((BitCastScalar<uint64_t>(f64) & 0xFFFFFFC000000000ULL) |
+                              ((BitCastScalar<uint64_t>(f64) + 0x0000003FFFFFFFFFULL) & 0x0000004000000000ULL)))));
 }
 
 // More convenient to define outside bfloat16_t because these may use
 // F32FromBF16, which is defined after the struct.
 
-constexpr inline bool operator == (bfloat16_t lhs, bfloat16_t rhs) noexcept
+constexpr inline bool operator==(bfloat16_t lhs, bfloat16_t rhs) noexcept
 {
     return F32FromBF16(lhs) == F32FromBF16(rhs);
 }
 
-constexpr inline bool operator != (bfloat16_t lhs, bfloat16_t rhs) noexcept
+constexpr inline bool operator!=(bfloat16_t lhs, bfloat16_t rhs) noexcept
 {
     return F32FromBF16(lhs) != F32FromBF16(rhs);
 }
 
-constexpr inline bool operator < (bfloat16_t lhs, bfloat16_t rhs) noexcept
-{
-    return F32FromBF16(lhs) < F32FromBF16(rhs);
-}
+constexpr inline bool operator<(bfloat16_t lhs, bfloat16_t rhs) noexcept { return F32FromBF16(lhs) < F32FromBF16(rhs); }
 
-constexpr inline bool operator <= (bfloat16_t lhs, bfloat16_t rhs) noexcept
+constexpr inline bool operator<=(bfloat16_t lhs, bfloat16_t rhs) noexcept
 {
     return F32FromBF16(lhs) <= F32FromBF16(rhs);
 }
 
-constexpr inline bool operator > (bfloat16_t lhs, bfloat16_t rhs) noexcept
-{
-    return F32FromBF16(lhs) > F32FromBF16(rhs);
-}
+constexpr inline bool operator>(bfloat16_t lhs, bfloat16_t rhs) noexcept { return F32FromBF16(lhs) > F32FromBF16(rhs); }
 
-constexpr inline bool operator >= (bfloat16_t lhs, bfloat16_t rhs) noexcept
+constexpr inline bool operator>=(bfloat16_t lhs, bfloat16_t rhs) noexcept
 {
     return F32FromBF16(lhs) >= F32FromBF16(rhs);
 }
@@ -810,21 +701,13 @@ template <> struct Relations<uint8_t> {
     using Unsigned = uint8_t;
     using Signed = int8_t;
     using Wide = uint16_t;
-    enum {
-        is_signed = 0,
-        is_float = 0,
-        is_bf16 = 0
-    };
+    enum { is_signed = 0, is_float = 0, is_bf16 = 0 };
 };
 template <> struct Relations<int8_t> {
     using Unsigned = uint8_t;
     using Signed = int8_t;
     using Wide = int16_t;
-    enum {
-        is_signed = 1,
-        is_float = 0,
-        is_bf16 = 0
-    };
+    enum { is_signed = 1, is_float = 0, is_bf16 = 0 };
 };
 template <> struct Relations<uint16_t> {
     using Unsigned = uint16_t;
@@ -832,11 +715,7 @@ template <> struct Relations<uint16_t> {
     using Float = float16_t;
     using Wide = uint32_t;
     using Narrow = uint8_t;
-    enum {
-        is_signed = 0,
-        is_float = 0,
-        is_bf16 = 0
-    };
+    enum { is_signed = 0, is_float = 0, is_bf16 = 0 };
 };
 template <> struct Relations<int16_t> {
     using Unsigned = uint16_t;
@@ -844,11 +723,7 @@ template <> struct Relations<int16_t> {
     using Float = float16_t;
     using Wide = int32_t;
     using Narrow = int8_t;
-    enum {
-        is_signed = 1,
-        is_float = 0,
-        is_bf16 = 0
-    };
+    enum { is_signed = 1, is_float = 0, is_bf16 = 0 };
 };
 template <> struct Relations<uint32_t> {
     using Unsigned = uint32_t;
@@ -856,11 +731,7 @@ template <> struct Relations<uint32_t> {
     using Float = float;
     using Wide = uint64_t;
     using Narrow = uint16_t;
-    enum {
-        is_signed = 0,
-        is_float = 0,
-        is_bf16 = 0
-    };
+    enum { is_signed = 0, is_float = 0, is_bf16 = 0 };
 };
 template <> struct Relations<int32_t> {
     using Unsigned = uint32_t;
@@ -868,11 +739,7 @@ template <> struct Relations<int32_t> {
     using Float = float;
     using Wide = int64_t;
     using Narrow = int16_t;
-    enum {
-        is_signed = 1,
-        is_float = 0,
-        is_bf16 = 0
-    };
+    enum { is_signed = 1, is_float = 0, is_bf16 = 0 };
 };
 template <> struct Relations<uint64_t> {
     using Unsigned = uint64_t;
@@ -880,52 +747,32 @@ template <> struct Relations<uint64_t> {
     using Float = double;
     using Wide = uint128_t;
     using Narrow = uint32_t;
-    enum {
-        is_signed = 0,
-        is_float = 0,
-        is_bf16 = 0
-    };
+    enum { is_signed = 0, is_float = 0, is_bf16 = 0 };
 };
 template <> struct Relations<int64_t> {
     using Unsigned = uint64_t;
     using Signed = int64_t;
     using Float = double;
     using Narrow = int32_t;
-    enum {
-        is_signed = 1,
-        is_float = 0,
-        is_bf16 = 0
-    };
+    enum { is_signed = 1, is_float = 0, is_bf16 = 0 };
 };
 template <> struct Relations<uint128_t> {
     using Unsigned = uint128_t;
     using Narrow = uint64_t;
-    enum {
-        is_signed = 0,
-        is_float = 0,
-        is_bf16 = 0
-    };
+    enum { is_signed = 0, is_float = 0, is_bf16 = 0 };
 };
 template <> struct Relations<float16_t> {
     using Unsigned = uint16_t;
     using Signed = int16_t;
     using Float = float16_t;
     using Wide = float;
-    enum {
-        is_signed = 1,
-        is_float = 1,
-        is_bf16 = 0
-    };
+    enum { is_signed = 1, is_float = 1, is_bf16 = 0 };
 };
 template <> struct Relations<bfloat16_t> {
     using Unsigned = uint16_t;
     using Signed = int16_t;
     using Wide = float;
-    enum {
-        is_signed = 1,
-        is_float = 1,
-        is_bf16 = 1
-    };
+    enum { is_signed = 1, is_float = 1, is_bf16 = 1 };
 };
 template <> struct Relations<float> {
     using Unsigned = uint32_t;
@@ -933,22 +780,14 @@ template <> struct Relations<float> {
     using Float = float;
     using Wide = double;
     using Narrow = float16_t;
-    enum {
-        is_signed = 1,
-        is_float = 1,
-        is_bf16 = 0
-    };
+    enum { is_signed = 1, is_float = 1, is_bf16 = 0 };
 };
 template <> struct Relations<double> {
     using Unsigned = uint64_t;
     using Signed = int64_t;
     using Float = double;
     using Narrow = float;
-    enum {
-        is_signed = 1,
-        is_float = 1,
-        is_bf16 = 0
-    };
+    enum { is_signed = 1, is_float = 1, is_bf16 = 0 };
 };
 
 template <size_t N> struct TypeFromSize;
@@ -1013,10 +852,7 @@ constexpr auto IsFloatTag() -> simd::SizeTag<(R::is_float ? 0x200 : 0x400)>
 // ------------------------------------------------------------------------------
 // Type traits
 
-template <typename T> OMNI_API constexpr bool IsFloat3264()
-{
-    return IsSameEither<RemoveCvRef<T>, float, double>();
-}
+template <typename T> OMNI_API constexpr bool IsFloat3264() { return IsSameEither<RemoveCvRef<T>, float, double>(); }
 
 template <typename T> OMNI_API constexpr bool IsFloat()
 {
@@ -1025,35 +861,17 @@ template <typename T> OMNI_API constexpr bool IsFloat()
     return IsSame<RemoveCvRef<T>, float16_t>() || IsFloat3264<T>();
 }
 
-template <typename T> OMNI_API constexpr bool IsSigned()
-{
-    return static_cast<T>(0) > static_cast<T>(-1);
-}
+template <typename T> OMNI_API constexpr bool IsSigned() { return static_cast<T>(0) > static_cast<T>(-1); }
 
-template <> constexpr bool IsSigned<float16_t>()
-{
-    return true;
-}
+template <> constexpr bool IsSigned<float16_t>() { return true; }
 
-template <> constexpr bool IsSigned<bfloat16_t>()
-{
-    return true;
-}
+template <> constexpr bool IsSigned<bfloat16_t>() { return true; }
 
-template <> constexpr bool IsSigned<simd::uint128_t>()
-{
-    return false;
-}
+template <> constexpr bool IsSigned<simd::uint128_t>() { return false; }
 
-template <> constexpr bool IsSigned<simd::K64V64>()
-{
-    return false;
-}
+template <> constexpr bool IsSigned<simd::K64V64>() { return false; }
 
-template <> constexpr bool IsSigned<simd::K32V32>()
-{
-    return false;
-}
+template <> constexpr bool IsSigned<simd::K32V32>() { return false; }
 
 template <typename T, bool = IsInteger<T>() && !IsIntegerLaneType<T>()> struct MakeLaneTypeIfIntegerT {
     using type = T;
@@ -1082,67 +900,40 @@ template <typename T> OMNI_API constexpr T LimitsMin()
 // Largest/smallest representable value (integer or float). This naming avoids
 // confusion with numeric_limits<float>::min() (the smallest positive value).
 // Cannot be constexpr because we use CopySameSize for [b]float16_t.
-template <typename T> OMNI_API constexpr T LowestValue()
-{
-    return LimitsMin<T>();
-}
+template <typename T> OMNI_API constexpr T LowestValue() { return LimitsMin<T>(); }
 
 template <> OMNI_INLINE constexpr bfloat16_t LowestValue<bfloat16_t>()
 {
-    return bfloat16_t::FromBits(uint16_t{ 0xFF7Fu }); // -1.1111111 x 2^127
+    return bfloat16_t::FromBits(uint16_t{0xFF7Fu}); // -1.1111111 x 2^127
 }
 
-template <> OMNI_INLINE constexpr float LowestValue<float>()
-{
-    return -3.402823466e+38F;
-}
+template <> OMNI_INLINE constexpr float LowestValue<float>() { return -3.402823466e+38F; }
 
-template <> OMNI_INLINE constexpr double LowestValue<double>()
-{
-    return -1.7976931348623158e+308;
-}
+template <> OMNI_INLINE constexpr double LowestValue<double>() { return -1.7976931348623158e+308; }
 
-template <typename T> OMNI_API constexpr T HighestValue()
-{
-    return LimitsMax<T>();
-}
+template <typename T> OMNI_API constexpr T HighestValue() { return LimitsMax<T>(); }
 
 template <> OMNI_INLINE constexpr bfloat16_t HighestValue<bfloat16_t>()
 {
-    return bfloat16_t::FromBits(uint16_t{ 0x7F7Fu }); // 1.1111111 x 2^127
+    return bfloat16_t::FromBits(uint16_t{0x7F7Fu}); // 1.1111111 x 2^127
 }
 
-template <> OMNI_INLINE constexpr float HighestValue<float>()
-{
-    return 3.402823466e+38F;
-}
+template <> OMNI_INLINE constexpr float HighestValue<float>() { return 3.402823466e+38F; }
 
-template <> OMNI_INLINE constexpr double HighestValue<double>()
-{
-    return 1.7976931348623158e+308;
-}
+template <> OMNI_INLINE constexpr double HighestValue<double>() { return 1.7976931348623158e+308; }
 
 // Difference between 1.0 and the next representable value. Equal to
 // 1 / (1ULL << MantissaBits<T>()), but hard-coding ensures precision.
-template <typename T> OMNI_API constexpr T Epsilon()
-{
-    return 1;
-}
+template <typename T> OMNI_API constexpr T Epsilon() { return 1; }
 
 template <> OMNI_INLINE constexpr bfloat16_t Epsilon<bfloat16_t>()
 {
-    return bfloat16_t::FromBits(uint16_t{ 0x3C00u }); // 0.0078125
+    return bfloat16_t::FromBits(uint16_t{0x3C00u}); // 0.0078125
 }
 
-template <> OMNI_INLINE constexpr float Epsilon<float>()
-{
-    return 1.192092896e-7f;
-}
+template <> OMNI_INLINE constexpr float Epsilon<float>() { return 1.192092896e-7f; }
 
-template <> OMNI_INLINE constexpr double Epsilon<double>()
-{
-    return 2.2204460492503131e-16;
-}
+template <> OMNI_INLINE constexpr double Epsilon<double>() { return 2.2204460492503131e-16; }
 
 // Returns width in bits of the mantissa field in IEEE binary16/32/64.
 template <typename T> constexpr int MantissaBits()
@@ -1151,50 +942,32 @@ template <typename T> constexpr int MantissaBits()
     return 0;
 }
 
-template <> constexpr int MantissaBits<bfloat16_t>()
-{
-    return 7;
-}
+template <> constexpr int MantissaBits<bfloat16_t>() { return 7; }
 
-template <> constexpr int MantissaBits<float16_t>()
-{
-    return 10;
-}
+template <> constexpr int MantissaBits<float16_t>() { return 10; }
 
-template <> constexpr int MantissaBits<float>()
-{
-    return 23;
-}
+template <> constexpr int MantissaBits<float>() { return 23; }
 
-template <> constexpr int MantissaBits<double>()
-{
-    return 52;
-}
+template <> constexpr int MantissaBits<double>() { return 52; }
 
 // Returns the (left-shifted by one bit) IEEE binary16/32/64 representation with
 // the largest possible (biased) exponent field. Used by IsInf.
 template <typename T> constexpr MakeSigned<T> MaxExponentTimes2()
 {
-    return -(MakeSigned<T>{ 1 } << (MantissaBits<T>() + 1));
+    return -(MakeSigned<T>{1} << (MantissaBits<T>() + 1));
 }
 
 // Returns bitmask of the sign bit in IEEE binary16/32/64.
-template <typename T> constexpr MakeUnsigned<T> SignMask()
-{
-    return MakeUnsigned<T>{ 1 } << (sizeof(T) * 8 - 1);
-}
+template <typename T> constexpr MakeUnsigned<T> SignMask() { return MakeUnsigned<T>{1} << (sizeof(T) * 8 - 1); }
 
 // Returns bitmask of the exponent field in IEEE binary16/32/64.
 template <typename T> constexpr MakeUnsigned<T> ExponentMask()
 {
-    return (~(MakeUnsigned<T>{ 1 } << MantissaBits<T>()) + 1) & static_cast<MakeUnsigned<T>>(~SignMask<T>());
+    return (~(MakeUnsigned<T>{1} << MantissaBits<T>()) + 1) & static_cast<MakeUnsigned<T>>(~SignMask<T>());
 }
 
 // Returns bitmask of the mantissa field in IEEE binary16/32/64.
-template <typename T> constexpr MakeUnsigned<T> MantissaMask()
-{
-    return (MakeUnsigned<T>{ 1 } << MantissaBits<T>()) - 1;
-}
+template <typename T> constexpr MakeUnsigned<T> MantissaMask() { return (MakeUnsigned<T>{1} << MantissaBits<T>()) - 1; }
 
 // Returns 1 << mantissa_bits as a floating-point number. All integers whose
 // absolute value are less than this can be represented exactly.
@@ -1206,7 +979,7 @@ template <typename T> OMNI_INLINE constexpr T MantissaEnd()
 
 template <> OMNI_INLINE constexpr bfloat16_t MantissaEnd<bfloat16_t>()
 {
-    return bfloat16_t::FromBits(uint16_t{ 0x4300u }); // 1.0 x 2^7
+    return bfloat16_t::FromBits(uint16_t{0x4300u}); // 1.0 x 2^7
 }
 
 template <> OMNI_INLINE constexpr float MantissaEnd<float>()
@@ -1230,32 +1003,31 @@ template <typename T> constexpr int ExponentBits()
 // Returns largest value of the biased exponent field in IEEE binary16/32/64,
 // right-shifted so that the LSB is bit zero. Example: 0xFF for float.
 // This is expressed as a signed integer for more efficient comparison.
-template <typename T> constexpr MakeSigned<T> MaxExponentField()
-{
-    return (MakeSigned<T>{ 1 } << ExponentBits<T>()) - 1;
-}
+template <typename T> constexpr MakeSigned<T> MaxExponentField() { return (MakeSigned<T>{1} << ExponentBits<T>()) - 1; }
 
 // ------------------------------------------------------------------------------
 // Additional F16/BF16 operators
-#define OMNI_RHS_SPECIAL_FLOAT_ARITH_OP(op, op_func, T2)                                                           \
-    template <typename T1,                                                                                         \
-        simd::EnableIf<simd::IsInteger<RemoveCvRef<T1>>() || simd::IsFloat3264<RemoveCvRef<T1>>()> * = nullptr,    \
-        typename RawResultT = decltype(DeclVal<T1>() op DeclVal<T2::Native>()),                                    \
-        typename ResultT = detail::NativeSpecialFloatToWrapper<RawResultT>, OMNI_IF_CASTABLE(RawResultT, ResultT)> \
-    static OMNI_INLINE constexpr ResultT op_func(T1 a, T2 b) noexcept                                              \
-    {                                                                                                              \
-        return static_cast<ResultT>(a op b.native);                                                                \
+#define OMNI_RHS_SPECIAL_FLOAT_ARITH_OP(op, op_func, T2)                                                               \
+    template <typename T1,                                                                                             \
+              simd::EnableIf<simd::IsInteger<RemoveCvRef<T1>>() || simd::IsFloat3264<RemoveCvRef<T1>>()> * = nullptr,  \
+              typename RawResultT = decltype(DeclVal<T1>() op DeclVal<T2::Native>()),                                  \
+              typename ResultT = detail::NativeSpecialFloatToWrapper<RawResultT>,                                      \
+              OMNI_IF_CASTABLE(RawResultT, ResultT)>                                                                   \
+    static OMNI_INLINE constexpr ResultT op_func(T1 a, T2 b) noexcept                                                  \
+    {                                                                                                                  \
+        return static_cast<ResultT>(a op b.native);                                                                    \
     }
 
-#define OMNI_SPECIAL_FLOAT_CMP_AGAINST_NON_SPECIAL_OP(op, op_func, T1)                                             \
-    OMNI_RHS_SPECIAL_FLOAT_ARITH_OP(op, op_func, T1)                                                               \
-    template <typename T2,                                                                                         \
-        simd::EnableIf<simd::IsInteger<RemoveCvRef<T2>>() || simd::IsFloat3264<RemoveCvRef<T2>>()> * = nullptr,    \
-        typename RawResultT = decltype(DeclVal<T1::Native>() op DeclVal<T2>()),                                    \
-        typename ResultT = detail::NativeSpecialFloatToWrapper<RawResultT>, OMNI_IF_CASTABLE(RawResultT, ResultT)> \
-    static OMNI_INLINE constexpr ResultT op_func(T1 a, T2 b) noexcept                                              \
-    {                                                                                                              \
-        return static_cast<ResultT>(a.native op b);                                                                \
+#define OMNI_SPECIAL_FLOAT_CMP_AGAINST_NON_SPECIAL_OP(op, op_func, T1)                                                 \
+    OMNI_RHS_SPECIAL_FLOAT_ARITH_OP(op, op_func, T1)                                                                   \
+    template <typename T2,                                                                                             \
+              simd::EnableIf<simd::IsInteger<RemoveCvRef<T2>>() || simd::IsFloat3264<RemoveCvRef<T2>>()> * = nullptr,  \
+              typename RawResultT = decltype(DeclVal<T1::Native>() op DeclVal<T2>()),                                  \
+              typename ResultT = detail::NativeSpecialFloatToWrapper<RawResultT>,                                      \
+              OMNI_IF_CASTABLE(RawResultT, ResultT)>                                                                   \
+    static OMNI_INLINE constexpr ResultT op_func(T1 a, T2 b) noexcept                                                  \
+    {                                                                                                                  \
+        return static_cast<ResultT>(a.native op b);                                                                    \
     }
 
 #undef OMNI_RHS_SPECIAL_FLOAT_ARITH_OP
@@ -1273,14 +1045,14 @@ OMNI_API float F32FromBF16Mem(const void *ptr)
 
 // For casting from TFrom to TTo
 template <typename TTo, typename TFrom, OMNI_IF_NOT_SPECIAL_FLOAT(TTo), OMNI_IF_NOT_SPECIAL_FLOAT(TFrom),
-    OMNI_IF_NOT_SAME(TTo, TFrom)>
+          OMNI_IF_NOT_SAME(TTo, TFrom)>
 OMNI_API constexpr TTo ConvertScalarTo(const TFrom in)
 {
     return static_cast<TTo>(in);
 }
 
 template <typename TTo, typename TFrom, OMNI_IF_BF16(TTo), OMNI_IF_NOT_SPECIAL_FLOAT(TFrom),
-    OMNI_IF_NOT_SAME(TFrom, double)>
+          OMNI_IF_NOT_SAME(TFrom, double)>
 OMNI_API constexpr TTo ConvertScalarTo(const TFrom in)
 {
     return BF16FromF32(static_cast<float>(in));
@@ -1304,28 +1076,16 @@ OMNI_API constexpr TTo ConvertScalarTo(TFrom in)
 }
 
 // Same: return unchanged
-template <typename TTo> OMNI_API constexpr TTo ConvertScalarTo(TTo in)
-{
-    return in;
-}
+template <typename TTo> OMNI_API constexpr TTo ConvertScalarTo(TTo in) { return in; }
 
 // ------------------------------------------------------------------------------
 // Helper functions
 
-template <typename T1, typename T2> constexpr inline T1 DivCeil(T1 a, T2 b)
-{
-    return (a + b - 1) / b;
-}
+template <typename T1, typename T2> constexpr inline T1 DivCeil(T1 a, T2 b) { return (a + b - 1) / b; }
 
-constexpr inline size_t RoundUpTo(size_t what, size_t align)
-{
-    return DivCeil(what, align) * align;
-}
+constexpr inline size_t RoundUpTo(size_t what, size_t align) { return DivCeil(what, align) * align; }
 
-constexpr inline size_t RoundDownTo(size_t what, size_t align)
-{
-    return what - (what % align);
-}
+constexpr inline size_t RoundDownTo(size_t what, size_t align) { return what - (what % align); }
 
 namespace detail {
 template <class T> static OMNI_INLINE constexpr T ScalarShr(simd::UnsignedTag /* type_tag */, T val, int shift_amt)
@@ -1337,8 +1097,8 @@ template <class T> static OMNI_INLINE constexpr T ScalarShr(simd::UnsignedTag /*
 template <class T> static OMNI_INLINE constexpr T ScalarShr(simd::SignedTag /* type_tag */, T val, int shift_amt)
 {
     using TU = MakeUnsigned<MakeLaneTypeIfInteger<T>>;
-    return static_cast<T>((val < 0) ? static_cast<TU>(~(static_cast<TU>(~static_cast<TU>(val)) >> shift_amt)) :
-                                      static_cast<TU>(static_cast<TU>(val) >> shift_amt));
+    return static_cast<T>((val < 0) ? static_cast<TU>(~(static_cast<TU>(~static_cast<TU>(val)) >> shift_amt))
+                                    : static_cast<TU>(static_cast<TU>(val) >> shift_amt));
 }
 } // namespace detail
 
@@ -1350,37 +1110,25 @@ template <class T> static OMNI_INLINE constexpr T ScalarShr(simd::SignedTag /* t
 template <class T, OMNI_IF_INTEGER(RemoveCvRef<T>)> OMNI_API constexpr RemoveCvRef<T> ScalarShr(T val, int shift_amt)
 {
     using NonCvRefT = RemoveCvRef<T>;
-    return detail::ScalarShr(simd::SizeTag<(
-        (IsSigned<NonCvRefT>() && (LimitsMin<NonCvRefT>() >> (sizeof(T) * 8 - 1)) != static_cast<NonCvRefT>(-1)) ?
-        0x100 :
-        0)>(),
-        static_cast<NonCvRefT>(val), shift_amt);
+    return detail::ScalarShr(simd::SizeTag<((IsSigned<NonCvRefT>() && (LimitsMin<NonCvRefT>() >> (sizeof(T) * 8 - 1)) !=
+                                                                          static_cast<NonCvRefT>(-1))
+                                                ? 0x100
+                                                : 0)>(),
+                             static_cast<NonCvRefT>(val), shift_amt);
 }
 
 // Undefined results for x == 0.
-OMNI_API size_t Num0BitsBelowLS1Bit_Nonzero32(const uint32_t x)
-{
-    return static_cast<size_t>(__builtin_ctz(x));
-}
+OMNI_API size_t Num0BitsBelowLS1Bit_Nonzero32(const uint32_t x) { return static_cast<size_t>(__builtin_ctz(x)); }
 
-OMNI_API size_t Num0BitsBelowLS1Bit_Nonzero64(const uint64_t x)
-{
-    return static_cast<size_t>(__builtin_ctzll(x));
-}
+OMNI_API size_t Num0BitsBelowLS1Bit_Nonzero64(const uint64_t x) { return static_cast<size_t>(__builtin_ctzll(x)); }
 
 // Undefined results for x == 0.
-OMNI_API size_t Num0BitsAboveMS1Bit_Nonzero32(const uint32_t x)
-{
-    return static_cast<size_t>(__builtin_clz(x));
-}
+OMNI_API size_t Num0BitsAboveMS1Bit_Nonzero32(const uint32_t x) { return static_cast<size_t>(__builtin_clz(x)); }
 
-OMNI_API size_t Num0BitsAboveMS1Bit_Nonzero64(const uint64_t x)
-{
-    return static_cast<size_t>(__builtin_clzll(x));
-}
+OMNI_API size_t Num0BitsAboveMS1Bit_Nonzero64(const uint64_t x) { return static_cast<size_t>(__builtin_clzll(x)); }
 
 template <class T, OMNI_IF_INTEGER(RemoveCvRef<T>),
-    OMNI_IF_T_SIZE_ONE_OF(RemoveCvRef<T>, (1 << 1) | (1 << 2) | (1 << 4))>
+          OMNI_IF_T_SIZE_ONE_OF(RemoveCvRef<T>, (1 << 1) | (1 << 2) | (1 << 4))>
 OMNI_API size_t PopCount(T x)
 {
     uint32_t u32_x = static_cast<uint32_t>(static_cast<UnsignedFromSize<sizeof(RemoveCvRef<T>)>>(x));
@@ -1398,12 +1146,12 @@ template <class T, OMNI_IF_INTEGER(RemoveCvRef<T>), OMNI_IF_T_SIZE(RemoveCvRef<T
 // what is still mismatched despite all the casts.
 template <typename TI> constexpr size_t FloorLog2(TI x)
 {
-    return x == TI{ 1 } ? 0 : static_cast<size_t>(FloorLog2(static_cast<TI>(x >> 1)) + 1);
+    return x == TI{1} ? 0 : static_cast<size_t>(FloorLog2(static_cast<TI>(x >> 1)) + 1);
 }
 
 template <typename TI> constexpr size_t CeilLog2(TI x)
 {
-    return x == TI{ 1 } ? 0 : static_cast<size_t>(FloorLog2(static_cast<TI>(x - 1)) + 1);
+    return x == TI{1} ? 0 : static_cast<size_t>(FloorLog2(static_cast<TI>(x - 1)) + 1);
 }
 
 template <typename T, typename T2, OMNI_IF_FLOAT(T), OMNI_IF_NOT_SPECIAL_FLOAT(T)>
@@ -1423,7 +1171,7 @@ template <typename T, typename T2, OMNI_IF_NOT_FLOAT(T)> OMNI_INLINE constexpr T
     using TU = MakeUnsigned<T>;
     return static_cast<T>(static_cast<TU>(
         static_cast<unsigned long long>(static_cast<unsigned long long>(t) + static_cast<unsigned long long>(n)) &
-        uint64_t{ simd::LimitsMax<TU>() }));
+        uint64_t{simd::LimitsMax<TU>()}));
 }
 
 // 64 x 64 = 128 bit multiplication
@@ -1441,7 +1189,6 @@ OMNI_API int64_t Mul128(int64_t a, int64_t b, int64_t *OMNI_RESTRICT upper)
     return (int64_t)(product & 0xFFFFFFFFFFFFFFFFULL);
 }
 
-
 namespace detail {
 template <typename T> static OMNI_INLINE constexpr T ScalarAbs(simd::FloatTag /* tag */, T val)
 {
@@ -1457,13 +1204,10 @@ template <typename T> static OMNI_INLINE constexpr T ScalarAbs(simd::SpecialTag 
 template <typename T> static OMNI_INLINE constexpr T ScalarAbs(simd::SignedTag /* tag */, T val)
 {
     using TU = MakeUnsigned<T>;
-    return (val < T{ 0 }) ? static_cast<T>(TU{ 0 } - static_cast<TU>(val)) : val;
+    return (val < T{0}) ? static_cast<T>(TU{0} - static_cast<TU>(val)) : val;
 }
 
-template <typename T> static OMNI_INLINE constexpr T ScalarAbs(simd::UnsignedTag /* tag */, T val)
-{
-    return val;
-}
+template <typename T> static OMNI_INLINE constexpr T ScalarAbs(simd::UnsignedTag /* tag */, T val) { return val; }
 } // namespace detail
 
 template <typename T> OMNI_API constexpr RemoveCvRef<T> ScalarAbs(T val)
@@ -1511,7 +1255,7 @@ template <typename T> OMNI_API constexpr RemoveCvRef<T> ScalarCopySign(T magn, T
     using TF = RemoveCvRef<detail::NativeSpecialFloatToWrapper<RemoveCvRef<T>>>;
     using TU = MakeUnsigned<TF>;
     return BitCastScalar<TF>(static_cast<TU>((BitCastScalar<TU>(static_cast<TF>(magn)) & (~SignMask<TF>())) |
-        (BitCastScalar<TU>(static_cast<TF>(sign)) & SignMask<TF>())));
+                                             (BitCastScalar<TU>(static_cast<TF>(sign)) & SignMask<TF>())));
 }
 
 template <typename T> OMNI_API constexpr bool ScalarSignBit(T val)
@@ -1533,6 +1277,6 @@ template <class T> OMNI_API void PreventElision(T &&output)
 #define OMNI_IS_LITTLE_ENDIAN 1
 #define OMNI_ARCH_ARM_A64 1
 #define OMNI_IF_CONSTEXPR if constexpr
-} // namespace omni
+} // namespace simd
 
 #endif // OMNI_BASE_H_

@@ -1,7 +1,20 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2025-2025. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ */
+
+/*
  * Description: JNI Vector Operations Source File
  */
+
 #ifndef OMNI_RUNTIME_DATA_TYPE_UTIL_H
 #define OMNI_RUNTIME_DATA_TYPE_UTIL_H
 
@@ -15,7 +28,6 @@ using namespace omniruntime::type;
 
 class DataTypeUtil {
 public:
-
     static jint GetDataTypeId(JNIEnv *env, jobject jDataType)
     {
         jclass dataTypeClass = env->GetObjectClass(jDataType);
@@ -42,14 +54,16 @@ public:
     static jobjectArray GetContainerFieldTypes(JNIEnv *env, jobject jDataType)
     {
         jclass containerTypeClass = env->GetObjectClass(jDataType);
-        jmethodID getFieldTypesMethod = env->GetMethodID(containerTypeClass, "getFieldTypes", "()[Lnova/hetu/omniruntime/type/DataType;");
-        return (jobjectArray) env->CallObjectMethod(jDataType, getFieldTypesMethod);
+        jmethodID getFieldTypesMethod =
+            env->GetMethodID(containerTypeClass, "getFieldTypes", "()[Lnova/hetu/omniruntime/type/DataType;");
+        return (jobjectArray)env->CallObjectMethod(jDataType, getFieldTypesMethod);
     }
 
     static void GetArrayElementType(JNIEnv *env, jobject jDataType, jobject *elementType)
     {
         jclass arrayTypeClass = env->GetObjectClass(jDataType);
-        jmethodID getElementTypeMethod = env->GetMethodID(arrayTypeClass, "getChild", "()Lnova/hetu/omniruntime/type/DataType;");
+        jmethodID getElementTypeMethod =
+            env->GetMethodID(arrayTypeClass, "getChild", "()Lnova/hetu/omniruntime/type/DataType;");
         *elementType = env->CallObjectMethod(jDataType, getElementTypeMethod);
     }
 
@@ -59,16 +73,11 @@ public:
         DataTypeId dataTypeId = static_cast<DataTypeId>(id);
 
         switch (dataTypeId) {
-            case OMNI_INT:
-                return std::make_shared<IntDataType>();
-            case OMNI_LONG:
-                return std::make_shared<LongDataType>();
-            case OMNI_DOUBLE:
-                return std::make_shared<DoubleDataType>();
-            case OMNI_BOOLEAN:
-                return std::make_shared<BooleanDataType>();
-            case OMNI_SHORT:
-                return std::make_shared<ShortDataType>();
+            case OMNI_INT: return std::make_shared<IntDataType>();
+            case OMNI_LONG: return std::make_shared<LongDataType>();
+            case OMNI_DOUBLE: return std::make_shared<DoubleDataType>();
+            case OMNI_BOOLEAN: return std::make_shared<BooleanDataType>();
+            case OMNI_SHORT: return std::make_shared<ShortDataType>();
             case OMNI_DECIMAL64: {
                 jint precision;
                 jint scale;
@@ -108,8 +117,7 @@ public:
                 env->DeleteLocalRef(jElementType);
                 return std::make_shared<ArrayType>(elementType);
             }
-            default:
-                return std::make_shared<DataType>(dataTypeId);
+            default: return std::make_shared<DataType>(dataTypeId);
         }
     }
 
@@ -130,12 +138,12 @@ public:
                     env->DeleteLocalRef(jDataType);
                     throw omniruntime::exception::OmniException("EXPRESSION_NOT_SUPPORT",
                                                                 "Failed to convert DataType at index " +
-                                                                std::to_string(i) + ": " + e.what());
+                                                                    std::to_string(i) + ": " + e.what());
                 } catch (const std::exception &e) {
                     env->DeleteLocalRef(jDataType);
                     throw omniruntime::exception::OmniException("EXPRESSION_NOT_SUPPORT",
                                                                 "Std exception occurred at index " + std::to_string(i) +
-                                                                ": " + e.what());
+                                                                    ": " + e.what());
                 }
             } else {
                 throw omniruntime::exception::OmniException("EXPRESSION_NOT_SUPPORT",

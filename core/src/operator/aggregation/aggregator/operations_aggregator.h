@@ -1,7 +1,20 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2021-2023. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ */
+
+/*
  * Description: Inner supported aggregators header
  */
+
 #pragma once
 #include "operator/aggregation/definitions.h"
 
@@ -29,7 +42,7 @@ VECTORIZE_LOOP FAST_MATH NO_INLINE void Add(OUT *res_, FLAG &flag_, const IN *__
 
 template <typename IN, typename OUT, typename FLAG, void (*OP)(OUT *, FLAG &, const IN &, const int64_t)>
 VECTORIZE_LOOP FAST_MATH NO_INLINE void AddDict(OUT *res_, FLAG &flag_, const IN *__restrict ptr, const size_t rowCount,
-    const int32_t *__restrict indexMap)
+                                                const int32_t *__restrict indexMap)
 {
     if (rowCount > 0) {
 #ifdef DEBUG
@@ -53,9 +66,9 @@ VECTORIZE_LOOP FAST_MATH NO_INLINE void AddDict(OUT *res_, FLAG &flag_, const IN
 }
 
 template <typename IN, typename OUT, typename FLAG,
-    void (*OP)(OUT *, FLAG &, const IN &, const int64_t, const uint8_t &)>
+          void (*OP)(OUT *, FLAG &, const IN &, const int64_t, const uint8_t &)>
 VECTORIZE_LOOP FAST_MATH NO_INLINE void AddConditional(OUT *res_, FLAG &flag_, const IN *__restrict ptr,
-    const size_t rowCount, const NullsHelper &condition)
+                                                       const size_t rowCount, const NullsHelper &condition)
 {
     if (rowCount > 0) {
 #ifdef DEBUG
@@ -76,9 +89,10 @@ VECTORIZE_LOOP FAST_MATH NO_INLINE void AddConditional(OUT *res_, FLAG &flag_, c
 }
 
 template <typename IN, typename OUT, typename FLAG,
-    void (*OP)(OUT *, FLAG &, const IN &, const int64_t, const uint8_t &)>
+          void (*OP)(OUT *, FLAG &, const IN &, const int64_t, const uint8_t &)>
 VECTORIZE_LOOP FAST_MATH NO_INLINE void AddDictConditional(OUT *res_, FLAG &flag_, const IN *__restrict ptr,
-    const size_t rowCount, const NullsHelper &condition, const int32_t *__restrict indexMap)
+                                                           const size_t rowCount, const NullsHelper &condition,
+                                                           const int32_t *__restrict indexMap)
 {
     if (rowCount > 0) {
 #ifdef DEBUG
@@ -105,7 +119,7 @@ VECTORIZE_LOOP FAST_MATH NO_INLINE void AddDictConditional(OUT *res_, FLAG &flag
 // following xx_AVG apis have another important parameter cntPtr, all operation depend on this param
 template <typename IN, typename OUT, void (*OP)(OUT *, int64_t &, const IN &, const int64_t)>
 VECTORIZE_LOOP FAST_MATH NO_INLINE void AddAvg(OUT *res_, int64_t &flag_, const IN *__restrict ptr,
-    const int64_t *__restrict cntPtr, const size_t rowCount)
+                                               const int64_t *__restrict cntPtr, const size_t rowCount)
 {
     if (rowCount > 0) {
 #ifdef DEBUG
@@ -126,7 +140,7 @@ VECTORIZE_LOOP FAST_MATH NO_INLINE void AddAvg(OUT *res_, int64_t &flag_, const 
             if (cntPtr[i] > 0) {
                 OP(&res, flag, ptr[i], cntPtr[i]);
             } else if (cntPtr[i] < 0) {
-                // overflow in last stage, no need to calculte
+                // overflow in last stage, no need to calculate
                 flag = -1;
                 break;
             }
@@ -139,7 +153,8 @@ VECTORIZE_LOOP FAST_MATH NO_INLINE void AddAvg(OUT *res_, int64_t &flag_, const 
 
 template <typename IN, typename OUT, void (*OP)(OUT *, int64_t &, const IN &, const int64_t)>
 VECTORIZE_LOOP FAST_MATH NO_INLINE void AddDictAvg(OUT *res_, int64_t &flag_, const IN *__restrict ptr,
-    const int64_t *__restrict cntPtr, const size_t rowCount, const int32_t *__restrict indexMap)
+                                                   const int64_t *__restrict cntPtr, const size_t rowCount,
+                                                   const int32_t *__restrict indexMap)
 {
     if (rowCount > 0) {
 #ifdef DEBUG
@@ -170,7 +185,8 @@ VECTORIZE_LOOP FAST_MATH NO_INLINE void AddDictAvg(OUT *res_, int64_t &flag_, co
 
 template <typename IN, typename OUT, void (*OP)(OUT *, int64_t &, const IN &, const int64_t, const uint8_t &)>
 VECTORIZE_LOOP FAST_MATH NO_INLINE void AddConditionalAvg(OUT *res_, int64_t &flag_, const IN *__restrict ptr,
-    const int64_t *__restrict cntPtr, const size_t rowCount, const NullsHelper &condition)
+                                                          const int64_t *__restrict cntPtr, const size_t rowCount,
+                                                          const NullsHelper &condition)
 {
     if (rowCount > 0) {
 #ifdef DEBUG
@@ -201,9 +217,9 @@ VECTORIZE_LOOP FAST_MATH NO_INLINE void AddConditionalAvg(OUT *res_, int64_t &fl
 }
 
 template <typename IN, typename OUT, void (*OP)(OUT *, int64_t &, const IN &, const int64_t, const uint8_t &)>
-VECTORIZE_LOOP FAST_MATH NO_INLINE void AddDictConditionalAvg(OUT *res_, int64_t &flag_, const IN *__restrict ptr,
-    const int64_t *__restrict cntPtr, const size_t rowCount, const NullsHelper &condition,
-    const int32_t *__restrict indexMap)
+VECTORIZE_LOOP FAST_MATH NO_INLINE void
+AddDictConditionalAvg(OUT *res_, int64_t &flag_, const IN *__restrict ptr, const int64_t *__restrict cntPtr,
+                      const size_t rowCount, const NullsHelper &condition, const int32_t *__restrict indexMap)
 {
     if (rowCount > 0) {
 #ifdef DEBUG
@@ -232,9 +248,9 @@ VECTORIZE_LOOP FAST_MATH NO_INLINE void AddDictConditionalAvg(OUT *res_, int64_t
     }
 }
 
-template<void (*OP)(double &, double &, double &, const double &)>
+template <void (*OP)(double &, double &, double &, const double &)>
 VECTORIZE_LOOP FAST_MATH NO_INLINE void AddSamp(double &__restrict mean_, double &__restrict m2, double &cnt_,
-    const double *__restrict ptr, const size_t rowCount)
+                                                const double *__restrict ptr, const size_t rowCount)
 {
     if (rowCount > 0) {
 #ifdef DEBUG
@@ -249,9 +265,10 @@ VECTORIZE_LOOP FAST_MATH NO_INLINE void AddSamp(double &__restrict mean_, double
     }
 }
 
-template<void (*OP)(double &, double &, double &, const double &)>
+template <void (*OP)(double &, double &, double &, const double &)>
 VECTORIZE_LOOP FAST_MATH NO_INLINE void AddSampConditional(double &__restrict mean_, double &__restrict m2,
-    double &cnt_, const double *__restrict ptr, const size_t rowCount, const NullsHelper &condition)
+                                                           double &cnt_, const double *__restrict ptr,
+                                                           const size_t rowCount, const NullsHelper &condition)
 {
     if (rowCount > 0) {
 #ifdef DEBUG
@@ -269,9 +286,10 @@ VECTORIZE_LOOP FAST_MATH NO_INLINE void AddSampConditional(double &__restrict me
     }
 }
 
-template<void (*OP)(double &, double &, double &, const double &)>
+template <void (*OP)(double &, double &, double &, const double &)>
 VECTORIZE_LOOP FAST_MATH NO_INLINE void AddSampDict(double &__restrict mean_, double &__restrict m2, double &cnt_,
-    const double *__restrict ptr, const size_t rowCount, const int32_t *__restrict indexMap)
+                                                    const double *__restrict ptr, const size_t rowCount,
+                                                    const int32_t *__restrict indexMap)
 {
     if (rowCount > 0) {
 #ifdef DEBUG
@@ -296,10 +314,10 @@ VECTORIZE_LOOP FAST_MATH NO_INLINE void AddSampDict(double &__restrict mean_, do
     }
 }
 
-template<void (*OP)(double &, double &, double &, const double &)>
-VECTORIZE_LOOP FAST_MATH NO_INLINE void AddSampDictConditional(double &__restrict mean_, double &__restrict m2,
-    double &cnt_, const double *__restrict ptr, const size_t rowCount, const NullsHelper &condition,
-    const int32_t *__restrict indexMap)
+template <void (*OP)(double &, double &, double &, const double &)>
+VECTORIZE_LOOP FAST_MATH NO_INLINE void
+AddSampDictConditional(double &__restrict mean_, double &__restrict m2, double &cnt_, const double *__restrict ptr,
+                       const size_t rowCount, const NullsHelper &condition, const int32_t *__restrict indexMap)
 {
     if (rowCount > 0) {
 #ifdef DEBUG
@@ -311,7 +329,7 @@ VECTORIZE_LOOP FAST_MATH NO_INLINE void AddSampDictConditional(double &__restric
         }
 #endif
         ptr = (const double *)__builtin_assume_aligned(ptr, ARRAY_ALIGNMENT);
-        indexMap = (const int32_t *) __builtin_assume_aligned(indexMap, ARRAY_ALIGNMENT);
+        indexMap = (const int32_t *)__builtin_assume_aligned(indexMap, ARRAY_ALIGNMENT);
 
         for (size_t i = 0; i < rowCount; ++i) {
             if (condition[i] == false) {

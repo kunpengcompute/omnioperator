@@ -1,5 +1,17 @@
 /*
- * @Copyright: Copyright (c) Huawei Technologies Co., Ltd. 2021-2021. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ */
+
+/*
  * @Description: lookup join implementations
  */
 
@@ -18,21 +30,25 @@ namespace omniruntime {
 namespace op {
 class LookupJoinWithExprOperatorFactory : public OperatorFactory {
 public:
-    static LookupJoinWithExprOperatorFactory *CreateLookupJoinWithExprOperatorFactory(const DataTypes &probeTypes,
-        int32_t *probeOutputCols, int32_t probeOutputColsCount,
+    static LookupJoinWithExprOperatorFactory *CreateLookupJoinWithExprOperatorFactory(
+        const DataTypes &probeTypes, int32_t *probeOutputCols, int32_t probeOutputColsCount,
         const std::vector<omniruntime::expressions::Expr *> &probeHashKeys, int32_t probeHashKeysCount,
         int32_t *buildOutputCols, int32_t buildOutputColsCount, const DataTypes &buildOutputTypes,
-        int64_t hashBuilderFactoryAddr, omniruntime::expressions::Expr *filterExpr,
-        bool isShuffleExchangeBuildPlan, OverflowConfig *overflowConfig);
+        int64_t hashBuilderFactoryAddr, omniruntime::expressions::Expr *filterExpr, bool isShuffleExchangeBuildPlan,
+        OverflowConfig *overflowConfig);
 
-    static LookupJoinWithExprOperatorFactory *CreateLookupJoinWithExprOperatorFactory(std::shared_ptr<const HashJoinNode> planNode,
-        HashBuilderWithExprOperatorFactory* hashBuilderOperatorFactory, const config::QueryConfig &queryConfig);
+    static LookupJoinWithExprOperatorFactory *
+    CreateLookupJoinWithExprOperatorFactory(std::shared_ptr<const HashJoinNode> planNode,
+                                            HashBuilderWithExprOperatorFactory *hashBuilderOperatorFactory,
+                                            const config::QueryConfig &queryConfig);
 
     LookupJoinWithExprOperatorFactory(const DataTypes &probeTypes, int32_t *probeOutputCols,
-        int32_t probeOutputColsCount, const std::vector<omniruntime::expressions::Expr *> &probeHashKeys,
-        int32_t probeHashKeysCount, int32_t *buildOutputCols, int32_t buildOutputColsCount,
-        const DataTypes &buildOutputTypes, int64_t hashBuilderFactoryAddr,
-        Expr *filterExpr, bool isShuffleExchangeBuildPlan, OverflowConfig *overflowConfig, int32_t *outputList = nullptr);
+                                      int32_t probeOutputColsCount,
+                                      const std::vector<omniruntime::expressions::Expr *> &probeHashKeys,
+                                      int32_t probeHashKeysCount, int32_t *buildOutputCols,
+                                      int32_t buildOutputColsCount, const DataTypes &buildOutputTypes,
+                                      int64_t hashBuilderFactoryAddr, Expr *filterExpr, bool isShuffleExchangeBuildPlan,
+                                      OverflowConfig *overflowConfig, int32_t *outputList = nullptr);
 
     ~LookupJoinWithExprOperatorFactory() override;
 
@@ -49,7 +65,7 @@ private:
 class LookupJoinWithExprOperator : public Operator {
 public:
     LookupJoinWithExprOperator(const type::DataTypes &probeTypes, std::vector<std::unique_ptr<Projection>> &projections,
-        LookupJoinOperator *lookupJoinOperator);
+                               LookupJoinOperator *lookupJoinOperator);
 
     ~LookupJoinWithExprOperator() override;
 
@@ -59,7 +75,7 @@ public:
 
     OmniStatus Close() override;
 
-    BlockingReason IsBlocked(ContinueFuture* future) override;
+    BlockingReason IsBlocked(ContinueFuture *future) override;
 
     void noMoreInput() override
     {
@@ -78,8 +94,7 @@ private:
     std::vector<std::unique_ptr<Projection>> &projections;
     LookupJoinOperator *lookupJoinOperator;
 };
-}
-}
-
+} // namespace op
+} // namespace omniruntime
 
 #endif // __LOOKUP_JOIN_EXPR_H__

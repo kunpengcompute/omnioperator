@@ -1,7 +1,20 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2021-2021. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ */
+
+/*
  * Description: registry function
  */
+
 #ifndef OMNI_RUNTIME_FUNC_REGISTRY_H
 #define OMNI_RUNTIME_FUNC_REGISTRY_H
 
@@ -33,16 +46,10 @@
 
 namespace omniruntime::codegen {
 struct Hash {
-    std::size_t operator () (const FunctionSignature *signature) const
-    {
-        return signature->HashCode();
-    }
+    std::size_t operator()(const FunctionSignature *signature) const { return signature->HashCode(); }
 };
 struct Equals {
-    bool operator () (const FunctionSignature *s1, const FunctionSignature *s2) const
-    {
-        return *s1 == *s2;
-    }
+    bool operator()(const FunctionSignature *s1, const FunctionSignature *s2) const { return *s1 == *s2; }
 };
 
 using FunctionMapPtr = std::unique_ptr<std::unordered_map<const FunctionSignature *, const Function *, Hash, Equals>>;
@@ -81,5 +88,5 @@ private:
     static std::vector<Function> InitializeRowFunc();
     static std::vector<Function> InitializeBatchFunc();
 };
-}
+} // namespace omniruntime::codegen
 #endif // OMNI_RUNTIME_FUNC_REGISTRY_H

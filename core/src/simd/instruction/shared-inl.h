@@ -1,17 +1,35 @@
-// Copyright 2020 Google LLC
-// SPDX-License-Identifier: Apache-2.0
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//      http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
+/*
+ * Copyright (c) 2024 Huawei Technologies Co., Ltd. All rights reserved.
+ * The OmniOperator contributions to this file are licensed under Mulan PSL v2.
+ * You can use these contributions according to the terms and conditions of the
+ * Mulan PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ *
+ * This file has been modified for OmniOperator.
+ * The following third-party notices and license terms apply to the
+ * corresponding third-party portions.
+ *
+ * Copyright 2020 Google LLC
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 #ifndef OMNI_SHARED_INL_H
 #define OMNI_SHARED_INL_H
 
@@ -53,10 +71,7 @@ template <typename T> using NativeLaneType = typename NativeLaneTypeT<T>::type;
 // with its first member (a union), thus also with the union members. Do NOT
 // call both this and U16LanePointer on the same object - they access different
 // union members, and this is not guaranteed to be safe.
-template <typename T, OMNI_IF_NOT_SPECIAL_FLOAT(T)> OMNI_INLINE T *NativeLanePointer(T *p)
-{
-    return p;
-}
+template <typename T, OMNI_IF_NOT_SPECIAL_FLOAT(T)> OMNI_INLINE T *NativeLanePointer(T *p) { return p; }
 
 template <typename T, typename NT = NativeLaneType<RemoveConst<T>>, OMNI_IF_F16(T)>
 OMNI_INLINE constexpr If<IsConst<T>(), const NT *, NT *> NativeLanePointer(T *p)
@@ -84,10 +99,7 @@ OMNI_INLINE If<IsConst<T>(), const uint16_t *, uint16_t *> U16LanePointer(T *p)
 // Returns N * 2^pow2. N is the number of lanes in a full vector and pow2 the
 // desired fraction or multiple of it, see Simd<>. `pow2` is most often in
 // [-3, 3] but can also be lower for user-specified fractions.
-constexpr size_t ScaleByPower(size_t N, int pow2)
-{
-    return pow2 >= 0 ? (N << pow2) : (N >> (-pow2));
-}
+constexpr size_t ScaleByPower(size_t N, int pow2) { return pow2 >= 0 ? (N << pow2) : (N >> (-pow2)); }
 
 template <typename T> OMNI_INLINE void MaybePoison(T *OMNI_RESTRICT unaligned, size_t count)
 {
@@ -145,10 +157,10 @@ template <typename Lane, size_t N, int kPow2> struct Simd {
 private:
     static_assert(sizeof(Lane) <= 8, "Lanes are up to 64-bit");
     static_assert(IsSame<Lane, RemoveCvRef<Lane>>(), "Lane must not be a reference type, const-qualified type, or "
-        "volatile-qualified type");
+                                                     "volatile-qualified type");
     static_assert(IsIntegerLaneType<Lane>() || IsFloat<Lane>() || IsSpecialFloat<Lane>(),
-        "IsIntegerLaneType<T>(), IsFloat<T>(), or IsSpecialFloat<T>() "
-        "must be true");
+                  "IsIntegerLaneType<T>(), IsFloat<T>(), or IsSpecialFloat<T>() "
+                  "must be true");
     // 20 bits are sufficient for any OMNI_MAX_BYTES. This is the 'normal' value of
     // N when kFrac == 0, otherwise it is one (see FracN).
     static constexpr size_t kWhole = N & 0xFFFFF;
@@ -181,31 +193,19 @@ public:
     //
     // Do not use this directly - only 'public' so it is visible from the accessor
     // macro required by MSVC.
-    static constexpr size_t kPrivateLanes = OMNI_MAX(size_t{ 1 }, detail::ScaleByPower(kWhole, kPow2 - kFrac));
+    static constexpr size_t kPrivateLanes = OMNI_MAX(size_t{1}, detail::ScaleByPower(kWhole, kPow2 - kFrac));
     // Do not use this directly - only 'public' so it is visible from the accessor
     // macro required by MSVC.
     static constexpr int kPrivatePow2 = kPow2;
 
-    constexpr size_t MaxLanes() const
-    {
-        return kPrivateLanes;
-    }
+    constexpr size_t MaxLanes() const { return kPrivateLanes; }
 
-    constexpr size_t MaxBytes() const
-    {
-        return kPrivateLanes * sizeof(Lane);
-    }
+    constexpr size_t MaxBytes() const { return kPrivateLanes * sizeof(Lane); }
 
-    constexpr size_t MaxBlocks() const
-    {
-        return (MaxBytes() + 15) / 16;
-    }
+    constexpr size_t MaxBlocks() const { return (MaxBytes() + 15) / 16; }
 
     // For SFINAE (OMNI_IF_POW2_GT_D).
-    constexpr int Pow2() const
-    {
-        return kPow2;
-    }
+    constexpr int Pow2() const { return kPow2; }
 
     // ------------------------------ Changing lane type or count
     // Do not use any of these directly. Anything used from member typedefs cannot
@@ -221,8 +221,8 @@ public:
     // Returns the new kPow2 required for lanes of type NewT.
     template <typename NewT> static constexpr int RebindPow2()
     {
-        return kPow2 + ((sizeof(NewT) >= sizeof(T)) ? static_cast<int>(CeilLog2(sizeof(NewT) / sizeof(T))) :
-                                                      -static_cast<int>(CeilLog2(sizeof(T) / sizeof(NewT))));
+        return kPow2 + ((sizeof(NewT) >= sizeof(T)) ? static_cast<int>(CeilLog2(sizeof(NewT) / sizeof(T)))
+                                                    : -static_cast<int>(CeilLog2(sizeof(T) / sizeof(NewT))));
     }
 
 private:
@@ -239,7 +239,7 @@ private:
         // would not have been zero), but clamp to zero to avoid warnings. kFrac is
         // the difference, stored in the upper bits of N, and we also set kWhole =
         // 1 so that the new kPrivateLanes = kNewMaxLanes.
-        static_assert(OMNI_MAX_N <= (size_t{ 1 } << 20), "Change bit shift");
+        static_assert(OMNI_MAX_N <= (size_t{1} << 20), "Change bit shift");
         return static_cast<size_t>(1 + (OMNI_MAX(0, kNewPow2 - static_cast<int>(CeilLog2(kNewMaxLanes))) << 20));
     }
 
@@ -248,8 +248,8 @@ public:
     template <int kNewPow2, size_t kNewMaxLanes> static constexpr size_t NewN()
     {
         // We require a fraction if inverting kNewPow2 results in 0.
-        return WholeN<kNewPow2, kNewMaxLanes>() == 0 ? FracN<kNewPow2, kNewMaxLanes>() :
-                                                       WholeN<kNewPow2, kNewMaxLanes>();
+        return WholeN<kNewPow2, kNewMaxLanes>() == 0 ? FracN<kNewPow2, kNewMaxLanes>()
+                                                     : WholeN<kNewPow2, kNewMaxLanes>();
     }
 
     // PromoteTo/DemoteTo() with another lane type, but same number of lanes.
@@ -284,7 +284,7 @@ template <typename T, size_t kLimit, int kPow2> struct CappedTagChecker {
     static_assert(kLimit != 0, "Does not make sense to have zero lanes");
     // Safely handle non-power-of-two inputs by rounding down, which is allowed by
     // CappedTag. Otherwise, Simd<T, 3, 0> would static_assert.
-    static constexpr size_t kLimitPow2 = size_t{ 1 } << simd::FloorLog2(kLimit);
+    static constexpr size_t kLimitPow2 = size_t{1} << simd::FloorLog2(kLimit);
     static constexpr size_t N = OMNI_MIN(kLimitPow2, OMNI_LANES(T));
     using type = typename ClampNAndPow2<T, N, kPow2>::type;
 };
@@ -369,20 +369,14 @@ template <class D> using TFromD = typename D::T;
 // Non-macro form of OMNI_MAX_LANES_D in case that is preferable. WARNING: the
 // macro form may be required for MSVC, which has limitations on deducing
 // arguments.
-template <class D> OMNI_INLINE OMNI_MAYBE_UNUSED constexpr size_t MaxLanes(D)
-{
-    return OMNI_MAX_LANES_D(D);
-}
+template <class D> OMNI_INLINE OMNI_MAYBE_UNUSED constexpr size_t MaxLanes(D) { return OMNI_MAX_LANES_D(D); }
 
 #if !OMNI_HAVE_SCALABLE
 
 // If non-scalable, this is constexpr; otherwise the target's header defines a
 // non-constexpr version of this function. This is the actual vector length,
 // used when advancing loop counters.
-template <class D> OMNI_INLINE OMNI_MAYBE_UNUSED constexpr size_t Lanes(D)
-{
-    return OMNI_MAX_LANES_D(D);
-}
+template <class D> OMNI_INLINE OMNI_MAYBE_UNUSED constexpr size_t Lanes(D) { return OMNI_MAX_LANES_D(D); }
 
 #endif // !OMNI_HAVE_SCALABLE
 
@@ -524,7 +518,7 @@ template <class D, typename T> OMNI_API bool IsAligned(D d, T *ptr)
 // Use in implementations of ReduceSum etc. to avoid conflicts with the N=1 and
 // N=4 8-bit specializations in generic_ops-inl.
 #undef OMNI_IF_REDUCE_D
-#define OMNI_IF_REDUCE_D(D) \
+#define OMNI_IF_REDUCE_D(D)                                                                                            \
     simd::EnableIf<OMNI_MAX_LANES_D(D) != 1 && (OMNI_MAX_LANES_D(D) != 4 || sizeof(simd::TFromD<D>) != 1)> * = nullptr
 
 #undef OMNI_IF_SUM_OF_LANES_D
@@ -551,6 +545,6 @@ template <class D, typename T> OMNI_API bool IsAligned(D d, T *ptr)
 #define OMNI_IF_LANE_SIZE_D(D, bytes) OMNI_IF_T_SIZE_D(D, bytes)
 #define OMNI_IF_NOT_LANE_SIZE_D(D, bytes) OMNI_IF_NOT_T_SIZE_D(D, bytes)
 
-} // namespace omni
+} // namespace simd
 
 #endif // OMNI_SHARED_INL_H

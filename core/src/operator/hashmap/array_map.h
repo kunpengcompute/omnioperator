@@ -1,5 +1,17 @@
 /*
- * @Copyright: Copyright (c) Huawei Technologies Co., Ltd. 2023-2023. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ */
+
+/*
  * @Description: array hash table
  */
 
@@ -17,8 +29,8 @@ namespace op {
  * - Do not support Rehash
  */
 template <typename ValueType, typename Allocator,
-    std::enable_if_t<std::is_move_constructible_v<ValueType> &&
-    (std::is_move_assignable_v<ValueType> || std::is_copy_assignable_v<ValueType>)>* = nullptr>
+          std::enable_if_t<std::is_move_constructible_v<ValueType> &&
+                           (std::is_move_assignable_v<ValueType> || std::is_copy_assignable_v<ValueType>)> * = nullptr>
 // template <typename ValueType, typename Allocator>
 class ArrayMap {
 public:
@@ -43,19 +55,13 @@ public:
 
     ArrayMap(ArrayMap &&o) = delete;
 
-    ArrayMap &operator = (const ArrayMap &) = delete;
+    ArrayMap &operator=(const ArrayMap &) = delete;
 
-    ArrayMap &operator = (ArrayMap &&) = delete;
+    ArrayMap &operator=(ArrayMap &&) = delete;
 
-    size_t GetElementsSize() const
-    {
-        return elementsSize;
-    }
+    size_t GetElementsSize() const { return elementsSize; }
 
-    ALWAYS_INLINE void AddElementsSize(size_t size)
-    {
-        elementsSize += size;
-    }
+    ALWAYS_INLINE void AddElementsSize(size_t size) { elementsSize += size; }
 
     InsertResult<ValueType> InsertJoinKeysToHashmap(size_t pos)
     {
@@ -85,30 +91,15 @@ public:
         return InsertResult<ValueType>(slots[pos], isAssigned[pos]);
     }
 
-    ALWAYS_INLINE InsertResult<ValueType> EmptyResult()
-    {
-        return InsertResult<ValueType>(slots[0], false);
-    }
+    ALWAYS_INLINE InsertResult<ValueType> EmptyResult() { return InsertResult<ValueType>(slots[0], false); }
 
-    ALWAYS_INLINE bool* GetAssigned()
-    {
-        return isAssigned;
-    }
+    ALWAYS_INLINE bool *GetAssigned() { return isAssigned; }
 
-    ALWAYS_INLINE ValueType* GetSlots()
-    {
-        return slots;
-    }
+    ALWAYS_INLINE ValueType *GetSlots() { return slots; }
 
-    ALWAYS_INLINE size_t Size() const
-    {
-        return size;
-    }
+    ALWAYS_INLINE size_t Size() const { return size; }
 
-    ALWAYS_INLINE ValueType TransformPtr(int64_t ptr)
-    {
-        return reinterpret_cast<ValueType>(ptr);
-    }
+    ALWAYS_INLINE ValueType TransformPtr(int64_t ptr) { return reinterpret_cast<ValueType>(ptr); }
 
     template <class Func> void ForEachValue(Func &&func)
     {
@@ -128,8 +119,7 @@ public:
         return;
     }
 
-    template<class Func>
-    void OutputEachValue(Func &&func, uint32_t &index, int remainNum)
+    template <class Func> void OutputEachValue(Func &&func, uint32_t &index, int remainNum)
     {
         while (remainNum) {
             while (not isAssigned[index]) {
@@ -182,6 +172,6 @@ private:
 };
 
 template <typename ValueType> using DefaultArrayMap = ArrayMap<ValueType *, OmniHashmapAllocator>;
-}
-}
+} // namespace op
+} // namespace omniruntime
 #endif // OMNI_RUNTIME_ARRAY_MAP_H

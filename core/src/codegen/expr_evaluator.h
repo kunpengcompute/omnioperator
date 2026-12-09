@@ -1,7 +1,20 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2022-2023. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ */
+
+/*
  * Description: Expression evaluator
  */
+
 #ifndef OMNI_RUNTIME_EXPR_EVALUATOR_H
 #define OMNI_RUNTIME_EXPR_EVALUATOR_H
 
@@ -22,7 +35,7 @@ using namespace omniruntime::exception;
 
 using FilterFunc = int32_t (*)(int64_t *, int32_t, int32_t *, int64_t *, int64_t *, int64_t, int64_t *);
 using ProjFunc = int32_t (*)(int64_t const *, int32_t, int64_t, int32_t *, int32_t, int64_t const *, int64_t const *,
-    int32_t *, int32_t *, int64_t, int64_t *);
+                             int32_t *, int32_t *, int64_t, int64_t *);
 
 typedef struct LiteralValue {
     bool isNull = false;
@@ -42,7 +55,7 @@ typedef struct LiteralValue {
 } LiteralValue;
 
 void GetAddr(VectorBatch &vecBatch, intptr_t valueAddrs[], intptr_t nullAddrs[], intptr_t offsetAddrs[],
-    intptr_t dictionaries[], const DataTypes &types);
+             intptr_t dictionaries[], const DataTypes &types);
 
 class Filter {
 public:
@@ -50,15 +63,9 @@ public:
 
     ~Filter() = default;
 
-    FilterFunc GetFilterFunc()
-    {
-        return apply;
-    }
+    FilterFunc GetFilterFunc() { return apply; }
 
-    bool IsSupported()
-    {
-        return isSupported;
-    }
+    bool IsSupported() { return isSupported; }
 
 private:
     std::unique_ptr<FilterCodeGen> codeGen;
@@ -70,54 +77,39 @@ private:
 class Projection {
 public:
     Projection(const Expr &expr, bool filter, DataTypePtr outType, const DataTypes &inputDataTypes,
-        OverflowConfig *overflowConfig);
+               OverflowConfig *overflowConfig);
 
     ~Projection() = default;
 
     void ProjectHelperFixedWidth(VectorBatch &vecBatch, int64_t *valueAddrs, int64_t *nullAddrs, int64_t *offsetAddrs,
-        BaseVector *outVec, int32_t numSelectedRows, int32_t selectedRows[], ExecutionContext *context,
-        int64_t *dictionaryVectors, DataTypeId &typeIds) const;
+                                 BaseVector *outVec, int32_t numSelectedRows, int32_t selectedRows[],
+                                 ExecutionContext *context, int64_t *dictionaryVectors, DataTypeId &typeIds) const;
 
     void ProjectHelperVarWidth(VectorBatch &vecBatch, int64_t *valueAddrs, int64_t *nullAddrs, int64_t *offsetAddrs,
-        BaseVector *outVec, int32_t numSelectedRows, int32_t selectedRows[], ExecutionContext *context,
-        int64_t *dictionaryVectors, DataTypeId &typeIds) const;
+                               BaseVector *outVec, int32_t numSelectedRows, int32_t selectedRows[],
+                               ExecutionContext *context, int64_t *dictionaryVectors, DataTypeId &typeIds) const;
 
     BaseVector *Project(VectorBatch *vecBatch, int32_t selectedRows[], int32_t numSelectedRows, int64_t *valueAddrs,
-        int64_t *nullAddrs, int64_t *offsetAddrs, ExecutionContext *context, int64_t *dictionaryVectors,
-        const int32_t *typeIds);
+                        int64_t *nullAddrs, int64_t *offsetAddrs, ExecutionContext *context, int64_t *dictionaryVectors,
+                        const int32_t *typeIds);
 
     BaseVector *Project(VectorBatch *vecBatch, int64_t *valueAddrs, int64_t *nullAddrs, int64_t *offsetAddrs,
-        ExecutionContext *context, int64_t *dictionaryVectors, const int32_t *typeIds);
+                        ExecutionContext *context, int64_t *dictionaryVectors, const int32_t *typeIds);
 
-    omniruntime::type::DataType &GetOutputType() const
-    {
-        return *(this->outType);
-    }
+    omniruntime::type::DataType &GetOutputType() const { return *(this->outType); }
 
-    ProjFunc GetProjector() const
-    {
-        return projector;
-    }
+    ProjFunc GetProjector() const { return projector; }
 
-    bool IsSupported()
-    {
-        return isSupported;
-    }
+    bool IsSupported() { return isSupported; }
 
-    bool IsColumnProjection() const
-    {
-        return isColumnProjection;
-    }
+    bool IsColumnProjection() const { return isColumnProjection; }
 
-    int GetColumnProjectionIndex() const
-    {
-        return columnProjectionIndex;
-    }
+    int GetColumnProjectionIndex() const { return columnProjectionIndex; }
 
 private:
     const omniruntime::expressions::Expr *expr;
-    std::unique_ptr<ProjectionCodeGen> codeGen { nullptr };
-    std::unique_ptr<BatchProjectionCodeGen> batchCodeGen { nullptr };
+    std::unique_ptr<ProjectionCodeGen> codeGen{nullptr};
+    std::unique_ptr<BatchProjectionCodeGen> batchCodeGen{nullptr};
     bool isSupported = true;
     bool isColumnProjection = false;
     int columnProjectionIndex = -1;
@@ -128,15 +120,15 @@ private:
 
     bool Initialize(bool filter, const DataTypes &inputDataTypes, OverflowConfig *overflowConfig);
     BaseVector *ColumnProjectionProxy(VectorBatch *vecBatch, int32_t selectedRows[], int32_t numSelectedRows,
-        const int32_t *typeIds) const;
+                                      const int32_t *typeIds) const;
 
     template <typename T>
     BaseVector *ColumnProjectionHelper(VectorBatch *vecBatch, const int32_t selectedRows[],
-        int32_t numSelectedRows) const;
+                                       int32_t numSelectedRows) const;
 
     template <typename T>
     BaseVector *ColumnProjectionVarCharVectorHelper(VectorBatch *vecBatch, const int32_t *selectedRows,
-        int32_t numSelectedRows) const;
+                                                    int32_t numSelectedRows) const;
 
     template <typename T>
     BaseVector *ColumnProjectionFlatVectorSliceHelper(int32_t numSelectedRows, BaseVector *colVec) const;
@@ -146,11 +138,11 @@ private:
 
     template <typename T>
     BaseVector *ColumnProjectionDictionaryVectorCopyPositionsHelper(const int32_t *selectedRows,
-        int32_t numSelectedRows, BaseVector *colVec) const;
+                                                                    int32_t numSelectedRows, BaseVector *colVec) const;
 
     template <typename T>
     BaseVector *ColumnProjectionFlatVectorCopyPositionsHelper(const int32_t *selectedRows, int32_t numSelectedRows,
-        BaseVector *colVec) const;
+                                                              BaseVector *colVec) const;
 
     bool SetLiteralValue(const LiteralExpr *literalExpr);
 
@@ -164,10 +156,10 @@ private:
 class ExpressionEvaluator {
 public:
     ExpressionEvaluator(Expr *filterExpression, const std::vector<Expr *> &projectionExprs,
-        const DataTypes &inputDataTypes, OverflowConfig *ofConfig);
+                        const DataTypes &inputDataTypes, OverflowConfig *ofConfig);
 
     ExpressionEvaluator(const std::vector<Expr *> &projectionExprs, const DataTypes &inputDataTypes,
-        OverflowConfig *ofConfig);
+                        OverflowConfig *ofConfig);
 
     ~ExpressionEvaluator()
     {
@@ -180,33 +172,18 @@ public:
         projExprs.clear();
     }
 
-    DataTypes &GetInputDataTypes()
-    {
-        return inputTypes;
-    }
+    DataTypes &GetInputDataTypes() { return inputTypes; }
 
-    std::vector<type::DataTypePtr> &GetOutputDataTypes()
-    {
-        return outputTypes;
-    }
+    std::vector<type::DataTypePtr> &GetOutputDataTypes() { return outputTypes; }
 
-    FilterFunc GetFilterFunc()
-    {
-        return filter->GetFilterFunc();
-    }
+    FilterFunc GetFilterFunc() { return filter->GetFilterFunc(); }
 
-    std::vector<std::unique_ptr<Projection>> &GetProjections()
-    {
-        return projections;
-    }
+    std::vector<std::unique_ptr<Projection>> &GetProjections() { return projections; }
 
-    int32_t GetProjectVecCount()
-    {
-        return projectVecCount;
-    }
+    int32_t GetProjectVecCount() { return projectVecCount; }
 
     VectorBatch *Evaluate(VectorBatch *vecBatch, ExecutionContext *context,
-        AlignedBuffer<int32_t> *selectedRowsBuffer = nullptr);
+                          AlignedBuffer<int32_t> *selectedRowsBuffer = nullptr);
 
     bool IsSupportedExpr() const;
 
@@ -228,11 +205,11 @@ private:
     std::vector<std::unique_ptr<Projection>> projections;
 
     VectorBatch *ProcessFilterAndProject(VectorBatch *vecBatch, ExecutionContext *context,
-        AlignedBuffer<int32_t> *selectedRowsBuffer, intptr_t *valueAddrs, intptr_t *nullAddrs, intptr_t *offsetAddrs,
-        intptr_t *dictionaries);
+                                         AlignedBuffer<int32_t> *selectedRowsBuffer, intptr_t *valueAddrs,
+                                         intptr_t *nullAddrs, intptr_t *offsetAddrs, intptr_t *dictionaries);
 
     VectorBatch *ProcessProject(VectorBatch *vecBatch, ExecutionContext *context, intptr_t *valueAddrs,
-        intptr_t *nullAddrs, intptr_t *offsetAddrs, intptr_t *dictionaries);
+                                intptr_t *nullAddrs, intptr_t *offsetAddrs, intptr_t *dictionaries);
 };
-}
+} // namespace omniruntime::codegen
 #endif // OMNI_RUNTIME_EXPR_EVALUATOR_H

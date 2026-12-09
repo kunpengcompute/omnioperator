@@ -1,5 +1,14 @@
 /*
- * @Copyright: Copyright (c) Huawei Technologies Co., Ltd. 2025-2025. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
  */
 
 #ifndef OMNI_RUNTIME_VECTOR_ANALYZER_H
@@ -13,10 +22,7 @@
 namespace omniruntime {
 namespace op {
 
-enum class HashTableType {
-    NORMAL_HASH_TABLE,
-    ARRAY_HASH_TABLE
-};
+enum class HashTableType { NORMAL_HASH_TABLE, ARRAY_HASH_TABLE };
 
 struct ArrayRange {
     bool init = false;
@@ -26,28 +32,17 @@ struct ArrayRange {
 
 class VectorAnalyzer {
 public:
-    explicit VectorAnalyzer(std::vector<ColumnIndex> &groupByCols) : groupByCols(groupByCols)
-    {
-    }
+    explicit VectorAnalyzer(std::vector<ColumnIndex> &groupByCols) : groupByCols(groupByCols) {}
 
     bool IsArrayHashTableType();
 
     bool DecideHashMode(omniruntime::vec::VectorBatch *&vectorBatch);
 
-    ALWAYS_INLINE int64_t MinValue() const
-    {
-        return groupbyColsRange.min;
-    }
+    ALWAYS_INLINE int64_t MinValue() const { return groupbyColsRange.min; }
 
-    ALWAYS_INLINE bool MinMaxChanged() const
-    {
-        return minMaxChanged;
-    }
+    ALWAYS_INLINE bool MinMaxChanged() const { return minMaxChanged; }
 
-    ALWAYS_INLINE void SetNormalHashTable()
-    {
-        hashMode = HashTableType::NORMAL_HASH_TABLE;
-    }
+    ALWAYS_INLINE void SetNormalHashTable() { hashMode = HashTableType::NORMAL_HASH_TABLE; }
 
     ALWAYS_INLINE uint64_t GetRange() const
     {
@@ -55,17 +50,12 @@ public:
         return groupbyColsRange.max - groupbyColsRange.min + 2;
     }
 
-    ALWAYS_INLINE uint64_t ComputeKey(const int64_t value) const
-    {
-        return value - groupbyColsRange.min + 1;
-    }
+    ALWAYS_INLINE uint64_t ComputeKey(const int64_t value) const { return value - groupbyColsRange.min + 1; }
 
 private:
-    template<typename T>
-    bool CheckArrayMap(Vector<T> *vector, size_t length);
+    template <typename T> bool CheckArrayMap(Vector<T> *vector, size_t length);
 
-    template<type::DataTypeId typeId>
-    bool HandleInputValues(omniruntime::vec::VectorBatch *&vectorBatch, int32_t idx);
+    template <type::DataTypeId typeId> bool HandleInputValues(omniruntime::vec::VectorBatch *&vectorBatch, int32_t idx);
 
     bool minMaxChanged = false;
     std::vector<ColumnIndex> groupByCols;
@@ -73,6 +63,6 @@ private:
     HashTableType hashMode = HashTableType::ARRAY_HASH_TABLE;
 };
 
-}
-} // end of namespace omniruntime::op
+} // namespace op
+} // namespace omniruntime
 #endif

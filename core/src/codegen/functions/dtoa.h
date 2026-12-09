@@ -1,5 +1,17 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2024-2024. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ */
+
+/*
  * Description: registry  function  implementation
  */
 
@@ -36,10 +48,7 @@ public:
 
     ~FDBigInteger() = default;
 
-    void Resize(int size)
-    {
-        nWords = size;
-    }
+    void Resize(int size) { nWords = size; }
 
     /**
      * Removes all leading zeros from this <code>FDBigInteger</code> adjusting
@@ -182,21 +191,40 @@ public:
      */
     ALWAYS_INLINE static FDBigInteger ValueOfMulPow52(long value, int p5, int p2);
 
-    int *GetData()
-    {
-        return data;
-    }
+    int *GetData() { return data; }
 
-    constexpr static int SMALL_5_POW[] = {
-        1, 5, 25, 125, 625, 3125, 15625, 78125, 390625, 1953125, 9765625, 48828125, 244140625, 1220703125};
+    constexpr static int SMALL_5_POW[] = {1,     5,      25,      125,     625,      3125,      15625,
+                                          78125, 390625, 1953125, 9765625, 48828125, 244140625, 1220703125};
 
     constexpr static int SMALL_5_POW_SIZE = 14;
 
-    constexpr static long LONG_5_POW[] = {
-        1L, 5L, 25L, 125L, 625L, 3125L, 15625L, 78125L, 390625L, 1953125L, 9765625L, 48828125L, 244140625L, 1220703125L,
-        6103515625L, 30517578125L, 152587890625L, 762939453125L, 3814697265625L, 19073486328125L, 95367431640625L,
-        476837158203125L, 2384185791015625L, 11920928955078125L, 59604644775390625L, 298023223876953125L,
-        1490116119384765625L};
+    constexpr static long LONG_5_POW[] = {1L,
+                                          5L,
+                                          25L,
+                                          125L,
+                                          625L,
+                                          3125L,
+                                          15625L,
+                                          78125L,
+                                          390625L,
+                                          1953125L,
+                                          9765625L,
+                                          48828125L,
+                                          244140625L,
+                                          1220703125L,
+                                          6103515625L,
+                                          30517578125L,
+                                          152587890625L,
+                                          762939453125L,
+                                          3814697265625L,
+                                          19073486328125L,
+                                          95367431640625L,
+                                          476837158203125L,
+                                          2384185791015625L,
+                                          11920928955078125L,
+                                          59604644775390625L,
+                                          298023223876953125L,
+                                          1490116119384765625L};
 
     constexpr static long LONG_5_POW_SIZE = 27;
 
@@ -204,25 +232,20 @@ public:
     static std::vector<FDBigInteger> POW_5_CACHE;
     static FDBigInteger ZERO;
     constexpr static long LONG_MASK = 4294967295L;
-private:
-    int Size() const
-    {
-        return nWords + offset;
-    }
 
-    int DataSize() const
-    {
-        return static_cast<int>(this->length);
-    }
+private:
+    int Size() const { return nWords + offset; }
+
+    int DataSize() const { return static_cast<int>(this->length); }
 
     /**
-    * Determines whether all elements of an array are zero for all indices less
-    * than a given index.
-    *
-    * @param a The array to be examined.
-    * @param from The index strictly below which elements are to be examined.
-    * @return Zero if all elements in range are zero, 1 otherwise.
-    */
+     * Determines whether all elements of an array are zero for all indices less
+     * than a given index.
+     *
+     * @param a The array to be examined.
+     * @param from The index strictly below which elements are to be examined.
+     * @return Zero if all elements in range are zero, 1 otherwise.
+     */
     static int CheckZeroTail(const int *a, int from);
 
     /**
@@ -244,10 +267,7 @@ private:
 
     ALWAYS_INLINE static int MulAndCarryBy10(const int *src, int srcLen, int *dst);
 
-    void UpdateDataVector(int *newData)
-    {
-        memcpy_s(this->data, nWords * sizeof(int), newData, nWords * sizeof(int));
-    }
+    void UpdateDataVector(int *newData) { memcpy_s(this->data, nWords * sizeof(int), newData, nWords * sizeof(int)); }
 
     /**
      * Multiplies the parameters and subtracts them from this
@@ -323,10 +343,7 @@ class DoubleToString {
 public:
     DoubleToString() = default;
 
-    void setSign(bool value)
-    {
-        this->isNegative = value;
-    }
+    void setSign(bool value) { this->isNegative = value; }
 
     /**
      * This is the easy subcase
@@ -343,11 +360,11 @@ public:
     void DevelopLongDigits(int exponent, long leftValue, int insignificantDigits);
 
     /**
-    * Calculates
-    * <pre>
-    * InsignificantDigitsForPow2(v) == insignificantDigits(1L<<v)
-    * </pre>
-    */
+     * Calculates
+     * <pre>
+     * InsignificantDigitsForPow2(v) == insignificantDigits(1L<<v)
+     * </pre>
+     */
     static int InsignificantDigitsForPow2(int p2);
 
     /**
@@ -379,10 +396,7 @@ public:
         return res;
     }
 
-    std::size_t ToString(char *result)
-    {
-        return GetChars(result);
-    }
+    std::size_t ToString(char *result) { return GetChars(result); }
 
     static constexpr int SIGNIFICAND_WIDTH = 53;
     static constexpr int MAX_DIGIT_INDEX = 20;
@@ -392,12 +406,14 @@ public:
     static constexpr int MIN_SMALL_BIN_EXP = -(63 / 3);
     static constexpr long EXP_ONE = ((long)DoubleConsts::EXP_BIAS) << EXP_SHIFT; // exponent of 1.0
     static constexpr int INSIGNIFICANT_DIGITS_NUMBER[] = {
-        0, 0, 0, 0, 1, 1, 1, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 5, 5, 5, 6, 6, 6, 6, 7, 7, 7, 8, 8, 8, 9, 9, 9, 9, 10, 10,
-        10, 11, 11, 11, 12, 12, 12, 12, 13, 13, 13, 14, 14, 14, 15, 15, 15, 15, 16, 16, 16, 17, 17, 17, 18, 18, 18, 19};
+        0,  0,  0,  0,  1,  1,  1,  2,  2,  2,  3,  3,  3,  3,  4,  4,  4,  5,  5,  5,  6,  6,
+        6,  6,  7,  7,  7,  8,  8,  8,  9,  9,  9,  9,  10, 10, 10, 11, 11, 11, 12, 12, 12, 12,
+        13, 13, 13, 14, 14, 14, 15, 15, 15, 15, 16, 16, 16, 17, 17, 17, 18, 18, 18, 19};
     static constexpr int INSIGNIFICANT_DIGITS_NUMBER_SIZE = 64;
-    static constexpr int N_5_BITS[] = {
-        0, 3, 5, 7, 10, 12, 14, 17, 19, 21, 24, 26, 28, 31, 33, 35, 38, 40, 42, 45, 47, 49, 52, 54, 56, 59, 61};
+    static constexpr int N_5_BITS[] = {0,  3,  5,  7,  10, 12, 14, 17, 19, 21, 24, 26, 28, 31,
+                                       33, 35, 38, 40, 42, 45, 47, 49, 52, 54, 56, 59, 61};
     static constexpr int N_5_BITS_SIZE = 27;
+
 private:
     bool isNegative;
     int decExponent;
@@ -406,5 +422,5 @@ private:
     char digits[MAX_DIGIT_INDEX];
     char buffer[26];
 };
-}
+} // namespace omniruntime::codegen::function
 #endif // OMNI_RUNTIME_DTOA_H

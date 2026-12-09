@@ -1,7 +1,20 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2021-2021. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ */
+
+/*
  * Description: Projection operator header
  */
+
 #ifndef __PROJECTION_H__
 #define __PROJECTION_H__
 
@@ -26,7 +39,8 @@ class ProjectionOperator : public Operator {
 public:
     explicit ProjectionOperator(std::shared_ptr<ExpressionEvaluator> &exprEvaluator)
         : projectedVecs(nullptr), exprEvaluator(exprEvaluator)
-    {}
+    {
+    }
 
     ~ProjectionOperator() override = default;
 
@@ -57,8 +71,8 @@ private:
     std::shared_ptr<ExpressionEvaluator> exprEvaluator;
 };
 
-OperatorFactory *CreateProjectOperatorFactory(
-    std::shared_ptr<const ProjectNode> projectNode, const config::QueryConfig &queryConfig);
+OperatorFactory *CreateProjectOperatorFactory(std::shared_ptr<const ProjectNode> projectNode,
+                                              const config::QueryConfig &queryConfig);
 } // namespace op
 } // namespace omniruntime
 

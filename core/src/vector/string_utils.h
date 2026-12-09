@@ -1,6 +1,16 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2022-2022. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
  */
+
 #include <string>
 #include <atomic>
 #include "util/compiler_util.h"
@@ -30,25 +40,13 @@ public:
         omniruntime::mem::MemoryTrace::SubArenaMemory(reinterpret_cast<uintptr_t>(this), bufferCapacity);
     }
 
-    ALWAYS_INLINE uint64_t Capacity()
-    {
-        return capacity;
-    }
+    ALWAYS_INLINE uint64_t Capacity() { return capacity; }
 
-    ALWAYS_INLINE uint64_t Size()
-    {
-        return usedSize;
-    }
+    ALWAYS_INLINE uint64_t Size() { return usedSize; }
 
-    ALWAYS_INLINE void SetSize(uint64_t size)
-    {
-        usedSize = size;
-    }
+    ALWAYS_INLINE void SetSize(uint64_t size) { usedSize = size; }
 
-    ALWAYS_INLINE char *Data()
-    {
-        return data.data();
-    };
+    ALWAYS_INLINE char *Data() { return data.data(); };
 
 private:
     std::vector<char> data;
@@ -56,6 +54,6 @@ private:
     uint64_t capacity = 0;
     std::atomic<int32_t> referenceCount;
 };
-}
+} // namespace omniruntime::vec
 
 #endif // OMNI_RUNTIME_STRING_UTILS_H

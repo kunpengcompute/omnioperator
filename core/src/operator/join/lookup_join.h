@@ -1,7 +1,20 @@
 /*
- * @Copyright: Copyright (c) Huawei Technologies Co., Ltd. 2021-2023. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ */
+
+/*
  * @Description: lookup join implementations
  */
+
 #ifndef __LOOKUP_JOIN_H__
 #define __LOOKUP_JOIN_H__
 
@@ -20,34 +33,29 @@ namespace op {
 class LookupJoinOutputBuilder {
 public:
     LookupJoinOutputBuilder(std::vector<int32_t> &probeOutputCols, const int32_t *probeOutputTypes,
-        std::vector<int32_t> &buildOutputCols, const int32_t *buildOutputTypes, int32_t outputRowSize);
+                            std::vector<int32_t> &buildOutputCols, const int32_t *buildOutputTypes,
+                            int32_t outputRowSize);
     LookupJoinOutputBuilder(std::vector<int32_t> &probeOutputCols, const int32_t *probeOutputTypes,
-                            std::vector<int32_t> &buildOutputCols, const int32_t *buildOutputTypes, int32_t outputRowSize,
-                            std::vector<int32_t> &outputList);
+                            std::vector<int32_t> &buildOutputCols, const int32_t *buildOutputTypes,
+                            int32_t outputRowSize, std::vector<int32_t> &outputList);
     ~LookupJoinOutputBuilder() = default;
     void AppendRow(int32_t probePosition, BaseVector ***array, uint64_t address);
-    void BuildOutput(BaseVector **probeOutputColumns, JoinType joinType,
-                     bool isShuffleExchangeBuildPlan, VectorBatch **outputVecBatch, BuildSide buildSide);
+    void BuildOutput(BaseVector **probeOutputColumns, JoinType joinType, bool isShuffleExchangeBuildPlan,
+                     VectorBatch **outputVecBatch, BuildSide buildSide);
     void ConstructProbeColumns(VectorBatch *vectorBatch, BaseVector **probeAllColumns, int32_t rowCount);
     template <bool isInnerJoin, bool isShuffleExchangeBuildPlan>
     void ConstructBuildColumns(VectorBatch *vectorBatch, int32_t rowCount);
-    template<bool isMatched> void AppendExistenceRow(int32_t probePosition);
+    template <bool isMatched> void AppendExistenceRow(int32_t probePosition);
     void ConstructExistenceColumn(VectorBatch *vectorBatch);
 
-    ALWAYS_INLINE bool IsFull()
-    {
-        return probeRowCount >= maxRowCount;
-    }
+    ALWAYS_INLINE bool IsFull() { return probeRowCount >= maxRowCount; }
 
-    ALWAYS_INLINE bool WillFull(int32_t rowCount)
+    ALWAYS_INLINE bool WillFull(int32_t rowCount) // codespell:ignore willfull
     {
         return probeRowCount + rowCount >= maxRowCount;
     }
 
-    ALWAYS_INLINE bool IsEmpty()
-    {
-        return probeRowCount <= 0;
-    }
+    ALWAYS_INLINE bool IsEmpty() { return probeRowCount <= 0; }
 
     ALWAYS_INLINE void Clear()
     {
@@ -75,7 +83,7 @@ public:
 
 private:
     ALWAYS_INLINE void ConstructProbeColumnsFromPositions(VectorBatch *vectorBatch, BaseVector **probeOutputColumns,
-        int32_t rowCount)
+                                                          int32_t rowCount)
     {
         auto probeOutputColsCount = probeOutputCols.size();
         auto tempIndex = probeBuildIndex.data() + probeRowOffset;
@@ -99,7 +107,7 @@ private:
     }
 
     ALWAYS_INLINE void ConstructProbeColumnsFromReuse(VectorBatch *vectorBatch, BaseVector **probeOutputColumns,
-        int32_t rowCount)
+                                                      int32_t rowCount)
     {
         auto probeOutputColsCount = probeOutputCols.size();
         for (size_t j = 0; j < probeOutputColsCount; ++j) {
@@ -110,7 +118,7 @@ private:
     }
 
     ALWAYS_INLINE void ConstructProbeColumnsFromSlice(VectorBatch *vectorBatch, BaseVector **probeOutputColumns,
-        int32_t rowCount)
+                                                      int32_t rowCount)
     {
         auto probeOutputColsCount = probeOutputCols.size();
         auto offset = std::get<0>(probeBuildIndex[probeRowOffset]);
@@ -136,34 +144,42 @@ private:
 class LookupJoinOperatorFactory : public OperatorFactory {
 public:
     LookupJoinOperatorFactory(const type::DataTypes &probeTypes, int32_t *probeOutputCols, int32_t probeOutputColsCount,
-        int32_t *probeHashCols, int32_t probeHashColsCount, int32_t *buildOutputCols, int32_t buildOutputColsCount,
-        const type::DataTypes &buildOutputTypes, HashTableVariants *hashTables,
-        omniruntime::expressions::Expr *filterExpr, bool isShuffleExchangeBuildPlan, OverflowConfig *overflowConfig);
+                              int32_t *probeHashCols, int32_t probeHashColsCount, int32_t *buildOutputCols,
+                              int32_t buildOutputColsCount, const type::DataTypes &buildOutputTypes,
+                              HashTableVariants *hashTables, omniruntime::expressions::Expr *filterExpr,
+                              bool isShuffleExchangeBuildPlan, OverflowConfig *overflowConfig);
     LookupJoinOperatorFactory(const type::DataTypes &probeTypes, int32_t *probeOutputCols, int32_t probeOutputColsCount,
-        int32_t *probeHashCols, int32_t probeHashColsCount, int32_t *buildOutputCols, int32_t buildOutputColsCount,
-        const type::DataTypes &buildOutputTypes, HashTableVariants *hashTables,
-        omniruntime::expressions::Expr *filterExpr, int32_t originalProbeColsCount,
-        bool isShuffleExchangeBuildPlan, OverflowConfig *overflowConfig, int32_t *outputList = nullptr);
+                              int32_t *probeHashCols, int32_t probeHashColsCount, int32_t *buildOutputCols,
+                              int32_t buildOutputColsCount, const type::DataTypes &buildOutputTypes,
+                              HashTableVariants *hashTables, omniruntime::expressions::Expr *filterExpr,
+                              int32_t originalProbeColsCount, bool isShuffleExchangeBuildPlan,
+                              OverflowConfig *overflowConfig, int32_t *outputList = nullptr);
     ~LookupJoinOperatorFactory() override;
-    static LookupJoinOperatorFactory *CreateLookupJoinOperatorFactory(const DataTypes &probeTypes,
-        int32_t *probeOutputCols, int32_t probeOutputColsCount, int32_t *probeHashCols, int32_t probeHashColsCount,
-        int32_t *buildOutputCols, int32_t buildOutputColsCount, const DataTypes &buildOutputTypes,
-        int64_t hashBuilderFactoryAddr, omniruntime::expressions::Expr *filterExpr,
-        bool isShuffleExchangeBuildPlan, OverflowConfig *overflowConfig);
+    static LookupJoinOperatorFactory *
+    CreateLookupJoinOperatorFactory(const DataTypes &probeTypes, int32_t *probeOutputCols, int32_t probeOutputColsCount,
+                                    int32_t *probeHashCols, int32_t probeHashColsCount, int32_t *buildOutputCols,
+                                    int32_t buildOutputColsCount, const DataTypes &buildOutputTypes,
+                                    int64_t hashBuilderFactoryAddr, omniruntime::expressions::Expr *filterExpr,
+                                    bool isShuffleExchangeBuildPlan, OverflowConfig *overflowConfig);
     // this is only for LookupJoinWithExprOperator
-    static LookupJoinOperatorFactory *CreateLookupJoinOperatorFactory(const DataTypes &probeTypes,
-        int32_t *probeOutputCols, int32_t probeOutputColsCount, int32_t *probeHashCols, int32_t probeHashColsCount,
-        int32_t *buildOutputCols, int32_t buildOutputColsCount, const DataTypes &buildOutputTypes,
-        int64_t hashBuilderFactoryAddr, omniruntime::expressions::Expr *filterExpr, int32_t originalProbeColsCount,
-        bool isShuffleExchangeBuildPlan, OverflowConfig *overflowConfig, int32_t *outputList = nullptr);
-    static LookupJoinOperatorFactory *CreateLookupJoinOperatorFactory(std::shared_ptr<const HashJoinNode> planNode,
-        HashBuilderOperatorFactory* hashBuilderOperatorFactory, const config::QueryConfig &queryConfig);
+    static LookupJoinOperatorFactory *
+    CreateLookupJoinOperatorFactory(const DataTypes &probeTypes, int32_t *probeOutputCols, int32_t probeOutputColsCount,
+                                    int32_t *probeHashCols, int32_t probeHashColsCount, int32_t *buildOutputCols,
+                                    int32_t buildOutputColsCount, const DataTypes &buildOutputTypes,
+                                    int64_t hashBuilderFactoryAddr, omniruntime::expressions::Expr *filterExpr,
+                                    int32_t originalProbeColsCount, bool isShuffleExchangeBuildPlan,
+                                    OverflowConfig *overflowConfig, int32_t *outputList = nullptr);
+    static LookupJoinOperatorFactory *
+    CreateLookupJoinOperatorFactory(std::shared_ptr<const HashJoinNode> planNode,
+                                    HashBuilderOperatorFactory *hashBuilderOperatorFactory,
+                                    const config::QueryConfig &queryConfig);
     Operator *CreateOperator() override;
 
 private:
     void CommonInitActions(const type::DataTypes &probeTypes, int32_t *probeOutputCols, int32_t probeOutputColsCount,
-        int32_t *probeHashCols, int32_t probeHashColsCount, int32_t *buildOutputCols, int32_t buildOutputColsCount,
-        const type::DataTypes &buildOutputTypes, int32_t *outputList = nullptr);
+                           int32_t *probeHashCols, int32_t probeHashColsCount, int32_t *buildOutputCols,
+                           int32_t buildOutputColsCount, const type::DataTypes &buildOutputTypes,
+                           int32_t *outputList = nullptr);
     void JoinFilterCodeGen(Expr *filterExpr, OverflowConfig *overflowConfig);
 
     DataTypes probeTypes;                 // all types for probe
@@ -172,7 +188,7 @@ private:
     std::vector<int32_t> probeHashColTypes;
     std::vector<int32_t> buildOutputCols; // output columns for build
     std::vector<int32_t> outputList;
-    DataTypes buildOutputTypes;           // output column types for build
+    DataTypes buildOutputTypes; // output column types for build
     HashTableVariants *hashTables;
     bool isShuffleExchangeBuildPlan;
     int32_t rowSize; // estimation of rowSize
@@ -184,42 +200,41 @@ private:
 class LookupJoinOperator : public Operator {
 public:
     LookupJoinOperator(const type::DataTypes &probeTypes, std::vector<int32_t> &probeOutputCols,
-        std::vector<int32_t> &probeHashCols, std::vector<int32_t> &probeHashColTypes,
-        std::vector<int32_t> &buildOutputCols, const type::DataTypes &buildOutputTypes, HashTableVariants *hashTables,
-        SimpleFilter *simpleFilter, int32_t originalProbeColsCount,
-        int32_t outputRowSize, bool isShuffleExchangeBuildPlan);
+                       std::vector<int32_t> &probeHashCols, std::vector<int32_t> &probeHashColTypes,
+                       std::vector<int32_t> &buildOutputCols, const type::DataTypes &buildOutputTypes,
+                       HashTableVariants *hashTables, SimpleFilter *simpleFilter, int32_t originalProbeColsCount,
+                       int32_t outputRowSize, bool isShuffleExchangeBuildPlan);
 
     LookupJoinOperator(const type::DataTypes &probeTypes, std::vector<int32_t> &probeOutputCols,
                        std::vector<int32_t> &probeHashCols, std::vector<int32_t> &probeHashColTypes,
-                       std::vector<int32_t> &buildOutputCols, const type::DataTypes &buildOutputTypes, HashTableVariants *hashTables,
-                       SimpleFilter *simpleFilter, int32_t originalProbeColsCount,
+                       std::vector<int32_t> &buildOutputCols, const type::DataTypes &buildOutputTypes,
+                       HashTableVariants *hashTables, SimpleFilter *simpleFilter, int32_t originalProbeColsCount,
                        int32_t outputRowSize, bool isShuffleExchangeBuildPlan, std::vector<int32_t> &outputList);
     ~LookupJoinOperator() override;
     int32_t AddInput(omniruntime::vec::VectorBatch *vecBatch) override;
     int32_t GetOutput(omniruntime::vec::VectorBatch **outputVecBatch) override;
     OmniStatus Close() override;
-    BlockingReason IsBlocked(ContinueFuture* future) override;
+    BlockingReason IsBlocked(ContinueFuture *future) override;
 
 private:
     void InitFirst();
 
-    template<typename T, bool hasJoinFilter, JoinType joinType, bool hasNull>
-    void ArrayJoinProbeSIMDNeon(BaseVector ***buildColumns, size_t probeHashColsCount,
-                                                    T &&arg, ExecutionContext *contextPtr);
+    template <typename T, bool hasJoinFilter, JoinType joinType, bool hasNull>
+    void ArrayJoinProbeSIMDNeon(BaseVector ***buildColumns, size_t probeHashColsCount, T &&arg,
+                                ExecutionContext *contextPtr);
 
     template <typename T, bool hasJoinFilter, JoinType joinType>
     void DealWithProbeMatchResult(int64_t *matchRowsData, int64_t *matchSlotsData, int64_t *noMatchRowsData,
-                                  int32_t matchRowCnt, int32_t noMatchRowCnt, T&& arg, ExecutionContext* contextPtr,
-                                  BaseVector*** buildColumns);
+                                  int32_t matchRowCnt, int32_t noMatchRowCnt, T &&arg, ExecutionContext *contextPtr,
+                                  BaseVector ***buildColumns);
 
-    template<typename T, typename KeyType, bool hasJoinFilter, JoinType joinType, bool hasNull>
+    template <typename T, typename KeyType, bool hasJoinFilter, JoinType joinType, bool hasNull>
     void DealWithProbeMatchResultNeon(KeyType *hashes, KeyType *matches, int32_t len, int32_t rowStart,
-                                      const int64_t *slots, const bool *isAssigned,
-                                      T &&arg, ExecutionContext *contextPtr, BaseVector ***buildColumns);
+                                      const int64_t *slots, const bool *isAssigned, T &&arg,
+                                      ExecutionContext *contextPtr, BaseVector ***buildColumns);
 
-    template<typename T, bool hasJoinFilter, JoinType joinType, bool hasNull>
-    void ArrayJoinProbe(BaseVector ***buildColumns, size_t probeHashColsCount,
-                        T &&arg, ExecutionContext *contextPtr);
+    template <typename T, bool hasJoinFilter, JoinType joinType, bool hasNull>
+    void ArrayJoinProbe(BaseVector ***buildColumns, size_t probeHashColsCount, T &&arg, ExecutionContext *contextPtr);
     template <bool hasJoinFilter, bool singleHT> void ProbeBatchForInnerJoin();
     template <bool hasJoinFilter, bool singleHT> void ProbeBatchForOppositeSideOuterJoin();
     template <bool hasJoinFilter, bool singleHT> void ProbeBatchForSameSideOuterJoin();
@@ -228,16 +243,15 @@ private:
     template <bool hasJoinFilter, bool singleHT> void ProbeBatchForLeftAntiJoin();
     template <bool hasJoinFilter, bool singleHT> void ProbeBatchForExistenceJoin();
     template <bool hasJoinFilter> void ProbeJoinPosition(int32_t probePosition);
-    bool BuildJoinPosition(uint32_t partition, uint32_t buildRowIdx,
-                           uint32_t buildBatchIdx, ExecutionContext *contextPtr);
+    bool BuildJoinPosition(uint32_t partition, uint32_t buildRowIdx, uint32_t buildBatchIdx,
+                           ExecutionContext *contextPtr);
     void PrepareCurrentProbe();
     void PrepareSerializers();
     void PopulateProbeHashes();
     void PopulateProbeNulls();
     void ProcessProbe();
 
-    template <bool hasJoinFilter>
-    ALWAYS_INLINE void InitForProbe(uint32_t partition, bool initSize = true)
+    template <bool hasJoinFilter> ALWAYS_INLINE void InitForProbe(uint32_t partition, bool initSize = true)
     {
         if constexpr (hasJoinFilter) {
             if (initSize) {
@@ -253,10 +267,7 @@ private:
         return &tableBuildFilterColPtrs[partition];
     }
 
-    void PushBackProbeSerializer(VectorSerializerIgnoreNull &serializer)
-    {
-        probeSerializers.push_back(serializer);
-    }
+    void PushBackProbeSerializer(VectorSerializerIgnoreNull &serializer) { probeSerializers.push_back(serializer); }
 
     DataTypes probeTypes;
     std::vector<int32_t> probeOutputCols;
@@ -300,6 +311,6 @@ private:
     size_t probeFilterColsSize = 0;
     size_t buildFilterColsSize = 0;
 };
-} // end of op
-} // end of omniruntime
+} // namespace op
+} // namespace omniruntime
 #endif

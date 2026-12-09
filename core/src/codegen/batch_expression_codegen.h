@@ -1,5 +1,17 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2022-2022. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ */
+
+/*
  * Description: batch expression codegen
  */
 
@@ -60,7 +72,7 @@ using CodeGenValuePtr = std::shared_ptr<CodeGenValue>;
 class BatchExpressionCodeGen : public ExprVisitor, public CodegenBase {
 public:
     BatchExpressionCodeGen(std::string name, const omniruntime::expressions::Expr &cpExpr,
-        op::OverflowConfig *ofConfig);
+                           op::OverflowConfig *ofConfig);
 
     ~BatchExpressionCodeGen() override
     {
@@ -96,7 +108,7 @@ public:
     CodeGenValuePtr VisitExpr(const Expr &e);
 
     std::vector<llvm::Value *> GetFunctionArgValues(const FuncExpr &fExpr, llvm::AllocaInst *isAnyNull,
-        bool &isInvalidExpr);
+                                                    bool &isInvalidExpr);
 
 protected:
     AllocaInst *GetResultArray(DataTypeId dataTypeId, Value *rowCnt);
@@ -107,42 +119,43 @@ private:
     bool InitializeBatchCodegenContext(llvm::iterator_range<llvm::Function::arg_iterator> args);
 
     Value *GetDictionaryVectorValue(const DataType &dataType, llvm::Value *rowIdxArray, Value *rowCnt,
-        Value *dictionaryVectorPtr, AllocaInst *lengthArrayPtr);
+                                    Value *dictionaryVectorPtr, AllocaInst *lengthArrayPtr);
 
     Value *GetVectorValue(const DataType &dataType, Value *rowIdxArray, Value *rowCnt, Value *dataVectorPtr,
-        Value *offsetArray, Value *lengthArrayPtr);
+                          Value *offsetArray, Value *lengthArrayPtr);
 
     CodeGenValue *BatchLiteralExprConstantHelper(const LiteralExpr &lExpr);
 
     void BatchBinaryExprIntLongHelper(const BinaryExpr *binaryExpr, Value *left, Value *right, Value *leftIsNull,
-        Value *rightIsNull);
+                                      Value *rightIsNull);
 
     void BatchBinaryExprDoubleHelper(const BinaryExpr *binaryExpr, Value *left, Value *right, Value *leftIsNull,
-        Value *rightIsNull);
+                                     Value *rightIsNull);
 
     void BatchBinaryExprStringHelper(const BinaryExpr *binaryExpr, Value *left, Value *leftLen, Value *right,
-        Value *rightLen, Value *leftIsNull, Value *rightIsNull);
+                                     Value *rightLen, Value *leftIsNull, Value *rightIsNull);
 
     void BatchBinaryExprDecimalHelper(const BinaryExpr *binaryExpr, DecimalValue &left, DecimalValue &right,
-        Value *leftIsNull, Value *rightIsNull);
+                                      Value *leftIsNull, Value *rightIsNull);
 
     void BatchVisitBetweenExprHelper(BetweenExpr &bExpr, const std::shared_ptr<CodeGenValue> &val,
-        const std::shared_ptr<CodeGenValue> &lowerVal, const std::shared_ptr<CodeGenValue> &upperVal,
-        std::pair<llvm::AllocaInst **, AllocaInst **> cmpPair);
+                                     const std::shared_ptr<CodeGenValue> &lowerVal,
+                                     const std::shared_ptr<CodeGenValue> &upperVal,
+                                     std::pair<llvm::AllocaInst **, AllocaInst **> cmpPair);
 
     template <bool isNeedVerifyResult, bool isNeedVerifyVal>
     std::vector<llvm::Value *> GetDefaultFunctionArgValues(const FuncExpr &fExpr, AllocaInst *isAnyNull,
-        bool &isInvalidExpr);
+                                                           bool &isInvalidExpr);
 
     std::vector<llvm::Value *> GetDataArgs(const FuncExpr &fExpr, AllocaInst *isAnyNull, bool &isInvalidExpr);
 
     std::vector<llvm::Value *> GetDataAndNullArgs(const FuncExpr &fExpr, AllocaInst *isAnyNull, bool &isInvalidExpr);
 
     std::vector<llvm::Value *> GetDataAndNullArgsAndReturnNull(const FuncExpr &fExpr, AllocaInst *isAnyNull,
-        bool &isInvalidExpr);
+                                                               bool &isInvalidExpr);
 
     std::vector<llvm::Value *> GetDataAndOverflowNullArgs(const FuncExpr &fExpr, AllocaInst *isAnyNull,
-        bool &isInvalidExpr, AllocaInst *overflowNull);
+                                                          bool &isInvalidExpr, AllocaInst *overflowNull);
 
     void FuncExprOverflowNullHelper(const FuncExpr &e);
 
@@ -157,7 +170,7 @@ private:
     void CallHiveUdfFunction(const FuncExpr &fExpr);
 
     Value *PushAndGetNullFlagArray(const FuncExpr &fExpr, std::vector<llvm::Value *> &argVals, Value *nullFlagArray,
-        bool needAdd);
+                                   bool needAdd);
 };
-}
+} // namespace omniruntime::codegen
 #endif // OMNI_RUNTIME_BATCH_EXPRESSION_CODEGEN_H

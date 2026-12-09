@@ -1,5 +1,19 @@
 /*
-* Copyright (c) Huawei Technologies Co., Ltd. 2025-2025. All rights reserved.
+ * Copyright (c) 2025 Huawei Technologies Co., Ltd. All rights reserved.
+ * The OmniOperator contributions to this file are licensed under Mulan PSL v2.
+ * You can use these contributions according to the terms and conditions of the
+ * Mulan PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ *
+ * This file has been modified for OmniOperator.
+ * The following third-party notices and license terms apply to the
+ * corresponding third-party portions.
+ *
  * Copyright (c) Facebook, Inc. and its affiliates.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -14,7 +28,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
- 
+
 #ifndef OPERATOR_STATS_H
 #define OPERATOR_STATS_H
 
@@ -31,13 +45,13 @@
 namespace omniruntime::compute {
 using namespace std;
 using PlanNodeId = std::string;
- 
+
 struct OperatorStats {
     /// Initial ordinal position in the operator's pipeline.
     int32_t operatorId{0};
     int32_t pipelineId{0};
     PlanNodeId planNodeId;
- 
+
     /// Some operators perform the logic describe in multiple consecutive plan
     /// nodes. For example, FilterProject operator maps to Filter node followed by
     /// Project node. In this case, runtime stats are collected for the combined
@@ -46,48 +60,47 @@ struct OperatorStats {
     /// provide a function to split the stats among all plan nodes that are being
     /// represented. For example, FilterProject would split the stats but moving
     /// cardinality reduction to Filter and making Project cardinality neutral.
-    using StatsSplitter = std::function<std::vector<OperatorStats>(
-        const OperatorStats& combinedStats)>;
- 
+    using StatsSplitter = std::function<std::vector<OperatorStats>(const OperatorStats &combinedStats)>;
+
     std::optional<StatsSplitter> statsSplitter;
- 
+
     /// Name for reporting. We use Presto compatible names set at
     /// construction of the Operator where applicable.
     std::string operatorType;
- 
+
     /// Number of splits (or chunks of work). Split can be a part of data file to
     /// read.
     int64_t numSplits{0};
- 
+
     CpuWallTiming isBlockedTiming;
- 
+
     /// For Scan
     uint64_t rawInputBytes{0};
     uint64_t rawInputRows{0};
- 
+
     /// Bytes of input in terms of retained size of input vectors.
     uint64_t inputRows{0};
     uint64_t inputBytes{0};
     uint64_t numInputVecBatches{0};
 
     CpuWallTiming addInputTime;
- 
+
     /// Bytes of output in terms of retained size of vectors.
     uint64_t outputBytes{0};
     uint64_t outputRows{0};
     uint64_t numOutputVecBatches{0};
 
     CpuWallTiming getOutputTime;
- 
+
     // Total bytes written to file for spilling.
     uint64_t spilledBytes{0};
- 
+
     // Total rows written for spilling.
     uint64_t spilledRows{0};
- 
+
     // Total spilled partitions.
     uint32_t spilledPartitions{0};
- 
+
     // Total current spilled files.
     uint32_t spilledFiles{0};
 
@@ -107,31 +120,24 @@ struct OperatorStats {
     uint64_t lookupNumOutputVecBatches{0};
     CpuWallTiming lookupAddInputTime;
     CpuWallTiming lookupGetOutputTime;
- 
+
     OperatorStats() = default;
- 
-    OperatorStats(
-        int32_t _operatorId,
-        int32_t _pipelineId,
-        PlanNodeId _planNodeId,
-        std::string _operatorType)
-        : operatorId(_operatorId),
-          pipelineId(_pipelineId),
-          planNodeId(std::move(_planNodeId)),
-          operatorType(std::move(_operatorType)) {}
- 
-    void setStatSplitter(StatsSplitter splitter)
+
+    OperatorStats(int32_t _operatorId, int32_t _pipelineId, PlanNodeId _planNodeId, std::string _operatorType)
+        : operatorId(_operatorId), pipelineId(_pipelineId), planNodeId(std::move(_planNodeId)),
+          operatorType(std::move(_operatorType))
     {
-        statsSplitter = std::move(splitter);
     }
- 
+
+    void setStatSplitter(StatsSplitter splitter) { statsSplitter = std::move(splitter); }
+
     void AddInputVector(uint64_t bytes, uint64_t inputVecBatches, uint64_t rowCount)
     {
         inputBytes += bytes;
         numInputVecBatches += 1;
         inputRows += rowCount;
     }
- 
+
     void AddOutputVector(uint64_t bytes, uint64_t outputVecBatches, uint64_t rowCount)
     {
         outputBytes += bytes;
@@ -139,9 +145,9 @@ struct OperatorStats {
         outputRows += rowCount;
     }
 
-    void HashJoinOperator(const OperatorStats& stats)
+    void HashJoinOperator(const OperatorStats &stats)
     {
-        const std::string& opType = stats.operatorType;
+        const std::string &opType = stats.operatorType;
 
         if (opType == opNameForHashBuilder) {
             buildInputRows += stats.inputRows;
@@ -160,7 +166,7 @@ struct OperatorStats {
         }
     }
 
-    void Add(const OperatorStats& other)
+    void Add(const OperatorStats &other)
     {
         HashJoinOperator(other);
 
@@ -169,17 +175,17 @@ struct OperatorStats {
         numSplits += other.numSplits;
         rawInputBytes += other.rawInputBytes;
         rawInputRows += other.rawInputRows;
- 
+
         addInputTime.Add(other.addInputTime);
         inputBytes += other.inputBytes;
         inputRows += other.inputRows;
         numInputVecBatches += other.numInputVecBatches;
- 
+
         getOutputTime.Add(other.getOutputTime);
         outputBytes += other.outputBytes;
         numOutputVecBatches += other.numOutputVecBatches;
         outputRows += other.outputRows;
- 
+
         isBlockedTiming.Add(other.isBlockedTiming);
 
         numDrivers += other.numDrivers;
@@ -190,23 +196,23 @@ struct OperatorStats {
 
         finishTiming.Add(other.finishTiming);
     }
- 
+
     void Clear()
     {
         numSplits = 0;
         rawInputBytes = 0;
         rawInputRows = 0;
- 
+
         addInputTime.Clear();
         inputBytes = 0;
         inputRows = 0;
         numInputVecBatches = 0;
- 
+
         getOutputTime.Clear();
         outputBytes = 0;
         outputRows = 0;
         numOutputVecBatches = 0;
- 
+
         numDrivers = 0;
         spilledBytes = 0;
         spilledRows = 0;
@@ -216,5 +222,5 @@ struct OperatorStats {
         finishTiming.Clear();
     }
 };
-} // omniruntime::compute
+} // namespace omniruntime::compute
 #endif

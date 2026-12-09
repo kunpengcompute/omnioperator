@@ -1,7 +1,20 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2021-2024. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ */
+
+/*
  * Description: Sum aggregator
  */
+
 #ifndef OMNI_RUNTIME_SUM_AGGREGATOR_H
 #define OMNI_RUNTIME_SUM_AGGREGATOR_H
 
@@ -61,7 +74,7 @@ SIMD_ALWAYS_INLINE void SumOp(MID *res, FLAG &flag, const IN &in, const int64_t 
 
 template <typename IN, typename MID, typename FLAG, typename FLAG_HADNLER, bool addIf, bool CareOverFlow = true>
 SIMD_ALWAYS_INLINE void SumConditionalOp(MID *res, FLAG &flag, const IN &in, const int64_t cnt,
-    const uint8_t &condition)
+                                         const uint8_t &condition)
 {
     if constexpr (std::is_same_v<MID, Decimal128> || std::is_same_v<IN, int64_t> || std::is_floating_point_v<IN>) {
         if (condition == addIf) {
@@ -77,7 +90,7 @@ SIMD_ALWAYS_INLINE void SumConditionalOp(MID *res, FLAG &flag, const IN &in, con
 
 template <typename IN, typename MID, bool addIf>
 FAST_MATH NO_INLINE void SumConditionalFloat(MID *res, int64_t &flag, const IN *__restrict ptr, const int32_t rowCount,
-    const NullsHelper &condition)
+                                             const NullsHelper &condition)
 {
     static_assert(std::is_floating_point_v<IN>, "Not floating point input passed to SumConditionalFloat");
 #ifdef DEBUG
@@ -97,11 +110,11 @@ FAST_MATH NO_INLINE void SumConditionalFloat(MID *res, int64_t &flag, const IN *
         equivalent_integer iValue;
         // Note: using memcpy_s hugely degrades performance
         std::copy(reinterpret_cast<const uint8_t *>(ptr), reinterpret_cast<const uint8_t *>(ptr) + len,
-            reinterpret_cast<uint8_t *>(&iValue));
+                  reinterpret_cast<uint8_t *>(&iValue));
         iValue &= (!condition[index] == addIf) - 1;
         IN fValue;
         std::copy(reinterpret_cast<const uint8_t *>(&iValue), reinterpret_cast<const uint8_t *>(&iValue) + len,
-            reinterpret_cast<uint8_t *>(&fValue));
+                  reinterpret_cast<uint8_t *>(&fValue));
         *res += fValue;
 
         flag += condition[index] == addIf;
@@ -113,7 +126,8 @@ FAST_MATH NO_INLINE void SumConditionalFloat(MID *res, int64_t &flag, const IN *
 
 template <typename IN, typename MID, bool addIf>
 FAST_MATH NO_INLINE void SumConditionalFloatFilter(MID *res, int64_t &flag, const IN *__restrict ptr,
-    const int32_t rowCount, const uint8_t *__restrict condition, const int8_t *__restrict boolPtr)
+                                                   const int32_t rowCount, const uint8_t *__restrict condition,
+                                                   const int8_t *__restrict boolPtr)
 {
     static_assert(std::is_floating_point_v<IN>, "Not floating point input passed to SumConditionalFloat");
 #ifdef DEBUG
@@ -138,11 +152,11 @@ FAST_MATH NO_INLINE void SumConditionalFloatFilter(MID *res, int64_t &flag, cons
             equivalent_integer iValue;
             // Note: using memcpy_s hugely degrades performance
             std::copy(reinterpret_cast<const uint8_t *>(ptr), reinterpret_cast<const uint8_t *>(ptr) + len,
-                reinterpret_cast<uint8_t *>(&iValue));
+                      reinterpret_cast<uint8_t *>(&iValue));
             iValue &= (!*condition == addIf) - 1;
             IN fValue;
             std::copy(reinterpret_cast<const uint8_t *>(&iValue), reinterpret_cast<const uint8_t *>(&iValue) + len,
-                reinterpret_cast<uint8_t *>(&fValue));
+                      reinterpret_cast<uint8_t *>(&fValue));
             *res += fValue;
 
             flag += *condition == addIf;
@@ -159,8 +173,9 @@ template <DataTypeId IN_ID, DataTypeId OUT_ID> class SumAggregator : public Type
     using InType = typename AggNativeAndVectorType<IN_ID>::type;
     using OutVector = typename AggNativeAndVectorType<OUT_ID>::vector;
     using OutType = typename AggNativeAndVectorType<OUT_ID>::type;
-    using ResultType = typename std::conditional_t<IN_ID == OMNI_SHORT || IN_ID == OMNI_INT || IN_ID == OMNI_LONG,
-        int64_t, std::conditional_t<IN_ID == OMNI_DOUBLE || IN_ID == OMNI_CONTAINER, double, Decimal128>>;
+    using ResultType = typename std::conditional_t<
+        IN_ID == OMNI_SHORT || IN_ID == OMNI_INT || IN_ID == OMNI_LONG, int64_t,
+        std::conditional_t<IN_ID == OMNI_DOUBLE || IN_ID == OMNI_CONTAINER, double, Decimal128>>;
 
 public:
 #pragma pack(push, 1)
@@ -194,75 +209,75 @@ public:
 
     void ExtractValues(const AggregateState *state, std::vector<BaseVector *> &vectors, int32_t rowIndex) override;
     void ExtractValuesBatch(std::vector<AggregateState *> &groupStates, std::vector<BaseVector *> &vectors,
-        int32_t rowOffset, int32_t rowCount) override;
+                            int32_t rowOffset, int32_t rowCount) override;
     void ExtractValuesForSpill(std::vector<AggregateState *> &groupStates, std::vector<BaseVector *> &vectors) override;
     void InitState(AggregateState *state) override;
     void InitStates(std::vector<AggregateState *> &groupStates) override;
     std::vector<DataTypePtr> GetSpillType() override;
 
-    size_t GetStateSize() override
-    {
-        return sizeof(SumState);
-    }
+    size_t GetStateSize() override { return sizeof(SumState); }
 
     static std::unique_ptr<Aggregator> Create(const DataTypes &inputTypes, const DataTypes &outputTypes,
-        std::vector<int32_t> &channels, bool rawIn, bool partialOut, bool isOverflowAsNull)
+                                              std::vector<int32_t> &channels, bool rawIn, bool partialOut,
+                                              bool isOverflowAsNull)
     {
         if constexpr (!(IN_ID == OMNI_SHORT || IN_ID == OMNI_INT || IN_ID == OMNI_LONG || IN_ID == OMNI_DOUBLE ||
-            IN_ID == OMNI_DECIMAL128 || IN_ID == OMNI_DECIMAL64 || IN_ID == OMNI_VARCHAR || IN_ID == OMNI_CONTAINER)) {
+                        IN_ID == OMNI_DECIMAL128 || IN_ID == OMNI_DECIMAL64 || IN_ID == OMNI_VARCHAR ||
+                        IN_ID == OMNI_CONTAINER)) {
             LogError("Error in sum aggregator: Unsupported input type %s", TypeUtil::TypeToStringLog(IN_ID).c_str());
             return nullptr;
         } else if constexpr (!(OUT_ID == OMNI_SHORT || OUT_ID == OMNI_INT || OUT_ID == OMNI_LONG ||
-            OUT_ID == OMNI_DOUBLE || OUT_ID == OMNI_DECIMAL128 || OUT_ID == OMNI_DECIMAL64 || OUT_ID == OMNI_VARCHAR ||
-            OUT_ID == OMNI_CONTAINER)) {
+                               OUT_ID == OMNI_DOUBLE || OUT_ID == OMNI_DECIMAL128 || OUT_ID == OMNI_DECIMAL64 ||
+                               OUT_ID == OMNI_VARCHAR || OUT_ID == OMNI_CONTAINER)) {
             LogError("Error in sum aggregator: Unsupported output type %s", TypeUtil::TypeToStringLog(OUT_ID).c_str());
             return nullptr;
         }
         if (rawIn && IN_ID == OMNI_VARCHAR) {
             LogError("Error in sum aggregator: Invalid input type %s for inputRaw=%s",
-                TypeUtil::TypeToStringLog(IN_ID).c_str(), (rawIn ? "true" : "false"));
+                     TypeUtil::TypeToStringLog(IN_ID).c_str(), (rawIn ? "true" : "false"));
             return nullptr;
         } else if (!partialOut && OUT_ID == OMNI_VARCHAR) {
             LogError("Error in sum aggregator: Invalid output type %s for outputPartial=%s",
-                TypeUtil::TypeToStringLog(OUT_ID).c_str(), (partialOut ? "true" : "false"));
+                     TypeUtil::TypeToStringLog(OUT_ID).c_str(), (partialOut ? "true" : "false"));
             return nullptr;
         }
         if constexpr (OUT_ID == OMNI_VARCHAR &&
-            (IN_ID != OMNI_VARCHAR && IN_ID != OMNI_DECIMAL64 && IN_ID != OMNI_DECIMAL128)) {
+                      (IN_ID != OMNI_VARCHAR && IN_ID != OMNI_DECIMAL64 && IN_ID != OMNI_DECIMAL128)) {
             LogError("Error in sum aggregator: Invalid input type %s for partial output with varchar type",
-                TypeUtil::TypeToStringLog(IN_ID).c_str());
+                     TypeUtil::TypeToStringLog(IN_ID).c_str());
             return nullptr;
         } else {
             if (!SumAggregator<IN_ID, OUT_ID>::CheckTypes("sum", inputTypes, outputTypes, IN_ID, OUT_ID)) {
                 return nullptr;
             }
-            return std::unique_ptr<SumAggregator<IN_ID, OUT_ID>>(new SumAggregator<IN_ID, OUT_ID>(inputTypes,
-                outputTypes, channels, rawIn, partialOut, isOverflowAsNull));
+            return std::unique_ptr<SumAggregator<IN_ID, OUT_ID>>(new SumAggregator<IN_ID, OUT_ID>(
+                inputTypes, outputTypes, channels, rawIn, partialOut, isOverflowAsNull));
         }
     }
 
     void ProcessGroupUnspill(std::vector<UnspillRowInfo> &unspillRows, int32_t rowCount, int32_t &vectorIndex) override;
 
     void ProcessAlignAggSchema(VectorBatch *result, BaseVector *originVector,
-        const std::shared_ptr<NullsHelper> nullMap, const bool aggFilter) override;
+                               const std::shared_ptr<NullsHelper> nullMap, const bool aggFilter) override;
 
 protected:
     SumAggregator(const DataTypes &inputTypes, const DataTypes &outputTypes, std::vector<int32_t> &channels,
-        const bool inputRaw, const bool outputPartial, const bool isOverflowAsNull);
+                  const bool inputRaw, const bool outputPartial, const bool isOverflowAsNull);
 
     SumAggregator(FunctionType aggregateType, const DataTypes &inputTypes, const DataTypes &outputTypes,
-        std::vector<int32_t> &channels, const bool inputRaw, const bool outputPartial, const bool isOverflowAsNull);
+                  std::vector<int32_t> &channels, const bool inputRaw, const bool outputPartial,
+                  const bool isOverflowAsNull);
 
     void ProcessSingleInternal(AggregateState *state, BaseVector *vector, const int32_t rowOffset,
-        const int32_t rowCount, const std::shared_ptr<NullsHelper> nullMap) override;
+                               const int32_t rowCount, const std::shared_ptr<NullsHelper> nullMap) override;
 
     void ProcessGroupInternal(std::vector<AggregateState *> &rowStates, BaseVector *vector, const int32_t rowOffset,
-        const std::shared_ptr<NullsHelper> nullMap) override;
+                              const std::shared_ptr<NullsHelper> nullMap) override;
 
     void ExtractValuesInternal(const AggregateState *state, OutVector *vector, int32_t rowIndex);
 
     static bool CheckTypes(const std::string &aggName, const DataTypes &inputTypes, const DataTypes &outputTypes,
-        const DataTypeId inId, const DataTypeId outId)
+                           const DataTypeId inId, const DataTypeId outId)
     {
         if (!TypedAggregator::CheckTypes(aggName, inputTypes, outputTypes, inId, outId)) {
             return false;
@@ -278,18 +293,18 @@ protected:
         return true;
     }
 
-    template<typename T>
+    template <typename T>
     void ProcessAlignAggSchemaInternalForDecimal(VectorBatch *result, BaseVector *originVector,
-        const std::shared_ptr<NullsHelper> nullMap);
+                                                 const std::shared_ptr<NullsHelper> nullMap);
 
-    template<typename T>
+    template <typename T>
     void ProcessAlignAggSchemaInternal(VectorBatch *result, BaseVector *originVector,
-        const std::shared_ptr<NullsHelper> nullMap);
+                                       const std::shared_ptr<NullsHelper> nullMap);
 
 private:
-    static constexpr ResultType SPILL_EMPTY_VALUE{ 0 };
-    static constexpr ResultType SPILL_OVERFLOW_VALUE{ -1 };
+    static constexpr ResultType SPILL_EMPTY_VALUE{0};
+    static constexpr ResultType SPILL_OVERFLOW_VALUE{-1};
 };
-}
-}
+} // namespace op
+} // namespace omniruntime
 #endif // OMNI_RUNTIME_SUM_AGGREGATOR_H

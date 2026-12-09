@@ -1,22 +1,37 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2024-2024. All rights reserved.
+ * Copyright (c) 2024 Huawei Technologies Co., Ltd. All rights reserved.
+ * The OmniOperator contributions to this file are licensed under Mulan PSL v2.
+ * You can use these contributions according to the terms and conditions of the
+ * Mulan PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ *
+ * This file has been modified for OmniOperator.
+ * The following third-party notices and license terms apply to the
+ * corresponding third-party portions.
+ *
+ * Copyright 2020 Google LLC
+ * Copyright 2024 Arm Limited and/or its affiliates <open-source-office@arm.com>
+ * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: BSD-3-Clause
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  */
- // Copyright 2020 Google LLC
- // Copyright 2024 Arm Limited and/or its affiliates <open-source-office@arm.com>
- // SPDX-License-Identifier: Apache-2.0
- // SPDX-License-Identifier: BSD-3-Clause
- //
- // Licensed under the Apache License, Version 2.0 (the "License");
- // you may not use this file except in compliance with the License.
- // You may obtain a copy of the License at
- //
- //      http://www.apache.org/licenses/LICENSE-2.0
- //
- // Unless required by applicable law or agreed to in writing, software
- // distributed under the License is distributed on an "AS IS" BASIS,
- // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- // See the License for the specific language governing permissions and
- // limitations under the License.
+
 #ifndef OMNI_SET_MACROS_H
 #define OMNI_SET_MACROS_H
 
@@ -113,7 +128,7 @@
 #else // !OMNI_ARCH_ARM_V7
 
 #if (OMNI_COMPILER_GCC_ACTUAL && OMNI_COMPILER_GCC_ACTUAL < 1300) ||
-    (OMNI_COMPILER_CLANG && OMNI_COMPILER_CLANG < 1300)
+(OMNI_COMPILER_CLANG &&OMNI_COMPILER_CLANG < 1300)
 // GCC 12 or earlier and Clang 12 or earlier require +crypto be added to the
 // target string to enable AArch64 AES intrinsics
 #define OMNI_TARGET_STR_NEON "+crypto"

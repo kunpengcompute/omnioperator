@@ -1,7 +1,20 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2021-2024. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ */
+
+/*
  * Description: Max aggregate for varchar
  */
+
 #ifndef OMNI_RUNTIME_MAX_VARCHAR_AGGREGATOR_H
 #define OMNI_RUNTIME_MAX_VARCHAR_AGGREGATOR_H
 
@@ -41,10 +54,7 @@ template <DataTypeId IN_ID, DataTypeId OUT_ID> class MaxVarcharAggregator : publ
 public:
     ~MaxVarcharAggregator() override = default;
 
-    size_t GetStateSize() override
-    {
-        return sizeof(VarcharState);
-    }
+    size_t GetStateSize() override { return sizeof(VarcharState); }
 
     void InitState(AggregateState *state) override
     {
@@ -63,7 +73,7 @@ public:
 
     void ExtractValues(const AggregateState *state, std::vector<BaseVector *> &vectors, int32_t rowIndex) override;
     void ExtractValuesBatch(std::vector<AggregateState *> &groupStates, std::vector<BaseVector *> &vectors,
-        int32_t rowOffset, int32_t rowCount) override;
+                            int32_t rowOffset, int32_t rowCount) override;
     void ExtractValuesForSpill(std::vector<AggregateState *> &groupStates, std::vector<BaseVector *> &vectors) override;
 
     std::vector<DataTypePtr> GetSpillType() override
@@ -74,15 +84,16 @@ public:
     }
 
     static std::unique_ptr<Aggregator> Create(const DataTypes &inputTypes, const DataTypes &outputTypes,
-        std::vector<int32_t> &channels, bool rawIn, bool partialOut, bool isOverflowAsNull)
+                                              std::vector<int32_t> &channels, bool rawIn, bool partialOut,
+                                              bool isOverflowAsNull)
     {
         if constexpr (!(IN_ID == OMNI_CHAR || IN_ID == OMNI_VARCHAR)) {
             LogError("Error in max_varchar aggregator: Unsupported input type %s",
-                TypeUtil::TypeToStringLog(IN_ID).c_str());
+                     TypeUtil::TypeToStringLog(IN_ID).c_str());
             return nullptr;
         } else if constexpr (!(OUT_ID == OMNI_CHAR || OUT_ID == OMNI_VARCHAR)) {
             LogError("Error in max_varchar aggregator: Unsupported output type %s",
-                TypeUtil::TypeToStringLog(OUT_ID).c_str());
+                     TypeUtil::TypeToStringLog(OUT_ID).c_str());
             return nullptr;
         } else if constexpr (IN_ID != OUT_ID) {
             LogError(
@@ -102,29 +113,30 @@ public:
     void ProcessGroupUnspill(std::vector<UnspillRowInfo> &unspillRows, int32_t rowCount, int32_t &vectorIndex) override;
 
     void ProcessAlignAggSchema(VectorBatch *result, BaseVector *originVector,
-        const std::shared_ptr<NullsHelper> nullMap, const bool aggFilter) override;
+                               const std::shared_ptr<NullsHelper> nullMap, const bool aggFilter) override;
 
 protected:
     MaxVarcharAggregator(const DataTypes &inputTypes, const DataTypes &outputTypes, std::vector<int32_t> &channels,
-        const bool inputRaw, const bool outputPartial, const bool isOverflowAsNull)
+                         const bool inputRaw, const bool outputPartial, const bool isOverflowAsNull)
         : TypedAggregator(OMNI_AGGREGATION_TYPE_MAX, inputTypes, outputTypes, channels, inputRaw, outputPartial,
-        isOverflowAsNull)
-    {}
+                          isOverflowAsNull)
+    {
+    }
 
     void ProcessSingleInternal(AggregateState *state, BaseVector *v, const int32_t rowOffset, const int32_t rowCount,
-        const std::shared_ptr<NullsHelper> nullMap) override;
+                               const std::shared_ptr<NullsHelper> nullMap) override;
 
     void ProcessGroupInternal(std::vector<AggregateState *> &rowStates, BaseVector *v, const int32_t rowOffset,
-        const std::shared_ptr<NullsHelper> nullMap) override;
+                              const std::shared_ptr<NullsHelper> nullMap) override;
 
-    template<typename T>
+    template <typename T>
     void ProcessAlignAggSchemaInternal(VectorBatch *result, BaseVector *originVector,
-        const std::shared_ptr<NullsHelper> nullMap);
+                                       const std::shared_ptr<NullsHelper> nullMap);
 
 private:
     void SaveState(VarcharState *state);
     void SaveState(AggregateState *state);
 };
-}
-}
+} // namespace op
+} // namespace omniruntime
 #endif // OMNI_RUNTIME_MAX_VARCHAR_AGGREGATOR_H

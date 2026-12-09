@@ -1,7 +1,20 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2021-2024. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ */
+
+/*
  * Description: Inner supported aggregators header
  */
+
 #ifndef AGGREGATOR_H
 #define AGGREGATOR_H
 
@@ -57,7 +70,7 @@ struct UnspillRowInfo {
 
 // Avg decimal and overflow is decode/encode in continuous memory
 static inline void DecodeAvgDecimal(op::DecimalAverageState *statePtr, type::int128_t &val, int64_t &overflow,
-    int64_t &count)
+                                    int64_t &count)
 {
     count = statePtr->count;
     overflow = statePtr->overflow;
@@ -65,7 +78,7 @@ static inline void DecodeAvgDecimal(op::DecimalAverageState *statePtr, type::int
 }
 
 static inline void EncodeAvgDecimal(op::DecimalAverageState *statePtr, const type::int128_t &val,
-    const int64_t &overflow, const int64_t &count)
+                                    const int64_t &overflow, const int64_t &count)
 {
     statePtr->count = count;
     statePtr->overflow = overflow;
@@ -87,24 +100,20 @@ public:
      * it can use normal vector or container vector
      * @param channels indicates this aggregator's input channels for VectorBatch.
      * @param inputRaw indicates this aggregator's input data type
-     * true for raw input, false for intermeidate input, default value as true.
+     * true for raw input, false for intermediate input, default value as true.
      * @param outputPartial indicates this aggregator's output data type.
-     * true for intermeidate output, false for final output, default value as false.
+     * true for intermediate output, false for final output, default value as false.
      * @param isOverflowAsNull indicates aggregator handle overflow calculation result
      * true overflow as null value, false throw exception, default value as false.
      *
      */
     Aggregator(const FunctionType aggregateType, const type::DataTypes &inputTypes, const type::DataTypes &outputTypes,
-        const std::vector<int32_t> &channels, const bool inputRaw = true, const bool outputPartial = false,
-        const bool isOverflowAsNull = false)
-        : type(aggregateType),
-          inputTypes(inputTypes),
-          outputTypes(outputTypes),
-          inputRaw(inputRaw),
-          outputPartial(outputPartial),
-          isOverflowAsNull(isOverflowAsNull),
-          channels(channels)
-    {}
+               const std::vector<int32_t> &channels, const bool inputRaw = true, const bool outputPartial = false,
+               const bool isOverflowAsNull = false)
+        : type(aggregateType), inputTypes(inputTypes), outputTypes(outputTypes), inputRaw(inputRaw),
+          outputPartial(outputPartial), isOverflowAsNull(isOverflowAsNull), channels(channels)
+    {
+    }
 
     virtual ~Aggregator() = default;
 
@@ -117,19 +126,19 @@ public:
     virtual void ProcessGroup(AggregateState *state, VectorBatch *vectorBatch, int32_t rowIndex)
     {
         throw OmniException("Not implemented",
-            "ProcessGroup(AggregateState &, VectorBatch *, int32_t) not implemented for " +
-            std::to_string(as_integer(type)));
+                            "ProcessGroup(AggregateState &, VectorBatch *, int32_t) not implemented for " +
+                                std::to_string(as_integer(type)));
     }
 
     virtual std::vector<DataTypePtr> GetSpillType()
     {
         throw OmniException("UNSUPPORTED_ERROR",
-            "GetSpillType not implemented for " + std::to_string(as_integer(type)));
+                            "GetSpillType not implemented for " + std::to_string(as_integer(type)));
     }
 
     // for no groupby aggregation
     virtual void ProcessGroup(AggregateState *state, VectorBatch *vectorBatch, const int32_t rowOffset,
-        const int32_t rowCount)
+                              const int32_t rowCount)
     {
 #ifdef DEBUG
         LogWarn("Using not-optimized aggregator api for aggregator %d", as_integer(type));
@@ -141,7 +150,7 @@ public:
     }
 
     virtual void AlignAggSchemaWithFilter(VectorBatch *result, VectorBatch *inputVecBatch,
-        const int32_t filterIndex) = 0;
+                                          const int32_t filterIndex) = 0;
 
     virtual void AlignAggSchema(VectorBatch *result, VectorBatch *inputVecBatch) = 0;
 
@@ -158,7 +167,7 @@ public:
 
     // for no groupby aggregation  with filter
     virtual void ProcessGroupFilter(AggregateState *state, VectorBatch *vectorBatch, const int32_t rowOffset,
-        const int32_t filterIndex)
+                                    const int32_t filterIndex)
     {
 #ifdef DEBUG
         LogWarn("Using not-optimized aggregator api for aggregator %d", as_integer(type));
@@ -182,7 +191,7 @@ public:
 
     // for groupby hash aggregation
     virtual void ProcessGroup(std::vector<AggregateState *> &rowStates, VectorBatch *vectorBatch,
-        const int32_t rowOffset)
+                              const int32_t rowOffset)
     {
 #ifdef DEBUG
         LogWarn("Using not-optimized aggregator api for aggregator %d", as_integer(type));
@@ -199,12 +208,12 @@ public:
     virtual void ProcessGroupUnspill(std::vector<UnspillRowInfo> &unspillRows, int32_t rowCount, int32_t &vectorIndex)
     {
         throw OmniException("UNSUPPORTED_ERROR",
-            "ProcessGroupUnspill not implemented for " + std::to_string(as_integer(type)));
+                            "ProcessGroupUnspill not implemented for " + std::to_string(as_integer(type)));
     }
 
     // for groupby hash aggregation
     virtual void ProcessGroupFilter(std::vector<AggregateState *> &rowStates, const size_t aggIdx,
-        VectorBatch *vectorBatch, const int32_t filterOffset, const int32_t rowOffset)
+                                    VectorBatch *vectorBatch, const int32_t filterOffset, const int32_t rowOffset)
     {
 #ifdef DEBUG
         LogWarn("Using not-optimized aggregator api for aggregator %d", as_integer(type));
@@ -230,15 +239,9 @@ public:
         }
     }
 
-    virtual void InitState(AggregateState *state)
-    {
-        throw OmniException("not implement", "InitState");
-    }
+    virtual void InitState(AggregateState *state) { throw OmniException("not implement", "InitState"); }
 
-    virtual void SetStateOffset(int32_t offset)
-    {
-        aggStateOffset = offset;
-    }
+    virtual void SetStateOffset(int32_t offset) { aggStateOffset = offset; }
 
     virtual size_t GetStateSize() = 0;
 
@@ -249,68 +252,38 @@ public:
 
     // set result to output vector
     virtual void ExtractValues(const AggregateState *state, std::vector<BaseVector *> &vectors,
-        const int32_t rowIndex) = 0;
+                               const int32_t rowIndex) = 0;
 
     virtual void ExtractValuesBatch(std::vector<AggregateState *> &groupStates, std::vector<BaseVector *> &vectors,
-        int32_t rowOffset, int32_t rowCount) = 0;
+                                    int32_t rowOffset, int32_t rowCount) = 0;
 
     virtual void ExtractValuesForSpill(std::vector<AggregateState *> &groupStates,
-        std::vector<BaseVector *> &vectors) = 0;
+                                       std::vector<BaseVector *> &vectors) = 0;
 
-    virtual bool IsTypedAggregator()
-    {
-        return false;
-    }
+    virtual bool IsTypedAggregator() { return false; }
 
-    virtual bool IsInputRaw() const
-    {
-        return this->inputRaw;
-    }
+    virtual bool IsInputRaw() const { return this->inputRaw; }
 
-    virtual bool IsOutputPartial() const
-    {
-        return this->outputPartial;
-    }
+    virtual bool IsOutputPartial() const { return this->outputPartial; }
 
-    virtual bool IsOverflowAsNull() const
-    {
-        return this->isOverflowAsNull;
-    }
+    virtual bool IsOverflowAsNull() const { return this->isOverflowAsNull; }
 
     virtual void SetStatisticalAggregate(bool statisticalAggregate)
     {
         this->isStatisticalAggregate = statisticalAggregate;
     }
 
-    virtual bool IsStatisticalAggregate() const
-    {
-        return this->isStatisticalAggregate;
-    }
+    virtual bool IsStatisticalAggregate() const { return this->isStatisticalAggregate; }
 
-    virtual FunctionType GetType() const
-    {
-        return type;
-    }
+    virtual FunctionType GetType() const { return type; }
 
-    virtual const type::DataTypes &GetInputTypes() const
-    {
-        return inputTypes;
-    }
+    virtual const type::DataTypes &GetInputTypes() const { return inputTypes; }
 
-    virtual const type::DataTypes &GetOutputTypes() const
-    {
-        return outputTypes;
-    }
+    virtual const type::DataTypes &GetOutputTypes() const { return outputTypes; }
 
-    virtual const std::vector<int32_t> &GetInputChannels() const
-    {
-        return channels;
-    }
+    virtual const std::vector<int32_t> &GetInputChannels() const { return channels; }
 
-    const ExecutionContext *GetExecutionContext() const
-    {
-        return executionContext;
-    }
+    const ExecutionContext *GetExecutionContext() const { return executionContext; }
 
 public:
     static constexpr int32_t INVALID_MASK_COL = -1;

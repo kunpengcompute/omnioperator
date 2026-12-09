@@ -1,7 +1,20 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2021-2024. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ */
+
+/*
  * Description: JNI Operator Operations Header
  */
+
 #ifndef JNI_OPERATOR_H
 #define JNI_OPERATOR_H
 
@@ -44,7 +57,7 @@ JNIEXPORT void JNICALL Java_nova_hetu_omniruntime_operator_OmniOperator_closeNat
  * Signature: (J)J
  */
 JNIEXPORT jlong JNICALL Java_nova_hetu_omniruntime_operator_OmniOperator_getSpilledBytesNative(JNIEnv *, jobject,
-    jlong);
+                                                                                               jlong);
 
 /*
  * Class:     nova_hetu_omniruntime_operator_OmniOperator
@@ -52,7 +65,7 @@ JNIEXPORT jlong JNICALL Java_nova_hetu_omniruntime_operator_OmniOperator_getSpil
  * Signature: (J)J
  */
 JNIEXPORT jlongArray JNICALL Java_nova_hetu_omniruntime_operator_OmniOperator_getMetricsInfoNative(JNIEnv *, jobject,
-    jlong);
+                                                                                                   jlong);
 
 /*
  * Class:     nova_hetu_omniruntime_operator_OmniOperator
@@ -60,7 +73,7 @@ JNIEXPORT jlongArray JNICALL Java_nova_hetu_omniruntime_operator_OmniOperator_ge
  * Signature: (JJ)[Lnova/hetu/omniruntime/vector/VecBatch
  */
 JNIEXPORT jobject JNICALL Java_nova_hetu_omniruntime_operator_OmniOperator_alignSchemaNative(JNIEnv *, jobject, jlong,
-    jlong);
+                                                                                             jlong);
 
 /*
  * Class:     nova_hetu_omniruntime_operator_OmniOperator
@@ -68,17 +81,16 @@ JNIEXPORT jobject JNICALL Java_nova_hetu_omniruntime_operator_OmniOperator_align
  * Signature: (J)J
  */
 JNIEXPORT jlong JNICALL Java_nova_hetu_omniruntime_operator_OmniOperator_getHashMapUniqueKeysNative(JNIEnv *, jobject,
-    jlong);
-
+                                                                                                    jlong);
 
 JNIEXPORT void JNICALL Java_nova_hetu_omniruntime_vector_RowBatch_freeRowBatchNative(JNIEnv *env, jclass jcls,
-    jlong jVecBatchAddress);
+                                                                                     jlong jVecBatchAddress);
 
 JNIEXPORT jlong JNICALL Java_nova_hetu_omniruntime_vector_RowBatch_transFromVectorBatch(JNIEnv *env, jclass jcls,
-    jlong vectorBatch);
+                                                                                        jlong vectorBatch);
 
 JNIEXPORT jlong JNICALL Java_nova_hetu_omniruntime_vector_RowBatch_newRowBatchNative(JNIEnv *env, jclass jcls,
-    jobjectArray rows, jint rowCount);
+                                                                                     jobjectArray rows, jint rowCount);
 
 JNIEXPORT jlong JNICALL Java_nova_hetu_omniruntime_vector_serialize_OmniRowDeserializer_newOmniRowDeserializer(
     JNIEnv *env, jclass jcls, jintArray typeArray, jlongArray vecs);
@@ -86,14 +98,16 @@ JNIEXPORT jlong JNICALL Java_nova_hetu_omniruntime_vector_serialize_OmniRowDeser
 JNIEXPORT void JNICALL Java_nova_hetu_omniruntime_vector_serialize_OmniRowDeserializer_freeOmniRowDeserializer(
     JNIEnv *env, jclass jcls, jlong parserAddr);
 
-JNIEXPORT void JNICALL Java_nova_hetu_omniruntime_vector_serialize_OmniRowDeserializer_parseOneRow(JNIEnv *env,
-    jclass jcls, jlong parserAddr, jbyteArray bytes, jint rowIndex);
+JNIEXPORT void JNICALL Java_nova_hetu_omniruntime_vector_serialize_OmniRowDeserializer_parseOneRow(
+    JNIEnv *env, jclass jcls, jlong parserAddr, jbyteArray bytes, jint rowIndex);
 
-JNIEXPORT void JNICALL Java_nova_hetu_omniruntime_vector_serialize_OmniRowDeserializer_parseOneRowByAddr(JNIEnv *env,
-    jclass jcls, jlong parserAddr, jlong rowAddr, jint rowIndex);
+JNIEXPORT void JNICALL Java_nova_hetu_omniruntime_vector_serialize_OmniRowDeserializer_parseOneRowByAddr(
+    JNIEnv *env, jclass jcls, jlong parserAddr, jlong rowAddr, jint rowIndex);
 
 JNIEXPORT void JNICALL Java_nova_hetu_omniruntime_vector_serialize_OmniRowDeserializer_parseAllRow(JNIEnv *env,
-    jclass jcls, jlong parserAddr, jlong rowBatchAddr);
+                                                                                                   jclass jcls,
+                                                                                                   jlong parserAddr,
+                                                                                                   jlong rowBatchAddr);
 
 #ifdef __cplusplus
 }

@@ -1,8 +1,19 @@
 /*
- * @Copyright: Copyright (c) Huawei Technologies Co., Ltd. 2023-2023. All rights reserved.
- * @Description: Hash Aggregation WithExpr Header
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
  */
 
+/*
+ * @Description: Hash Aggregation WithExpr Header
+ */
 
 #ifndef OMNI_RUNTIME_AGG_UTIL_H
 #define OMNI_RUNTIME_AGG_UTIL_H
@@ -17,7 +28,7 @@ namespace op {
 class AggUtil {
 public:
     static bool IsAggPositionEligible(int32_t rowId, VectorBatch *inputVecBatch, SimpleFilter *aggSimpleFilter,
-        ExecutionContext *executionContext, DataTypes &originTypes)
+                                      ExecutionContext *executionContext, DataTypes &originTypes)
     {
         const int32_t allColsCount = inputVecBatch->GetVectorCount();
         auto originTypeIds = originTypes.GetIds();
@@ -48,8 +59,9 @@ public:
     }
 
     static VectorBatch *AggFilterRequiredVectors(VectorBatch *inputVecBatch, const DataTypes &originTypes,
-        const DataTypes &inputTypes, const std::vector<std::unique_ptr<Projection>> &projections,
-        ExecutionContext *executionContext)
+                                                 const DataTypes &inputTypes,
+                                                 const std::vector<std::unique_ptr<Projection>> &projections,
+                                                 ExecutionContext *executionContext)
     {
         int32_t rowCount = inputVecBatch->GetRowCount();
         auto newInputVecBatch = std::make_unique<VectorBatch>(rowCount);
@@ -67,7 +79,7 @@ public:
 
         for (auto &projection : projections) {
             auto projectVec = projection->Project(inputVecBatch, valueAddrs, nullAddrs, offsetAddrs, executionContext,
-                dictionaryVectors, originTypes.GetIds());
+                                                  dictionaryVectors, originTypes.GetIds());
             if (executionContext->HasError()) {
                 executionContext->GetArena()->Reset();
                 std::string errorMessage = executionContext->GetError();
@@ -79,7 +91,8 @@ public:
     }
 
     static void AddFilterColumn(VectorBatch *inputVecBatch, VectorBatch *newInputVecBatch,
-        std::vector<SimpleFilter *> &aggSimpleFilters, ExecutionContext *context, DataTypes &originTypes)
+                                std::vector<SimpleFilter *> &aggSimpleFilters, ExecutionContext *context,
+                                DataTypes &originTypes)
     {
         auto aggFilterNum = aggSimpleFilters.size();
         auto rowCount = inputVecBatch->GetRowCount();
@@ -105,8 +118,7 @@ public:
         }
     }
 };
-}
-}
-
+} // namespace op
+} // namespace omniruntime
 
 #endif // OMNI_RUNTIME_AGG_UTIL_H

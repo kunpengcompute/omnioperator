@@ -1,7 +1,15 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2023-2023. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
  */
-
 
 #ifndef OMNI_RUNTIME_ALIGNED_BUFFER_H
 #define OMNI_RUNTIME_ALIGNED_BUFFER_H
@@ -10,10 +18,7 @@
 namespace omniruntime::mem {
 template <typename RAW_DATA_TYPE> class AlignedBuffer {
 public:
-    AlignedBuffer() : buffer(nullptr), capacity(0)
-    {
-        allocator = Allocator::GetAllocator();
-    }
+    AlignedBuffer() : buffer(nullptr), capacity(0) { allocator = Allocator::GetAllocator(); }
 
     AlignedBuffer(size_t size, bool zerofill = false)
     {
@@ -22,10 +27,7 @@ public:
         buffer = reinterpret_cast<RAW_DATA_TYPE *>(allocator->Alloc(capacity, zerofill));
     }
 
-    ~AlignedBuffer()
-    {
-        Release();
-    }
+    ~AlignedBuffer() { Release(); }
 
     ALWAYS_INLINE RAW_DATA_TYPE *AllocateReuse(size_t size, bool zerofill)
     {
@@ -57,15 +59,9 @@ public:
         return buffer;
     }
 
-    ALWAYS_INLINE RAW_DATA_TYPE *GetBuffer()
-    {
-        return buffer;
-    }
+    ALWAYS_INLINE RAW_DATA_TYPE *GetBuffer() { return buffer; }
 
-    ALWAYS_INLINE RAW_DATA_TYPE GetValue(int32_t index)
-    {
-        return buffer[index];
-    }
+    ALWAYS_INLINE RAW_DATA_TYPE GetValue(int32_t index) { return buffer[index]; }
 
 private:
     ALWAYS_INLINE void Release()
@@ -81,7 +77,6 @@ private:
     size_t capacity;
     Allocator *allocator;
 };
-}
-
+} // namespace omniruntime::mem
 
 #endif // OMNI_RUNTIME_ALIGNED_BUFFER_H

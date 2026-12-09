@@ -1,23 +1,38 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2024-2024. All rights reserved.
+ * Copyright (c) 2024 Huawei Technologies Co., Ltd. All rights reserved.
+ * The OmniOperator contributions to this file are licensed under Mulan PSL v2.
+ * You can use these contributions according to the terms and conditions of the
+ * Mulan PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ *
+ * This file has been modified for OmniOperator.
+ * The following third-party notices and license terms apply to the
+ * corresponding third-party portions.
+ *
+ * Copyright 2021 Google LLC
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * Arm SVE[2] vectors (length not known at compile time).
+ * External include guard in highway.h - see comment there.
  */
- // Copyright 2021 Google LLC
- // SPDX-License-Identifier: Apache-2.0
- //
- // Licensed under the Apache License, Version 2.0 (the "License");
- // you may not use this file except in compliance with the License.
- // You may obtain a copy of the License at
- //
- //      http://www.apache.org/licenses/LICENSE-2.0
- //
- // Unless required by applicable law or agreed to in writing, software
- // distributed under the License is distributed on an "AS IS" BASIS,
- // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- // See the License for the specific language governing permissions and
- // limitations under the License.
 
- // Arm SVE[2] vectors (length not known at compile time).
- // External include guard in highway.h - see comment there.
 #ifndef ARM_SVE_INL_H
 #define ARM_SVE_INL_H
 #include <arm_sve.h>
@@ -64,62 +79,61 @@ namespace detail { // for code folding
 #define OMNI_SVE_IF_NOT_EMULATED_D(D) OMNI_IF_NOT_BF16_D(D)
 
 // For all element sizes:
-#define OMNI_SVE_FOREACH_U(X_MACRO, NAME, OP) \
-    OMNI_SVE_FOREACH_U08(X_MACRO, NAME, OP)   \
-    OMNI_SVE_FOREACH_U16(X_MACRO, NAME, OP)   \
-    OMNI_SVE_FOREACH_U32(X_MACRO, NAME, OP)   \
+#define OMNI_SVE_FOREACH_U(X_MACRO, NAME, OP)                                                                          \
+    OMNI_SVE_FOREACH_U08(X_MACRO, NAME, OP)                                                                            \
+    OMNI_SVE_FOREACH_U16(X_MACRO, NAME, OP)                                                                            \
+    OMNI_SVE_FOREACH_U32(X_MACRO, NAME, OP)                                                                            \
     OMNI_SVE_FOREACH_U64(X_MACRO, NAME, OP)
 
-#define OMNI_SVE_FOREACH_I(X_MACRO, NAME, OP) \
-    OMNI_SVE_FOREACH_I08(X_MACRO, NAME, OP)   \
-    OMNI_SVE_FOREACH_I16(X_MACRO, NAME, OP)   \
-    OMNI_SVE_FOREACH_I32(X_MACRO, NAME, OP)   \
+#define OMNI_SVE_FOREACH_I(X_MACRO, NAME, OP)                                                                          \
+    OMNI_SVE_FOREACH_I08(X_MACRO, NAME, OP)                                                                            \
+    OMNI_SVE_FOREACH_I16(X_MACRO, NAME, OP)                                                                            \
+    OMNI_SVE_FOREACH_I32(X_MACRO, NAME, OP)                                                                            \
     OMNI_SVE_FOREACH_I64(X_MACRO, NAME, OP)
 
-#define OMNI_SVE_FOREACH_F3264(X_MACRO, NAME, OP) \
-    OMNI_SVE_FOREACH_F32(X_MACRO, NAME, OP)       \
+#define OMNI_SVE_FOREACH_F3264(X_MACRO, NAME, OP)                                                                      \
+    OMNI_SVE_FOREACH_F32(X_MACRO, NAME, OP)                                                                            \
     OMNI_SVE_FOREACH_F64(X_MACRO, NAME, OP)
 
 // OMNI_SVE_FOREACH_F does not include OMNI_SVE_FOREACH_BF16 because SVE lacks
 // bf16 overloads for some intrinsics (especially less-common arithmetic).
 // However, this does include f16 because SVE supports it unconditionally.
-#define OMNI_SVE_FOREACH_F(X_MACRO, NAME, OP) \
-    OMNI_SVE_FOREACH_F3264(X_MACRO, NAME, OP)
+#define OMNI_SVE_FOREACH_F(X_MACRO, NAME, OP) OMNI_SVE_FOREACH_F3264(X_MACRO, NAME, OP)
 
 // Commonly used type categories for a given element size:
-#define OMNI_SVE_FOREACH_UI08(X_MACRO, NAME, OP) \
-    OMNI_SVE_FOREACH_U08(X_MACRO, NAME, OP)      \
+#define OMNI_SVE_FOREACH_UI08(X_MACRO, NAME, OP)                                                                       \
+    OMNI_SVE_FOREACH_U08(X_MACRO, NAME, OP)                                                                            \
     OMNI_SVE_FOREACH_I08(X_MACRO, NAME, OP)
 
-#define OMNI_SVE_FOREACH_UI16(X_MACRO, NAME, OP) \
-    OMNI_SVE_FOREACH_U16(X_MACRO, NAME, OP)      \
+#define OMNI_SVE_FOREACH_UI16(X_MACRO, NAME, OP)                                                                       \
+    OMNI_SVE_FOREACH_U16(X_MACRO, NAME, OP)                                                                            \
     OMNI_SVE_FOREACH_I16(X_MACRO, NAME, OP)
 
-#define OMNI_SVE_FOREACH_UI32(X_MACRO, NAME, OP) \
-    OMNI_SVE_FOREACH_U32(X_MACRO, NAME, OP)      \
+#define OMNI_SVE_FOREACH_UI32(X_MACRO, NAME, OP)                                                                       \
+    OMNI_SVE_FOREACH_U32(X_MACRO, NAME, OP)                                                                            \
     OMNI_SVE_FOREACH_I32(X_MACRO, NAME, OP)
 
-#define OMNI_SVE_FOREACH_UI64(X_MACRO, NAME, OP) \
-    OMNI_SVE_FOREACH_U64(X_MACRO, NAME, OP)      \
+#define OMNI_SVE_FOREACH_UI64(X_MACRO, NAME, OP)                                                                       \
+    OMNI_SVE_FOREACH_U64(X_MACRO, NAME, OP)                                                                            \
     OMNI_SVE_FOREACH_I64(X_MACRO, NAME, OP)
 
-#define OMNI_SVE_FOREACH_UIF3264(X_MACRO, NAME, OP) \
-    OMNI_SVE_FOREACH_UI32(X_MACRO, NAME, OP)        \
-    OMNI_SVE_FOREACH_UI64(X_MACRO, NAME, OP)        \
+#define OMNI_SVE_FOREACH_UIF3264(X_MACRO, NAME, OP)                                                                    \
+    OMNI_SVE_FOREACH_UI32(X_MACRO, NAME, OP)                                                                           \
+    OMNI_SVE_FOREACH_UI64(X_MACRO, NAME, OP)                                                                           \
     OMNI_SVE_FOREACH_F3264(X_MACRO, NAME, OP)
 
 // Commonly used type categories:
-#define OMNI_SVE_FOREACH_UI(X_MACRO, NAME, OP) \
-    OMNI_SVE_FOREACH_U(X_MACRO, NAME, OP)      \
+#define OMNI_SVE_FOREACH_UI(X_MACRO, NAME, OP)                                                                         \
+    OMNI_SVE_FOREACH_U(X_MACRO, NAME, OP)                                                                              \
     OMNI_SVE_FOREACH_I(X_MACRO, NAME, OP)
 
-#define OMNI_SVE_FOREACH_IF(X_MACRO, NAME, OP) \
-    OMNI_SVE_FOREACH_I(X_MACRO, NAME, OP)      \
+#define OMNI_SVE_FOREACH_IF(X_MACRO, NAME, OP)                                                                         \
+    OMNI_SVE_FOREACH_I(X_MACRO, NAME, OP)                                                                              \
     OMNI_SVE_FOREACH_F(X_MACRO, NAME, OP)
 
-#define OMNI_SVE_FOREACH(X_MACRO, NAME, OP) \
-    OMNI_SVE_FOREACH_U(X_MACRO, NAME, OP)   \
-    OMNI_SVE_FOREACH_I(X_MACRO, NAME, OP)   \
+#define OMNI_SVE_FOREACH(X_MACRO, NAME, OP)                                                                            \
+    OMNI_SVE_FOREACH_U(X_MACRO, NAME, OP)                                                                              \
+    OMNI_SVE_FOREACH_I(X_MACRO, NAME, OP)                                                                              \
     OMNI_SVE_FOREACH_F(X_MACRO, NAME, OP)
 
 // Assemble types for use in x-macros
@@ -129,9 +143,9 @@ namespace detail { // for code folding
 #define OMNI_SVE_TUPLE(BASE, BITS, MUL) sv##BASE##BITS##x##MUL##_t
 } // namespace detail
 
-#define OMNI_SPECIALIZE(BASE, CHAR, BITS, HALF, NAME, OP) \
-    template <> struct DFromV_t<OMNI_SVE_V(BASE, BITS)> { \
-        using type = ScalableTag<OMNI_SVE_T(BASE, BITS)>; \
+#define OMNI_SPECIALIZE(BASE, CHAR, BITS, HALF, NAME, OP)                                                              \
+    template <> struct DFromV_t<OMNI_SVE_V(BASE, BITS)> {                                                              \
+        using type = ScalableTag<OMNI_SVE_T(BASE, BITS)>;                                                              \
     };
 
 OMNI_SVE_FOREACH(OMNI_SPECIALIZE, _, _)
@@ -144,48 +158,45 @@ OMNI_SVE_FOREACH_BF16_UNCONDITIONAL(OMNI_SPECIALIZE, _, _)
 // instructions, and we anyway only use it when the predicate is ptrue.
 
 // vector = f(vector), e.g. Not
-#define OMNI_SVE_RETV_ARGPV(BASE, CHAR, BITS, HALF, NAME, OP)      \
-    OMNI_API OMNI_SVE_V(BASE, BITS) NAME(OMNI_SVE_V(BASE, BITS) v) \
-    {                                                              \
-        return sv##OP##_##CHAR##BITS##_x(OMNI_SVE_PTRUE(BITS), v); \
+#define OMNI_SVE_RETV_ARGPV(BASE, CHAR, BITS, HALF, NAME, OP)                                                          \
+    OMNI_API OMNI_SVE_V(BASE, BITS) NAME(OMNI_SVE_V(BASE, BITS) v)                                                     \
+    {                                                                                                                  \
+        return sv##OP##_##CHAR##BITS##_x(OMNI_SVE_PTRUE(BITS), v);                                                     \
     }
-#define OMNI_SVE_RETV_ARGV(BASE, CHAR, BITS, HALF, NAME, OP)       \
-    OMNI_API OMNI_SVE_V(BASE, BITS) NAME(OMNI_SVE_V(BASE, BITS) v) \
-    {                                                              \
-        return sv##OP##_##CHAR##BITS(v);                           \
-    }
+#define OMNI_SVE_RETV_ARGV(BASE, CHAR, BITS, HALF, NAME, OP)                                                           \
+    OMNI_API OMNI_SVE_V(BASE, BITS) NAME(OMNI_SVE_V(BASE, BITS) v) { return sv##OP##_##CHAR##BITS(v); }
 
 // vector = f(vector, scalar), e.g. detail::AddN
-#define OMNI_SVE_RETV_ARGPVN(BASE, CHAR, BITS, HALF, NAME, OP)                               \
-    OMNI_API OMNI_SVE_V(BASE, BITS) NAME(OMNI_SVE_V(BASE, BITS) a, OMNI_SVE_T(BASE, BITS) b) \
-    {                                                                                        \
-        return sv##OP##_##CHAR##BITS##_x(OMNI_SVE_PTRUE(BITS), a, b);                        \
+#define OMNI_SVE_RETV_ARGPVN(BASE, CHAR, BITS, HALF, NAME, OP)                                                         \
+    OMNI_API OMNI_SVE_V(BASE, BITS) NAME(OMNI_SVE_V(BASE, BITS) a, OMNI_SVE_T(BASE, BITS) b)                           \
+    {                                                                                                                  \
+        return sv##OP##_##CHAR##BITS##_x(OMNI_SVE_PTRUE(BITS), a, b);                                                  \
     }
-#define OMNI_SVE_RETV_ARGVN(BASE, CHAR, BITS, HALF, NAME, OP)                                \
-    OMNI_API OMNI_SVE_V(BASE, BITS) NAME(OMNI_SVE_V(BASE, BITS) a, OMNI_SVE_T(BASE, BITS) b) \
-    {                                                                                        \
-        return sv##OP##_##CHAR##BITS(a, b);                                                  \
+#define OMNI_SVE_RETV_ARGVN(BASE, CHAR, BITS, HALF, NAME, OP)                                                          \
+    OMNI_API OMNI_SVE_V(BASE, BITS) NAME(OMNI_SVE_V(BASE, BITS) a, OMNI_SVE_T(BASE, BITS) b)                           \
+    {                                                                                                                  \
+        return sv##OP##_##CHAR##BITS(a, b);                                                                            \
     }
 
 // vector = f(vector, vector), e.g. Add
-#define OMNI_SVE_RETV_ARGVV(BASE, CHAR, BITS, HALF, NAME, OP)                                \
-    OMNI_API OMNI_SVE_V(BASE, BITS) NAME(OMNI_SVE_V(BASE, BITS) a, OMNI_SVE_V(BASE, BITS) b) \
-    {                                                                                        \
-        return sv##OP##_##CHAR##BITS(a, b);                                                  \
+#define OMNI_SVE_RETV_ARGVV(BASE, CHAR, BITS, HALF, NAME, OP)                                                          \
+    OMNI_API OMNI_SVE_V(BASE, BITS) NAME(OMNI_SVE_V(BASE, BITS) a, OMNI_SVE_V(BASE, BITS) b)                           \
+    {                                                                                                                  \
+        return sv##OP##_##CHAR##BITS(a, b);                                                                            \
     }
 // All-true mask
-#define OMNI_SVE_RETV_ARGPVV(BASE, CHAR, BITS, HALF, NAME, OP)                               \
-    OMNI_API OMNI_SVE_V(BASE, BITS) NAME(OMNI_SVE_V(BASE, BITS) a, OMNI_SVE_V(BASE, BITS) b) \
-    {                                                                                        \
-        return sv##OP##_##CHAR##BITS##_x(OMNI_SVE_PTRUE(BITS), a, b);                        \
+#define OMNI_SVE_RETV_ARGPVV(BASE, CHAR, BITS, HALF, NAME, OP)                                                         \
+    OMNI_API OMNI_SVE_V(BASE, BITS) NAME(OMNI_SVE_V(BASE, BITS) a, OMNI_SVE_V(BASE, BITS) b)                           \
+    {                                                                                                                  \
+        return sv##OP##_##CHAR##BITS##_x(OMNI_SVE_PTRUE(BITS), a, b);                                                  \
     }
 // User-specified mask. Mask=false value is undefined and must be set by caller
 // because SVE instructions take it from one of the two inputs, whereas
 // AVX-512, RVV and Simd allow a third argument.
-#define OMNI_SVE_RETV_ARGMVV(BASE, CHAR, BITS, HALF, NAME, OP)                                           \
-    OMNI_API OMNI_SVE_V(BASE, BITS) NAME(svbool_t m, OMNI_SVE_V(BASE, BITS) a, OMNI_SVE_V(BASE, BITS) b) \
-    {                                                                                                    \
-        return sv##OP##_##CHAR##BITS##_x(m, a, b);                                                       \
+#define OMNI_SVE_RETV_ARGMVV(BASE, CHAR, BITS, HALF, NAME, OP)                                                         \
+    OMNI_API OMNI_SVE_V(BASE, BITS) NAME(svbool_t m, OMNI_SVE_V(BASE, BITS) a, OMNI_SVE_V(BASE, BITS) b)               \
+    {                                                                                                                  \
+        return sv##OP##_##CHAR##BITS##_x(m, a, b);                                                                     \
     }
 
 #define OMNI_SVE_RETV_ARGVVV(BASE, CHAR, BITS, HALF, NAME, OP)                                                         \
@@ -197,25 +208,13 @@ OMNI_SVE_FOREACH_BF16_UNCONDITIONAL(OMNI_SPECIALIZE, _, _)
 // ------------------------------ Lanes
 namespace detail {
 // Returns actual lanes of a hardware vector without rounding to a power of two.
-template <typename T, OMNI_IF_T_SIZE(T, 1)> OMNI_INLINE size_t AllHardwareLanes()
-{
-    return svcntb_pat(SV_ALL);
-}
+template <typename T, OMNI_IF_T_SIZE(T, 1)> OMNI_INLINE size_t AllHardwareLanes() { return svcntb_pat(SV_ALL); }
 
-template <typename T, OMNI_IF_T_SIZE(T, 2)> OMNI_INLINE size_t AllHardwareLanes()
-{
-    return svcnth_pat(SV_ALL);
-}
+template <typename T, OMNI_IF_T_SIZE(T, 2)> OMNI_INLINE size_t AllHardwareLanes() { return svcnth_pat(SV_ALL); }
 
-template <typename T, OMNI_IF_T_SIZE(T, 4)> OMNI_INLINE size_t AllHardwareLanes()
-{
-    return svcntw_pat(SV_ALL);
-}
+template <typename T, OMNI_IF_T_SIZE(T, 4)> OMNI_INLINE size_t AllHardwareLanes() { return svcntw_pat(SV_ALL); }
 
-template <typename T, OMNI_IF_T_SIZE(T, 8)> OMNI_INLINE size_t AllHardwareLanes()
-{
-    return svcntd_pat(SV_ALL);
-}
+template <typename T, OMNI_IF_T_SIZE(T, 8)> OMNI_INLINE size_t AllHardwareLanes() { return svcntd_pat(SV_ALL); }
 
 // All-true mask from a macro
 #define OMNI_SVE_ALL_PTRUE(BITS) svptrue_b##BITS()
@@ -227,11 +226,11 @@ template <typename T, OMNI_IF_T_SIZE(T, 8)> OMNI_INLINE size_t AllHardwareLanes(
 // One mask bit per byte; only the one belonging to the lowest byte is valid.
 
 // ------------------------------ FirstN
-#define OMNI_SVE_FIRSTN(BASE, CHAR, BITS, HALF, NAME, OP)                                                   \
-    template <size_t N, int kPow2> OMNI_API svbool_t NAME(OMNI_SVE_D(BASE, BITS, N, kPow2) d, size_t count) \
-    {                                                                                                       \
-        const size_t limit = detail::IsFull(d) ? count : OMNI_MIN(Lanes(d), count);                         \
-        return sv##OP##_b##BITS##_u32(uint32_t{ 0 }, static_cast<uint32_t>(limit));                         \
+#define OMNI_SVE_FIRSTN(BASE, CHAR, BITS, HALF, NAME, OP)                                                              \
+    template <size_t N, int kPow2> OMNI_API svbool_t NAME(OMNI_SVE_D(BASE, BITS, N, kPow2) d, size_t count)            \
+    {                                                                                                                  \
+        const size_t limit = detail::IsFull(d) ? count : OMNI_MIN(Lanes(d), count);                                    \
+        return sv##OP##_b##BITS##_u32(uint32_t{0}, static_cast<uint32_t>(limit));                                      \
     }
 
 OMNI_SVE_FOREACH(OMNI_SVE_FIRSTN, FirstN, whilelt)
@@ -248,14 +247,14 @@ template <class D, OMNI_SVE_IF_EMULATED_D(D)> svbool_t FirstN(D /* tag */, size_
 template <class D> using MFromD = svbool_t;
 
 namespace detail {
-#define OMNI_SVE_WRAP_PTRUE(BASE, CHAR, BITS, HALF, NAME, OP)                                            \
-    template <size_t N, int kPow2> OMNI_API svbool_t NAME(OMNI_SVE_D(BASE, BITS, N, kPow2) /* d */)      \
-    {                                                                                                    \
-        return OMNI_SVE_PTRUE(BITS);                                                                     \
-    }                                                                                                    \
-    template <size_t N, int kPow2> OMNI_API svbool_t All##NAME(OMNI_SVE_D(BASE, BITS, N, kPow2) /* d */) \
-    {                                                                                                    \
-        return OMNI_SVE_ALL_PTRUE(BITS);                                                                 \
+#define OMNI_SVE_WRAP_PTRUE(BASE, CHAR, BITS, HALF, NAME, OP)                                                          \
+    template <size_t N, int kPow2> OMNI_API svbool_t NAME(OMNI_SVE_D(BASE, BITS, N, kPow2) /* d */)                    \
+    {                                                                                                                  \
+        return OMNI_SVE_PTRUE(BITS);                                                                                   \
+    }                                                                                                                  \
+    template <size_t N, int kPow2> OMNI_API svbool_t All##NAME(OMNI_SVE_D(BASE, BITS, N, kPow2) /* d */)               \
+    {                                                                                                                  \
+        return OMNI_SVE_ALL_PTRUE(BITS);                                                                               \
     }
 
 OMNI_SVE_FOREACH(OMNI_SVE_WRAP_PTRUE, PTrue, ptrue) // return all-true
@@ -263,18 +262,12 @@ OMNI_SVE_FOREACH_BF16_UNCONDITIONAL(OMNI_SVE_WRAP_PTRUE, PTrue, ptrue)
 
 #undef OMNI_SVE_WRAP_PTRUE
 
-OMNI_API svbool_t PFalse()
-{
-    return svpfalse_b();
-}
+OMNI_API svbool_t PFalse() { return svpfalse_b(); }
 
 // Returns all-true if d is OMNI_FULL or FirstN(N) after capping N.
 // This is used in functions that load/store memory; other functions (e.g.
 // arithmetic) can ignore d and use PTrue instead.
-template <class D> svbool_t MakeMask(D d)
-{
-    return IsFull(d) ? PTrue(d) : FirstN(d, Lanes(d));
-}
+template <class D> svbool_t MakeMask(D d) { return IsFull(d) ? PTrue(d) : FirstN(d, Lanes(d)); }
 } // namespace detail
 
 #ifdef OMNI_NATIVE_MASK_FALSE
@@ -283,20 +276,17 @@ template <class D> svbool_t MakeMask(D d)
 #define OMNI_NATIVE_MASK_FALSE
 #endif
 
-template <class D> OMNI_API svbool_t MaskFalse(const D /* d */)
-{
-    return detail::PFalse();
-}
+template <class D> OMNI_API svbool_t MaskFalse(const D /* d */) { return detail::PFalse(); }
 
 // ================================================== INIT
 
 // ------------------------------ Set
 // vector = f(d, scalar), e.g. Set
-#define OMNI_SVE_SET(BASE, CHAR, BITS, HALF, NAME, OP)                                                         \
-    template <size_t N, int kPow2>                                                                             \
-    OMNI_API OMNI_SVE_V(BASE, BITS) NAME(OMNI_SVE_D(BASE, BITS, N, kPow2) /* d */, OMNI_SVE_T(BASE, BITS) arg) \
-    {                                                                                                          \
-        return sv##OP##_##CHAR##BITS(arg);                                                                     \
+#define OMNI_SVE_SET(BASE, CHAR, BITS, HALF, NAME, OP)                                                                 \
+    template <size_t N, int kPow2>                                                                                     \
+    OMNI_API OMNI_SVE_V(BASE, BITS) NAME(OMNI_SVE_D(BASE, BITS, N, kPow2) /* d */, OMNI_SVE_T(BASE, BITS) arg)         \
+    {                                                                                                                  \
+        return sv##OP##_##CHAR##BITS(arg);                                                                             \
     }
 
 OMNI_SVE_FOREACH(OMNI_SVE_SET, Set, dup_n)
@@ -326,28 +316,22 @@ template <class D> VFromD<D> Zero(D d)
 
 namespace detail {
 // u8: no change
-#define OMNI_SVE_CAST_NOP(BASE, CHAR, BITS, HALF, NAME, OP)                                 \
-    OMNI_API OMNI_SVE_V(BASE, BITS) BitCastToByte(OMNI_SVE_V(BASE, BITS) v)                 \
-    {                                                                                       \
-        return v;                                                                           \
-    }                                                                                       \
-    template <size_t N, int kPow2>                                                          \
-    OMNI_API OMNI_SVE_V(BASE, BITS)                                                         \
-        BitCastFromByte(OMNI_SVE_D(BASE, BITS, N, kPow2) /* d */, OMNI_SVE_V(BASE, BITS) v) \
-    {                                                                                       \
-        return v;                                                                           \
+#define OMNI_SVE_CAST_NOP(BASE, CHAR, BITS, HALF, NAME, OP)                                                            \
+    OMNI_API OMNI_SVE_V(BASE, BITS) BitCastToByte(OMNI_SVE_V(BASE, BITS) v) { return v; }                              \
+    template <size_t N, int kPow2>                                                                                     \
+    OMNI_API OMNI_SVE_V(BASE, BITS)                                                                                    \
+        BitCastFromByte(OMNI_SVE_D(BASE, BITS, N, kPow2) /* d */, OMNI_SVE_V(BASE, BITS) v)                            \
+    {                                                                                                                  \
+        return v;                                                                                                      \
     }
 
 // All other types
-#define OMNI_SVE_CAST(BASE, CHAR, BITS, HALF, NAME, OP)                                                       \
-    OMNI_INLINE svuint8_t BitCastToByte(OMNI_SVE_V(BASE, BITS) v)                                             \
-    {                                                                                                         \
-        return sv##OP##_u8_##CHAR##BITS(v);                                                                   \
-    }                                                                                                         \
-    template <size_t N, int kPow2>                                                                            \
-    OMNI_INLINE OMNI_SVE_V(BASE, BITS) BitCastFromByte(OMNI_SVE_D(BASE, BITS, N, kPow2) /* d */, svuint8_t v) \
-    {                                                                                                         \
-        return sv##OP##_##CHAR##BITS##_u8(v);                                                                 \
+#define OMNI_SVE_CAST(BASE, CHAR, BITS, HALF, NAME, OP)                                                                \
+    OMNI_INLINE svuint8_t BitCastToByte(OMNI_SVE_V(BASE, BITS) v) { return sv##OP##_u8_##CHAR##BITS(v); }              \
+    template <size_t N, int kPow2>                                                                                     \
+    OMNI_INLINE OMNI_SVE_V(BASE, BITS) BitCastFromByte(OMNI_SVE_D(BASE, BITS, N, kPow2) /* d */, svuint8_t v)          \
+    {                                                                                                                  \
+        return sv##OP##_##CHAR##BITS##_u8(v);                                                                          \
     }
 
 // U08 is special-cased, hence do not use FOREACH.
@@ -376,10 +360,10 @@ template <class D, class FromV> OMNI_API VFromD<D> BitCast(D d, FromV v)
 
 // ------------------------------ Undefined
 
-#define OMNI_SVE_UNDEFINED(BASE, CHAR, BITS, HALF, NAME, OP)                                                      \
-    template <size_t N, int kPow2> OMNI_API OMNI_SVE_V(BASE, BITS) NAME(OMNI_SVE_D(BASE, BITS, N, kPow2) /* d */) \
-    {                                                                                                             \
-        return sv##OP##_##CHAR##BITS();                                                                           \
+#define OMNI_SVE_UNDEFINED(BASE, CHAR, BITS, HALF, NAME, OP)                                                           \
+    template <size_t N, int kPow2> OMNI_API OMNI_SVE_V(BASE, BITS) NAME(OMNI_SVE_D(BASE, BITS, N, kPow2) /* d */)      \
+    {                                                                                                                  \
+        return sv##OP##_##CHAR##BITS();                                                                                \
     }
 
 OMNI_SVE_FOREACH(OMNI_SVE_UNDEFINED, Undefined, undef)
@@ -395,24 +379,26 @@ template <class D, OMNI_SVE_IF_EMULATED_D(D)> VFromD<D> Undefined(D d)
 // ------------------------------ Tuple
 
 // tuples = f(d, v..), e.g. Create2
-#define OMNI_SVE_CREATE(BASE, CHAR, BITS, HALF, NAME, OP)                                                           \
-    template <size_t N, int kPow2>                                                                                  \
-    OMNI_API OMNI_SVE_TUPLE(BASE, BITS, 2)                                                                          \
-        NAME##2(OMNI_SVE_D(BASE, BITS, N, kPow2) /* d */, OMNI_SVE_V(BASE, BITS) v0, OMNI_SVE_V(BASE, BITS) v1)     \
-    {                                                                                                               \
-        return sv##OP##2_##CHAR##BITS(v0, v1);                                                                      \
-    }                                                                                                               \
-    template <size_t N, int kPow2>                                                                                  \
-    OMNI_API OMNI_SVE_TUPLE(BASE, BITS, 3) NAME##3(OMNI_SVE_D(BASE, BITS, N, kPow2) /* d */,                        \
-        OMNI_SVE_V(BASE, BITS) v0, OMNI_SVE_V(BASE, BITS) v1, OMNI_SVE_V(BASE, BITS) v2)                            \
-    {                                                                                                               \
-        return sv##OP##3_##CHAR##BITS(v0, v1, v2);                                                                  \
-    }                                                                                                               \
-    template <size_t N, int kPow2>                                                                                  \
-    OMNI_API OMNI_SVE_TUPLE(BASE, BITS, 4) NAME##4(OMNI_SVE_D(BASE, BITS, N, kPow2) /* d */,                        \
-        OMNI_SVE_V(BASE, BITS) v0, OMNI_SVE_V(BASE, BITS) v1, OMNI_SVE_V(BASE, BITS) v2, OMNI_SVE_V(BASE, BITS) v3) \
-    {                                                                                                               \
-        return sv##OP##4_##CHAR##BITS(v0, v1, v2, v3);                                                              \
+#define OMNI_SVE_CREATE(BASE, CHAR, BITS, HALF, NAME, OP)                                                              \
+    template <size_t N, int kPow2>                                                                                     \
+    OMNI_API OMNI_SVE_TUPLE(BASE, BITS, 2)                                                                             \
+        NAME##2(OMNI_SVE_D(BASE, BITS, N, kPow2) /* d */, OMNI_SVE_V(BASE, BITS) v0, OMNI_SVE_V(BASE, BITS) v1)        \
+    {                                                                                                                  \
+        return sv##OP##2_##CHAR##BITS(v0, v1);                                                                         \
+    }                                                                                                                  \
+    template <size_t N, int kPow2>                                                                                     \
+    OMNI_API OMNI_SVE_TUPLE(BASE, BITS, 3)                                                                             \
+        NAME##3(OMNI_SVE_D(BASE, BITS, N, kPow2) /* d */, OMNI_SVE_V(BASE, BITS) v0, OMNI_SVE_V(BASE, BITS) v1,        \
+                OMNI_SVE_V(BASE, BITS) v2)                                                                             \
+    {                                                                                                                  \
+        return sv##OP##3_##CHAR##BITS(v0, v1, v2);                                                                     \
+    }                                                                                                                  \
+    template <size_t N, int kPow2>                                                                                     \
+    OMNI_API OMNI_SVE_TUPLE(BASE, BITS, 4)                                                                             \
+        NAME##4(OMNI_SVE_D(BASE, BITS, N, kPow2) /* d */, OMNI_SVE_V(BASE, BITS) v0, OMNI_SVE_V(BASE, BITS) v1,        \
+                OMNI_SVE_V(BASE, BITS) v2, OMNI_SVE_V(BASE, BITS) v3)                                                  \
+    {                                                                                                                  \
+        return sv##OP##4_##CHAR##BITS(v0, v1, v2, v3);                                                                 \
     }
 
 OMNI_SVE_FOREACH(OMNI_SVE_CREATE, Create, create)
@@ -425,18 +411,18 @@ template <class D> using Vec2 = decltype(Create2(D(), Zero(D()), Zero(D())));
 template <class D> using Vec3 = decltype(Create3(D(), Zero(D()), Zero(D()), Zero(D())));
 template <class D> using Vec4 = decltype(Create4(D(), Zero(D()), Zero(D()), Zero(D()), Zero(D())));
 
-#define OMNI_SVE_GET(BASE, CHAR, BITS, HALF, NAME, OP)                                                    \
-    template <size_t kIndex> OMNI_API OMNI_SVE_V(BASE, BITS) NAME##2(OMNI_SVE_TUPLE(BASE, BITS, 2) tuple) \
-    {                                                                                                     \
-        return sv##OP##2_##CHAR##BITS(tuple, kIndex);                                                     \
-    }                                                                                                     \
-    template <size_t kIndex> OMNI_API OMNI_SVE_V(BASE, BITS) NAME##3(OMNI_SVE_TUPLE(BASE, BITS, 3) tuple) \
-    {                                                                                                     \
-        return sv##OP##3_##CHAR##BITS(tuple, kIndex);                                                     \
-    }                                                                                                     \
-    template <size_t kIndex> OMNI_API OMNI_SVE_V(BASE, BITS) NAME##4(OMNI_SVE_TUPLE(BASE, BITS, 4) tuple) \
-    {                                                                                                     \
-        return sv##OP##4_##CHAR##BITS(tuple, kIndex);                                                     \
+#define OMNI_SVE_GET(BASE, CHAR, BITS, HALF, NAME, OP)                                                                 \
+    template <size_t kIndex> OMNI_API OMNI_SVE_V(BASE, BITS) NAME##2(OMNI_SVE_TUPLE(BASE, BITS, 2) tuple)              \
+    {                                                                                                                  \
+        return sv##OP##2_##CHAR##BITS(tuple, kIndex);                                                                  \
+    }                                                                                                                  \
+    template <size_t kIndex> OMNI_API OMNI_SVE_V(BASE, BITS) NAME##3(OMNI_SVE_TUPLE(BASE, BITS, 3) tuple)              \
+    {                                                                                                                  \
+        return sv##OP##3_##CHAR##BITS(tuple, kIndex);                                                                  \
+    }                                                                                                                  \
+    template <size_t kIndex> OMNI_API OMNI_SVE_V(BASE, BITS) NAME##4(OMNI_SVE_TUPLE(BASE, BITS, 4) tuple)              \
+    {                                                                                                                  \
+        return sv##OP##4_##CHAR##BITS(tuple, kIndex);                                                                  \
     }
 
 OMNI_SVE_FOREACH(OMNI_SVE_GET, Get, get)
@@ -445,21 +431,21 @@ OMNI_SVE_FOREACH_BF16_UNCONDITIONAL(OMNI_SVE_GET, Get, get)
 
 #undef OMNI_SVE_GET
 
-#define OMNI_SVE_SET(BASE, CHAR, BITS, HALF, NAME, OP)                                                              \
-    template <size_t kIndex>                                                                                        \
-    OMNI_API OMNI_SVE_TUPLE(BASE, BITS, 2) NAME##2(OMNI_SVE_TUPLE(BASE, BITS, 2) tuple, OMNI_SVE_V(BASE, BITS) vec) \
-    {                                                                                                               \
-        return sv##OP##2_##CHAR##BITS(tuple, kIndex, vec);                                                          \
-    }                                                                                                               \
-    template <size_t kIndex>                                                                                        \
-    OMNI_API OMNI_SVE_TUPLE(BASE, BITS, 3) NAME##3(OMNI_SVE_TUPLE(BASE, BITS, 3) tuple, OMNI_SVE_V(BASE, BITS) vec) \
-    {                                                                                                               \
-        return sv##OP##3_##CHAR##BITS(tuple, kIndex, vec);                                                          \
-    }                                                                                                               \
-    template <size_t kIndex>                                                                                        \
-    OMNI_API OMNI_SVE_TUPLE(BASE, BITS, 4) NAME##4(OMNI_SVE_TUPLE(BASE, BITS, 4) tuple, OMNI_SVE_V(BASE, BITS) vec) \
-    {                                                                                                               \
-        return sv##OP##4_##CHAR##BITS(tuple, kIndex, vec);                                                          \
+#define OMNI_SVE_SET(BASE, CHAR, BITS, HALF, NAME, OP)                                                                 \
+    template <size_t kIndex>                                                                                           \
+    OMNI_API OMNI_SVE_TUPLE(BASE, BITS, 2) NAME##2(OMNI_SVE_TUPLE(BASE, BITS, 2) tuple, OMNI_SVE_V(BASE, BITS) vec)    \
+    {                                                                                                                  \
+        return sv##OP##2_##CHAR##BITS(tuple, kIndex, vec);                                                             \
+    }                                                                                                                  \
+    template <size_t kIndex>                                                                                           \
+    OMNI_API OMNI_SVE_TUPLE(BASE, BITS, 3) NAME##3(OMNI_SVE_TUPLE(BASE, BITS, 3) tuple, OMNI_SVE_V(BASE, BITS) vec)    \
+    {                                                                                                                  \
+        return sv##OP##3_##CHAR##BITS(tuple, kIndex, vec);                                                             \
+    }                                                                                                                  \
+    template <size_t kIndex>                                                                                           \
+    OMNI_API OMNI_SVE_TUPLE(BASE, BITS, 4) NAME##4(OMNI_SVE_TUPLE(BASE, BITS, 4) tuple, OMNI_SVE_V(BASE, BITS) vec)    \
+    {                                                                                                                  \
+        return sv##OP##4_##CHAR##BITS(tuple, kIndex, vec);                                                             \
     }
 
 OMNI_SVE_FOREACH(OMNI_SVE_SET, Set, set)
@@ -471,58 +457,58 @@ OMNI_SVE_FOREACH_BF16_UNCONDITIONAL(OMNI_SVE_SET, Set, set)
 // ------------------------------ ResizeBitCast
 
 // Same as BitCast on SVE
-template <class D, class FromV> OMNI_API VFromD<D> ResizeBitCast(D d, FromV v)
-{
-    return BitCast(d, v);
-}
+template <class D, class FromV> OMNI_API VFromD<D> ResizeBitCast(D d, FromV v) { return BitCast(d, v); }
 
 // ------------------------------ Dup128VecFromValues
 
 template <class D, OMNI_IF_I8_D(D)>
 OMNI_API svint8_t Dup128VecFromValues(D /* d */, TFromD<D> t0, TFromD<D> t1, TFromD<D> t2, TFromD<D> t3, TFromD<D> t4,
-    TFromD<D> t5, TFromD<D> t6, TFromD<D> t7, TFromD<D> t8, TFromD<D> t9, TFromD<D> t10, TFromD<D> t11, TFromD<D> t12,
-    TFromD<D> t13, TFromD<D> t14, TFromD<D> t15)
+                                      TFromD<D> t5, TFromD<D> t6, TFromD<D> t7, TFromD<D> t8, TFromD<D> t9,
+                                      TFromD<D> t10, TFromD<D> t11, TFromD<D> t12, TFromD<D> t13, TFromD<D> t14,
+                                      TFromD<D> t15)
 {
     return svdupq_n_s8(t0, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15);
 }
 
 template <class D, OMNI_IF_U8_D(D)>
 OMNI_API svuint8_t Dup128VecFromValues(D /* d */, TFromD<D> t0, TFromD<D> t1, TFromD<D> t2, TFromD<D> t3, TFromD<D> t4,
-    TFromD<D> t5, TFromD<D> t6, TFromD<D> t7, TFromD<D> t8, TFromD<D> t9, TFromD<D> t10, TFromD<D> t11, TFromD<D> t12,
-    TFromD<D> t13, TFromD<D> t14, TFromD<D> t15)
+                                       TFromD<D> t5, TFromD<D> t6, TFromD<D> t7, TFromD<D> t8, TFromD<D> t9,
+                                       TFromD<D> t10, TFromD<D> t11, TFromD<D> t12, TFromD<D> t13, TFromD<D> t14,
+                                       TFromD<D> t15)
 {
     return svdupq_n_u8(t0, t1, t2, t3, t4, t5, t6, t7, t8, t9, t10, t11, t12, t13, t14, t15);
 }
 
 template <class D, OMNI_IF_I16_D(D)>
 OMNI_API svint16_t Dup128VecFromValues(D /* d */, TFromD<D> t0, TFromD<D> t1, TFromD<D> t2, TFromD<D> t3, TFromD<D> t4,
-    TFromD<D> t5, TFromD<D> t6, TFromD<D> t7)
+                                       TFromD<D> t5, TFromD<D> t6, TFromD<D> t7)
 {
     return svdupq_n_s16(t0, t1, t2, t3, t4, t5, t6, t7);
 }
 
 template <class D, OMNI_IF_U16_D(D)>
 OMNI_API svuint16_t Dup128VecFromValues(D /* d */, TFromD<D> t0, TFromD<D> t1, TFromD<D> t2, TFromD<D> t3, TFromD<D> t4,
-    TFromD<D> t5, TFromD<D> t6, TFromD<D> t7)
+                                        TFromD<D> t5, TFromD<D> t6, TFromD<D> t7)
 {
     return svdupq_n_u16(t0, t1, t2, t3, t4, t5, t6, t7);
 }
 
 template <class D, OMNI_IF_F16_D(D)>
 OMNI_API svfloat16_t Dup128VecFromValues(D /* d */, TFromD<D> t0, TFromD<D> t1, TFromD<D> t2, TFromD<D> t3,
-    TFromD<D> t4, TFromD<D> t5, TFromD<D> t6, TFromD<D> t7)
+                                         TFromD<D> t4, TFromD<D> t5, TFromD<D> t6, TFromD<D> t7)
 {
     return svdupq_n_f16(t0, t1, t2, t3, t4, t5, t6, t7);
 }
 
 template <class D, OMNI_IF_BF16_D(D)>
 OMNI_API VBF16 Dup128VecFromValues(D d, TFromD<D> t0, TFromD<D> t1, TFromD<D> t2, TFromD<D> t3, TFromD<D> t4,
-    TFromD<D> t5, TFromD<D> t6, TFromD<D> t7)
+                                   TFromD<D> t5, TFromD<D> t6, TFromD<D> t7)
 {
     const RebindToUnsigned<decltype(d)> du;
     return BitCast(d, Dup128VecFromValues(du, BitCastScalar<uint16_t>(t0), BitCastScalar<uint16_t>(t1),
-        BitCastScalar<uint16_t>(t2), BitCastScalar<uint16_t>(t3), BitCastScalar<uint16_t>(t4),
-        BitCastScalar<uint16_t>(t5), BitCastScalar<uint16_t>(t6), BitCastScalar<uint16_t>(t7)));
+                                          BitCastScalar<uint16_t>(t2), BitCastScalar<uint16_t>(t3),
+                                          BitCastScalar<uint16_t>(t4), BitCastScalar<uint16_t>(t5),
+                                          BitCastScalar<uint16_t>(t6), BitCastScalar<uint16_t>(t7)));
 }
 
 template <class D, OMNI_IF_I32_D(D)>
@@ -563,7 +549,7 @@ template <class D, OMNI_IF_F64_D(D)> OMNI_API svfloat64_t Dup128VecFromValues(D 
 // detail::*N() functions accept a scalar argument to avoid extra Set().
 
 // ------------------------------ Not
-OMNI_SVE_FOREACH_UI(OMNI_SVE_RETV_ARGPV, Not, not) // NOLINT
+OMNI_SVE_FOREACH_UI(OMNI_SVE_RETV_ARGPV, Not, not ) // NOLINT
 
 // ------------------------------ And
 
@@ -613,10 +599,10 @@ template <class V, OMNI_IF_FLOAT_V(V)> OMNI_API V Xor(const V a, const V b)
 // ------------------------------ AndNot
 
 namespace detail {
-#define OMNI_SVE_RETV_ARGPVN_SWAP(BASE, CHAR, BITS, HALF, NAME, OP)                          \
-    OMNI_API OMNI_SVE_V(BASE, BITS) NAME(OMNI_SVE_T(BASE, BITS) a, OMNI_SVE_V(BASE, BITS) b) \
-    {                                                                                        \
-        return sv##OP##_##CHAR##BITS##_x(OMNI_SVE_PTRUE(BITS), b, a);                        \
+#define OMNI_SVE_RETV_ARGPVN_SWAP(BASE, CHAR, BITS, HALF, NAME, OP)                                                    \
+    OMNI_API OMNI_SVE_V(BASE, BITS) NAME(OMNI_SVE_T(BASE, BITS) a, OMNI_SVE_V(BASE, BITS) b)                           \
+    {                                                                                                                  \
+        return sv##OP##_##CHAR##BITS##_x(OMNI_SVE_PTRUE(BITS), b, a);                                                  \
     }
 
 OMNI_SVE_FOREACH_UI(OMNI_SVE_RETV_ARGPVN_SWAP, AndNotN, bic_n)
@@ -624,10 +610,10 @@ OMNI_SVE_FOREACH_UI(OMNI_SVE_RETV_ARGPVN_SWAP, AndNotN, bic_n)
 #undef OMNI_SVE_RETV_ARGPVN_SWAP
 } // namespace detail
 
-#define OMNI_SVE_RETV_ARGPVV_SWAP(BASE, CHAR, BITS, HALF, NAME, OP)                          \
-    OMNI_API OMNI_SVE_V(BASE, BITS) NAME(OMNI_SVE_V(BASE, BITS) a, OMNI_SVE_V(BASE, BITS) b) \
-    {                                                                                        \
-        return sv##OP##_##CHAR##BITS##_x(OMNI_SVE_PTRUE(BITS), b, a);                        \
+#define OMNI_SVE_RETV_ARGPVV_SWAP(BASE, CHAR, BITS, HALF, NAME, OP)                                                    \
+    OMNI_API OMNI_SVE_V(BASE, BITS) NAME(OMNI_SVE_V(BASE, BITS) a, OMNI_SVE_V(BASE, BITS) b)                           \
+    {                                                                                                                  \
+        return sv##OP##_##CHAR##BITS##_x(OMNI_SVE_PTRUE(BITS), b, a);                                                  \
     }
 
 OMNI_SVE_FOREACH_UI(OMNI_SVE_RETV_ARGPVV_SWAP, AndNot, bic)
@@ -642,22 +628,13 @@ template <class V, OMNI_IF_FLOAT_V(V)> OMNI_API V AndNot(const V a, const V b)
 }
 
 // ------------------------------ Xor3
-template <class V> OMNI_API V Xor3(V x1, V x2, V x3)
-{
-    return Xor(x1, Xor(x2, x3));
-}
+template <class V> OMNI_API V Xor3(V x1, V x2, V x3) { return Xor(x1, Xor(x2, x3)); }
 
 // ------------------------------ Or3
-template <class V> OMNI_API V Or3(V o1, V o2, V o3)
-{
-    return Or(o1, Or(o2, o3));
-}
+template <class V> OMNI_API V Or3(V o1, V o2, V o3) { return Or(o1, Or(o2, o3)); }
 
 // ------------------------------ OrAnd
-template <class V> OMNI_API V OrAnd(const V o, const V a1, const V a2)
-{
-    return Or(o, And(a1, a2));
-}
+template <class V> OMNI_API V OrAnd(const V o, const V a1, const V a2) { return Or(o, And(a1, a2)); }
 
 // ------------------------------ PopulationCount
 
@@ -668,10 +645,10 @@ template <class V> OMNI_API V OrAnd(const V o, const V a1, const V a2)
 #endif
 
 // Need to return original type instead of unsigned.
-#define OMNI_SVE_POPCNT(BASE, CHAR, BITS, HALF, NAME, OP)                                          \
-    OMNI_API OMNI_SVE_V(BASE, BITS) NAME(OMNI_SVE_V(BASE, BITS) v)                                 \
-    {                                                                                              \
-        return BitCast(DFromV<decltype(v)>(), sv##OP##_##CHAR##BITS##_x(OMNI_SVE_PTRUE(BITS), v)); \
+#define OMNI_SVE_POPCNT(BASE, CHAR, BITS, HALF, NAME, OP)                                                              \
+    OMNI_API OMNI_SVE_V(BASE, BITS) NAME(OMNI_SVE_V(BASE, BITS) v)                                                     \
+    {                                                                                                                  \
+        return BitCast(DFromV<decltype(v)>(), sv##OP##_##CHAR##BITS##_x(OMNI_SVE_PTRUE(BITS), v));                     \
     }
 
 OMNI_SVE_FOREACH_UI(OMNI_SVE_POPCNT, PopulationCount, cnt)
@@ -715,10 +692,10 @@ OMNI_SVE_FOREACH(OMNI_SVE_RETV_ARGPVV, Add, add)
 
 namespace detail {
 // Can't use OMNI_SVE_RETV_ARGPVN because caller wants to specify pg.
-#define OMNI_SVE_RETV_ARGPVN_MASK(BASE, CHAR, BITS, HALF, NAME, OP)                                       \
-    OMNI_API OMNI_SVE_V(BASE, BITS) NAME(svbool_t pg, OMNI_SVE_V(BASE, BITS) a, OMNI_SVE_T(BASE, BITS) b) \
-    {                                                                                                     \
-        return sv##OP##_##CHAR##BITS##_z(pg, a, b);                                                       \
+#define OMNI_SVE_RETV_ARGPVN_MASK(BASE, CHAR, BITS, HALF, NAME, OP)                                                    \
+    OMNI_API OMNI_SVE_V(BASE, BITS) NAME(svbool_t pg, OMNI_SVE_V(BASE, BITS) a, OMNI_SVE_T(BASE, BITS) b)              \
+    {                                                                                                                  \
+        return sv##OP##_##CHAR##BITS##_z(pg, a, b);                                                                    \
     }
 
 OMNI_SVE_FOREACH(OMNI_SVE_RETV_ARGPVN_MASK, SubN, sub_n)
@@ -818,18 +795,18 @@ OMNI_SVE_FOREACH_UI(OMNI_SVE_RETV_ARGVV, SaturatedSub, qsub)
 #define OMNI_NATIVE_INTEGER_ABS_DIFF
 #endif
 
-OMNI_SVE_FOREACH(OMNI_SVE_RETV_ARGPVV, AbsDiff, abd)
+OMNI_SVE_FOREACH(OMNI_SVE_RETV_ARGPVV, AbsDiff, abd) // codespell:ignore abd
 
 // ------------------------------ ShiftLeft[Same]
 
-#define OMNI_SVE_SHIFT_N(BASE, CHAR, BITS, HALF, NAME, OP)                                                    \
-    template <int kBits> OMNI_API OMNI_SVE_V(BASE, BITS) NAME(OMNI_SVE_V(BASE, BITS) v)                       \
-    {                                                                                                         \
-        return sv##OP##_##CHAR##BITS##_x(OMNI_SVE_PTRUE(BITS), v, kBits);                                     \
-    }                                                                                                         \
-    OMNI_API OMNI_SVE_V(BASE, BITS) NAME##Same(OMNI_SVE_V(BASE, BITS) v, int bits)                            \
-    {                                                                                                         \
-        return sv##OP##_##CHAR##BITS##_x(OMNI_SVE_PTRUE(BITS), v, static_cast<OMNI_SVE_T(uint, BITS)>(bits)); \
+#define OMNI_SVE_SHIFT_N(BASE, CHAR, BITS, HALF, NAME, OP)                                                             \
+    template <int kBits> OMNI_API OMNI_SVE_V(BASE, BITS) NAME(OMNI_SVE_V(BASE, BITS) v)                                \
+    {                                                                                                                  \
+        return sv##OP##_##CHAR##BITS##_x(OMNI_SVE_PTRUE(BITS), v, kBits);                                              \
+    }                                                                                                                  \
+    OMNI_API OMNI_SVE_V(BASE, BITS) NAME##Same(OMNI_SVE_V(BASE, BITS) v, int bits)                                     \
+    {                                                                                                                  \
+        return sv##OP##_##CHAR##BITS##_x(OMNI_SVE_PTRUE(BITS), v, static_cast<OMNI_SVE_T(uint, BITS)>(bits));          \
     }
 
 OMNI_SVE_FOREACH_UI(OMNI_SVE_SHIFT_N, ShiftLeft, lsl_n)
@@ -853,16 +830,16 @@ template <int kBits, class V, OMNI_IF_NOT_FLOAT_NOR_SPECIAL_V(V)> OMNI_API V Rot
         return v;
 
     return Or(BitCast(d, ShiftRight<kBits>(BitCast(du, v))),
-        ShiftLeft<OMNI_MIN(kSizeInBits - 1, kSizeInBits - kBits)>(v));
+              ShiftLeft<OMNI_MIN(kSizeInBits - 1, kSizeInBits - kBits)>(v));
 }
 
 // ------------------------------ Shl/r
 
-#define OMNI_SVE_SHIFT(BASE, CHAR, BITS, HALF, NAME, OP)                                        \
-    OMNI_API OMNI_SVE_V(BASE, BITS) NAME(OMNI_SVE_V(BASE, BITS) v, OMNI_SVE_V(BASE, BITS) bits) \
-    {                                                                                           \
-        const RebindToUnsigned<DFromV<decltype(v)>> du;                                         \
-        return sv##OP##_##CHAR##BITS##_x(OMNI_SVE_PTRUE(BITS), v, BitCast(du, bits));           \
+#define OMNI_SVE_SHIFT(BASE, CHAR, BITS, HALF, NAME, OP)                                                               \
+    OMNI_API OMNI_SVE_V(BASE, BITS) NAME(OMNI_SVE_V(BASE, BITS) v, OMNI_SVE_V(BASE, BITS) bits)                        \
+    {                                                                                                                  \
+        const RebindToUnsigned<DFromV<decltype(v)>> du;                                                                \
+        return sv##OP##_##CHAR##BITS##_x(OMNI_SVE_PTRUE(BITS), v, BitCast(du, bits));                                  \
     }
 
 OMNI_SVE_FOREACH_UI(OMNI_SVE_SHIFT, Shl, lsl)
@@ -968,11 +945,11 @@ OMNI_SVE_FOREACH_F(OMNI_SVE_RETV_ARGV, ApproximateReciprocalSqrt, rsqrte)
 #define OMNI_NATIVE_INT_FMA
 #endif
 
-#define OMNI_SVE_FMA(BASE, CHAR, BITS, HALF, NAME, OP)                                         \
-    OMNI_API OMNI_SVE_V(BASE, BITS)                                                            \
-        NAME(OMNI_SVE_V(BASE, BITS) mul, OMNI_SVE_V(BASE, BITS) x, OMNI_SVE_V(BASE, BITS) add) \
-    {                                                                                          \
-        return sv##OP##_##CHAR##BITS##_x(OMNI_SVE_PTRUE(BITS), x, mul, add);                   \
+#define OMNI_SVE_FMA(BASE, CHAR, BITS, HALF, NAME, OP)                                                                 \
+    OMNI_API OMNI_SVE_V(BASE, BITS)                                                                                    \
+        NAME(OMNI_SVE_V(BASE, BITS) mul, OMNI_SVE_V(BASE, BITS) x, OMNI_SVE_V(BASE, BITS) add)                         \
+    {                                                                                                                  \
+        return sv##OP##_##CHAR##BITS##_x(OMNI_SVE_PTRUE(BITS), x, mul, add);                                           \
     }
 
 OMNI_SVE_FOREACH(OMNI_SVE_FMA, MulAdd, mad)
@@ -1001,10 +978,7 @@ OMNI_SVE_FOREACH_F(OMNI_SVE_RETV_ARGPV, Trunc, rintz)
 // ================================================== MASK
 
 // ------------------------------ RebindMask
-template <class D, typename MFrom> OMNI_API svbool_t RebindMask(const D /* d */, const MFrom mask)
-{
-    return mask;
-}
+template <class D, typename MFrom> OMNI_API svbool_t RebindMask(const D /* d */, const MFrom mask) { return mask; }
 
 // ------------------------------ Mask logical
 
@@ -1043,10 +1017,10 @@ OMNI_API svbool_t ExclusiveNeither(svbool_t a, svbool_t b)
 
 // ------------------------------ CountTrue
 
-#define OMNI_SVE_COUNT_TRUE(BASE, CHAR, BITS, HALF, NAME, OP)                                           \
-    template <size_t N, int kPow2> OMNI_API size_t NAME(OMNI_SVE_D(BASE, BITS, N, kPow2) d, svbool_t m) \
-    {                                                                                                   \
-        return sv##OP##_b##BITS(detail::MakeMask(d), m);                                                \
+#define OMNI_SVE_COUNT_TRUE(BASE, CHAR, BITS, HALF, NAME, OP)                                                          \
+    template <size_t N, int kPow2> OMNI_API size_t NAME(OMNI_SVE_D(BASE, BITS, N, kPow2) d, svbool_t m)                \
+    {                                                                                                                  \
+        return sv##OP##_b##BITS(detail::MakeMask(d), m);                                                               \
     }
 
 OMNI_SVE_FOREACH(OMNI_SVE_COUNT_TRUE, CountTrue, cntp)
@@ -1055,10 +1029,10 @@ OMNI_SVE_FOREACH(OMNI_SVE_COUNT_TRUE, CountTrue, cntp)
 
 // For 16-bit Compress: full vector, not limited to SV_POW2.
 namespace detail {
-#define OMNI_SVE_COUNT_TRUE_FULL(BASE, CHAR, BITS, HALF, NAME, OP)                                            \
-    template <size_t N, int kPow2> OMNI_API size_t NAME(OMNI_SVE_D(BASE, BITS, N, kPow2) /* d */, svbool_t m) \
-    {                                                                                                         \
-        return sv##OP##_b##BITS(svptrue_b##BITS(), m);                                                        \
+#define OMNI_SVE_COUNT_TRUE_FULL(BASE, CHAR, BITS, HALF, NAME, OP)                                                     \
+    template <size_t N, int kPow2> OMNI_API size_t NAME(OMNI_SVE_D(BASE, BITS, N, kPow2) /* d */, svbool_t m)          \
+    {                                                                                                                  \
+        return sv##OP##_b##BITS(svptrue_b##BITS(), m);                                                                 \
     }
 
 OMNI_SVE_FOREACH(OMNI_SVE_COUNT_TRUE_FULL, CountTrueFull, cntp)
@@ -1067,21 +1041,15 @@ OMNI_SVE_FOREACH(OMNI_SVE_COUNT_TRUE_FULL, CountTrueFull, cntp)
 } // namespace detail
 
 // ------------------------------ AllFalse
-template <class D> OMNI_API bool AllFalse(D d, svbool_t m)
-{
-    return !svptest_any(detail::MakeMask(d), m);
-}
+template <class D> OMNI_API bool AllFalse(D d, svbool_t m) { return !svptest_any(detail::MakeMask(d), m); }
 
 // ------------------------------ AllTrue
-template <class D> OMNI_API bool AllTrue(D d, svbool_t m)
-{
-    return CountTrue(d, m) == Lanes(d);
-}
+template <class D> OMNI_API bool AllTrue(D d, svbool_t m) { return CountTrue(d, m) == Lanes(d); }
 
 // ------------------------------ FindFirstTrue
 template <class D> OMNI_API intptr_t FindFirstTrue(D d, svbool_t m)
 {
-    return AllFalse(d, m) ? intptr_t{ -1 } : static_cast<intptr_t>(CountTrue(d, svbrkb_b_z(detail::MakeMask(d), m)));
+    return AllFalse(d, m) ? intptr_t{-1} : static_cast<intptr_t>(CountTrue(d, svbrkb_b_z(detail::MakeMask(d), m)));
 }
 
 // ------------------------------ FindKnownFirstTrue
@@ -1091,10 +1059,10 @@ template <class D> OMNI_API size_t FindKnownFirstTrue(D d, svbool_t m)
 }
 
 // ------------------------------ IfThenElse
-#define OMNI_SVE_IF_THEN_ELSE(BASE, CHAR, BITS, HALF, NAME, OP)                                             \
-    OMNI_API OMNI_SVE_V(BASE, BITS) NAME(svbool_t m, OMNI_SVE_V(BASE, BITS) yes, OMNI_SVE_V(BASE, BITS) no) \
-    {                                                                                                       \
-        return sv##OP##_##CHAR##BITS(m, yes, no);                                                           \
+#define OMNI_SVE_IF_THEN_ELSE(BASE, CHAR, BITS, HALF, NAME, OP)                                                        \
+    OMNI_API OMNI_SVE_V(BASE, BITS) NAME(svbool_t m, OMNI_SVE_V(BASE, BITS) yes, OMNI_SVE_V(BASE, BITS) no)            \
+    {                                                                                                                  \
+        return sv##OP##_##CHAR##BITS(m, yes, no);                                                                      \
     }
 
 OMNI_SVE_FOREACH(OMNI_SVE_IF_THEN_ELSE, IfThenElse, sel)
@@ -1152,15 +1120,9 @@ OMNI_API svbool_t SetAtOrBeforeFirst(svbool_t m)
     return svbrka_b_z(OMNI_SVE_PTRUE(8), m);
 }
 
-OMNI_API svbool_t SetOnlyFirst(svbool_t m)
-{
-    return svbrka_b_z(m, m);
-}
+OMNI_API svbool_t SetOnlyFirst(svbool_t m) { return svbrka_b_z(m, m); }
 
-OMNI_API svbool_t SetAtOrAfterFirst(svbool_t m)
-{
-    return Not(SetBeforeFirst(m));
-}
+OMNI_API svbool_t SetAtOrAfterFirst(svbool_t m) { return Not(SetBeforeFirst(m)); }
 
 // ------------------------------ PromoteMaskTo
 
@@ -1231,10 +1193,7 @@ OMNI_API svbool_t DemoteMaskTo(DTo d_to, DFrom d_from, svbool_t m)
 #define OMNI_NATIVE_LOWER_HALF_OF_MASK
 #endif
 
-template <class D> OMNI_API svbool_t LowerHalfOfMask(D /* d */, svbool_t m)
-{
-    return m;
-}
+template <class D> OMNI_API svbool_t LowerHalfOfMask(D /* d */, svbool_t m) { return m; }
 
 // ------------------------------ MaskedAddOr etc. (IfThenElse)
 
@@ -1288,7 +1247,7 @@ template <class V, class M> OMNI_API V MaskedMulOr(V no, M m, V a, V b)
 }
 
 template <class V, class M,
-    OMNI_IF_T_SIZE_ONE_OF_V(V, (simd::IsSame<TFromV<V>, simd::float16_t>() ? (1 << 2) : 0) | (1 << 4) | (1 << 8))>
+          OMNI_IF_T_SIZE_ONE_OF_V(V, (simd::IsSame<TFromV<V>, simd::float16_t>() ? (1 << 2) : 0) | (1 << 4) | (1 << 8))>
 OMNI_API V MaskedDivOr(V no, M m, V a, V b)
 {
     return IfThenElse(m, detail::MaskedDiv(m, a, b), no);
@@ -1308,15 +1267,15 @@ template <class V, class M> OMNI_API V MaskedSatSubOr(V no, M m, V a, V b)
 // ================================================== COMPARE
 
 // mask = f(vector, vector)
-#define OMNI_SVE_COMPARE(BASE, CHAR, BITS, HALF, NAME, OP)                     \
-    OMNI_API svbool_t NAME(OMNI_SVE_V(BASE, BITS) a, OMNI_SVE_V(BASE, BITS) b) \
-    {                                                                          \
-        return sv##OP##_##CHAR##BITS(OMNI_SVE_PTRUE(BITS), a, b);              \
+#define OMNI_SVE_COMPARE(BASE, CHAR, BITS, HALF, NAME, OP)                                                             \
+    OMNI_API svbool_t NAME(OMNI_SVE_V(BASE, BITS) a, OMNI_SVE_V(BASE, BITS) b)                                         \
+    {                                                                                                                  \
+        return sv##OP##_##CHAR##BITS(OMNI_SVE_PTRUE(BITS), a, b);                                                      \
     }
-#define OMNI_SVE_COMPARE_N(BASE, CHAR, BITS, HALF, NAME, OP)                   \
-    OMNI_API svbool_t NAME(OMNI_SVE_V(BASE, BITS) a, OMNI_SVE_T(BASE, BITS) b) \
-    {                                                                          \
-        return sv##OP##_##CHAR##BITS(OMNI_SVE_PTRUE(BITS), a, b);              \
+#define OMNI_SVE_COMPARE_N(BASE, CHAR, BITS, HALF, NAME, OP)                                                           \
+    OMNI_API svbool_t NAME(OMNI_SVE_V(BASE, BITS) a, OMNI_SVE_T(BASE, BITS) b)                                         \
+    {                                                                                                                  \
+        return sv##OP##_##CHAR##BITS(OMNI_SVE_PTRUE(BITS), a, b);                                                      \
     }
 
 // ------------------------------ Eq
@@ -1348,15 +1307,9 @@ OMNI_SVE_FOREACH(OMNI_SVE_COMPARE_N, LeN, cmple_n)
 } // namespace detail
 
 // ------------------------------ Gt/Ge (swapped order)
-template <class V> OMNI_API svbool_t Gt(const V a, const V b)
-{
-    return Lt(b, a);
-}
+template <class V> OMNI_API svbool_t Gt(const V a, const V b) { return Lt(b, a); }
 
-template <class V> OMNI_API svbool_t Ge(const V a, const V b)
-{
-    return Le(b, a);
-}
+template <class V> OMNI_API svbool_t Ge(const V a, const V b) { return Le(b, a); }
 
 namespace detail {
 OMNI_SVE_FOREACH(OMNI_SVE_COMPARE_N, GeN, cmpge_n)
@@ -1368,10 +1321,7 @@ OMNI_SVE_FOREACH(OMNI_SVE_COMPARE_N, GtN, cmpgt_n)
 #undef OMNI_SVE_COMPARE_N
 
 // ------------------------------ TestBit
-template <class V> OMNI_API svbool_t TestBit(const V a, const V bit)
-{
-    return detail::NeN(And(a, bit), 0);
-}
+template <class V> OMNI_API svbool_t TestBit(const V a, const V bit) { return detail::NeN(And(a, bit), 0); }
 
 // ------------------------------ MaskFromVec (Ne)
 template <class V> OMNI_API svbool_t MaskFromVec(const V v)
@@ -1419,10 +1369,7 @@ template <class V> OMNI_API V IfVecThenElse(const V mask, const V yes, const V n
 #define OMNI_NATIVE_BITWISE_IF_THEN_ELSE
 #endif
 
-template <class V> OMNI_API V BitwiseIfThenElse(V mask, V yes, V no)
-{
-    return IfVecThenElse(mask, yes, no);
-}
+template <class V> OMNI_API V BitwiseIfThenElse(V mask, V yes, V no) { return IfVecThenElse(mask, yes, no); }
 
 // ------------------------------ CopySign (BitwiseIfThenElse)
 template <class V> OMNI_API V CopySign(const V magn, const V sign)
@@ -1487,36 +1434,36 @@ template <class V> OMNI_API svbool_t IsFinite(const V v)
 
 // ------------------------------ LoadU/MaskedLoad/LoadDup128/StoreU/Stream
 
-#define OMNI_SVE_MEM(BASE, CHAR, BITS, HALF, NAME, OP)                                                         \
-    template <size_t N, int kPow2>                                                                             \
-    OMNI_API OMNI_SVE_V(BASE, BITS)                                                                            \
-        LoadU(OMNI_SVE_D(BASE, BITS, N, kPow2) d, const OMNI_SVE_T(BASE, BITS) * OMNI_RESTRICT p)              \
-    {                                                                                                          \
-        return svld1_##CHAR##BITS(detail::MakeMask(d), detail::NativeLanePointer(p));                          \
-    }                                                                                                          \
-    template <size_t N, int kPow2>                                                                             \
-    OMNI_API OMNI_SVE_V(BASE, BITS) MaskedLoad(svbool_t m, OMNI_SVE_D(BASE, BITS, N, kPow2) /* d */,           \
-        const OMNI_SVE_T(BASE, BITS) * OMNI_RESTRICT p)                                                        \
-    {                                                                                                          \
-        return svld1_##CHAR##BITS(m, detail::NativeLanePointer(p));                                            \
-    }                                                                                                          \
-    template <size_t N, int kPow2>                                                                             \
-    OMNI_API void StoreU(OMNI_SVE_V(BASE, BITS) v, OMNI_SVE_D(BASE, BITS, N, kPow2) d,                         \
-        OMNI_SVE_T(BASE, BITS) * OMNI_RESTRICT p)                                                              \
-    {                                                                                                          \
-        svst1_##CHAR##BITS(detail::MakeMask(d), detail::NativeLanePointer(p), v);                              \
-    }                                                                                                          \
-    template <size_t N, int kPow2>                                                                             \
-    OMNI_API void Stream(OMNI_SVE_V(BASE, BITS) v, OMNI_SVE_D(BASE, BITS, N, kPow2) d,                         \
-        OMNI_SVE_T(BASE, BITS) * OMNI_RESTRICT p)                                                              \
-    {                                                                                                          \
-        svstnt1_##CHAR##BITS(detail::MakeMask(d), detail::NativeLanePointer(p), v);                            \
-    }                                                                                                          \
-    template <size_t N, int kPow2>                                                                             \
-    OMNI_API void BlendedStore(OMNI_SVE_V(BASE, BITS) v, svbool_t m, OMNI_SVE_D(BASE, BITS, N, kPow2) /* d */, \
-        OMNI_SVE_T(BASE, BITS) * OMNI_RESTRICT p)                                                              \
-    {                                                                                                          \
-        svst1_##CHAR##BITS(m, detail::NativeLanePointer(p), v);                                                \
+#define OMNI_SVE_MEM(BASE, CHAR, BITS, HALF, NAME, OP)                                                                 \
+    template <size_t N, int kPow2>                                                                                     \
+    OMNI_API OMNI_SVE_V(BASE, BITS)                                                                                    \
+        LoadU(OMNI_SVE_D(BASE, BITS, N, kPow2) d, const OMNI_SVE_T(BASE, BITS) * OMNI_RESTRICT p)                      \
+    {                                                                                                                  \
+        return svld1_##CHAR##BITS(detail::MakeMask(d), detail::NativeLanePointer(p));                                  \
+    }                                                                                                                  \
+    template <size_t N, int kPow2>                                                                                     \
+    OMNI_API OMNI_SVE_V(BASE, BITS) MaskedLoad(svbool_t m, OMNI_SVE_D(BASE, BITS, N, kPow2) /* d */,                   \
+                                               const OMNI_SVE_T(BASE, BITS) * OMNI_RESTRICT p)                         \
+    {                                                                                                                  \
+        return svld1_##CHAR##BITS(m, detail::NativeLanePointer(p));                                                    \
+    }                                                                                                                  \
+    template <size_t N, int kPow2>                                                                                     \
+    OMNI_API void StoreU(OMNI_SVE_V(BASE, BITS) v, OMNI_SVE_D(BASE, BITS, N, kPow2) d,                                 \
+                         OMNI_SVE_T(BASE, BITS) * OMNI_RESTRICT p)                                                     \
+    {                                                                                                                  \
+        svst1_##CHAR##BITS(detail::MakeMask(d), detail::NativeLanePointer(p), v);                                      \
+    }                                                                                                                  \
+    template <size_t N, int kPow2>                                                                                     \
+    OMNI_API void Stream(OMNI_SVE_V(BASE, BITS) v, OMNI_SVE_D(BASE, BITS, N, kPow2) d,                                 \
+                         OMNI_SVE_T(BASE, BITS) * OMNI_RESTRICT p)                                                     \
+    {                                                                                                                  \
+        svstnt1_##CHAR##BITS(detail::MakeMask(d), detail::NativeLanePointer(p), v);                                    \
+    }                                                                                                                  \
+    template <size_t N, int kPow2>                                                                                     \
+    OMNI_API void BlendedStore(OMNI_SVE_V(BASE, BITS) v, svbool_t m, OMNI_SVE_D(BASE, BITS, N, kPow2) /* d */,         \
+                               OMNI_SVE_T(BASE, BITS) * OMNI_RESTRICT p)                                               \
+    {                                                                                                                  \
+        svst1_##CHAR##BITS(m, detail::NativeLanePointer(p), v);                                                        \
     }
 
 OMNI_SVE_FOREACH(OMNI_SVE_MEM, _, _)
@@ -1554,13 +1501,13 @@ OMNI_API void BlendedStore(VFromD<D> v, MFromD<D> m, D d, TFromD<D> *OMNI_RESTRI
 #undef OMNI_SVE_MEM
 
 namespace detail {
-#define OMNI_SVE_LOAD_DUP128(BASE, CHAR, BITS, HALF, NAME, OP)                                         \
-    template <size_t N, int kPow2>                                                                     \
-    OMNI_API OMNI_SVE_V(BASE, BITS)                                                                    \
-        NAME(OMNI_SVE_D(BASE, BITS, N, kPow2) /* d */, const OMNI_SVE_T(BASE, BITS) * OMNI_RESTRICT p) \
-    {                                                                                                  \
-        /* All-true predicate to load all 128 bits. */                                                 \
-        return sv##OP##_##CHAR##BITS(OMNI_SVE_PTRUE(8), detail::NativeLanePointer(p));                 \
+#define OMNI_SVE_LOAD_DUP128(BASE, CHAR, BITS, HALF, NAME, OP)                                                         \
+    template <size_t N, int kPow2>                                                                                     \
+    OMNI_API OMNI_SVE_V(BASE, BITS)                                                                                    \
+        NAME(OMNI_SVE_D(BASE, BITS, N, kPow2) /* d */, const OMNI_SVE_T(BASE, BITS) * OMNI_RESTRICT p)                 \
+    {                                                                                                                  \
+        /* All-true predicate to load all 128 bits. */                                                                 \
+        return sv##OP##_##CHAR##BITS(OMNI_SVE_PTRUE(8), detail::NativeLanePointer(p));                                 \
     }
 
 OMNI_SVE_FOREACH(OMNI_SVE_LOAD_DUP128, LoadDupFull128, ld1rq)
@@ -1590,15 +1537,9 @@ template <class D, OMNI_IF_V_SIZE_GT_D(D, 16)> OMNI_API VFromD<D> LoadDup128(D d
 
 // SVE only requires lane alignment, not natural alignment of the entire
 // vector, so Load/Store are the same as LoadU/StoreU.
-template <class D> OMNI_API VFromD<D> Load(D d, const TFromD<D> *OMNI_RESTRICT p)
-{
-    return LoadU(d, p);
-}
+template <class D> OMNI_API VFromD<D> Load(D d, const TFromD<D> *OMNI_RESTRICT p) { return LoadU(d, p); }
 
-template <class V, class D> OMNI_API void Store(const V v, D d, TFromD<D> *OMNI_RESTRICT p)
-{
-    StoreU(v, d, p);
-}
+template <class V, class D> OMNI_API void Store(const V v, D d, TFromD<D> *OMNI_RESTRICT p) { StoreU(v, d, p); }
 
 // ------------------------------ MaskedLoadOr
 
@@ -1616,20 +1557,20 @@ template <class D> OMNI_API VFromD<D> MaskedLoadOr(VFromD<D> v, MFromD<D> m, D d
 #define OMNI_NATIVE_SCATTER
 #endif
 
-#define OMNI_SVE_SCATTER_OFFSET(BASE, CHAR, BITS, HALF, NAME, OP)                    \
-    template <size_t N, int kPow2>                                                   \
-    OMNI_API void NAME(OMNI_SVE_V(BASE, BITS) v, OMNI_SVE_D(BASE, BITS, N, kPow2) d, \
-        OMNI_SVE_T(BASE, BITS) * OMNI_RESTRICT base, OMNI_SVE_V(int, BITS) offset)   \
-    {                                                                                \
-        sv##OP##_s##BITS##offset_##CHAR##BITS(detail::MakeMask(d), base, offset, v); \
+#define OMNI_SVE_SCATTER_OFFSET(BASE, CHAR, BITS, HALF, NAME, OP)                                                      \
+    template <size_t N, int kPow2>                                                                                     \
+    OMNI_API void NAME(OMNI_SVE_V(BASE, BITS) v, OMNI_SVE_D(BASE, BITS, N, kPow2) d,                                   \
+                       OMNI_SVE_T(BASE, BITS) * OMNI_RESTRICT base, OMNI_SVE_V(int, BITS) offset)                      \
+    {                                                                                                                  \
+        sv##OP##_s##BITS##offset_##CHAR##BITS(detail::MakeMask(d), base, offset, v);                                   \
     }
 
-#define OMNI_SVE_MASKED_SCATTER_INDEX(BASE, CHAR, BITS, HALF, NAME, OP)                                \
-    template <size_t N, int kPow2>                                                                     \
-    OMNI_API void NAME(OMNI_SVE_V(BASE, BITS) v, svbool_t m, OMNI_SVE_D(BASE, BITS, N, kPow2) /* d */, \
-        OMNI_SVE_T(BASE, BITS) * OMNI_RESTRICT base, OMNI_SVE_V(int, BITS) indices)                    \
-    {                                                                                                  \
-        sv##OP##_s##BITS##index_##CHAR##BITS(m, base, indices, v);                                     \
+#define OMNI_SVE_MASKED_SCATTER_INDEX(BASE, CHAR, BITS, HALF, NAME, OP)                                                \
+    template <size_t N, int kPow2>                                                                                     \
+    OMNI_API void NAME(OMNI_SVE_V(BASE, BITS) v, svbool_t m, OMNI_SVE_D(BASE, BITS, N, kPow2) /* d */,                 \
+                       OMNI_SVE_T(BASE, BITS) * OMNI_RESTRICT base, OMNI_SVE_V(int, BITS) indices)                     \
+    {                                                                                                                  \
+        sv##OP##_s##BITS##index_##CHAR##BITS(m, base, indices, v);                                                     \
     }
 
 OMNI_SVE_FOREACH_UIF3264(OMNI_SVE_SCATTER_OFFSET, ScatterOffset, st1_scatter)
@@ -1653,21 +1594,23 @@ OMNI_API void ScatterIndex(VFromD<D> v, D d, TFromD<D> *OMNI_RESTRICT p, VFromD<
 #define OMNI_NATIVE_GATHER
 #endif
 
-#define OMNI_SVE_GATHER_OFFSET(BASE, CHAR, BITS, HALF, NAME, OP)                         \
-    template <size_t N, int kPow2>                                                       \
-    OMNI_API OMNI_SVE_V(BASE, BITS) NAME(OMNI_SVE_D(BASE, BITS, N, kPow2) d,             \
-        const OMNI_SVE_T(BASE, BITS) * OMNI_RESTRICT base, OMNI_SVE_V(int, BITS) offset) \
-    {                                                                                    \
-        return sv##OP##_s##BITS##offset_##CHAR##BITS(detail::MakeMask(d), base, offset); \
+#define OMNI_SVE_GATHER_OFFSET(BASE, CHAR, BITS, HALF, NAME, OP)                                                       \
+    template <size_t N, int kPow2>                                                                                     \
+    OMNI_API OMNI_SVE_V(BASE, BITS)                                                                                    \
+        NAME(OMNI_SVE_D(BASE, BITS, N, kPow2) d, const OMNI_SVE_T(BASE, BITS) * OMNI_RESTRICT base,                    \
+             OMNI_SVE_V(int, BITS) offset)                                                                             \
+    {                                                                                                                  \
+        return sv##OP##_s##BITS##offset_##CHAR##BITS(detail::MakeMask(d), base, offset);                               \
     }
-#define OMNI_SVE_MASKED_GATHER_INDEX(BASE, CHAR, BITS, HALF, NAME, OP)                    \
-    template <size_t N, int kPow2>                                                        \
-    OMNI_API OMNI_SVE_V(BASE, BITS) NAME(svbool_t m, OMNI_SVE_D(BASE, BITS, N, kPow2) d,  \
-        const OMNI_SVE_T(BASE, BITS) * OMNI_RESTRICT base, OMNI_SVE_V(int, BITS) indices) \
-    {                                                                                     \
-        const RebindToSigned<decltype(d)> di;                                             \
-        (void)di; /* for OMNI_DASSERT */                                                  \
-        return sv##OP##_s##BITS##index_##CHAR##BITS(m, base, indices);                    \
+#define OMNI_SVE_MASKED_GATHER_INDEX(BASE, CHAR, BITS, HALF, NAME, OP)                                                 \
+    template <size_t N, int kPow2>                                                                                     \
+    OMNI_API OMNI_SVE_V(BASE, BITS)                                                                                    \
+        NAME(svbool_t m, OMNI_SVE_D(BASE, BITS, N, kPow2) d, const OMNI_SVE_T(BASE, BITS) * OMNI_RESTRICT base,        \
+             OMNI_SVE_V(int, BITS) indices)                                                                            \
+    {                                                                                                                  \
+        const RebindToSigned<decltype(d)> di;                                                                          \
+        (void)di; /* for OMNI_DASSERT */                                                                               \
+        return sv##OP##_s##BITS##index_##CHAR##BITS(m, base, indices);                                                 \
     }
 
 OMNI_SVE_FOREACH_UIF3264(OMNI_SVE_GATHER_OFFSET, GatherOffset, ld1_gather)
@@ -1679,7 +1622,7 @@ OMNI_SVE_FOREACH_UIF3264(OMNI_SVE_MASKED_GATHER_INDEX, MaskedGatherIndex, ld1_ga
 
 template <class D>
 OMNI_API VFromD<D> MaskedGatherIndexOr(VFromD<D> no, svbool_t m, D d, const TFromD<D> *OMNI_RESTRICT p,
-    VFromD<RebindToSigned<D>> indices)
+                                       VFromD<RebindToSigned<D>> indices)
 {
     return IfThenElse(m, MaskedGatherIndex(m, d, p, indices), no);
 }
@@ -1699,15 +1642,15 @@ OMNI_API VFromD<D> GatherIndex(D d, const TFromD<D> *OMNI_RESTRICT p, VFromD<Reb
 #define OMNI_NATIVE_LOAD_STORE_INTERLEAVED
 #endif
 
-#define OMNI_SVE_LOAD2(BASE, CHAR, BITS, HALF, NAME, OP)                                                           \
-    template <size_t N, int kPow2>                                                                                 \
-    OMNI_API void NAME(OMNI_SVE_D(BASE, BITS, N, kPow2) d, const OMNI_SVE_T(BASE, BITS) * OMNI_RESTRICT unaligned, \
-        OMNI_SVE_V(BASE, BITS) & v0, OMNI_SVE_V(BASE, BITS) & v1)                                                  \
-    {                                                                                                              \
-        const OMNI_SVE_TUPLE(BASE, BITS, 2) tuple =                                                                \
-            sv##OP##_##CHAR##BITS(detail::MakeMask(d), detail::NativeLanePointer(unaligned));                      \
-        v0 = svget2(tuple, 0);                                                                                     \
-        v1 = svget2(tuple, 1);                                                                                     \
+#define OMNI_SVE_LOAD2(BASE, CHAR, BITS, HALF, NAME, OP)                                                               \
+    template <size_t N, int kPow2>                                                                                     \
+    OMNI_API void NAME(OMNI_SVE_D(BASE, BITS, N, kPow2) d, const OMNI_SVE_T(BASE, BITS) * OMNI_RESTRICT unaligned,     \
+                       OMNI_SVE_V(BASE, BITS) & v0, OMNI_SVE_V(BASE, BITS) & v1)                                       \
+    {                                                                                                                  \
+        const OMNI_SVE_TUPLE(BASE, BITS, 2) tuple =                                                                    \
+            sv##OP##_##CHAR##BITS(detail::MakeMask(d), detail::NativeLanePointer(unaligned));                          \
+        v0 = svget2(tuple, 0);                                                                                         \
+        v1 = svget2(tuple, 1);                                                                                         \
     }
 
 OMNI_SVE_FOREACH(OMNI_SVE_LOAD2, LoadInterleaved2, ld2)
@@ -1718,16 +1661,16 @@ OMNI_SVE_FOREACH_BF16(OMNI_SVE_LOAD2, LoadInterleaved2, ld2)
 
 // ------------------------------ LoadInterleaved3
 
-#define OMNI_SVE_LOAD3(BASE, CHAR, BITS, HALF, NAME, OP)                                                           \
-    template <size_t N, int kPow2>                                                                                 \
-    OMNI_API void NAME(OMNI_SVE_D(BASE, BITS, N, kPow2) d, const OMNI_SVE_T(BASE, BITS) * OMNI_RESTRICT unaligned, \
-        OMNI_SVE_V(BASE, BITS) & v0, OMNI_SVE_V(BASE, BITS) & v1, OMNI_SVE_V(BASE, BITS) & v2)                     \
-    {                                                                                                              \
-        const OMNI_SVE_TUPLE(BASE, BITS, 3) tuple =                                                                \
-            sv##OP##_##CHAR##BITS(detail::MakeMask(d), detail::NativeLanePointer(unaligned));                      \
-        v0 = svget3(tuple, 0);                                                                                     \
-        v1 = svget3(tuple, 1);                                                                                     \
-        v2 = svget3(tuple, 2);                                                                                     \
+#define OMNI_SVE_LOAD3(BASE, CHAR, BITS, HALF, NAME, OP)                                                               \
+    template <size_t N, int kPow2>                                                                                     \
+    OMNI_API void NAME(OMNI_SVE_D(BASE, BITS, N, kPow2) d, const OMNI_SVE_T(BASE, BITS) * OMNI_RESTRICT unaligned,     \
+                       OMNI_SVE_V(BASE, BITS) & v0, OMNI_SVE_V(BASE, BITS) & v1, OMNI_SVE_V(BASE, BITS) & v2)          \
+    {                                                                                                                  \
+        const OMNI_SVE_TUPLE(BASE, BITS, 3) tuple =                                                                    \
+            sv##OP##_##CHAR##BITS(detail::MakeMask(d), detail::NativeLanePointer(unaligned));                          \
+        v0 = svget3(tuple, 0);                                                                                         \
+        v1 = svget3(tuple, 1);                                                                                         \
+        v2 = svget3(tuple, 2);                                                                                         \
     }
 
 OMNI_SVE_FOREACH(OMNI_SVE_LOAD3, LoadInterleaved3, ld3)
@@ -1738,18 +1681,18 @@ OMNI_SVE_FOREACH_BF16(OMNI_SVE_LOAD3, LoadInterleaved3, ld3)
 
 // ------------------------------ LoadInterleaved4
 
-#define OMNI_SVE_LOAD4(BASE, CHAR, BITS, HALF, NAME, OP)                                                           \
-    template <size_t N, int kPow2>                                                                                 \
-    OMNI_API void NAME(OMNI_SVE_D(BASE, BITS, N, kPow2) d, const OMNI_SVE_T(BASE, BITS) * OMNI_RESTRICT unaligned, \
-        OMNI_SVE_V(BASE, BITS) & v0, OMNI_SVE_V(BASE, BITS) & v1, OMNI_SVE_V(BASE, BITS) & v2,                     \
-        OMNI_SVE_V(BASE, BITS) & v3)                                                                               \
-    {                                                                                                              \
-        const OMNI_SVE_TUPLE(BASE, BITS, 4) tuple =                                                                \
-            sv##OP##_##CHAR##BITS(detail::MakeMask(d), detail::NativeLanePointer(unaligned));                      \
-        v0 = svget4(tuple, 0);                                                                                     \
-        v1 = svget4(tuple, 1);                                                                                     \
-        v2 = svget4(tuple, 2);                                                                                     \
-        v3 = svget4(tuple, 3);                                                                                     \
+#define OMNI_SVE_LOAD4(BASE, CHAR, BITS, HALF, NAME, OP)                                                               \
+    template <size_t N, int kPow2>                                                                                     \
+    OMNI_API void NAME(OMNI_SVE_D(BASE, BITS, N, kPow2) d, const OMNI_SVE_T(BASE, BITS) * OMNI_RESTRICT unaligned,     \
+                       OMNI_SVE_V(BASE, BITS) & v0, OMNI_SVE_V(BASE, BITS) & v1, OMNI_SVE_V(BASE, BITS) & v2,          \
+                       OMNI_SVE_V(BASE, BITS) & v3)                                                                    \
+    {                                                                                                                  \
+        const OMNI_SVE_TUPLE(BASE, BITS, 4) tuple =                                                                    \
+            sv##OP##_##CHAR##BITS(detail::MakeMask(d), detail::NativeLanePointer(unaligned));                          \
+        v0 = svget4(tuple, 0);                                                                                         \
+        v1 = svget4(tuple, 1);                                                                                         \
+        v2 = svget4(tuple, 2);                                                                                         \
+        v3 = svget4(tuple, 3);                                                                                         \
     }
 
 OMNI_SVE_FOREACH(OMNI_SVE_LOAD4, LoadInterleaved4, ld4)
@@ -1760,12 +1703,12 @@ OMNI_SVE_FOREACH_BF16(OMNI_SVE_LOAD4, LoadInterleaved4, ld4)
 
 // ------------------------------ StoreInterleaved2
 
-#define OMNI_SVE_STORE2(BASE, CHAR, BITS, HALF, NAME, OP)                                                        \
-    template <size_t N, int kPow2>                                                                               \
-    OMNI_API void NAME(OMNI_SVE_V(BASE, BITS) v0, OMNI_SVE_V(BASE, BITS) v1, OMNI_SVE_D(BASE, BITS, N, kPow2) d, \
-        OMNI_SVE_T(BASE, BITS) * OMNI_RESTRICT unaligned)                                                        \
-    {                                                                                                            \
-        sv##OP##_##CHAR##BITS(detail::MakeMask(d), detail::NativeLanePointer(unaligned), Create2(d, v0, v1));    \
+#define OMNI_SVE_STORE2(BASE, CHAR, BITS, HALF, NAME, OP)                                                              \
+    template <size_t N, int kPow2>                                                                                     \
+    OMNI_API void NAME(OMNI_SVE_V(BASE, BITS) v0, OMNI_SVE_V(BASE, BITS) v1, OMNI_SVE_D(BASE, BITS, N, kPow2) d,       \
+                       OMNI_SVE_T(BASE, BITS) * OMNI_RESTRICT unaligned)                                               \
+    {                                                                                                                  \
+        sv##OP##_##CHAR##BITS(detail::MakeMask(d), detail::NativeLanePointer(unaligned), Create2(d, v0, v1));          \
     }
 
 OMNI_SVE_FOREACH(OMNI_SVE_STORE2, StoreInterleaved2, st2)
@@ -1776,12 +1719,12 @@ OMNI_SVE_FOREACH_BF16(OMNI_SVE_STORE2, StoreInterleaved2, st2)
 
 // ------------------------------ StoreInterleaved3
 
-#define OMNI_SVE_STORE3(BASE, CHAR, BITS, HALF, NAME, OP)                                                         \
-    template <size_t N, int kPow2>                                                                                \
-    OMNI_API void NAME(OMNI_SVE_V(BASE, BITS) v0, OMNI_SVE_V(BASE, BITS) v1, OMNI_SVE_V(BASE, BITS) v2,           \
-        OMNI_SVE_D(BASE, BITS, N, kPow2) d, OMNI_SVE_T(BASE, BITS) * OMNI_RESTRICT unaligned)                     \
-    {                                                                                                             \
-        sv##OP##_##CHAR##BITS(detail::MakeMask(d), detail::NativeLanePointer(unaligned), Create3(d, v0, v1, v2)); \
+#define OMNI_SVE_STORE3(BASE, CHAR, BITS, HALF, NAME, OP)                                                              \
+    template <size_t N, int kPow2>                                                                                     \
+    OMNI_API void NAME(OMNI_SVE_V(BASE, BITS) v0, OMNI_SVE_V(BASE, BITS) v1, OMNI_SVE_V(BASE, BITS) v2,                \
+                       OMNI_SVE_D(BASE, BITS, N, kPow2) d, OMNI_SVE_T(BASE, BITS) * OMNI_RESTRICT unaligned)           \
+    {                                                                                                                  \
+        sv##OP##_##CHAR##BITS(detail::MakeMask(d), detail::NativeLanePointer(unaligned), Create3(d, v0, v1, v2));      \
     }
 
 OMNI_SVE_FOREACH(OMNI_SVE_STORE3, StoreInterleaved3, st3)
@@ -1792,13 +1735,13 @@ OMNI_SVE_FOREACH_BF16(OMNI_SVE_STORE3, StoreInterleaved3, st3)
 
 // ------------------------------ StoreInterleaved4
 
-#define OMNI_SVE_STORE4(BASE, CHAR, BITS, HALF, NAME, OP)                                                             \
-    template <size_t N, int kPow2>                                                                                    \
-    OMNI_API void NAME(OMNI_SVE_V(BASE, BITS) v0, OMNI_SVE_V(BASE, BITS) v1, OMNI_SVE_V(BASE, BITS) v2,               \
-        OMNI_SVE_V(BASE, BITS) v3, OMNI_SVE_D(BASE, BITS, N, kPow2) d,                                                \
-        OMNI_SVE_T(BASE, BITS) * OMNI_RESTRICT unaligned)                                                             \
-    {                                                                                                                 \
-        sv##OP##_##CHAR##BITS(detail::MakeMask(d), detail::NativeLanePointer(unaligned), Create4(d, v0, v1, v2, v3)); \
+#define OMNI_SVE_STORE4(BASE, CHAR, BITS, HALF, NAME, OP)                                                              \
+    template <size_t N, int kPow2>                                                                                     \
+    OMNI_API void NAME(OMNI_SVE_V(BASE, BITS) v0, OMNI_SVE_V(BASE, BITS) v1, OMNI_SVE_V(BASE, BITS) v2,                \
+                       OMNI_SVE_V(BASE, BITS) v3, OMNI_SVE_D(BASE, BITS, N, kPow2) d,                                  \
+                       OMNI_SVE_T(BASE, BITS) * OMNI_RESTRICT unaligned)                                               \
+    {                                                                                                                  \
+        sv##OP##_##CHAR##BITS(detail::MakeMask(d), detail::NativeLanePointer(unaligned), Create4(d, v0, v1, v2, v3));  \
     }
 
 OMNI_SVE_FOREACH(OMNI_SVE_STORE4, StoreInterleaved4, st4)
@@ -1815,11 +1758,11 @@ OMNI_SVE_FOREACH_BF16(OMNI_SVE_STORE4, StoreInterleaved4, st4)
 // ------------------------------ PromoteTo
 
 // Same sign
-#define OMNI_SVE_PROMOTE_TO(BASE, CHAR, BITS, HALF, NAME, OP)                                                  \
-    template <size_t N, int kPow2>                                                                             \
-    OMNI_API OMNI_SVE_V(BASE, BITS) NAME(OMNI_SVE_D(BASE, BITS, N, kPow2) /* tag */, OMNI_SVE_V(BASE, HALF) v) \
-    {                                                                                                          \
-        return sv##OP##_##CHAR##BITS(v);                                                                       \
+#define OMNI_SVE_PROMOTE_TO(BASE, CHAR, BITS, HALF, NAME, OP)                                                          \
+    template <size_t N, int kPow2>                                                                                     \
+    OMNI_API OMNI_SVE_V(BASE, BITS) NAME(OMNI_SVE_D(BASE, BITS, N, kPow2) /* tag */, OMNI_SVE_V(BASE, HALF) v)         \
+    {                                                                                                                  \
+        return sv##OP##_##CHAR##BITS(v);                                                                               \
     }
 
 OMNI_SVE_FOREACH_UI16(OMNI_SVE_PROMOTE_TO, PromoteTo, unpklo)
@@ -1870,7 +1813,7 @@ template <size_t N, int kPow2> OMNI_API svint64_t PromoteTo(Simd<int64_t, N, kPo
 
 // Sign change
 template <class D, class V, OMNI_IF_SIGNED_D(D), OMNI_IF_UNSIGNED_V(V),
-    OMNI_IF_LANES_GT(sizeof(TFromD<D>), sizeof(TFromV<V>))>
+          OMNI_IF_LANES_GT(sizeof(TFromD<D>), sizeof(TFromV<V>))>
 OMNI_API VFromD<D> PromoteTo(D di, V v)
 {
     const RebindToUnsigned<decltype(di)> du;
@@ -1922,10 +1865,7 @@ template <size_t N, int kPow2> OMNI_API svuint64_t PromoteTo(Simd<uint64_t, N, k
 }
 
 // ------------------------------
-template <class D, OMNI_IF_U8_D(D)> OMNI_API svuint8_t PromoteTo(D /* d */, const svuint8_t v)
-{
-    return v;
-}
+template <class D, OMNI_IF_U8_D(D)> OMNI_API svuint8_t PromoteTo(D /* d */, const svuint8_t v) { return v; }
 
 template <class D, OMNI_IF_U8_D(D)> OMNI_API svuint8_t PromoteTo(D /* d */, const svint8_t v)
 {
@@ -1957,7 +1897,7 @@ OMNI_SVE_FOREACH_UI64(OMNI_SVE_PROMOTE_TO, PromoteUpperTo, unpkhi)
 
 // Unsigned->Unsigned or Signed->Signed
 template <class D, class V, typename TD = TFromD<D>, typename TV = TFromV<V>,
-    simd::EnableIf<IsInteger<TD>() && IsInteger<TV>() && (IsSigned<TD>() == IsSigned<TV>())> * = nullptr>
+          simd::EnableIf<IsInteger<TD>() && IsInteger<TV>() && (IsSigned<TD>() == IsSigned<TV>())> * = nullptr>
 OMNI_API VFromD<D> PromoteUpperTo(D d, V v)
 {
     if (detail::IsFull(d)) {
@@ -1969,7 +1909,7 @@ OMNI_API VFromD<D> PromoteUpperTo(D d, V v)
 
 // Differing signs or either is float
 template <class D, class V, typename TD = TFromD<D>, typename TV = TFromV<V>,
-    simd::EnableIf<!IsInteger<TD>() || !IsInteger<TV>() || (IsSigned<TD>() != IsSigned<TV>())> * = nullptr>
+          simd::EnableIf<!IsInteger<TD>() || !IsInteger<TV>() || (IsSigned<TD>() != IsSigned<TV>())> * = nullptr>
 OMNI_API VFromD<D> PromoteUpperTo(D d, V v)
 {
     // Lanes(d) may differ from Lanes(DFromV<V>()). Use the lane type from V
@@ -2250,10 +2190,10 @@ OMNI_API VFromD<D> DemoteTo(D dn, V v)
 // WARNING: the upper half of these needs fixing up (uzp1/uzp2 use the
 // full vector length, not rounded down to a power of two as we require).
 namespace detail {
-#define OMNI_SVE_CONCAT_EVERY_SECOND(BASE, CHAR, BITS, HALF, NAME, OP)                            \
-    OMNI_INLINE OMNI_SVE_V(BASE, BITS) NAME(OMNI_SVE_V(BASE, BITS) hi, OMNI_SVE_V(BASE, BITS) lo) \
-    {                                                                                             \
-        return sv##OP##_##CHAR##BITS(lo, hi);                                                     \
+#define OMNI_SVE_CONCAT_EVERY_SECOND(BASE, CHAR, BITS, HALF, NAME, OP)                                                 \
+    OMNI_INLINE OMNI_SVE_V(BASE, BITS) NAME(OMNI_SVE_V(BASE, BITS) hi, OMNI_SVE_V(BASE, BITS) lo)                      \
+    {                                                                                                                  \
+        return sv##OP##_##CHAR##BITS(lo, hi);                                                                          \
     }
 
 OMNI_SVE_FOREACH(OMNI_SVE_CONCAT_EVERY_SECOND, ConcatEvenFull, uzp1)
@@ -2268,10 +2208,10 @@ OMNI_SVE_FOREACH_BF16_UNCONDITIONAL(OMNI_SVE_CONCAT_EVERY_SECOND, ConcatOddFull,
 
 // Used to slide up / shift whole register left; mask indicates which range
 // to take from lo, and the rest is filled from hi starting at its lowest.
-#define OMNI_SVE_SPLICE(BASE, CHAR, BITS, HALF, NAME, OP)                                                     \
-    OMNI_API OMNI_SVE_V(BASE, BITS) NAME(OMNI_SVE_V(BASE, BITS) hi, OMNI_SVE_V(BASE, BITS) lo, svbool_t mask) \
-    {                                                                                                         \
-        return sv##OP##_##CHAR##BITS(mask, lo, hi);                                                           \
+#define OMNI_SVE_SPLICE(BASE, CHAR, BITS, HALF, NAME, OP)                                                              \
+    OMNI_API OMNI_SVE_V(BASE, BITS) NAME(OMNI_SVE_V(BASE, BITS) hi, OMNI_SVE_V(BASE, BITS) lo, svbool_t mask)          \
+    {                                                                                                                  \
+        return sv##OP##_##CHAR##BITS(mask, lo, hi);                                                                    \
     }
 
 OMNI_SVE_FOREACH(OMNI_SVE_SPLICE, Splice, splice)
@@ -2387,30 +2327,30 @@ template <size_t N, int kPow2> OMNI_API svfloat32_t DemoteTo(Simd<float, N, kPow
 
 // ------------------------------ ConvertTo F
 
-#define OMNI_SVE_CONVERT(BASE, CHAR, BITS, HALF, NAME, OP)                                                   \
-    /* Float from signed */                                                                                  \
-    template <size_t N, int kPow2>                                                                           \
-    OMNI_API OMNI_SVE_V(BASE, BITS) NAME(OMNI_SVE_D(BASE, BITS, N, kPow2) /* d */, OMNI_SVE_V(int, BITS) v)  \
-    {                                                                                                        \
-        return sv##OP##_##CHAR##BITS##_s##BITS##_x(OMNI_SVE_PTRUE(BITS), v);                                 \
-    }                                                                                                        \
-    /* Float from unsigned */                                                                                \
-    template <size_t N, int kPow2>                                                                           \
-    OMNI_API OMNI_SVE_V(BASE, BITS) NAME(OMNI_SVE_D(BASE, BITS, N, kPow2) /* d */, OMNI_SVE_V(uint, BITS) v) \
-    {                                                                                                        \
-        return sv##OP##_##CHAR##BITS##_u##BITS##_x(OMNI_SVE_PTRUE(BITS), v);                                 \
-    }                                                                                                        \
-    /* Signed from float, rounding toward zero */                                                            \
-    template <size_t N, int kPow2>                                                                           \
-    OMNI_API OMNI_SVE_V(int, BITS) NAME(OMNI_SVE_D(int, BITS, N, kPow2) /* d */, OMNI_SVE_V(BASE, BITS) v)   \
-    {                                                                                                        \
-        return sv##OP##_s##BITS##_##CHAR##BITS##_x(OMNI_SVE_PTRUE(BITS), v);                                 \
-    }                                                                                                        \
-    /* Unsigned from float, rounding toward zero */                                                          \
-    template <size_t N, int kPow2>                                                                           \
-    OMNI_API OMNI_SVE_V(uint, BITS) NAME(OMNI_SVE_D(uint, BITS, N, kPow2) /* d */, OMNI_SVE_V(BASE, BITS) v) \
-    {                                                                                                        \
-        return sv##OP##_u##BITS##_##CHAR##BITS##_x(OMNI_SVE_PTRUE(BITS), v);                                 \
+#define OMNI_SVE_CONVERT(BASE, CHAR, BITS, HALF, NAME, OP)                                                             \
+    /* Float from signed */                                                                                            \
+    template <size_t N, int kPow2>                                                                                     \
+    OMNI_API OMNI_SVE_V(BASE, BITS) NAME(OMNI_SVE_D(BASE, BITS, N, kPow2) /* d */, OMNI_SVE_V(int, BITS) v)            \
+    {                                                                                                                  \
+        return sv##OP##_##CHAR##BITS##_s##BITS##_x(OMNI_SVE_PTRUE(BITS), v);                                           \
+    }                                                                                                                  \
+    /* Float from unsigned */                                                                                          \
+    template <size_t N, int kPow2>                                                                                     \
+    OMNI_API OMNI_SVE_V(BASE, BITS) NAME(OMNI_SVE_D(BASE, BITS, N, kPow2) /* d */, OMNI_SVE_V(uint, BITS) v)           \
+    {                                                                                                                  \
+        return sv##OP##_##CHAR##BITS##_u##BITS##_x(OMNI_SVE_PTRUE(BITS), v);                                           \
+    }                                                                                                                  \
+    /* Signed from float, rounding toward zero */                                                                      \
+    template <size_t N, int kPow2>                                                                                     \
+    OMNI_API OMNI_SVE_V(int, BITS) NAME(OMNI_SVE_D(int, BITS, N, kPow2) /* d */, OMNI_SVE_V(BASE, BITS) v)             \
+    {                                                                                                                  \
+        return sv##OP##_s##BITS##_##CHAR##BITS##_x(OMNI_SVE_PTRUE(BITS), v);                                           \
+    }                                                                                                                  \
+    /* Unsigned from float, rounding toward zero */                                                                    \
+    template <size_t N, int kPow2>                                                                                     \
+    OMNI_API OMNI_SVE_V(uint, BITS) NAME(OMNI_SVE_D(uint, BITS, N, kPow2) /* d */, OMNI_SVE_V(BASE, BITS) v)           \
+    {                                                                                                                  \
+        return sv##OP##_u##BITS##_##CHAR##BITS##_x(OMNI_SVE_PTRUE(BITS), v);                                           \
     }
 
 OMNI_SVE_FOREACH_F(OMNI_SVE_CONVERT, ConvertTo, cvt)
@@ -2433,11 +2373,11 @@ OMNI_API VFromD<DI32> DemoteToNearestInt(DI32 di32, VFromD<Rebind<double, DI32>>
 
 // ------------------------------ Iota (Add, ConvertTo)
 
-#define OMNI_SVE_IOTA(BASE, CHAR, BITS, HALF, NAME, OP)                                      \
-    template <size_t N, int kPow2, typename T2>                                              \
-    OMNI_API OMNI_SVE_V(BASE, BITS) NAME(OMNI_SVE_D(BASE, BITS, N, kPow2) /* d */, T2 first) \
-    {                                                                                        \
-        return sv##OP##_##CHAR##BITS(ConvertScalarTo<OMNI_SVE_T(BASE, BITS)>(first), 1);     \
+#define OMNI_SVE_IOTA(BASE, CHAR, BITS, HALF, NAME, OP)                                                                \
+    template <size_t N, int kPow2, typename T2>                                                                        \
+    OMNI_API OMNI_SVE_V(BASE, BITS) NAME(OMNI_SVE_D(BASE, BITS, N, kPow2) /* d */, T2 first)                           \
+    {                                                                                                                  \
+        return sv##OP##_##CHAR##BITS(ConvertScalarTo<OMNI_SVE_T(BASE, BITS)>(first), 1);                               \
     }
 
 OMNI_SVE_FOREACH_UI(OMNI_SVE_IOTA, Iota, index)
@@ -2464,10 +2404,7 @@ template <class D, class V> OMNI_API V InterleaveLower(D d, const V a, const V b
     return detail::ZipLowerSame(BitCast(d, a_blocks), BitCast(d, b_blocks));
 }
 
-template <class V> OMNI_API V InterleaveLower(const V a, const V b)
-{
-    return InterleaveLower(DFromV<V>(), a, b);
-}
+template <class V> OMNI_API V InterleaveLower(const V a, const V b) { return InterleaveLower(DFromV<V>(), a, b); }
 
 // ------------------------------ InterleaveUpper
 
@@ -2532,7 +2469,7 @@ template <class D> OMNI_API VFromD<D> InterleaveWholeUpper(D d, VFromD<D> a, VFr
 namespace detail {
 template <size_t kLaneSize, size_t kVectSize, class V, OMNI_IF_NOT_T_SIZE_V(V, 8)>
 OMNI_INLINE V Per4LaneBlockShuffle(simd::SizeTag<0x88> /* idx_3210_tag */, simd::SizeTag<kLaneSize> /* lane_size_tag */,
-    simd::SizeTag<kVectSize> /* vect_size_tag */, V v)
+                                   simd::SizeTag<kVectSize> /* vect_size_tag */, V v)
 {
     const DFromV<decltype(v)> d;
     const RebindToUnsigned<decltype(d)> du;
@@ -2544,7 +2481,7 @@ OMNI_INLINE V Per4LaneBlockShuffle(simd::SizeTag<0x88> /* idx_3210_tag */, simd:
 
 template <size_t kLaneSize, size_t kVectSize, class V, OMNI_IF_NOT_T_SIZE_V(V, 8)>
 OMNI_INLINE V Per4LaneBlockShuffle(simd::SizeTag<0xDD> /* idx_3210_tag */, simd::SizeTag<kLaneSize> /* lane_size_tag */,
-    simd::SizeTag<kVectSize> /* vect_size_tag */, V v)
+                                   simd::SizeTag<kVectSize> /* vect_size_tag */, V v)
 {
     const DFromV<decltype(v)> d;
     const RebindToUnsigned<decltype(d)> du;
@@ -2560,52 +2497,38 @@ namespace detail {
 template <class D, OMNI_IF_T_SIZE_D(D, 1)> svbool_t MaskLowerHalf(D d)
 {
     switch (Lanes(d)) {
-        case 32:
-            return svptrue_pat_b8(SV_VL16);
-        case 16:
-            return svptrue_pat_b8(SV_VL8);
-        case 8:
-            return svptrue_pat_b8(SV_VL4);
-        case 4:
-            return svptrue_pat_b8(SV_VL2);
-        default:
-            return svptrue_pat_b8(SV_VL1);
+        case 32: return svptrue_pat_b8(SV_VL16);
+        case 16: return svptrue_pat_b8(SV_VL8);
+        case 8: return svptrue_pat_b8(SV_VL4);
+        case 4: return svptrue_pat_b8(SV_VL2);
+        default: return svptrue_pat_b8(SV_VL1);
     }
 }
 
 template <class D, OMNI_IF_T_SIZE_D(D, 2)> svbool_t MaskLowerHalf(D d)
 {
     switch (Lanes(d)) {
-        case 16:
-            return svptrue_pat_b16(SV_VL8);
-        case 8:
-            return svptrue_pat_b16(SV_VL4);
-        case 4:
-            return svptrue_pat_b16(SV_VL2);
-        default:
-            return svptrue_pat_b16(SV_VL1);
+        case 16: return svptrue_pat_b16(SV_VL8);
+        case 8: return svptrue_pat_b16(SV_VL4);
+        case 4: return svptrue_pat_b16(SV_VL2);
+        default: return svptrue_pat_b16(SV_VL1);
     }
 }
 
 template <class D, OMNI_IF_T_SIZE_D(D, 4)> svbool_t MaskLowerHalf(D d)
 {
     switch (Lanes(d)) {
-        case 8:
-            return svptrue_pat_b32(SV_VL4);
-        case 4:
-            return svptrue_pat_b32(SV_VL2);
-        default:
-            return svptrue_pat_b32(SV_VL1);
+        case 8: return svptrue_pat_b32(SV_VL4);
+        case 4: return svptrue_pat_b32(SV_VL2);
+        default: return svptrue_pat_b32(SV_VL1);
     }
 }
 
 template <class D, OMNI_IF_T_SIZE_D(D, 8)> svbool_t MaskLowerHalf(D d)
 {
     switch (Lanes(d)) {
-        case 4:
-            return svptrue_pat_b64(SV_VL2);
-        default:
-            return svptrue_pat_b64(SV_VL1);
+        case 4: return svptrue_pat_b64(SV_VL2);
+        default: return svptrue_pat_b64(SV_VL1);
     }
 }
 
@@ -2621,11 +2544,11 @@ template <class D> svbool_t MaskUpperHalf(D d)
 
 // Right-shift vector pair by constexpr; can be used to slide down (=N) or up
 // (=Lanes()-N).
-#define OMNI_SVE_EXT(BASE, CHAR, BITS, HALF, NAME, OP)                                         \
-    template <size_t kIndex>                                                                   \
-    OMNI_API OMNI_SVE_V(BASE, BITS) NAME(OMNI_SVE_V(BASE, BITS) hi, OMNI_SVE_V(BASE, BITS) lo) \
-    {                                                                                          \
-        return sv##OP##_##CHAR##BITS(lo, hi, kIndex);                                          \
+#define OMNI_SVE_EXT(BASE, CHAR, BITS, HALF, NAME, OP)                                                                 \
+    template <size_t kIndex>                                                                                           \
+    OMNI_API OMNI_SVE_V(BASE, BITS) NAME(OMNI_SVE_V(BASE, BITS) hi, OMNI_SVE_V(BASE, BITS) lo)                         \
+    {                                                                                                                  \
+        return sv##OP##_##CHAR##BITS(lo, hi, kIndex);                                                                  \
     }
 
 OMNI_SVE_FOREACH(OMNI_SVE_EXT, Ext, ext)
@@ -2675,15 +2598,9 @@ template <class D, class V> OMNI_API V ZeroExtendVector(const D d, const V lo)
 
 // ------------------------------ Lower/UpperHalf
 
-template <class D2, class V> OMNI_API V LowerHalf(D2 /* tag */, const V v)
-{
-    return v;
-}
+template <class D2, class V> OMNI_API V LowerHalf(D2 /* tag */, const V v) { return v; }
 
-template <class V> OMNI_API V LowerHalf(const V v)
-{
-    return v;
-}
+template <class V> OMNI_API V LowerHalf(const V v) { return v; }
 
 template <class DH, class V> OMNI_API V UpperHalf(const DH dh, const V v)
 {
@@ -2704,21 +2621,18 @@ template <class DH, class V> OMNI_API V UpperHalf(const DH dh, const V v)
 
 // These return T, suitable for ReduceSum.
 namespace detail {
-#define OMNI_SVE_REDUCE_ADD(BASE, CHAR, BITS, HALF, NAME, OP)                                                \
-    OMNI_API OMNI_SVE_T(BASE, BITS) NAME(svbool_t pg, OMNI_SVE_V(BASE, BITS) v)                              \
-    {                                                                                                        \
-        /* The intrinsic returns [u]int64_t; truncate to T so we can broadcast. */                           \
-        using T = OMNI_SVE_T(BASE, BITS);                                                                    \
-        using TU = MakeUnsigned<T>;                                                                          \
-        constexpr uint64_t kMask = LimitsMax<TU>();                                                          \
-        return static_cast<T>(static_cast<TU>(static_cast<uint64_t>(sv##OP##_##CHAR##BITS(pg, v)) & kMask)); \
+#define OMNI_SVE_REDUCE_ADD(BASE, CHAR, BITS, HALF, NAME, OP)                                                          \
+    OMNI_API OMNI_SVE_T(BASE, BITS) NAME(svbool_t pg, OMNI_SVE_V(BASE, BITS) v)                                        \
+    {                                                                                                                  \
+        /* The intrinsic returns [u]int64_t; truncate to T so we can broadcast. */                                     \
+        using T = OMNI_SVE_T(BASE, BITS);                                                                              \
+        using TU = MakeUnsigned<T>;                                                                                    \
+        constexpr uint64_t kMask = LimitsMax<TU>();                                                                    \
+        return static_cast<T>(static_cast<TU>(static_cast<uint64_t>(sv##OP##_##CHAR##BITS(pg, v)) & kMask));           \
     }
 
-#define OMNI_SVE_REDUCE(BASE, CHAR, BITS, HALF, NAME, OP)                       \
-    OMNI_API OMNI_SVE_T(BASE, BITS) NAME(svbool_t pg, OMNI_SVE_V(BASE, BITS) v) \
-    {                                                                           \
-        return sv##OP##_##CHAR##BITS(pg, v);                                    \
-    }
+#define OMNI_SVE_REDUCE(BASE, CHAR, BITS, HALF, NAME, OP)                                                              \
+    OMNI_API OMNI_SVE_T(BASE, BITS) NAME(svbool_t pg, OMNI_SVE_V(BASE, BITS) v) { return sv##OP##_##CHAR##BITS(pg, v); }
 
 OMNI_SVE_FOREACH_UI(OMNI_SVE_REDUCE_ADD, SumOfLanesM, addv)
 
@@ -2792,10 +2706,10 @@ template <class D, OMNI_IF_LANES_GT_D(D, 1)> OMNI_API VFromD<D> MaxOfLanes(D d, 
 // ------------------------------ GetLane
 
 namespace detail {
-#define OMNI_SVE_GET_LANE(BASE, CHAR, BITS, HALF, NAME, OP)                          \
-    OMNI_INLINE OMNI_SVE_T(BASE, BITS) NAME(OMNI_SVE_V(BASE, BITS) v, svbool_t mask) \
-    {                                                                                \
-        return sv##OP##_##CHAR##BITS(mask, v);                                       \
+#define OMNI_SVE_GET_LANE(BASE, CHAR, BITS, HALF, NAME, OP)                                                            \
+    OMNI_INLINE OMNI_SVE_T(BASE, BITS) NAME(OMNI_SVE_V(BASE, BITS) v, svbool_t mask)                                   \
+    {                                                                                                                  \
+        return sv##OP##_##CHAR##BITS(mask, v);                                                                         \
     }
 
 OMNI_SVE_FOREACH(OMNI_SVE_GET_LANE, GetLaneM, lasta)
@@ -2805,16 +2719,10 @@ OMNI_SVE_FOREACH(OMNI_SVE_GET_LANE, ExtractLastMatchingLaneM, lastb)
 #undef OMNI_SVE_GET_LANE
 } // namespace detail
 
-template <class V> OMNI_API TFromV<V> GetLane(V v)
-{
-    return detail::GetLaneM(v, detail::PFalse());
-}
+template <class V> OMNI_API TFromV<V> GetLane(V v) { return detail::GetLaneM(v, detail::PFalse()); }
 
 // ------------------------------ ExtractLane
-template <class V> OMNI_API TFromV<V> ExtractLane(V v, size_t i)
-{
-    return detail::GetLaneM(v, FirstN(DFromV<V>(), i));
-}
+template <class V> OMNI_API TFromV<V> ExtractLane(V v, size_t i) { return detail::GetLaneM(v, FirstN(DFromV<V>(), i)); }
 
 // ------------------------------ InsertLane (IfThenElse)
 template <class V, typename T> OMNI_API V InsertLane(const V v, size_t i, T t)
@@ -2833,10 +2741,7 @@ namespace detail {
 OMNI_SVE_FOREACH(OMNI_SVE_RETV_ARGVV, InterleaveEven, trn1)
 } // namespace detail
 
-template <class V> OMNI_API V DupEven(const V v)
-{
-    return detail::InterleaveEven(v, v);
-}
+template <class V> OMNI_API V DupEven(const V v) { return detail::InterleaveEven(v, v); }
 
 // ------------------------------ DupOdd
 
@@ -2844,10 +2749,7 @@ namespace detail {
 OMNI_SVE_FOREACH(OMNI_SVE_RETV_ARGVV, InterleaveOdd, trn2)
 } // namespace detail
 
-template <class V> OMNI_API V DupOdd(const V v)
-{
-    return detail::InterleaveOdd(v, v);
-}
+template <class V> OMNI_API V DupOdd(const V v) { return detail::InterleaveOdd(v, v); }
 
 // ------------------------------ OddEven
 template <class V> OMNI_API V OddEven(const V odd, const V even)
@@ -2893,10 +2795,10 @@ template <class D, typename TI> OMNI_API VFromD<RebindToUnsigned<D>> SetTableInd
     return IndicesFromVec(d, LoadU(Rebind<TI, D>(), idx));
 }
 
-#define OMNI_SVE_TABLE(BASE, CHAR, BITS, HALF, NAME, OP)                                       \
-    OMNI_API OMNI_SVE_V(BASE, BITS) NAME(OMNI_SVE_V(BASE, BITS) v, OMNI_SVE_V(uint, BITS) idx) \
-    {                                                                                          \
-        return sv##OP##_##CHAR##BITS(v, idx);                                                  \
+#define OMNI_SVE_TABLE(BASE, CHAR, BITS, HALF, NAME, OP)                                                               \
+    OMNI_API OMNI_SVE_V(BASE, BITS) NAME(OMNI_SVE_V(BASE, BITS) v, OMNI_SVE_V(uint, BITS) idx)                         \
+    {                                                                                                                  \
+        return sv##OP##_##CHAR##BITS(v, idx);                                                                          \
     }
 
 OMNI_SVE_FOREACH(OMNI_SVE_TABLE, TableLookupLanes, tbl)
@@ -2946,11 +2848,8 @@ template <class V> OMNI_API V SwapAdjacentBlocks(const V v)
 // ------------------------------ Reverse
 
 namespace detail {
-#define OMNI_SVE_REVERSE(BASE, CHAR, BITS, HALF, NAME, OP)         \
-    OMNI_API OMNI_SVE_V(BASE, BITS) NAME(OMNI_SVE_V(BASE, BITS) v) \
-    {                                                              \
-        return sv##OP##_##CHAR##BITS(v);                           \
-    }
+#define OMNI_SVE_REVERSE(BASE, CHAR, BITS, HALF, NAME, OP)                                                             \
+    OMNI_API OMNI_SVE_V(BASE, BITS) NAME(OMNI_SVE_V(BASE, BITS) v) { return sv##OP##_##CHAR##BITS(v); }
 
 OMNI_SVE_FOREACH(OMNI_SVE_REVERSE, ReverseFull, rev)
 
@@ -3075,11 +2974,11 @@ template <class D, OMNI_IF_NOT_T_SIZE_D(D, 1)> OMNI_API VFromD<D> Reverse8(D d, 
 #define OMNI_NATIVE_REVERSE_BITS_UI16_32_64
 #endif
 
-#define OMNI_SVE_REVERSE_BITS(BASE, CHAR, BITS, HALF, NAME, OP)    \
-    OMNI_API OMNI_SVE_V(BASE, BITS) NAME(OMNI_SVE_V(BASE, BITS) v) \
-    {                                                              \
-        const DFromV<decltype(v)> d;                               \
-        return sv##OP##_##CHAR##BITS##_x(detail::PTrue(d), v);     \
+#define OMNI_SVE_REVERSE_BITS(BASE, CHAR, BITS, HALF, NAME, OP)                                                        \
+    OMNI_API OMNI_SVE_V(BASE, BITS) NAME(OMNI_SVE_V(BASE, BITS) v)                                                     \
+    {                                                                                                                  \
+        const DFromV<decltype(v)> d;                                                                                   \
+        return sv##OP##_##CHAR##BITS##_x(detail::PTrue(d), v);                                                         \
     }
 
 OMNI_SVE_FOREACH_UI(OMNI_SVE_REVERSE_BITS, ReverseBits, rbit)
@@ -3101,10 +3000,7 @@ template <class D> OMNI_API VFromD<D> SlideUpLanes(D d, VFromD<D> v, size_t amt)
 #define OMNI_NATIVE_SLIDE1_UP_DOWN
 #endif
 
-template <class D> OMNI_API VFromD<D> Slide1Up(D d, VFromD<D> v)
-{
-    return SlideUpLanes(d, v, 1);
-}
+template <class D> OMNI_API VFromD<D> Slide1Up(D d, VFromD<D> v) { return SlideUpLanes(d, v, 1); }
 
 // ------------------------------ SlideDownLanes (TableLookupLanes)
 
@@ -3118,10 +3014,7 @@ template <class D> OMNI_API VFromD<D> SlideDownLanes(D d, VFromD<D> v, size_t am
 
 // ------------------------------ Slide1Down
 
-template <class D> OMNI_API VFromD<D> Slide1Down(D d, VFromD<D> v)
-{
-    return SlideDownLanes(d, v, 1);
-}
+template <class D> OMNI_API VFromD<D> Slide1Down(D d, VFromD<D> v) { return SlideDownLanes(d, v, 1); }
 
 // ------------------------------ Block insert/extract/broadcast ops
 #ifdef OMNI_NATIVE_BLK_INSERT_EXTRACT
@@ -3164,15 +3057,13 @@ template <int kBlockIdx, class V> OMNI_API V BroadcastBlock(V v)
 template <typename T> struct CompressIsPartition {
     // Optimization for 64-bit lanes (could also be applied to 32-bit, but that
     // requires a larger table).
-    enum {
-        value = (sizeof(T) == 8)
-    };
+    enum { value = (sizeof(T) == 8) };
 };
 
-#define OMNI_SVE_COMPRESS(BASE, CHAR, BITS, HALF, NAME, OP)                       \
-    OMNI_API OMNI_SVE_V(BASE, BITS) NAME(OMNI_SVE_V(BASE, BITS) v, svbool_t mask) \
-    {                                                                             \
-        return sv##OP##_##CHAR##BITS(mask, v);                                    \
+#define OMNI_SVE_COMPRESS(BASE, CHAR, BITS, HALF, NAME, OP)                                                            \
+    OMNI_API OMNI_SVE_V(BASE, BITS) NAME(OMNI_SVE_V(BASE, BITS) v, svbool_t mask)                                      \
+    {                                                                                                                  \
+        return sv##OP##_##CHAR##BITS(mask, v);                                                                         \
     }
 
 OMNI_SVE_FOREACH_UI32(OMNI_SVE_COMPRESS, Compress, compact)
@@ -3195,8 +3086,8 @@ template <class V, OMNI_IF_T_SIZE_V(V, 8)> OMNI_API V Compress(V v, svbool_t mas
     // See CompressIsPartition.
     alignas(16) static constexpr uint64_t table[4 * 16] = {
         // PrintCompress64x4Tables
-            0, 1, 2, 3, 0, 1, 2, 3, 1, 0, 2, 3, 0, 1, 2, 3, 2, 0, 1, 3, 0, 2, 1, 3, 1, 2, 0, 3, 0, 1, 2, 3, 3, 0, 1, 2,
-            0, 3, 1, 2, 1, 3, 0, 2, 0, 1, 3, 2, 2, 3, 0, 1, 0, 2, 3, 1, 1, 2, 3, 0, 0, 1, 2, 3 };
+        0, 1, 2, 3, 0, 1, 2, 3, 1, 0, 2, 3, 0, 1, 2, 3, 2, 0, 1, 3, 0, 2, 1, 3, 1, 2, 0, 3, 0, 1, 2, 3,
+        3, 0, 1, 2, 0, 3, 1, 2, 1, 3, 0, 2, 0, 1, 3, 2, 2, 3, 0, 1, 0, 2, 3, 1, 1, 2, 3, 0, 0, 1, 2, 3};
     return TableLookupLanes(v, SetTableIndices(d, table + offset));
 }
 
@@ -3251,8 +3142,8 @@ template <class V, OMNI_IF_T_SIZE_V(V, 8)> OMNI_API V CompressNot(V v, svbool_t 
     // See CompressIsPartition.
     alignas(16) static constexpr uint64_t table[4 * 16] = {
         // PrintCompressNot64x4Tables
-            0, 1, 2, 3, 1, 2, 3, 0, 0, 2, 3, 1, 2, 3, 0, 1, 0, 1, 3, 2, 1, 3, 0, 2, 0, 3, 1, 2, 3, 0, 1, 2, 0, 1, 2, 3,
-            1, 2, 0, 3, 0, 2, 1, 3, 2, 0, 1, 3, 0, 1, 2, 3, 1, 0, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3 };
+        0, 1, 2, 3, 1, 2, 3, 0, 0, 2, 3, 1, 2, 3, 0, 1, 0, 1, 3, 2, 1, 3, 0, 2, 0, 3, 1, 2, 3, 0, 1, 2,
+        0, 1, 2, 3, 1, 2, 0, 3, 0, 2, 1, 3, 2, 0, 1, 3, 0, 1, 2, 3, 1, 0, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3};
     return TableLookupLanes(v, SetTableIndices(d, table + offset));
 }
 
@@ -3264,7 +3155,7 @@ OMNI_API svuint64_t CompressBlocksNot(svuint64_t v, svbool_t mask)
     // Concatenate LSB for upper and lower blocks, pre-scale by 4 for table idx.
     const size_t offset = ((bits & 1) ? 4u : 0u) + ((bits & 0x10000) ? 8u : 0u);
     // See CompressIsPartition. Manually generated; flip halves if mask = [0, 1].
-    alignas(16) static constexpr uint64_t table[4 * 4] = { 0, 1, 2, 3, 2, 3, 0, 1, 0, 1, 2, 3, 0, 1, 2, 3 };
+    alignas(16) static constexpr uint64_t table[4 * 4] = {0, 1, 2, 3, 2, 3, 0, 1, 0, 1, 2, 3, 0, 1, 2, 3};
     const ScalableTag<uint64_t> d;
     return TableLookupLanes(v, SetTableIndices(d, table + offset));
 }
@@ -3299,7 +3190,7 @@ template <class D> OMNI_API size_t FindKnownLastTrue(D d, svbool_t m)
 // ------------------------------ FindLastTrue
 template <class D> OMNI_API intptr_t FindLastTrue(D d, svbool_t m)
 {
-    return AllFalse(d, m) ? intptr_t{ -1 } : static_cast<intptr_t>(FindKnownLastTrue(d, m));
+    return AllFalse(d, m) ? intptr_t{-1} : static_cast<intptr_t>(FindKnownLastTrue(d, m));
 }
 
 // ================================================== BLOCKWISE
@@ -3319,10 +3210,11 @@ template <size_t kLanes, class D, OMNI_IF_T_SIZE_D(D, 1)> svbool_t FirstNPerBloc
 {
     const RebindToUnsigned<decltype(d)> du;
     constexpr size_t kLanesPerBlock = detail::LanesPerBlock(du);
-    const svuint8_t idx_mod = svdupq_n_u8(0 % kLanesPerBlock, 1 % kLanesPerBlock, 2 % kLanesPerBlock,
-        3 % kLanesPerBlock, 4 % kLanesPerBlock, 5 % kLanesPerBlock, 6 % kLanesPerBlock, 7 % kLanesPerBlock,
-        8 % kLanesPerBlock, 9 % kLanesPerBlock, 10 % kLanesPerBlock, 11 % kLanesPerBlock, 12 % kLanesPerBlock,
-        13 % kLanesPerBlock, 14 % kLanesPerBlock, 15 % kLanesPerBlock);
+    const svuint8_t idx_mod =
+        svdupq_n_u8(0 % kLanesPerBlock, 1 % kLanesPerBlock, 2 % kLanesPerBlock, 3 % kLanesPerBlock, 4 % kLanesPerBlock,
+                    5 % kLanesPerBlock, 6 % kLanesPerBlock, 7 % kLanesPerBlock, 8 % kLanesPerBlock, 9 % kLanesPerBlock,
+                    10 % kLanesPerBlock, 11 % kLanesPerBlock, 12 % kLanesPerBlock, 13 % kLanesPerBlock,
+                    14 % kLanesPerBlock, 15 % kLanesPerBlock);
     return detail::LtN(BitCast(du, idx_mod), kLanes);
 }
 
@@ -3330,8 +3222,9 @@ template <size_t kLanes, class D, OMNI_IF_T_SIZE_D(D, 2)> svbool_t FirstNPerBloc
 {
     const RebindToUnsigned<decltype(d)> du;
     constexpr size_t kLanesPerBlock = detail::LanesPerBlock(du);
-    const svuint16_t idx_mod = svdupq_n_u16(0 % kLanesPerBlock, 1 % kLanesPerBlock, 2 % kLanesPerBlock,
-        3 % kLanesPerBlock, 4 % kLanesPerBlock, 5 % kLanesPerBlock, 6 % kLanesPerBlock, 7 % kLanesPerBlock);
+    const svuint16_t idx_mod =
+        svdupq_n_u16(0 % kLanesPerBlock, 1 % kLanesPerBlock, 2 % kLanesPerBlock, 3 % kLanesPerBlock, 4 % kLanesPerBlock,
+                     5 % kLanesPerBlock, 6 % kLanesPerBlock, 7 % kLanesPerBlock);
     return detail::LtN(BitCast(du, idx_mod), kLanes);
 }
 
@@ -3414,10 +3307,7 @@ template <class V> OMNI_API V Shuffle01(const V v)
 }
 
 // ------------------------------ Shuffle0123
-template <class V> OMNI_API V Shuffle0123(const V v)
-{
-    return Shuffle2301(Shuffle1032(v));
-}
+template <class V> OMNI_API V Shuffle0123(const V v) { return Shuffle2301(Shuffle1032(v)); }
 
 // ------------------------------ ReverseBlocks (Reverse, Shuffle01)
 template <class D, class V = VFromD<D>> OMNI_API V ReverseBlocks(D d, V v)
@@ -3462,10 +3352,10 @@ template <class V, class VI> OMNI_API VI TableLookupBytesOr0(const V v, const VI
 #endif
 
 namespace detail {
-#define OMNI_SVE_BROADCAST(BASE, CHAR, BITS, HALF, NAME, OP)                               \
-    template <int kLane> OMNI_INLINE OMNI_SVE_V(BASE, BITS) NAME(OMNI_SVE_V(BASE, BITS) v) \
-    {                                                                                      \
-        return sv##OP##_##CHAR##BITS(v, kLane);                                            \
+#define OMNI_SVE_BROADCAST(BASE, CHAR, BITS, HALF, NAME, OP)                                                           \
+    template <int kLane> OMNI_INLINE OMNI_SVE_V(BASE, BITS) NAME(OMNI_SVE_V(BASE, BITS) v)                             \
+    {                                                                                                                  \
+        return sv##OP##_##CHAR##BITS(v, kLane);                                                                        \
     }
 
 OMNI_SVE_FOREACH(OMNI_SVE_BROADCAST, BroadcastLane, dup_lane)
@@ -3528,10 +3418,7 @@ template <int kBytes, class D, class V = VFromD<D>> OMNI_API V ShiftLeftBytes(co
     return BitCast(d, ShiftLeftLanes<kBytes>(BitCast(d8, v)));
 }
 
-template <int kBytes, class V> OMNI_API V ShiftLeftBytes(const V v)
-{
-    return ShiftLeftBytes<kBytes>(DFromV<V>(), v);
-}
+template <int kBytes, class V> OMNI_API V ShiftLeftBytes(const V v) { return ShiftLeftBytes<kBytes>(DFromV<V>(), v); }
 
 // ------------------------------ ShiftRightBytes
 template <int kBytes, class D, class V = VFromD<D>> OMNI_API V ShiftRightBytes(const D d, const V v)
@@ -3570,11 +3457,11 @@ template <class V, class DW = RepartitionToWide<DFromV<V>>> OMNI_API VFromD<DW> 
 // NOTE: svcadd_f*_x(OMNI_SVE_PTRUE(BITS), a, b, 90) computes a[i] - b[i + 1] in
 // the even lanes and a[i] + b[i - 1] in the odd lanes.
 
-#define OMNI_SVE_ADDSUB_F(BASE, CHAR, BITS, HALF, NAME, OP)                                  \
-    OMNI_API OMNI_SVE_V(BASE, BITS) NAME(OMNI_SVE_V(BASE, BITS) a, OMNI_SVE_V(BASE, BITS) b) \
-    {                                                                                        \
-        const DFromV<decltype(b)> d;                                                         \
-        return sv##OP##_##CHAR##BITS##_x(OMNI_SVE_PTRUE(BITS), a, Reverse2(d, b), 90);       \
+#define OMNI_SVE_ADDSUB_F(BASE, CHAR, BITS, HALF, NAME, OP)                                                            \
+    OMNI_API OMNI_SVE_V(BASE, BITS) NAME(OMNI_SVE_V(BASE, BITS) a, OMNI_SVE_V(BASE, BITS) b)                           \
+    {                                                                                                                  \
+        const DFromV<decltype(b)> d;                                                                                   \
+        return sv##OP##_##CHAR##BITS##_x(OMNI_SVE_PTRUE(BITS), a, Reverse2(d, b), 90);                                 \
     }
 
 OMNI_SVE_FOREACH_F(OMNI_SVE_ADDSUB_F, AddSub, cadd)
@@ -3622,21 +3509,21 @@ namespace detail {
 // Signed to signed PromoteEvenTo
 template <class D>
 OMNI_INLINE VFromD<D> PromoteEvenTo(simd::SignedTag /* to_type_tag */, simd::SizeTag<2> /* to_lane_size_tag */,
-    simd::SignedTag /* from_type_tag */, D d_to, svint8_t v)
+                                    simd::SignedTag /* from_type_tag */, D d_to, svint8_t v)
 {
     return svextb_s16_x(detail::PTrue(d_to), BitCast(d_to, v));
 }
 
 template <class D>
 OMNI_INLINE VFromD<D> PromoteEvenTo(simd::SignedTag /* to_type_tag */, simd::SizeTag<4> /* to_lane_size_tag */,
-    simd::SignedTag /* from_type_tag */, D d_to, svint16_t v)
+                                    simd::SignedTag /* from_type_tag */, D d_to, svint16_t v)
 {
     return svexth_s32_x(detail::PTrue(d_to), BitCast(d_to, v));
 }
 
 template <class D>
 OMNI_INLINE VFromD<D> PromoteEvenTo(simd::SignedTag /* to_type_tag */, simd::SizeTag<8> /* to_lane_size_tag */,
-    simd::SignedTag /* from_type_tag */, D d_to, svint32_t v)
+                                    simd::SignedTag /* from_type_tag */, D d_to, svint32_t v)
 {
     return svextw_s64_x(detail::PTrue(d_to), BitCast(d_to, v));
 }
@@ -3644,7 +3531,7 @@ OMNI_INLINE VFromD<D> PromoteEvenTo(simd::SignedTag /* to_type_tag */, simd::Siz
 // F16->F32 PromoteEvenTo
 template <class D>
 OMNI_INLINE VFromD<D> PromoteEvenTo(simd::FloatTag /* to_type_tag */, simd::SizeTag<4> /* to_lane_size_tag */,
-    simd::FloatTag /* from_type_tag */, D d_to, svfloat16_t v)
+                                    simd::FloatTag /* from_type_tag */, D d_to, svfloat16_t v)
 {
     const Repartition<float, decltype(d_to)> d_from;
     return svcvt_f32_f16_x(detail::PTrue(d_from), v);
@@ -3653,7 +3540,7 @@ OMNI_INLINE VFromD<D> PromoteEvenTo(simd::FloatTag /* to_type_tag */, simd::Size
 // F32->F64 PromoteEvenTo
 template <class D>
 OMNI_INLINE VFromD<D> PromoteEvenTo(simd::FloatTag /* to_type_tag */, simd::SizeTag<8> /* to_lane_size_tag */,
-    simd::FloatTag /* from_type_tag */, D d_to, svfloat32_t v)
+                                    simd::FloatTag /* from_type_tag */, D d_to, svfloat32_t v)
 {
     const Repartition<float, decltype(d_to)> d_from;
     return svcvt_f64_f32_x(detail::PTrue(d_from), v);
@@ -3662,7 +3549,7 @@ OMNI_INLINE VFromD<D> PromoteEvenTo(simd::FloatTag /* to_type_tag */, simd::Size
 // I32->F64 PromoteEvenTo
 template <class D>
 OMNI_INLINE VFromD<D> PromoteEvenTo(simd::FloatTag /* to_type_tag */, simd::SizeTag<8> /* to_lane_size_tag */,
-    simd::SignedTag /* from_type_tag */, D d_to, svint32_t v)
+                                    simd::SignedTag /* from_type_tag */, D d_to, svint32_t v)
 {
     const Repartition<float, decltype(d_to)> d_from;
     return svcvt_f64_s32_x(detail::PTrue(d_from), v);
@@ -3671,7 +3558,7 @@ OMNI_INLINE VFromD<D> PromoteEvenTo(simd::FloatTag /* to_type_tag */, simd::Size
 // U32->F64 PromoteEvenTo
 template <class D>
 OMNI_INLINE VFromD<D> PromoteEvenTo(simd::FloatTag /* to_type_tag */, simd::SizeTag<8> /* to_lane_size_tag */,
-    simd::UnsignedTag /* from_type_tag */, D d_to, svuint32_t v)
+                                    simd::UnsignedTag /* from_type_tag */, D d_to, svuint32_t v)
 {
     const Repartition<float, decltype(d_to)> d_from;
     return svcvt_f64_u32_x(detail::PTrue(d_from), v);
@@ -3680,7 +3567,7 @@ OMNI_INLINE VFromD<D> PromoteEvenTo(simd::FloatTag /* to_type_tag */, simd::Size
 // F32->I64 PromoteEvenTo
 template <class D>
 OMNI_INLINE VFromD<D> PromoteEvenTo(simd::SignedTag /* to_type_tag */, simd::SizeTag<8> /* to_lane_size_tag */,
-    simd::FloatTag /* from_type_tag */, D d_to, svfloat32_t v)
+                                    simd::FloatTag /* from_type_tag */, D d_to, svfloat32_t v)
 {
     const Repartition<float, decltype(d_to)> d_from;
     return svcvt_s64_f32_x(detail::PTrue(d_from), v);
@@ -3689,7 +3576,7 @@ OMNI_INLINE VFromD<D> PromoteEvenTo(simd::SignedTag /* to_type_tag */, simd::Siz
 // F32->U64 PromoteEvenTo
 template <class D>
 OMNI_INLINE VFromD<D> PromoteEvenTo(simd::UnsignedTag /* to_type_tag */, simd::SizeTag<8> /* to_lane_size_tag */,
-    simd::FloatTag /* from_type_tag */, D d_to, svfloat32_t v)
+                                    simd::FloatTag /* from_type_tag */, D d_to, svfloat32_t v)
 {
     const Repartition<float, decltype(d_to)> d_from;
     return svcvt_u64_f32_x(detail::PTrue(d_from), v);
@@ -3698,7 +3585,7 @@ OMNI_INLINE VFromD<D> PromoteEvenTo(simd::UnsignedTag /* to_type_tag */, simd::S
 // F16->F32 PromoteOddTo
 template <class D>
 OMNI_INLINE VFromD<D> PromoteOddTo(simd::FloatTag to_type_tag, simd::SizeTag<4> to_lane_size_tag,
-    simd::FloatTag from_type_tag, D d_to, svfloat16_t v)
+                                   simd::FloatTag from_type_tag, D d_to, svfloat16_t v)
 {
     return PromoteEvenTo(to_type_tag, to_lane_size_tag, from_type_tag, d_to, DupOdd(v));
 }
@@ -3706,7 +3593,7 @@ OMNI_INLINE VFromD<D> PromoteOddTo(simd::FloatTag to_type_tag, simd::SizeTag<4> 
 // I32/U32/F32->F64 PromoteOddTo
 template <class FromTypeTag, class D, class V>
 OMNI_INLINE VFromD<D> PromoteOddTo(simd::FloatTag to_type_tag, simd::SizeTag<8> to_lane_size_tag,
-    FromTypeTag from_type_tag, D d_to, V v)
+                                   FromTypeTag from_type_tag, D d_to, V v)
 {
     return PromoteEvenTo(to_type_tag, to_lane_size_tag, from_type_tag, d_to, DupOdd(v));
 }
@@ -3714,7 +3601,7 @@ OMNI_INLINE VFromD<D> PromoteOddTo(simd::FloatTag to_type_tag, simd::SizeTag<8> 
 // F32->I64/U64 PromoteOddTo
 template <class ToTypeTag, class D, OMNI_IF_UI64_D(D)>
 OMNI_INLINE VFromD<D> PromoteOddTo(ToTypeTag to_type_tag, simd::SizeTag<8> to_lane_size_tag,
-    simd::FloatTag from_type_tag, D d_to, svfloat32_t v)
+                                   simd::FloatTag from_type_tag, D d_to, svfloat32_t v)
 {
     return PromoteEvenTo(to_type_tag, to_lane_size_tag, from_type_tag, d_to, DupOdd(v));
 }
@@ -3819,7 +3706,7 @@ OMNI_API VFromD<D> ReorderDemote2To(D dn, V a, V b)
 }
 
 template <class D, class V, OMNI_IF_NOT_FLOAT_NOR_SPECIAL(TFromD<D>), OMNI_IF_NOT_FLOAT_NOR_SPECIAL_V(V),
-    OMNI_IF_T_SIZE_V(V, sizeof(TFromD<D>) * 2)>
+          OMNI_IF_T_SIZE_V(V, sizeof(TFromD<D>) * 2)>
 OMNI_API VFromD<D> OrderedDemote2To(D dn, V a, V b)
 {
     const Half<decltype(dn)> dnh;
@@ -3860,22 +3747,13 @@ OMNI_API V MaskedDivOr(V no, M m, V a, V b)
 }
 
 // ------------------------------ Mod (Div, NegMulAdd)
-template <class V> OMNI_API V Mod(V a, V b)
-{
-    return NegMulAdd(Div(a, b), b, a);
-}
+template <class V> OMNI_API V Mod(V a, V b) { return NegMulAdd(Div(a, b), b, a); }
 
 // ------------------------------ MaskedModOr (Mod)
-template <class V, class M> OMNI_API V MaskedModOr(V no, M m, V a, V b)
-{
-    return IfThenElse(m, Mod(a, b), no);
-}
+template <class V, class M> OMNI_API V MaskedModOr(V no, M m, V a, V b) { return IfThenElse(m, Mod(a, b), no); }
 
 // ------------------------------ BroadcastSignBit (ShiftRight)
-template <class V> OMNI_API V BroadcastSignBit(const V v)
-{
-    return ShiftRight<sizeof(TFromV<V>) * 8 - 1>(v);
-}
+template <class V> OMNI_API V BroadcastSignBit(const V v) { return ShiftRight<sizeof(TFromV<V>) * 8 - 1>(v); }
 
 // ------------------------------ IfNegativeThenElse (BroadcastSignBit)
 template <class V> OMNI_API V IfNegativeThenElse(V v, V yes, V no)
@@ -4057,10 +3935,7 @@ template <class D, OMNI_IF_T_SIZE_D(D, 8)> OMNI_API MFromD<D> Dup128MaskFromMask
 
 namespace detail {
 // For each mask lane (governing lane type T), store 1 or 0 in BYTE lanes.
-template <class T, OMNI_IF_T_SIZE(T, 1)> OMNI_INLINE svuint8_t BoolFromMask(svbool_t m)
-{
-    return svdup_n_u8_z(m, 1);
-}
+template <class T, OMNI_IF_T_SIZE(T, 1)> OMNI_INLINE svuint8_t BoolFromMask(svbool_t m) { return svdup_n_u8_z(m, 1); }
 
 template <class T, OMNI_IF_T_SIZE(T, 2)> OMNI_INLINE svuint8_t BoolFromMask(svbool_t m)
 {
@@ -4126,7 +4001,7 @@ template <class V, OMNI_IF_NOT_T_SIZE_V(V, 1)> OMNI_INLINE V CompressBits(V v, c
 // ------------------------------ CompressBitsStore (LoadMaskBits)
 template <class D, OMNI_IF_NOT_T_SIZE_D(D, 1)>
 OMNI_API size_t CompressBitsStore(VFromD<D> v, const uint8_t *OMNI_RESTRICT bits, D d,
-    TFromD<D> *OMNI_RESTRICT unaligned)
+                                  TFromD<D> *OMNI_RESTRICT unaligned)
 {
     return CompressStore(v, LoadMaskBits(d, bits), d, unaligned);
 }
@@ -4143,263 +4018,263 @@ namespace detail {
 OMNI_INLINE svuint8_t IndicesForExpandFromBits(uint64_t mask_bits)
 {
     const CappedTag<uint8_t, 8> du8;
-    alignas(16) static constexpr uint8_t table[8 * 256] = { // PrintExpand8x8Tables
-        128, 128, 128, 128, 128, 128, 128, 128, //
-        0, 128, 128, 128, 128, 128, 128, 128, //
-        128, 0, 128, 128, 128, 128, 128, 128, //
-        0, 1, 128, 128, 128, 128, 128, 128, //
-        128, 128, 0, 128, 128, 128, 128, 128, //
-        0, 128, 1, 128, 128, 128, 128, 128, //
-        128, 0, 1, 128, 128, 128, 128, 128, //
-        0, 1, 2, 128, 128, 128, 128, 128, //
-        128, 128, 128, 0, 128, 128, 128, 128, //
-        0, 128, 128, 1, 128, 128, 128, 128, //
-        128, 0, 128, 1, 128, 128, 128, 128, //
-        0, 1, 128, 2, 128, 128, 128, 128, //
-        128, 128, 0, 1, 128, 128, 128, 128, //
-        0, 128, 1, 2, 128, 128, 128, 128, //
-        128, 0, 1, 2, 128, 128, 128, 128, //
-        0, 1, 2, 3, 128, 128, 128, 128, //
-        128, 128, 128, 128, 0, 128, 128, 128, //
-        0, 128, 128, 128, 1, 128, 128, 128, //
-        128, 0, 128, 128, 1, 128, 128, 128, //
-        0, 1, 128, 128, 2, 128, 128, 128, //
-        128, 128, 0, 128, 1, 128, 128, 128, //
-        0, 128, 1, 128, 2, 128, 128, 128, //
-        128, 0, 1, 128, 2, 128, 128, 128, //
-        0, 1, 2, 128, 3, 128, 128, 128, //
-        128, 128, 128, 0, 1, 128, 128, 128, //
-        0, 128, 128, 1, 2, 128, 128, 128, //
-        128, 0, 128, 1, 2, 128, 128, 128, //
-        0, 1, 128, 2, 3, 128, 128, 128, //
-        128, 128, 0, 1, 2, 128, 128, 128, //
-        0, 128, 1, 2, 3, 128, 128, 128, //
-        128, 0, 1, 2, 3, 128, 128, 128, //
-        0, 1, 2, 3, 4, 128, 128, 128, //
-        128, 128, 128, 128, 128, 0, 128, 128, //
-        0, 128, 128, 128, 128, 1, 128, 128, //
-        128, 0, 128, 128, 128, 1, 128, 128, //
-        0, 1, 128, 128, 128, 2, 128, 128, //
-        128, 128, 0, 128, 128, 1, 128, 128, //
-        0, 128, 1, 128, 128, 2, 128, 128, //
-        128, 0, 1, 128, 128, 2, 128, 128, //
-        0, 1, 2, 128, 128, 3, 128, 128, //
-        128, 128, 128, 0, 128, 1, 128, 128, //
-        0, 128, 128, 1, 128, 2, 128, 128, //
-        128, 0, 128, 1, 128, 2, 128, 128, //
-        0, 1, 128, 2, 128, 3, 128, 128, //
-        128, 128, 0, 1, 128, 2, 128, 128, //
-        0, 128, 1, 2, 128, 3, 128, 128, //
-        128, 0, 1, 2, 128, 3, 128, 128, //
-        0, 1, 2, 3, 128, 4, 128, 128, //
-        128, 128, 128, 128, 0, 1, 128, 128, //
-        0, 128, 128, 128, 1, 2, 128, 128, //
-        128, 0, 128, 128, 1, 2, 128, 128, //
-        0, 1, 128, 128, 2, 3, 128, 128, //
-        128, 128, 0, 128, 1, 2, 128, 128, //
-        0, 128, 1, 128, 2, 3, 128, 128, //
-        128, 0, 1, 128, 2, 3, 128, 128, //
-        0, 1, 2, 128, 3, 4, 128, 128, //
-        128, 128, 128, 0, 1, 2, 128, 128, //
-        0, 128, 128, 1, 2, 3, 128, 128, //
-        128, 0, 128, 1, 2, 3, 128, 128, //
-        0, 1, 128, 2, 3, 4, 128, 128, //
-        128, 128, 0, 1, 2, 3, 128, 128, //
-        0, 128, 1, 2, 3, 4, 128, 128, //
-        128, 0, 1, 2, 3, 4, 128, 128, //
-        0, 1, 2, 3, 4, 5, 128, 128, //
-        128, 128, 128, 128, 128, 128, 0, 128, //
-        0, 128, 128, 128, 128, 128, 1, 128, //
-        128, 0, 128, 128, 128, 128, 1, 128, //
-        0, 1, 128, 128, 128, 128, 2, 128, //
-        128, 128, 0, 128, 128, 128, 1, 128, //
-        0, 128, 1, 128, 128, 128, 2, 128, //
-        128, 0, 1, 128, 128, 128, 2, 128, //
-        0, 1, 2, 128, 128, 128, 3, 128, //
-        128, 128, 128, 0, 128, 128, 1, 128, //
-        0, 128, 128, 1, 128, 128, 2, 128, //
-        128, 0, 128, 1, 128, 128, 2, 128, //
-        0, 1, 128, 2, 128, 128, 3, 128, //
-        128, 128, 0, 1, 128, 128, 2, 128, //
-        0, 128, 1, 2, 128, 128, 3, 128, //
-        128, 0, 1, 2, 128, 128, 3, 128, //
-        0, 1, 2, 3, 128, 128, 4, 128, //
-        128, 128, 128, 128, 0, 128, 1, 128, //
-        0, 128, 128, 128, 1, 128, 2, 128, //
-        128, 0, 128, 128, 1, 128, 2, 128, //
-        0, 1, 128, 128, 2, 128, 3, 128, //
-        128, 128, 0, 128, 1, 128, 2, 128, //
-        0, 128, 1, 128, 2, 128, 3, 128, //
-        128, 0, 1, 128, 2, 128, 3, 128, //
-        0, 1, 2, 128, 3, 128, 4, 128, //
-        128, 128, 128, 0, 1, 128, 2, 128, //
-        0, 128, 128, 1, 2, 128, 3, 128, //
-        128, 0, 128, 1, 2, 128, 3, 128, //
-        0, 1, 128, 2, 3, 128, 4, 128, //
-        128, 128, 0, 1, 2, 128, 3, 128, //
-        0, 128, 1, 2, 3, 128, 4, 128, //
-        128, 0, 1, 2, 3, 128, 4, 128, //
-        0, 1, 2, 3, 4, 128, 5, 128, //
-        128, 128, 128, 128, 128, 0, 1, 128, //
-        0, 128, 128, 128, 128, 1, 2, 128, //
-        128, 0, 128, 128, 128, 1, 2, 128, //
-        0, 1, 128, 128, 128, 2, 3, 128, //
-        128, 128, 0, 128, 128, 1, 2, 128, //
-        0, 128, 1, 128, 128, 2, 3, 128, //
-        128, 0, 1, 128, 128, 2, 3, 128, //
-        0, 1, 2, 128, 128, 3, 4, 128, //
-        128, 128, 128, 0, 128, 1, 2, 128, //
-        0, 128, 128, 1, 128, 2, 3, 128, //
-        128, 0, 128, 1, 128, 2, 3, 128, //
-        0, 1, 128, 2, 128, 3, 4, 128, //
-        128, 128, 0, 1, 128, 2, 3, 128, //
-        0, 128, 1, 2, 128, 3, 4, 128, //
-        128, 0, 1, 2, 128, 3, 4, 128, //
-        0, 1, 2, 3, 128, 4, 5, 128, //
-        128, 128, 128, 128, 0, 1, 2, 128, //
-        0, 128, 128, 128, 1, 2, 3, 128, //
-        128, 0, 128, 128, 1, 2, 3, 128, //
-        0, 1, 128, 128, 2, 3, 4, 128, //
-        128, 128, 0, 128, 1, 2, 3, 128, //
-        0, 128, 1, 128, 2, 3, 4, 128, //
-        128, 0, 1, 128, 2, 3, 4, 128, //
-        0, 1, 2, 128, 3, 4, 5, 128, //
-        128, 128, 128, 0, 1, 2, 3, 128, //
-        0, 128, 128, 1, 2, 3, 4, 128, //
-        128, 0, 128, 1, 2, 3, 4, 128, //
-        0, 1, 128, 2, 3, 4, 5, 128, //
-        128, 128, 0, 1, 2, 3, 4, 128, //
-        0, 128, 1, 2, 3, 4, 5, 128, //
-        128, 0, 1, 2, 3, 4, 5, 128, //
-        0, 1, 2, 3, 4, 5, 6, 128, //
-        128, 128, 128, 128, 128, 128, 128, 0,   //
-        0, 128, 128, 128, 128, 128, 128, 1,   //
-        128, 0, 128, 128, 128, 128, 128, 1,   //
-        0, 1, 128, 128, 128, 128, 128, 2,   //
-        128, 128, 0, 128, 128, 128, 128, 1,   //
-        0, 128, 1, 128, 128, 128, 128, 2,   //
-        128, 0, 1, 128, 128, 128, 128, 2,   //
-        0, 1, 2, 128, 128, 128, 128, 3,   //
-        128, 128, 128, 0, 128, 128, 128, 1,   //
-        0, 128, 128, 1, 128, 128, 128, 2,   //
-        128, 0, 128, 1, 128, 128, 128, 2,   //
-        0, 1, 128, 2, 128, 128, 128, 3,   //
-        128, 128, 0, 1, 128, 128, 128, 2,   //
-        0, 128, 1, 2, 128, 128, 128, 3,   //
-        128, 0, 1, 2, 128, 128, 128, 3,   //
-        0, 1, 2, 3, 128, 128, 128, 4,   //
-        128, 128, 128, 128, 0, 128, 128, 1,   //
-        0, 128, 128, 128, 1, 128, 128, 2,   //
-        128, 0, 128, 128, 1, 128, 128, 2,   //
-        0, 1, 128, 128, 2, 128, 128, 3,   //
-        128, 128, 0, 128, 1, 128, 128, 2,   //
-        0, 128, 1, 128, 2, 128, 128, 3,   //
-        128, 0, 1, 128, 2, 128, 128, 3,   //
-        0, 1, 2, 128, 3, 128, 128, 4,   //
-        128, 128, 128, 0, 1, 128, 128, 2,   //
-        0, 128, 128, 1, 2, 128, 128, 3,   //
-        128, 0, 128, 1, 2, 128, 128, 3,   //
-        0, 1, 128, 2, 3, 128, 128, 4,   //
-        128, 128, 0, 1, 2, 128, 128, 3,   //
-        0, 128, 1, 2, 3, 128, 128, 4,   //
-        128, 0, 1, 2, 3, 128, 128, 4,   //
-        0, 1, 2, 3, 4, 128, 128, 5,   //
-        128, 128, 128, 128, 128, 0, 128, 1,   //
-        0, 128, 128, 128, 128, 1, 128, 2,   //
-        128, 0, 128, 128, 128, 1, 128, 2,   //
-        0, 1, 128, 128, 128, 2, 128, 3,   //
-        128, 128, 0, 128, 128, 1, 128, 2,   //
-        0, 128, 1, 128, 128, 2, 128, 3,   //
-        128, 0, 1, 128, 128, 2, 128, 3,   //
-        0, 1, 2, 128, 128, 3, 128, 4,   //
-        128, 128, 128, 0, 128, 1, 128, 2,   //
-        0, 128, 128, 1, 128, 2, 128, 3,   //
-        128, 0, 128, 1, 128, 2, 128, 3,   //
-        0, 1, 128, 2, 128, 3, 128, 4,   //
-        128, 128, 0, 1, 128, 2, 128, 3,   //
-        0, 128, 1, 2, 128, 3, 128, 4,   //
-        128, 0, 1, 2, 128, 3, 128, 4,   //
-        0, 1, 2, 3, 128, 4, 128, 5,   //
-        128, 128, 128, 128, 0, 1, 128, 2,   //
-        0, 128, 128, 128, 1, 2, 128, 3,   //
-        128, 0, 128, 128, 1, 2, 128, 3,   //
-        0, 1, 128, 128, 2, 3, 128, 4,   //
-        128, 128, 0, 128, 1, 2, 128, 3,   //
-        0, 128, 1, 128, 2, 3, 128, 4,   //
-        128, 0, 1, 128, 2, 3, 128, 4,   //
-        0, 1, 2, 128, 3, 4, 128, 5,   //
-        128, 128, 128, 0, 1, 2, 128, 3,   //
-        0, 128, 128, 1, 2, 3, 128, 4,   //
-        128, 0, 128, 1, 2, 3, 128, 4,   //
-        0, 1, 128, 2, 3, 4, 128, 5,   //
-        128, 128, 0, 1, 2, 3, 128, 4,   //
-        0, 128, 1, 2, 3, 4, 128, 5,   //
-        128, 0, 1, 2, 3, 4, 128, 5,   //
-        0, 1, 2, 3, 4, 5, 128, 6,   //
-        128, 128, 128, 128, 128, 128, 0, 1,   //
-        0, 128, 128, 128, 128, 128, 1, 2,   //
-        128, 0, 128, 128, 128, 128, 1, 2,   //
-        0, 1, 128, 128, 128, 128, 2, 3,   //
-        128, 128, 0, 128, 128, 128, 1, 2,   //
-        0, 128, 1, 128, 128, 128, 2, 3,   //
-        128, 0, 1, 128, 128, 128, 2, 3,   //
-        0, 1, 2, 128, 128, 128, 3, 4,   //
-        128, 128, 128, 0, 128, 128, 1, 2,   //
-        0, 128, 128, 1, 128, 128, 2, 3,   //
-        128, 0, 128, 1, 128, 128, 2, 3,   //
-        0, 1, 128, 2, 128, 128, 3, 4,   //
-        128, 128, 0, 1, 128, 128, 2, 3,   //
-        0, 128, 1, 2, 128, 128, 3, 4,   //
-        128, 0, 1, 2, 128, 128, 3, 4,   //
-        0, 1, 2, 3, 128, 128, 4, 5,   //
-        128, 128, 128, 128, 0, 128, 1, 2,   //
-        0, 128, 128, 128, 1, 128, 2, 3,   //
-        128, 0, 128, 128, 1, 128, 2, 3,   //
-        0, 1, 128, 128, 2, 128, 3, 4,   //
-        128, 128, 0, 128, 1, 128, 2, 3,   //
-        0, 128, 1, 128, 2, 128, 3, 4,   //
-        128, 0, 1, 128, 2, 128, 3, 4,   //
-        0, 1, 2, 128, 3, 128, 4, 5,   //
-        128, 128, 128, 0, 1, 128, 2, 3,   //
-        0, 128, 128, 1, 2, 128, 3, 4,   //
-        128, 0, 128, 1, 2, 128, 3, 4,   //
-        0, 1, 128, 2, 3, 128, 4, 5,   //
-        128, 128, 0, 1, 2, 128, 3, 4,   //
-        0, 128, 1, 2, 3, 128, 4, 5,   //
-        128, 0, 1, 2, 3, 128, 4, 5,   //
-        0, 1, 2, 3, 4, 128, 5, 6,   //
-        128, 128, 128, 128, 128, 0, 1, 2,   //
-        0, 128, 128, 128, 128, 1, 2, 3,   //
-        128, 0, 128, 128, 128, 1, 2, 3,   //
-        0, 1, 128, 128, 128, 2, 3, 4,   //
-        128, 128, 0, 128, 128, 1, 2, 3,   //
-        0, 128, 1, 128, 128, 2, 3, 4,   //
-        128, 0, 1, 128, 128, 2, 3, 4,   //
-        0, 1, 2, 128, 128, 3, 4, 5,   //
-        128, 128, 128, 0, 128, 1, 2, 3,   //
-        0, 128, 128, 1, 128, 2, 3, 4,   //
-        128, 0, 128, 1, 128, 2, 3, 4,   //
-        0, 1, 128, 2, 128, 3, 4, 5,   //
-        128, 128, 0, 1, 128, 2, 3, 4,   //
-        0, 128, 1, 2, 128, 3, 4, 5,   //
-        128, 0, 1, 2, 128, 3, 4, 5,   //
-        0, 1, 2, 3, 128, 4, 5, 6,   //
-        128, 128, 128, 128, 0, 1, 2, 3,   //
-        0, 128, 128, 128, 1, 2, 3, 4,   //
-        128, 0, 128, 128, 1, 2, 3, 4,   //
-        0, 1, 128, 128, 2, 3, 4, 5,   //
-        128, 128, 0, 128, 1, 2, 3, 4,   //
-        0, 128, 1, 128, 2, 3, 4, 5,   //
-        128, 0, 1, 128, 2, 3, 4, 5,   //
-        0, 1, 2, 128, 3, 4, 5, 6,   //
-        128, 128, 128, 0, 1, 2, 3, 4,   //
-        0, 128, 128, 1, 2, 3, 4, 5,   //
-        128, 0, 128, 1, 2, 3, 4, 5,   //
-        0, 1, 128, 2, 3, 4, 5, 6,   //
-        128, 128, 0, 1, 2, 3, 4, 5,   //
-        0, 128, 1, 2, 3, 4, 5, 6,   //
-        128, 0, 1, 2, 3, 4, 5, 6,   //
-        0, 1, 2, 3, 4, 5, 6, 7 };
+    alignas(16) static constexpr uint8_t table[8 * 256] = {// PrintExpand8x8Tables
+                                                           128, 128, 128, 128, 128, 128, 128, 128, //
+                                                           0,   128, 128, 128, 128, 128, 128, 128, //
+                                                           128, 0,   128, 128, 128, 128, 128, 128, //
+                                                           0,   1,   128, 128, 128, 128, 128, 128, //
+                                                           128, 128, 0,   128, 128, 128, 128, 128, //
+                                                           0,   128, 1,   128, 128, 128, 128, 128, //
+                                                           128, 0,   1,   128, 128, 128, 128, 128, //
+                                                           0,   1,   2,   128, 128, 128, 128, 128, //
+                                                           128, 128, 128, 0,   128, 128, 128, 128, //
+                                                           0,   128, 128, 1,   128, 128, 128, 128, //
+                                                           128, 0,   128, 1,   128, 128, 128, 128, //
+                                                           0,   1,   128, 2,   128, 128, 128, 128, //
+                                                           128, 128, 0,   1,   128, 128, 128, 128, //
+                                                           0,   128, 1,   2,   128, 128, 128, 128, //
+                                                           128, 0,   1,   2,   128, 128, 128, 128, //
+                                                           0,   1,   2,   3,   128, 128, 128, 128, //
+                                                           128, 128, 128, 128, 0,   128, 128, 128, //
+                                                           0,   128, 128, 128, 1,   128, 128, 128, //
+                                                           128, 0,   128, 128, 1,   128, 128, 128, //
+                                                           0,   1,   128, 128, 2,   128, 128, 128, //
+                                                           128, 128, 0,   128, 1,   128, 128, 128, //
+                                                           0,   128, 1,   128, 2,   128, 128, 128, //
+                                                           128, 0,   1,   128, 2,   128, 128, 128, //
+                                                           0,   1,   2,   128, 3,   128, 128, 128, //
+                                                           128, 128, 128, 0,   1,   128, 128, 128, //
+                                                           0,   128, 128, 1,   2,   128, 128, 128, //
+                                                           128, 0,   128, 1,   2,   128, 128, 128, //
+                                                           0,   1,   128, 2,   3,   128, 128, 128, //
+                                                           128, 128, 0,   1,   2,   128, 128, 128, //
+                                                           0,   128, 1,   2,   3,   128, 128, 128, //
+                                                           128, 0,   1,   2,   3,   128, 128, 128, //
+                                                           0,   1,   2,   3,   4,   128, 128, 128, //
+                                                           128, 128, 128, 128, 128, 0,   128, 128, //
+                                                           0,   128, 128, 128, 128, 1,   128, 128, //
+                                                           128, 0,   128, 128, 128, 1,   128, 128, //
+                                                           0,   1,   128, 128, 128, 2,   128, 128, //
+                                                           128, 128, 0,   128, 128, 1,   128, 128, //
+                                                           0,   128, 1,   128, 128, 2,   128, 128, //
+                                                           128, 0,   1,   128, 128, 2,   128, 128, //
+                                                           0,   1,   2,   128, 128, 3,   128, 128, //
+                                                           128, 128, 128, 0,   128, 1,   128, 128, //
+                                                           0,   128, 128, 1,   128, 2,   128, 128, //
+                                                           128, 0,   128, 1,   128, 2,   128, 128, //
+                                                           0,   1,   128, 2,   128, 3,   128, 128, //
+                                                           128, 128, 0,   1,   128, 2,   128, 128, //
+                                                           0,   128, 1,   2,   128, 3,   128, 128, //
+                                                           128, 0,   1,   2,   128, 3,   128, 128, //
+                                                           0,   1,   2,   3,   128, 4,   128, 128, //
+                                                           128, 128, 128, 128, 0,   1,   128, 128, //
+                                                           0,   128, 128, 128, 1,   2,   128, 128, //
+                                                           128, 0,   128, 128, 1,   2,   128, 128, //
+                                                           0,   1,   128, 128, 2,   3,   128, 128, //
+                                                           128, 128, 0,   128, 1,   2,   128, 128, //
+                                                           0,   128, 1,   128, 2,   3,   128, 128, //
+                                                           128, 0,   1,   128, 2,   3,   128, 128, //
+                                                           0,   1,   2,   128, 3,   4,   128, 128, //
+                                                           128, 128, 128, 0,   1,   2,   128, 128, //
+                                                           0,   128, 128, 1,   2,   3,   128, 128, //
+                                                           128, 0,   128, 1,   2,   3,   128, 128, //
+                                                           0,   1,   128, 2,   3,   4,   128, 128, //
+                                                           128, 128, 0,   1,   2,   3,   128, 128, //
+                                                           0,   128, 1,   2,   3,   4,   128, 128, //
+                                                           128, 0,   1,   2,   3,   4,   128, 128, //
+                                                           0,   1,   2,   3,   4,   5,   128, 128, //
+                                                           128, 128, 128, 128, 128, 128, 0,   128, //
+                                                           0,   128, 128, 128, 128, 128, 1,   128, //
+                                                           128, 0,   128, 128, 128, 128, 1,   128, //
+                                                           0,   1,   128, 128, 128, 128, 2,   128, //
+                                                           128, 128, 0,   128, 128, 128, 1,   128, //
+                                                           0,   128, 1,   128, 128, 128, 2,   128, //
+                                                           128, 0,   1,   128, 128, 128, 2,   128, //
+                                                           0,   1,   2,   128, 128, 128, 3,   128, //
+                                                           128, 128, 128, 0,   128, 128, 1,   128, //
+                                                           0,   128, 128, 1,   128, 128, 2,   128, //
+                                                           128, 0,   128, 1,   128, 128, 2,   128, //
+                                                           0,   1,   128, 2,   128, 128, 3,   128, //
+                                                           128, 128, 0,   1,   128, 128, 2,   128, //
+                                                           0,   128, 1,   2,   128, 128, 3,   128, //
+                                                           128, 0,   1,   2,   128, 128, 3,   128, //
+                                                           0,   1,   2,   3,   128, 128, 4,   128, //
+                                                           128, 128, 128, 128, 0,   128, 1,   128, //
+                                                           0,   128, 128, 128, 1,   128, 2,   128, //
+                                                           128, 0,   128, 128, 1,   128, 2,   128, //
+                                                           0,   1,   128, 128, 2,   128, 3,   128, //
+                                                           128, 128, 0,   128, 1,   128, 2,   128, //
+                                                           0,   128, 1,   128, 2,   128, 3,   128, //
+                                                           128, 0,   1,   128, 2,   128, 3,   128, //
+                                                           0,   1,   2,   128, 3,   128, 4,   128, //
+                                                           128, 128, 128, 0,   1,   128, 2,   128, //
+                                                           0,   128, 128, 1,   2,   128, 3,   128, //
+                                                           128, 0,   128, 1,   2,   128, 3,   128, //
+                                                           0,   1,   128, 2,   3,   128, 4,   128, //
+                                                           128, 128, 0,   1,   2,   128, 3,   128, //
+                                                           0,   128, 1,   2,   3,   128, 4,   128, //
+                                                           128, 0,   1,   2,   3,   128, 4,   128, //
+                                                           0,   1,   2,   3,   4,   128, 5,   128, //
+                                                           128, 128, 128, 128, 128, 0,   1,   128, //
+                                                           0,   128, 128, 128, 128, 1,   2,   128, //
+                                                           128, 0,   128, 128, 128, 1,   2,   128, //
+                                                           0,   1,   128, 128, 128, 2,   3,   128, //
+                                                           128, 128, 0,   128, 128, 1,   2,   128, //
+                                                           0,   128, 1,   128, 128, 2,   3,   128, //
+                                                           128, 0,   1,   128, 128, 2,   3,   128, //
+                                                           0,   1,   2,   128, 128, 3,   4,   128, //
+                                                           128, 128, 128, 0,   128, 1,   2,   128, //
+                                                           0,   128, 128, 1,   128, 2,   3,   128, //
+                                                           128, 0,   128, 1,   128, 2,   3,   128, //
+                                                           0,   1,   128, 2,   128, 3,   4,   128, //
+                                                           128, 128, 0,   1,   128, 2,   3,   128, //
+                                                           0,   128, 1,   2,   128, 3,   4,   128, //
+                                                           128, 0,   1,   2,   128, 3,   4,   128, //
+                                                           0,   1,   2,   3,   128, 4,   5,   128, //
+                                                           128, 128, 128, 128, 0,   1,   2,   128, //
+                                                           0,   128, 128, 128, 1,   2,   3,   128, //
+                                                           128, 0,   128, 128, 1,   2,   3,   128, //
+                                                           0,   1,   128, 128, 2,   3,   4,   128, //
+                                                           128, 128, 0,   128, 1,   2,   3,   128, //
+                                                           0,   128, 1,   128, 2,   3,   4,   128, //
+                                                           128, 0,   1,   128, 2,   3,   4,   128, //
+                                                           0,   1,   2,   128, 3,   4,   5,   128, //
+                                                           128, 128, 128, 0,   1,   2,   3,   128, //
+                                                           0,   128, 128, 1,   2,   3,   4,   128, //
+                                                           128, 0,   128, 1,   2,   3,   4,   128, //
+                                                           0,   1,   128, 2,   3,   4,   5,   128, //
+                                                           128, 128, 0,   1,   2,   3,   4,   128, //
+                                                           0,   128, 1,   2,   3,   4,   5,   128, //
+                                                           128, 0,   1,   2,   3,   4,   5,   128, //
+                                                           0,   1,   2,   3,   4,   5,   6,   128, //
+                                                           128, 128, 128, 128, 128, 128, 128, 0,   //
+                                                           0,   128, 128, 128, 128, 128, 128, 1,   //
+                                                           128, 0,   128, 128, 128, 128, 128, 1,   //
+                                                           0,   1,   128, 128, 128, 128, 128, 2,   //
+                                                           128, 128, 0,   128, 128, 128, 128, 1,   //
+                                                           0,   128, 1,   128, 128, 128, 128, 2,   //
+                                                           128, 0,   1,   128, 128, 128, 128, 2,   //
+                                                           0,   1,   2,   128, 128, 128, 128, 3,   //
+                                                           128, 128, 128, 0,   128, 128, 128, 1,   //
+                                                           0,   128, 128, 1,   128, 128, 128, 2,   //
+                                                           128, 0,   128, 1,   128, 128, 128, 2,   //
+                                                           0,   1,   128, 2,   128, 128, 128, 3,   //
+                                                           128, 128, 0,   1,   128, 128, 128, 2,   //
+                                                           0,   128, 1,   2,   128, 128, 128, 3,   //
+                                                           128, 0,   1,   2,   128, 128, 128, 3,   //
+                                                           0,   1,   2,   3,   128, 128, 128, 4,   //
+                                                           128, 128, 128, 128, 0,   128, 128, 1,   //
+                                                           0,   128, 128, 128, 1,   128, 128, 2,   //
+                                                           128, 0,   128, 128, 1,   128, 128, 2,   //
+                                                           0,   1,   128, 128, 2,   128, 128, 3,   //
+                                                           128, 128, 0,   128, 1,   128, 128, 2,   //
+                                                           0,   128, 1,   128, 2,   128, 128, 3,   //
+                                                           128, 0,   1,   128, 2,   128, 128, 3,   //
+                                                           0,   1,   2,   128, 3,   128, 128, 4,   //
+                                                           128, 128, 128, 0,   1,   128, 128, 2,   //
+                                                           0,   128, 128, 1,   2,   128, 128, 3,   //
+                                                           128, 0,   128, 1,   2,   128, 128, 3,   //
+                                                           0,   1,   128, 2,   3,   128, 128, 4,   //
+                                                           128, 128, 0,   1,   2,   128, 128, 3,   //
+                                                           0,   128, 1,   2,   3,   128, 128, 4,   //
+                                                           128, 0,   1,   2,   3,   128, 128, 4,   //
+                                                           0,   1,   2,   3,   4,   128, 128, 5,   //
+                                                           128, 128, 128, 128, 128, 0,   128, 1,   //
+                                                           0,   128, 128, 128, 128, 1,   128, 2,   //
+                                                           128, 0,   128, 128, 128, 1,   128, 2,   //
+                                                           0,   1,   128, 128, 128, 2,   128, 3,   //
+                                                           128, 128, 0,   128, 128, 1,   128, 2,   //
+                                                           0,   128, 1,   128, 128, 2,   128, 3,   //
+                                                           128, 0,   1,   128, 128, 2,   128, 3,   //
+                                                           0,   1,   2,   128, 128, 3,   128, 4,   //
+                                                           128, 128, 128, 0,   128, 1,   128, 2,   //
+                                                           0,   128, 128, 1,   128, 2,   128, 3,   //
+                                                           128, 0,   128, 1,   128, 2,   128, 3,   //
+                                                           0,   1,   128, 2,   128, 3,   128, 4,   //
+                                                           128, 128, 0,   1,   128, 2,   128, 3,   //
+                                                           0,   128, 1,   2,   128, 3,   128, 4,   //
+                                                           128, 0,   1,   2,   128, 3,   128, 4,   //
+                                                           0,   1,   2,   3,   128, 4,   128, 5,   //
+                                                           128, 128, 128, 128, 0,   1,   128, 2,   //
+                                                           0,   128, 128, 128, 1,   2,   128, 3,   //
+                                                           128, 0,   128, 128, 1,   2,   128, 3,   //
+                                                           0,   1,   128, 128, 2,   3,   128, 4,   //
+                                                           128, 128, 0,   128, 1,   2,   128, 3,   //
+                                                           0,   128, 1,   128, 2,   3,   128, 4,   //
+                                                           128, 0,   1,   128, 2,   3,   128, 4,   //
+                                                           0,   1,   2,   128, 3,   4,   128, 5,   //
+                                                           128, 128, 128, 0,   1,   2,   128, 3,   //
+                                                           0,   128, 128, 1,   2,   3,   128, 4,   //
+                                                           128, 0,   128, 1,   2,   3,   128, 4,   //
+                                                           0,   1,   128, 2,   3,   4,   128, 5,   //
+                                                           128, 128, 0,   1,   2,   3,   128, 4,   //
+                                                           0,   128, 1,   2,   3,   4,   128, 5,   //
+                                                           128, 0,   1,   2,   3,   4,   128, 5,   //
+                                                           0,   1,   2,   3,   4,   5,   128, 6,   //
+                                                           128, 128, 128, 128, 128, 128, 0,   1,   //
+                                                           0,   128, 128, 128, 128, 128, 1,   2,   //
+                                                           128, 0,   128, 128, 128, 128, 1,   2,   //
+                                                           0,   1,   128, 128, 128, 128, 2,   3,   //
+                                                           128, 128, 0,   128, 128, 128, 1,   2,   //
+                                                           0,   128, 1,   128, 128, 128, 2,   3,   //
+                                                           128, 0,   1,   128, 128, 128, 2,   3,   //
+                                                           0,   1,   2,   128, 128, 128, 3,   4,   //
+                                                           128, 128, 128, 0,   128, 128, 1,   2,   //
+                                                           0,   128, 128, 1,   128, 128, 2,   3,   //
+                                                           128, 0,   128, 1,   128, 128, 2,   3,   //
+                                                           0,   1,   128, 2,   128, 128, 3,   4,   //
+                                                           128, 128, 0,   1,   128, 128, 2,   3,   //
+                                                           0,   128, 1,   2,   128, 128, 3,   4,   //
+                                                           128, 0,   1,   2,   128, 128, 3,   4,   //
+                                                           0,   1,   2,   3,   128, 128, 4,   5,   //
+                                                           128, 128, 128, 128, 0,   128, 1,   2,   //
+                                                           0,   128, 128, 128, 1,   128, 2,   3,   //
+                                                           128, 0,   128, 128, 1,   128, 2,   3,   //
+                                                           0,   1,   128, 128, 2,   128, 3,   4,   //
+                                                           128, 128, 0,   128, 1,   128, 2,   3,   //
+                                                           0,   128, 1,   128, 2,   128, 3,   4,   //
+                                                           128, 0,   1,   128, 2,   128, 3,   4,   //
+                                                           0,   1,   2,   128, 3,   128, 4,   5,   //
+                                                           128, 128, 128, 0,   1,   128, 2,   3,   //
+                                                           0,   128, 128, 1,   2,   128, 3,   4,   //
+                                                           128, 0,   128, 1,   2,   128, 3,   4,   //
+                                                           0,   1,   128, 2,   3,   128, 4,   5,   //
+                                                           128, 128, 0,   1,   2,   128, 3,   4,   //
+                                                           0,   128, 1,   2,   3,   128, 4,   5,   //
+                                                           128, 0,   1,   2,   3,   128, 4,   5,   //
+                                                           0,   1,   2,   3,   4,   128, 5,   6,   //
+                                                           128, 128, 128, 128, 128, 0,   1,   2,   //
+                                                           0,   128, 128, 128, 128, 1,   2,   3,   //
+                                                           128, 0,   128, 128, 128, 1,   2,   3,   //
+                                                           0,   1,   128, 128, 128, 2,   3,   4,   //
+                                                           128, 128, 0,   128, 128, 1,   2,   3,   //
+                                                           0,   128, 1,   128, 128, 2,   3,   4,   //
+                                                           128, 0,   1,   128, 128, 2,   3,   4,   //
+                                                           0,   1,   2,   128, 128, 3,   4,   5,   //
+                                                           128, 128, 128, 0,   128, 1,   2,   3,   //
+                                                           0,   128, 128, 1,   128, 2,   3,   4,   //
+                                                           128, 0,   128, 1,   128, 2,   3,   4,   //
+                                                           0,   1,   128, 2,   128, 3,   4,   5,   //
+                                                           128, 128, 0,   1,   128, 2,   3,   4,   //
+                                                           0,   128, 1,   2,   128, 3,   4,   5,   //
+                                                           128, 0,   1,   2,   128, 3,   4,   5,   //
+                                                           0,   1,   2,   3,   128, 4,   5,   6,   //
+                                                           128, 128, 128, 128, 0,   1,   2,   3,   //
+                                                           0,   128, 128, 128, 1,   2,   3,   4,   //
+                                                           128, 0,   128, 128, 1,   2,   3,   4,   //
+                                                           0,   1,   128, 128, 2,   3,   4,   5,   //
+                                                           128, 128, 0,   128, 1,   2,   3,   4,   //
+                                                           0,   128, 1,   128, 2,   3,   4,   5,   //
+                                                           128, 0,   1,   128, 2,   3,   4,   5,   //
+                                                           0,   1,   2,   128, 3,   4,   5,   6,   //
+                                                           128, 128, 128, 0,   1,   2,   3,   4,   //
+                                                           0,   128, 128, 1,   2,   3,   4,   5,   //
+                                                           128, 0,   128, 1,   2,   3,   4,   5,   //
+                                                           0,   1,   128, 2,   3,   4,   5,   6,   //
+                                                           128, 128, 0,   1,   2,   3,   4,   5,   //
+                                                           0,   128, 1,   2,   3,   4,   5,   6,   //
+                                                           128, 0,   1,   2,   3,   4,   5,   6,   //
+                                                           0,   1,   2,   3,   4,   5,   6,   7};
     return Load(du8, table + mask_bits * 8);
 }
 
@@ -4446,15 +4321,9 @@ template <class V> OMNI_INLINE V ExpandLoop(V v, svbool_t mask)
 }
 } // namespace detail
 
-template <class V, OMNI_IF_T_SIZE_V(V, 1)> OMNI_API V Expand(V v, svbool_t mask)
-{
-    return detail::ExpandLoop(v, mask);
-}
+template <class V, OMNI_IF_T_SIZE_V(V, 1)> OMNI_API V Expand(V v, svbool_t mask) { return detail::ExpandLoop(v, mask); }
 
-template <class V, OMNI_IF_T_SIZE_V(V, 2)> OMNI_API V Expand(V v, svbool_t mask)
-{
-    return detail::ExpandLoop(v, mask);
-}
+template <class V, OMNI_IF_T_SIZE_V(V, 2)> OMNI_API V Expand(V v, svbool_t mask) { return detail::ExpandLoop(v, mask); }
 
 template <class V, OMNI_IF_T_SIZE_V(V, 4)> OMNI_API V Expand(V v, svbool_t mask)
 {
@@ -4466,35 +4335,35 @@ template <class V, OMNI_IF_T_SIZE_V(V, 4)> OMNI_API V Expand(V v, svbool_t mask)
 
     alignas(16) constexpr uint32_t packed_array[256] = {
         // PrintExpand32x8.
-            0xffffffff, 0xfffffff0, 0xffffff0f, 0xffffff10, 0xfffff0ff, 0xfffff1f0, 0xfffff10f, 0xfffff210, 0xffff0fff,
-            0xffff1ff0, 0xffff1f0f, 0xffff2f10, 0xffff10ff, 0xffff21f0, 0xffff210f, 0xffff3210, 0xfff0ffff, 0xfff1fff0,
-            0xfff1ff0f, 0xfff2ff10, 0xfff1f0ff, 0xfff2f1f0, 0xfff2f10f, 0xfff3f210, 0xfff10fff, 0xfff21ff0, 0xfff21f0f,
-            0xfff32f10, 0xfff210ff, 0xfff321f0, 0xfff3210f, 0xfff43210, 0xff0fffff, 0xff1ffff0, 0xff1fff0f, 0xff2fff10,
-            0xff1ff0ff, 0xff2ff1f0, 0xff2ff10f, 0xff3ff210, 0xff1f0fff, 0xff2f1ff0, 0xff2f1f0f, 0xff3f2f10, 0xff2f10ff,
-            0xff3f21f0, 0xff3f210f, 0xff4f3210, 0xff10ffff, 0xff21fff0, 0xff21ff0f, 0xff32ff10, 0xff21f0ff, 0xff32f1f0,
-            0xff32f10f, 0xff43f210, 0xff210fff, 0xff321ff0, 0xff321f0f, 0xff432f10, 0xff3210ff, 0xff4321f0, 0xff43210f,
-            0xff543210, 0xf0ffffff, 0xf1fffff0, 0xf1ffff0f, 0xf2ffff10, 0xf1fff0ff, 0xf2fff1f0, 0xf2fff10f, 0xf3fff210,
-            0xf1ff0fff, 0xf2ff1ff0, 0xf2ff1f0f, 0xf3ff2f10, 0xf2ff10ff, 0xf3ff21f0, 0xf3ff210f, 0xf4ff3210, 0xf1f0ffff,
-            0xf2f1fff0, 0xf2f1ff0f, 0xf3f2ff10, 0xf2f1f0ff, 0xf3f2f1f0, 0xf3f2f10f, 0xf4f3f210, 0xf2f10fff, 0xf3f21ff0,
-            0xf3f21f0f, 0xf4f32f10, 0xf3f210ff, 0xf4f321f0, 0xf4f3210f, 0xf5f43210, 0xf10fffff, 0xf21ffff0, 0xf21fff0f,
-            0xf32fff10, 0xf21ff0ff, 0xf32ff1f0, 0xf32ff10f, 0xf43ff210, 0xf21f0fff, 0xf32f1ff0, 0xf32f1f0f, 0xf43f2f10,
-            0xf32f10ff, 0xf43f21f0, 0xf43f210f, 0xf54f3210, 0xf210ffff, 0xf321fff0, 0xf321ff0f, 0xf432ff10, 0xf321f0ff,
-            0xf432f1f0, 0xf432f10f, 0xf543f210, 0xf3210fff, 0xf4321ff0, 0xf4321f0f, 0xf5432f10, 0xf43210ff, 0xf54321f0,
-            0xf543210f, 0xf6543210, 0x0fffffff, 0x1ffffff0, 0x1fffff0f, 0x2fffff10, 0x1ffff0ff, 0x2ffff1f0, 0x2ffff10f,
-            0x3ffff210, 0x1fff0fff, 0x2fff1ff0, 0x2fff1f0f, 0x3fff2f10, 0x2fff10ff, 0x3fff21f0, 0x3fff210f, 0x4fff3210,
-            0x1ff0ffff, 0x2ff1fff0, 0x2ff1ff0f, 0x3ff2ff10, 0x2ff1f0ff, 0x3ff2f1f0, 0x3ff2f10f, 0x4ff3f210, 0x2ff10fff,
-            0x3ff21ff0, 0x3ff21f0f, 0x4ff32f10, 0x3ff210ff, 0x4ff321f0, 0x4ff3210f, 0x5ff43210, 0x1f0fffff, 0x2f1ffff0,
-            0x2f1fff0f, 0x3f2fff10, 0x2f1ff0ff, 0x3f2ff1f0, 0x3f2ff10f, 0x4f3ff210, 0x2f1f0fff, 0x3f2f1ff0, 0x3f2f1f0f,
-            0x4f3f2f10, 0x3f2f10ff, 0x4f3f21f0, 0x4f3f210f, 0x5f4f3210, 0x2f10ffff, 0x3f21fff0, 0x3f21ff0f, 0x4f32ff10,
-            0x3f21f0ff, 0x4f32f1f0, 0x4f32f10f, 0x5f43f210, 0x3f210fff, 0x4f321ff0, 0x4f321f0f, 0x5f432f10, 0x4f3210ff,
-            0x5f4321f0, 0x5f43210f, 0x6f543210, 0x10ffffff, 0x21fffff0, 0x21ffff0f, 0x32ffff10, 0x21fff0ff, 0x32fff1f0,
-            0x32fff10f, 0x43fff210, 0x21ff0fff, 0x32ff1ff0, 0x32ff1f0f, 0x43ff2f10, 0x32ff10ff, 0x43ff21f0, 0x43ff210f,
-            0x54ff3210, 0x21f0ffff, 0x32f1fff0, 0x32f1ff0f, 0x43f2ff10, 0x32f1f0ff, 0x43f2f1f0, 0x43f2f10f, 0x54f3f210,
-            0x32f10fff, 0x43f21ff0, 0x43f21f0f, 0x54f32f10, 0x43f210ff, 0x54f321f0, 0x54f3210f, 0x65f43210, 0x210fffff,
-            0x321ffff0, 0x321fff0f, 0x432fff10, 0x321ff0ff, 0x432ff1f0, 0x432ff10f, 0x543ff210, 0x321f0fff, 0x432f1ff0,
-            0x432f1f0f, 0x543f2f10, 0x432f10ff, 0x543f21f0, 0x543f210f, 0x654f3210, 0x3210ffff, 0x4321fff0, 0x4321ff0f,
-            0x5432ff10, 0x4321f0ff, 0x5432f1f0, 0x5432f10f, 0x6543f210, 0x43210fff, 0x54321ff0, 0x54321f0f, 0x65432f10,
-            0x543210ff, 0x654321f0, 0x6543210f, 0x76543210 };
+        0xffffffff, 0xfffffff0, 0xffffff0f, 0xffffff10, 0xfffff0ff, 0xfffff1f0, 0xfffff10f, 0xfffff210, 0xffff0fff,
+        0xffff1ff0, 0xffff1f0f, 0xffff2f10, 0xffff10ff, 0xffff21f0, 0xffff210f, 0xffff3210, 0xfff0ffff, 0xfff1fff0,
+        0xfff1ff0f, 0xfff2ff10, 0xfff1f0ff, 0xfff2f1f0, 0xfff2f10f, 0xfff3f210, 0xfff10fff, 0xfff21ff0, 0xfff21f0f,
+        0xfff32f10, 0xfff210ff, 0xfff321f0, 0xfff3210f, 0xfff43210, 0xff0fffff, 0xff1ffff0, 0xff1fff0f, 0xff2fff10,
+        0xff1ff0ff, 0xff2ff1f0, 0xff2ff10f, 0xff3ff210, 0xff1f0fff, 0xff2f1ff0, 0xff2f1f0f, 0xff3f2f10, 0xff2f10ff,
+        0xff3f21f0, 0xff3f210f, 0xff4f3210, 0xff10ffff, 0xff21fff0, 0xff21ff0f, 0xff32ff10, 0xff21f0ff, 0xff32f1f0,
+        0xff32f10f, 0xff43f210, 0xff210fff, 0xff321ff0, 0xff321f0f, 0xff432f10, 0xff3210ff, 0xff4321f0, 0xff43210f,
+        0xff543210, 0xf0ffffff, 0xf1fffff0, 0xf1ffff0f, 0xf2ffff10, 0xf1fff0ff, 0xf2fff1f0, 0xf2fff10f, 0xf3fff210,
+        0xf1ff0fff, 0xf2ff1ff0, 0xf2ff1f0f, 0xf3ff2f10, 0xf2ff10ff, 0xf3ff21f0, 0xf3ff210f, 0xf4ff3210, 0xf1f0ffff,
+        0xf2f1fff0, 0xf2f1ff0f, 0xf3f2ff10, 0xf2f1f0ff, 0xf3f2f1f0, 0xf3f2f10f, 0xf4f3f210, 0xf2f10fff, 0xf3f21ff0,
+        0xf3f21f0f, 0xf4f32f10, 0xf3f210ff, 0xf4f321f0, 0xf4f3210f, 0xf5f43210, 0xf10fffff, 0xf21ffff0, 0xf21fff0f,
+        0xf32fff10, 0xf21ff0ff, 0xf32ff1f0, 0xf32ff10f, 0xf43ff210, 0xf21f0fff, 0xf32f1ff0, 0xf32f1f0f, 0xf43f2f10,
+        0xf32f10ff, 0xf43f21f0, 0xf43f210f, 0xf54f3210, 0xf210ffff, 0xf321fff0, 0xf321ff0f, 0xf432ff10, 0xf321f0ff,
+        0xf432f1f0, 0xf432f10f, 0xf543f210, 0xf3210fff, 0xf4321ff0, 0xf4321f0f, 0xf5432f10, 0xf43210ff, 0xf54321f0,
+        0xf543210f, 0xf6543210, 0x0fffffff, 0x1ffffff0, 0x1fffff0f, 0x2fffff10, 0x1ffff0ff, 0x2ffff1f0, 0x2ffff10f,
+        0x3ffff210, 0x1fff0fff, 0x2fff1ff0, 0x2fff1f0f, 0x3fff2f10, 0x2fff10ff, 0x3fff21f0, 0x3fff210f, 0x4fff3210,
+        0x1ff0ffff, 0x2ff1fff0, 0x2ff1ff0f, 0x3ff2ff10, 0x2ff1f0ff, 0x3ff2f1f0, 0x3ff2f10f, 0x4ff3f210, 0x2ff10fff,
+        0x3ff21ff0, 0x3ff21f0f, 0x4ff32f10, 0x3ff210ff, 0x4ff321f0, 0x4ff3210f, 0x5ff43210, 0x1f0fffff, 0x2f1ffff0,
+        0x2f1fff0f, 0x3f2fff10, 0x2f1ff0ff, 0x3f2ff1f0, 0x3f2ff10f, 0x4f3ff210, 0x2f1f0fff, 0x3f2f1ff0, 0x3f2f1f0f,
+        0x4f3f2f10, 0x3f2f10ff, 0x4f3f21f0, 0x4f3f210f, 0x5f4f3210, 0x2f10ffff, 0x3f21fff0, 0x3f21ff0f, 0x4f32ff10,
+        0x3f21f0ff, 0x4f32f1f0, 0x4f32f10f, 0x5f43f210, 0x3f210fff, 0x4f321ff0, 0x4f321f0f, 0x5f432f10, 0x4f3210ff,
+        0x5f4321f0, 0x5f43210f, 0x6f543210, 0x10ffffff, 0x21fffff0, 0x21ffff0f, 0x32ffff10, 0x21fff0ff, 0x32fff1f0,
+        0x32fff10f, 0x43fff210, 0x21ff0fff, 0x32ff1ff0, 0x32ff1f0f, 0x43ff2f10, 0x32ff10ff, 0x43ff21f0, 0x43ff210f,
+        0x54ff3210, 0x21f0ffff, 0x32f1fff0, 0x32f1ff0f, 0x43f2ff10, 0x32f1f0ff, 0x43f2f1f0, 0x43f2f10f, 0x54f3f210,
+        0x32f10fff, 0x43f21ff0, 0x43f21f0f, 0x54f32f10, 0x43f210ff, 0x54f321f0, 0x54f3210f, 0x65f43210, 0x210fffff,
+        0x321ffff0, 0x321fff0f, 0x432fff10, 0x321ff0ff, 0x432ff1f0, 0x432ff10f, 0x543ff210, 0x321f0fff, 0x432f1ff0,
+        0x432f1f0f, 0x543f2f10, 0x432f10ff, 0x543f21f0, 0x543f210f, 0x654f3210, 0x3210ffff, 0x4321fff0, 0x4321ff0f,
+        0x5432ff10, 0x4321f0ff, 0x5432f1f0, 0x5432f10f, 0x6543f210, 0x43210fff, 0x54321ff0, 0x54321f0f, 0x65432f10,
+        0x543210ff, 0x654321f0, 0x6543210f, 0x76543210};
 
     // For lane i, shift the i-th 4-bit index down and mask with 0xF because
     // svtbl zeros outputs if the index is out of bounds.
@@ -4516,9 +4385,9 @@ template <class V, OMNI_IF_T_SIZE_V(V, 8)> OMNI_API V Expand(V v, svbool_t mask)
 
     alignas(16) static constexpr uint64_t table[4 * 16] = {
         // PrintExpand64x4Tables - small enough to store uncompressed.
-            255, 255, 255, 255, 0, 255, 255, 255, 255, 0, 255, 255, 0, 1, 255, 255, 255, 255, 0, 255, 0, 255, 1, 255,
-            255, 0, 1, 255, 0, 1, 2, 255, 255, 255, 255, 0, 0, 255, 255, 1, 255, 0, 255, 1, 0, 1, 255, 2, 255, 255, 0,
-            1, 0, 255, 1, 2, 255, 0, 1, 2, 0, 1, 2, 3 };
+        255, 255, 255, 255, 0,   255, 255, 255, 255, 0,   255, 255, 0,   1, 255, 255, 255, 255, 0,   255, 0,   255,
+        1,   255, 255, 0,   1,   255, 0,   1,   2,   255, 255, 255, 255, 0, 0,   255, 255, 1,   255, 0,   255, 1,
+        0,   1,   255, 2,   255, 255, 0,   1,   0,   255, 1,   2,   255, 0, 1,   2,   0,   1,   2,   3};
     // This already zeros mask=false lanes.
     return TableLookupLanes(v, SetTableIndices(d, table + offset));
 }
@@ -4597,7 +4466,7 @@ OMNI_API svuint32_t WidenMulPairwiseAdd(Simd<uint32_t, N, kPow2> d32, svuint16_t
 // ------------------------------ ReorderWidenMulAccumulate (MulAdd, ZipLower)
 template <size_t N, int kPow2>
 OMNI_API svint32_t ReorderWidenMulAccumulate(Simd<int32_t, N, kPow2> d32, svint16_t a, svint16_t b,
-    const svint32_t sum0, svint32_t &sum1)
+                                             const svint32_t sum0, svint32_t &sum1)
 {
     // Lane order within sum0/1 is undefined, hence we can avoid the
     // longer-latency lane-crossing PromoteTo by using PromoteEvenTo.
@@ -4607,7 +4476,7 @@ OMNI_API svint32_t ReorderWidenMulAccumulate(Simd<int32_t, N, kPow2> d32, svint1
 
 template <size_t N, int kPow2>
 OMNI_API svuint32_t ReorderWidenMulAccumulate(Simd<uint32_t, N, kPow2> d32, svuint16_t a, svuint16_t b,
-    const svuint32_t sum0, svuint32_t &sum1)
+                                              const svuint32_t sum0, svuint32_t &sum1)
 {
     // Lane order within sum0/1 is undefined, hence we can avoid the
     // longer-latency lane-crossing PromoteTo by using PromoteEvenTo.
@@ -4674,10 +4543,10 @@ OMNI_API VFromD<DU64> SumOfMulQuadAccumulate(DU64 /* du64 */, svuint16_t a, svui
 // ------------------------------ Lt128
 
 namespace detail {
-#define OMNI_SVE_DUP(BASE, CHAR, BITS, HALF, NAME, OP)                                                          \
-    template <size_t N, int kPow2> OMNI_API svbool_t NAME(OMNI_SVE_D(BASE, BITS, N, kPow2) /* d */, svbool_t m) \
-    {                                                                                                           \
-        return sv##OP##_b##BITS(m, m);                                                                          \
+#define OMNI_SVE_DUP(BASE, CHAR, BITS, HALF, NAME, OP)                                                                 \
+    template <size_t N, int kPow2> OMNI_API svbool_t NAME(OMNI_SVE_D(BASE, BITS, N, kPow2) /* d */, svbool_t m)        \
+    {                                                                                                                  \
+        return sv##OP##_b##BITS(m, m);                                                                                 \
     }
 
 OMNI_SVE_FOREACH_U(OMNI_SVE_DUP, DupEvenB, trn1) // actually for bool
@@ -4796,11 +4665,11 @@ template <class D> OMNI_INLINE svuint64_t Max128Upper(D d, const svuint64_t a, c
 #define OMNI_NATIVE_LEADING_ZERO_COUNT
 #endif
 
-#define OMNI_SVE_LEADING_ZERO_COUNT(BASE, CHAR, BITS, HALF, NAME, OP)      \
-    OMNI_API OMNI_SVE_V(BASE, BITS) NAME(OMNI_SVE_V(BASE, BITS) v)         \
-    {                                                                      \
-        const DFromV<decltype(v)> d;                                       \
-        return BitCast(d, sv##OP##_##CHAR##BITS##_x(detail::PTrue(d), v)); \
+#define OMNI_SVE_LEADING_ZERO_COUNT(BASE, CHAR, BITS, HALF, NAME, OP)                                                  \
+    OMNI_API OMNI_SVE_V(BASE, BITS) NAME(OMNI_SVE_V(BASE, BITS) v)                                                     \
+    {                                                                                                                  \
+        const DFromV<decltype(v)> d;                                                                                   \
+        return BitCast(d, sv##OP##_##CHAR##BITS##_x(detail::PTrue(d), v));                                             \
     }
 
 OMNI_SVE_FOREACH_UI(OMNI_SVE_LEADING_ZERO_COUNT, LeadingZeroCount, clz)
@@ -4816,7 +4685,7 @@ template <class V, OMNI_IF_NOT_FLOAT_NOR_SPECIAL_V(V)> OMNI_API V HighestSetBitI
 {
     const DFromV<decltype(v)> d;
     using T = TFromD<decltype(d)>;
-    return BitCast(d, Sub(Set(d, T{ sizeof(T) * 8 - 1 }), LeadingZeroCount(v)));
+    return BitCast(d, Sub(Set(d, T{sizeof(T) * 8 - 1}), LeadingZeroCount(v)));
 }
 
 template <class T, size_t N> OMNI_API uint64_t LeadingValueCountMask(T value, const T *OMNI_RESTRICT in)
@@ -4846,28 +4715,25 @@ template <typename T, size_t N> OMNI_API uint64_t FindMatchMask(T value, const T
     return nib;
 }
 
-template <typename T, size_t N>
-OMNI_INLINE int32_t FindMatch(T value, const T* OMNI_RESTRICT in)
+template <typename T, size_t N> OMNI_INLINE int32_t FindMatch(T value, const T *OMNI_RESTRICT in)
 {
     svbool_t pg = svwhilelt_b8(0, (int)N);
-    svuint8_t data = svld1(pg, (uint8_t*)in);
+    svuint8_t data = svld1(pg, (uint8_t *)in);
     svbool_t res = svcmpeq_n_u8(pg, data, value);
-    int32_t mask = *(int*)&res;
+    int32_t mask = *(int *)&res;
     return mask;
 }
 
-template <typename T, size_t N>
-OMNI_INLINE int32_t FindFirstMatch(T value, const T* OMNI_RESTRICT in)
+template <typename T, size_t N> OMNI_INLINE int32_t FindFirstMatch(T value, const T *OMNI_RESTRICT in)
 {
     svbool_t pg = svwhilelt_b8(0, (int)N);
-    svuint8_t data = svld1(pg, (uint8_t*)in);
+    svuint8_t data = svld1(pg, (uint8_t *)in);
     svbool_t res = svcmpeq_n_u8(pg, data, value);
-    int32_t mask = *(int*)&res;
+    int32_t mask = *(int *)&res;
     return mask == 0 ? -1 : __builtin_ctz(mask);
 }
 
-template <typename T>
-OMNI_INLINE static unsigned FindFirstSetNonZeroSVE(T mask)
+template <typename T> OMNI_INLINE static unsigned FindFirstSetNonZeroSVE(T mask)
 {
     if constexpr (std::is_same_v<T, unsigned>) {
         return __builtin_ctz(static_cast<unsigned>(mask));
@@ -4876,18 +4742,14 @@ OMNI_INLINE static unsigned FindFirstSetNonZeroSVE(T mask)
     }
 }
 
-template <typename T, size_t N>
-OMNI_INLINE size_t CountLeadingValue(T value, const T* OMNI_RESTRICT in)
+template <typename T, size_t N> OMNI_INLINE size_t CountLeadingValue(T value, const T *OMNI_RESTRICT in)
 {
     uint64_t nib = LeadingValueCountMask<T, N>(value, in);
     return static_cast<size_t>(FindFirstSetNonZeroSVE(nib) >> 2);
 }
 
 namespace detail {
-enum class SortOrder {
-    ASCENDING,
-    DESCENDING
-};
+enum class SortOrder { ASCENDING, DESCENDING };
 
 using AddrVec = svuint64_t;
 using AddrType = uint64_t;
@@ -4900,30 +4762,12 @@ template <class Base> struct SharedTraits : public Base {
     SortOrder CurrentOrder = Base::Order;
 };
 
-static svint64_t GetSmallestIntegerVec()
-{
-    return svdup_s64(INT64_MIN);
-}
-static svint64_t GetLargestIntegerVec()
-{
-    return svdup_s64(INT64_MAX);
-}
-static svfloat64_t GetSmallestDoubleVec()
-{
-    return svdup_f64(-DBL_MAX);
-}
-static svfloat64_t GetLargestDoubleVec()
-{
-    return svdup_f64(DBL_MAX);
-}
-template <class D> VFromD<D> GetVec(D d, double buf)
-{
-    return svdup_f64(buf);
-}
-template <class D> VFromD<D> GetVec(D d, int64_t buf)
-{
-    return svdup_s64(buf);
-}
+static svint64_t GetSmallestIntegerVec() { return svdup_s64(INT64_MIN); }
+static svint64_t GetLargestIntegerVec() { return svdup_s64(INT64_MAX); }
+static svfloat64_t GetSmallestDoubleVec() { return svdup_f64(-DBL_MAX); }
+static svfloat64_t GetLargestDoubleVec() { return svdup_f64(DBL_MAX); }
+template <class D> VFromD<D> GetVec(D d, double buf) { return svdup_f64(buf); }
+template <class D> VFromD<D> GetVec(D d, int64_t buf) { return svdup_s64(buf); }
 
 namespace QuickSortAscending {
 template <class D, OMNI_IF_F64_D(D)> inline VFromD<D> GetSmallestVec(D d)
@@ -4990,22 +4834,15 @@ template <class D, OMNI_IF_F64_D(D), class V> svbool_t Compare(D d, V v1, V v2)
     svbool_t less_than_mask = svcmplt_f64(svptrue_b64(), v1, v2);
     return less_than_mask;
 }
-};
-
+}; // namespace QuickSortAscending
 
 namespace QuickSortDescending {
-template <class D, OMNI_IF_F64_D(D)> inline VFromD<D> GetSmallestVec(D d)
-{
-    return GetSmallestDoubleVec();
-}
+template <class D, OMNI_IF_F64_D(D)> inline VFromD<D> GetSmallestVec(D d) { return GetSmallestDoubleVec(); }
 template <class D, OMNI_IF_I64_D(D)> inline VFromD<D> GetSmallestVec(D d)
 {
     return static_cast<VFromD<D>>(GetSmallestIntegerVec());
 }
-template <class D, OMNI_IF_F64_D(D)> inline VFromD<D> GetLargestVec(D d)
-{
-    return GetLargestDoubleVec();
-}
+template <class D, OMNI_IF_F64_D(D)> inline VFromD<D> GetLargestVec(D d) { return GetLargestDoubleVec(); }
 
 template <class D, OMNI_IF_I64_D(D)> inline VFromD<D> GetLargestVec(D d)
 {
@@ -5058,7 +4895,7 @@ template <class D, class V, OMNI_IF_I64_D(D)> inline TFromD<D> GetLargest(D d, V
 {
     return svminv_s64(svptrue_b64(), v);
 }
-};
+}; // namespace QuickSortDescending
 template <class V> OMNI_API V GetBlendedVec(const svbool_t &mask, const V &compressAddrVec, const V &tmpAddrVec)
 {
     return svsel(mask, compressAddrVec, tmpAddrVec);
@@ -5076,7 +4913,7 @@ template <class Base> struct TraitsLane : public Base {
 };
 template <class V, class D, class RawType>
 OMNI_API size_t CompressStore(const D d, const V v, const AddrVec a, const svbool_t mask, RawType *valuePtr,
-    AddrType *address)
+                              AddrType *address)
 {
     StoreU(Compress(v, mask), d, valuePtr);
     StoreU(Compress(a, mask), ADDR_TAG, address);
@@ -5100,18 +4937,9 @@ inline bool NotEqual(double pivot, double smallest)
     }
 }
 
-inline bool NotEqual(int64_t a, int64_t b)
-{
-    return a != b;
-}
-inline double GetAvg(double a, double b)
-{
-    return (a + b) / 2;
-}
-inline int64_t GetAvg(int64_t a, int64_t b)
-{
-    return (a & b) + ((a ^ b) >> 1);
-}
+inline bool NotEqual(int64_t a, int64_t b) { return a != b; }
+inline double GetAvg(double a, double b) { return (a + b) / 2; }
+inline int64_t GetAvg(int64_t a, int64_t b) { return (a & b) + ((a ^ b) >> 1); }
 template <class Traits, class V> inline V MedianOf3(Traits st, V v0, V v1, V v2)
 {
     const DFromV<V> d;
@@ -5120,16 +4948,10 @@ template <class Traits, class V> inline V MedianOf3(Traits st, V v0, V v1, V v2)
     v1 = st.First(d, v1, v2);
     return v1;
 }
-template <class D, class M> OMNI_API MFromD<D> GetBlendedMask(D d, M a, M b)
-{
-    return svbic_b_z(svptrue_b64(), a, b);
-}
+template <class D, class M> OMNI_API MFromD<D> GetBlendedMask(D d, M a, M b) { return svbic_b_z(svptrue_b64(), a, b); }
 
-template <class D, class M> inline MFromD<D> GetAndMask(D d, M a, M b)
-{
-    return svand_b_z(svptrue_b64(), a, b);
-}
-}
+template <class D, class M> inline MFromD<D> GetAndMask(D d, M a, M b) { return svand_b_z(svptrue_b64(), a, b); }
+} // namespace detail
 // ================================================== END MACROS
 #undef OMNI_SVE_ALL_PTRUE
 #undef OMNI_SVE_D
@@ -5173,5 +4995,5 @@ template <class D, class M> inline MFromD<D> GetAndMask(D d, M a, M b)
 #undef OMNI_SVE_UNDEFINED
 #undef OMNI_SVE_V
 
-} // namespace omni
+} // namespace simd
 #endif

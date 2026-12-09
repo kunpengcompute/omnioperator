@@ -1,5 +1,14 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2021-2024. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
  */
 
 #ifndef SIMPLE_ARENA_ALLOCATOR_H
@@ -15,22 +24,14 @@ namespace mem {
 class SimpleArenaAllocator {
 public:
     explicit SimpleArenaAllocator(int64_t minChunkSize = 4096, Allocator *allocator = Allocator::GetAllocator(),
-        uint32_t growthFactor = 2, int64_t linearGrowthThreshold = 512 * 1024)
-        : minChunkSize(minChunkSize),
-          totalBytes(0),
-          usedBytes(0),
-          availBytes(0),
-          availBuf(nullptr),
-          continuousUsedMemoryBytes(0),
-          allocator(allocator),
-          growthFactor(growthFactor),
+                                  uint32_t growthFactor = 2, int64_t linearGrowthThreshold = 512 * 1024)
+        : minChunkSize(minChunkSize), totalBytes(0), usedBytes(0), availBytes(0), availBuf(nullptr),
+          continuousUsedMemoryBytes(0), allocator(allocator), growthFactor(growthFactor),
           linearGrowthThreshold(linearGrowthThreshold)
-    {}
-
-    ~SimpleArenaAllocator()
     {
-        ReleaseChunks(false /* retainFirst */);
     }
+
+    ~SimpleArenaAllocator() { ReleaseChunks(false /* retainFirst */); }
 
     void SetMinChunkSize(uint64_t chunkSize)
     {
@@ -77,25 +78,13 @@ public:
         return ret;
     }
 
-    uint8_t *GetAvailBuf()
-    {
-        return availBuf;
-    }
+    uint8_t *GetAvailBuf() { return availBuf; }
 
-    uint64_t GetAvailBytes()
-    {
-        return availBytes;
-    }
+    uint64_t GetAvailBytes() { return availBytes; }
 
-    uint64_t GetContinuousUsedMemoryBytes()
-    {
-        return continuousUsedMemoryBytes;
-    }
+    uint64_t GetContinuousUsedMemoryBytes() { return continuousUsedMemoryBytes; }
 
-    uint64_t GetMinChunkSize()
-    {
-        return minChunkSize;
-    }
+    uint64_t GetMinChunkSize() { return minChunkSize; }
 
     uint8_t *AllocateContinue(int64_t sizeInBytes, const uint8_t *&start)
     {
@@ -141,25 +130,13 @@ public:
         }
     }
 
-    ALWAYS_INLINE uint64_t TotalBytes()
-    {
-        return totalBytes;
-    }
+    ALWAYS_INLINE uint64_t TotalBytes() { return totalBytes; }
 
-    ALWAYS_INLINE uint64_t UsedBytes()
-    {
-        return usedBytes;
-    }
+    ALWAYS_INLINE uint64_t UsedBytes() { return usedBytes; }
 
-    ALWAYS_INLINE uint64_t AvailBytes()
-    {
-        return availBytes;
-    }
+    ALWAYS_INLINE uint64_t AvailBytes() { return availBytes; }
 
-    ALWAYS_INLINE Allocator *GetAllocator()
-    {
-        return this->allocator;
-    }
+    ALWAYS_INLINE Allocator *GetAllocator() { return this->allocator; }
 
 private:
     void AllocateChunk(int64_t sizeInBytes)

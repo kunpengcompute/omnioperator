@@ -1,5 +1,17 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2022-2024. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ */
+
+/*
  * Description: Policy Class and Enumeration Classes of various rules
  */
 
@@ -104,10 +116,7 @@ enum class ZeroStartIndexSupportRule {
  * If the engine supports container vector, it doesn't need to flat container vector in sum/avg operations, otherwise
  * flat.
  */
-enum class SupportContainerVecRule {
-    SUPPORT = 0,
-    NOT_SUPPORT
-};
+enum class SupportContainerVecRule { SUPPORT = 0, NOT_SUPPORT };
 
 /**
  * Defines whether the engine supports decimal process improvement.
@@ -115,10 +124,7 @@ enum class SupportContainerVecRule {
  * operations.
  * Currently, this configuration needs to be enabled for Hive.
  */
-enum class SupportDecimalPrecisionImprovementRule {
-    IS_NOT_SUPPORT = 0,
-    IS_SUPPORT
-};
+enum class SupportDecimalPrecisionImprovementRule { IS_NOT_SUPPORT = 0, IS_SUPPORT };
 
 /**
  * Defines the string format when the engine cast string to date.
@@ -161,69 +167,42 @@ public:
     // Default policy is spark policy
     Policy()
         : Policy(RoundingRule::DOWN, CheckReScaleRule::CHECK_RESCALE, EmptySearchStrReplaceRule::NOT_REPLACE,
-        CastDecimalToDoubleRule::CONVERT_WITH_STRING, NegativeStartIndexOutOfBoundsRule::INTERCEPT_FROM_BEYOND,
-        ZeroStartIndexSupportRule::IS_SUPPORT, SupportContainerVecRule::NOT_SUPPORT,
-        StringToDateFormatRule::ALLOW_REDUCED_PRECISION, SupportDecimalPrecisionImprovementRule::IS_NOT_SUPPORT,
-        StringToDecimalRule::OVERFLOW_AS_NULL, AggHashTableRule::NORMAL) {};
+                 CastDecimalToDoubleRule::CONVERT_WITH_STRING, NegativeStartIndexOutOfBoundsRule::INTERCEPT_FROM_BEYOND,
+                 ZeroStartIndexSupportRule::IS_SUPPORT, SupportContainerVecRule::NOT_SUPPORT,
+                 StringToDateFormatRule::ALLOW_REDUCED_PRECISION,
+                 SupportDecimalPrecisionImprovementRule::IS_NOT_SUPPORT, StringToDecimalRule::OVERFLOW_AS_NULL,
+                 AggHashTableRule::NORMAL) {};
 
     Policy(RoundingRule roundingRule, CheckReScaleRule checkReScaleRule,
-        EmptySearchStrReplaceRule emptySearchStrReplaceRule, CastDecimalToDoubleRule castDecimalToDoubleRule,
-        NegativeStartIndexOutOfBoundsRule negativeStartIndexOutOfBoundsRule,
-        ZeroStartIndexSupportRule zeroStartIndexSupportRule, SupportContainerVecRule supportContainerVecRule,
-        StringToDateFormatRule stringToDateFormatRule,
-        SupportDecimalPrecisionImprovementRule supportDecimalPrecisionImprovementRule,
-        StringToDecimalRule stringToDecimalRule, AggHashTableRule aggHashTableRule)
-        : roundingRule(roundingRule),
-          checkReScaleRule(checkReScaleRule),
-          emptySearchStrReplaceRule(emptySearchStrReplaceRule),
-          castDecimalToDoubleRule(castDecimalToDoubleRule),
+           EmptySearchStrReplaceRule emptySearchStrReplaceRule, CastDecimalToDoubleRule castDecimalToDoubleRule,
+           NegativeStartIndexOutOfBoundsRule negativeStartIndexOutOfBoundsRule,
+           ZeroStartIndexSupportRule zeroStartIndexSupportRule, SupportContainerVecRule supportContainerVecRule,
+           StringToDateFormatRule stringToDateFormatRule,
+           SupportDecimalPrecisionImprovementRule supportDecimalPrecisionImprovementRule,
+           StringToDecimalRule stringToDecimalRule, AggHashTableRule aggHashTableRule)
+        : roundingRule(roundingRule), checkReScaleRule(checkReScaleRule),
+          emptySearchStrReplaceRule(emptySearchStrReplaceRule), castDecimalToDoubleRule(castDecimalToDoubleRule),
           negativeStartIndexOutOfBoundsRule(negativeStartIndexOutOfBoundsRule),
-          zeroStartIndexSupportRule(zeroStartIndexSupportRule),
-          supportContainerVecRule(supportContainerVecRule),
+          zeroStartIndexSupportRule(zeroStartIndexSupportRule), supportContainerVecRule(supportContainerVecRule),
           stringToDateFormatRule(stringToDateFormatRule),
           supportDecimalPrecisionImprovementRule(supportDecimalPrecisionImprovementRule),
-          stringToDecimalRule(stringToDecimalRule),
-          aggHashTableRule(aggHashTableRule){};
+          stringToDecimalRule(stringToDecimalRule), aggHashTableRule(aggHashTableRule) {};
 
-    RoundingRule GetRoundingRule()
-    {
-        return roundingRule;
-    }
+    RoundingRule GetRoundingRule() { return roundingRule; }
 
-    void SetRoundingRule(RoundingRule rule)
-    {
-        roundingRule = rule;
-    }
+    void SetRoundingRule(RoundingRule rule) { roundingRule = rule; }
 
-    CheckReScaleRule GetCheckReScaleRule()
-    {
-        return checkReScaleRule;
-    }
+    CheckReScaleRule GetCheckReScaleRule() { return checkReScaleRule; }
 
-    void SetCheckReScaleRule(CheckReScaleRule rule)
-    {
-        checkReScaleRule = rule;
-    }
+    void SetCheckReScaleRule(CheckReScaleRule rule) { checkReScaleRule = rule; }
 
-    EmptySearchStrReplaceRule GetEmptySearchStrReplaceRule() const
-    {
-        return emptySearchStrReplaceRule;
-    }
+    EmptySearchStrReplaceRule GetEmptySearchStrReplaceRule() const { return emptySearchStrReplaceRule; }
 
-    void SetEmptySearchStrReplaceRule(EmptySearchStrReplaceRule rule)
-    {
-        emptySearchStrReplaceRule = rule;
-    }
+    void SetEmptySearchStrReplaceRule(EmptySearchStrReplaceRule rule) { emptySearchStrReplaceRule = rule; }
 
-    CastDecimalToDoubleRule GetCastDecimalToDoubleRule() const
-    {
-        return castDecimalToDoubleRule;
-    }
+    CastDecimalToDoubleRule GetCastDecimalToDoubleRule() const { return castDecimalToDoubleRule; }
 
-    void SetCastDecimalToDoubleRule(CastDecimalToDoubleRule rule)
-    {
-        castDecimalToDoubleRule = rule;
-    }
+    void SetCastDecimalToDoubleRule(CastDecimalToDoubleRule rule) { castDecimalToDoubleRule = rule; }
 
     NegativeStartIndexOutOfBoundsRule GetNegativeStartIndexOutOfBoundsRule() const
     {
@@ -235,45 +214,21 @@ public:
         negativeStartIndexOutOfBoundsRule = rule;
     }
 
-    ZeroStartIndexSupportRule GetZeroStartIndexSupportRule() const
-    {
-        return zeroStartIndexSupportRule;
-    }
+    ZeroStartIndexSupportRule GetZeroStartIndexSupportRule() const { return zeroStartIndexSupportRule; }
 
-    void SetZeroStartIndexSupportRule(ZeroStartIndexSupportRule rule)
-    {
-        zeroStartIndexSupportRule = rule;
-    }
+    void SetZeroStartIndexSupportRule(ZeroStartIndexSupportRule rule) { zeroStartIndexSupportRule = rule; }
 
-    SupportContainerVecRule GetSupportContainerVecRule() const
-    {
-        return supportContainerVecRule;
-    }
+    SupportContainerVecRule GetSupportContainerVecRule() const { return supportContainerVecRule; }
 
-    void SetSupportContainerVecRule(SupportContainerVecRule rule)
-    {
-        supportContainerVecRule = rule;
-    }
+    void SetSupportContainerVecRule(SupportContainerVecRule rule) { supportContainerVecRule = rule; }
 
-    AggHashTableRule GetAggHashTableRule() const
-    {
-        return aggHashTableRule;
-    }
+    AggHashTableRule GetAggHashTableRule() const { return aggHashTableRule; }
 
-    void SetAggHashTableRule(AggHashTableRule rule)
-    {
-        aggHashTableRule = rule;
-    }
+    void SetAggHashTableRule(AggHashTableRule rule) { aggHashTableRule = rule; }
 
-    StringToDateFormatRule GetStringToDateFormatRule() const
-    {
-        return stringToDateFormatRule;
-    }
+    StringToDateFormatRule GetStringToDateFormatRule() const { return stringToDateFormatRule; }
 
-    void SetStringToDateFormatRule(StringToDateFormatRule rule)
-    {
-        stringToDateFormatRule = rule;
-    }
+    void SetStringToDateFormatRule(StringToDateFormatRule rule) { stringToDateFormatRule = rule; }
 
     void SetSupportDecimalPrecisionImprovementRule(SupportDecimalPrecisionImprovementRule rule)
     {
@@ -285,15 +240,9 @@ public:
         return supportDecimalPrecisionImprovementRule;
     }
 
-    StringToDecimalRule GetStringToDecimalRule() const
-    {
-        return stringToDecimalRule;
-    }
+    StringToDecimalRule GetStringToDecimalRule() const { return stringToDecimalRule; }
 
-    void SetStringToDecimalRule(StringToDecimalRule rule)
-    {
-        stringToDecimalRule = rule;
-    }
+    void SetStringToDecimalRule(StringToDecimalRule rule) { stringToDecimalRule = rule; }
 
 protected:
     RoundingRule roundingRule;

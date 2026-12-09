@@ -1,22 +1,36 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2024-2024. All rights reserved.
+ * Copyright (c) 2024 Huawei Technologies Co., Ltd. All rights reserved.
+ * The OmniOperator contributions to this file are licensed under Mulan PSL v2.
+ * You can use these contributions according to the terms and conditions of the
+ * Mulan PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ *
+ * This file has been modified for OmniOperator.
+ * The following third-party notices and license terms apply to the
+ * corresponding third-party portions.
+ *
+ * Copyright 2021 Google LLC
+ * Copyright 2024 Arm Limited and/or its affiliates <open-source-office@arm.com>
+ * SPDX-License-Identifier: Apache-2.0
+ * SPDX-License-Identifier: BSD-3-Clause
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  */
- // Copyright 2021 Google LLC
- // Copyright 2024 Arm Limited and/or its affiliates <open-source-office@arm.com>
- // SPDX-License-Identifier: Apache-2.0
- // SPDX-License-Identifier: BSD-3-Clause
- //
- // Licensed under the Apache License, Version 2.0 (the "License");
- // you may not use this file except in compliance with the License.
- // You may obtain a copy of the License at
- //
- //      http://www.apache.org/licenses/LICENSE-2.0
- //
- // Unless required by applicable law or agreed to in writing, software
- // distributed under the License is distributed on an "AS IS" BASIS,
- // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- // See the License for the specific language governing permissions and
- // limitations under the License.
 
 #ifndef VQSORT_H
 #define VQSORT_H
@@ -29,17 +43,11 @@ namespace simd {
 #define MAX_LEVELS 50
 
 struct SortAscending {
-    static constexpr bool IsAscending()
-    {
-        return true;
-    }
+    static constexpr bool IsAscending() { return true; }
 };
 
 struct SortDescending {
-    static constexpr bool IsAscending()
-    {
-        return false;
-    }
+    static constexpr bool IsAscending() { return false; }
 };
 
 template <size_t kRows, size_t kLanesPerRow, class D, class Traits, typename T = TFromD<D>>
@@ -73,37 +81,22 @@ OMNI_INLINE void CopyHalfToPaddedBuf(D d, Traits st, T *OMNI_RESTRICT keys, size
 template <typename T> struct OrderAscending : public KeyLane<T, T> {
     // False indicates the entire key (i.e. lane) should be compared. KV stands
     // for key-value.
-    static constexpr bool IsKV()
-    {
-        return false;
-    }
+    static constexpr bool IsKV() { return false; }
 
     using Order = SortAscending;
     using OrderForSortingNetwork = OrderAscending<T>;
     detail::SortOrder currentOrder = detail::SortOrder::ASCENDING;
-    OMNI_API bool Compare1(const T *a, const T *b)
-    {
-        return *a < *b;
-    }
+    OMNI_API bool Compare1(const T *a, const T *b) { return *a < *b; }
 
-    template <class D> OMNI_API Mask<D> Compare(D /* tag */, Vec<D> a, Vec<D> b)
-    {
-        return Lt(a, b);
-    }
+    template <class D> OMNI_API Mask<D> Compare(D /* tag */, Vec<D> a, Vec<D> b) { return Lt(a, b); }
     template <class D> OMNI_INLINE Mask<D> QuickSortCompare(D d /* tag */, Vec<D> a, Vec<D> b) const
     {
         return detail::QuickSortAscending::Compare(d, a, b);
     }
     // Two halves of Sort2, used in ScanMinMax.
-    template <class D> OMNI_API Vec<D> First(D /* tag */, const Vec<D> a, const Vec<D> b)
-    {
-        return Min(a, b);
-    }
+    template <class D> OMNI_API Vec<D> First(D /* tag */, const Vec<D> a, const Vec<D> b) { return Min(a, b); }
 
-    template <class D> OMNI_API Vec<D> Last(D /* tag */, const Vec<D> a, const Vec<D> b)
-    {
-        return Max(a, b);
-    }
+    template <class D> OMNI_API Vec<D> Last(D /* tag */, const Vec<D> a, const Vec<D> b) { return Max(a, b); }
 
     template <class D> OMNI_API Vec<D> FirstOfLanes(D d, Vec<D> v, T *OMNI_RESTRICT /* buf */)
     {
@@ -115,28 +108,13 @@ template <typename T> struct OrderAscending : public KeyLane<T, T> {
         return MaxOfLanes(d, v);
     }
 
-    template <class D> OMNI_API Vec<D> FirstValue(D d)
-    {
-        return SmallestSortValue(d);
-    }
+    template <class D> OMNI_API Vec<D> FirstValue(D d) { return SmallestSortValue(d); }
 
-    template <class D> OMNI_API Vec<D> LastValue(D d)
-    {
-        return LargestSortValue(d);
-    }
+    template <class D> OMNI_API Vec<D> LastValue(D d) { return LargestSortValue(d); }
 
-    template <class D> OMNI_API Vec<D> PrevValue(D d, Vec<D> v)
-    {
-        return SmallerSortValue(d, v);
-    }
-    template <class D> inline Vec<D> GetLargestVec(D d)
-    {
-        return detail::QuickSortAscending::GetLargestVec(d);
-    }
-    template <class D> inline Vec<D> GetSmallestVec(D d)
-    {
-        return detail::QuickSortAscending::GetSmallestVec(d);
-    }
+    template <class D> OMNI_API Vec<D> PrevValue(D d, Vec<D> v) { return SmallerSortValue(d, v); }
+    template <class D> inline Vec<D> GetLargestVec(D d) { return detail::QuickSortAscending::GetLargestVec(d); }
+    template <class D> inline Vec<D> GetSmallestVec(D d) { return detail::QuickSortAscending::GetSmallestVec(d); }
     template <class D, class V> static void UpdateMinMax(D d, V value, V &smallest, V &largest)
     {
         detail::QuickSortAscending::UpdateMinMax(d, value, smallest, largest);
@@ -155,36 +133,21 @@ template <typename T> struct OrderAscending : public KeyLane<T, T> {
 template <typename T> struct OrderDescending : public KeyLane<T, T> {
     // False indicates the entire key (i.e. lane) should be compared. KV stands
     // for key-value.
-    static constexpr bool IsKV()
-    {
-        return false;
-    }
+    static constexpr bool IsKV() { return false; }
 
     using Order = SortDescending;
     using OrderForSortingNetwork = OrderDescending<T>;
     detail::SortOrder currentOrder = detail::SortOrder::DESCENDING;
-    OMNI_INLINE bool Compare1(const T *a, const T *b) const
-    {
-        return *b < *a;
-    }
+    OMNI_INLINE bool Compare1(const T *a, const T *b) const { return *b < *a; }
 
-    template <class D> OMNI_INLINE Mask<D> Compare(D /* tag */, Vec<D> a, Vec<D> b) const
-    {
-        return Lt(b, a);
-    }
+    template <class D> OMNI_INLINE Mask<D> Compare(D /* tag */, Vec<D> a, Vec<D> b) const { return Lt(b, a); }
     template <class D> OMNI_INLINE Mask<D> QuickSortCompare(D d /* tag */, Vec<D> a, Vec<D> b) const
     {
         return detail::QuickSortDescending::Compare(d, a, b);
     }
-    template <class D> OMNI_INLINE Vec<D> First(D /* tag */, const Vec<D> a, const Vec<D> b) const
-    {
-        return Max(a, b);
-    }
+    template <class D> OMNI_INLINE Vec<D> First(D /* tag */, const Vec<D> a, const Vec<D> b) const { return Max(a, b); }
 
-    template <class D> OMNI_INLINE Vec<D> Last(D /* tag */, const Vec<D> a, const Vec<D> b) const
-    {
-        return Min(a, b);
-    }
+    template <class D> OMNI_INLINE Vec<D> Last(D /* tag */, const Vec<D> a, const Vec<D> b) const { return Min(a, b); }
 
     template <class D> OMNI_INLINE Vec<D> FirstOfLanes(D d, Vec<D> v, T *OMNI_RESTRICT /* buf */) const
     {
@@ -196,28 +159,13 @@ template <typename T> struct OrderDescending : public KeyLane<T, T> {
         return MinOfLanes(d, v);
     }
 
-    template <class D> OMNI_INLINE Vec<D> FirstValue(D d) const
-    {
-        return LargestSortValue(d);
-    }
+    template <class D> OMNI_INLINE Vec<D> FirstValue(D d) const { return LargestSortValue(d); }
 
-    template <class D> OMNI_INLINE Vec<D> LastValue(D d) const
-    {
-        return SmallestSortValue(d);
-    }
+    template <class D> OMNI_INLINE Vec<D> LastValue(D d) const { return SmallestSortValue(d); }
 
-    template <class D> OMNI_INLINE Vec<D> PrevValue(D d, Vec<D> v) const
-    {
-        return LargerSortValue(d, v);
-    }
-    template <class D> inline Vec<D> GetLargestVec(D d)
-    {
-        return detail::QuickSortDescending::GetLargestVec(d);
-    }
-    template <class D> inline Vec<D> GetSmallestVec(D d)
-    {
-        return detail::QuickSortDescending::GetSmallestVec(d);
-    }
+    template <class D> OMNI_INLINE Vec<D> PrevValue(D d, Vec<D> v) const { return LargerSortValue(d, v); }
+    template <class D> inline Vec<D> GetLargestVec(D d) { return detail::QuickSortDescending::GetLargestVec(d); }
+    template <class D> inline Vec<D> GetSmallestVec(D d) { return detail::QuickSortDescending::GetSmallestVec(d); }
     template <class D, class V> static void UpdateMinMax(D d, V value, V &smallest, V &largest)
     {
         detail::QuickSortDescending::UpdateMinMax(d, value, smallest, largest);
@@ -319,7 +267,7 @@ OMNI_INLINE void Sort4(D d, Traits st, V &v0, V &v1, V &v2, V &v3, A &a0, A &a1,
 
 template <class D, class Traits, class V = Vec<D>, class A = Vec<ScalableTag<uint64_t>>>
 OMNI_INLINE void Sort8(D d, Traits st, V &v0, V &v1, V &v2, V &v3, V &v4, V &v5, V &v6, V &v7, A &a0, A &a1, A &a2,
-    A &a3, A &a4, A &a5, A &a6, A &a7)
+                       A &a3, A &a4, A &a5, A &a6, A &a7)
 {
     st.Sort2(d, v0, v2, a0, a2);
     st.Sort2(d, v1, v3, a1, a3);
@@ -349,8 +297,8 @@ OMNI_INLINE void Sort8(D d, Traits st, V &v0, V &v1, V &v2, V &v3, V &v4, V &v5,
 
 template <class D, class Traits, class V = Vec<D>, class A = Vec<ScalableTag<uint64_t>>>
 OMNI_INLINE void Sort16(D d, Traits st, V &v0, V &v1, V &v2, V &v3, V &v4, V &v5, V &v6, V &v7, V &v8, V &v9, V &va,
-    V &vb, V &vc, V &vd, V &ve, V &vf, A &a0, A &a1, A &a2, A &a3, A &a4, A &a5, A &a6, A &a7, A &a8, A &a9, A &aa,
-    A &ab, A &ac, A &ad, A &ae, A &af)
+                        V &vb, V &vc, V &vd, V &ve, V &vf, A &a0, A &a1, A &a2, A &a3, A &a4, A &a5, A &a6, A &a7,
+                        A &a8, A &a9, A &aa, A &ab, A &ac, A &ad, A &ae, A &af)
 {
     st.Sort2(d, v0, v1, a0, a1);
     st.Sort2(d, v2, v3, a2, a3);
@@ -415,32 +363,37 @@ OMNI_INLINE void Sort16(D d, Traits st, V &v0, V &v1, V &v2, V &v3, V &v4, V &v5
 }
 
 template <size_t kKeysPerVector, class D, class ADDR_D, class Traits, class V, class A,
-    OMNI_IF_LANES_LE(kKeysPerVector, 1)>
+          OMNI_IF_LANES_LE(kKeysPerVector, 1)>
 OMNI_INLINE void Merge8x2(D, ADDR_D, Traits, V, V, V, V, V, V, V, V, A, A, A, A, A, A, A, A)
-{}
+{
+}
 
 template <size_t kKeysPerVector, class D, class ADDR_D, class Traits, class V, class A,
-    OMNI_IF_LANES_LE(kKeysPerVector, 2)>
+          OMNI_IF_LANES_LE(kKeysPerVector, 2)>
 OMNI_INLINE void Merge8x4(D, ADDR_D, Traits, V, V, V, V, V, V, V, V, A, A, A, A, A, A, A, A)
-{}
+{
+}
 
 template <size_t kKeysPerVector, class D, class ADDR_D, class Traits, class V, class A,
-    OMNI_IF_LANES_LE(kKeysPerVector, 1)>
+          OMNI_IF_LANES_LE(kKeysPerVector, 1)>
 OMNI_INLINE void Merge16x2(D, ADDR_D, Traits, V, V, V, V, V, V, V, V, V, V, V, V, V, V, V, V, A, A, A, A, A, A, A, A, A,
-    A, A, A, A, A, A, A)
-{}
+                           A, A, A, A, A, A, A)
+{
+}
 
 template <size_t kKeysPerVector, class D, class ADDR_D, class Traits, class V, class A,
-    OMNI_IF_LANES_LE(kKeysPerVector, 2)>
+          OMNI_IF_LANES_LE(kKeysPerVector, 2)>
 OMNI_INLINE void Merge16x4(D, ADDR_D, Traits, V, V, V, V, V, V, V, V, V, V, V, V, V, V, V, V, A, A, A, A, A, A, A, A, A,
-    A, A, A, A, A, A, A)
-{}
+                           A, A, A, A, A, A, A)
+{
+}
 
 template <size_t kKeysPerVector, class D, class ADDR_D, class Traits, class V, class A,
-    OMNI_IF_LANES_LE(kKeysPerVector, 4)>
+          OMNI_IF_LANES_LE(kKeysPerVector, 4)>
 OMNI_INLINE void Merge16x8(D, ADDR_D, Traits, V, V, V, V, V, V, V, V, V, V, V, V, V, V, V, V, A, A, A, A, A, A, A, A, A,
-    A, A, A, A, A, A, A)
-{}
+                           A, A, A, A, A, A, A)
+{
+}
 
 template <class D, class Traits, class V> OMNI_INLINE void Merge3x2(D d, Traits st, V &v0, V &v1, V &v2)
 {
@@ -454,9 +407,9 @@ template <class D, class Traits, class V> OMNI_INLINE void Merge3x2(D d, Traits 
 }
 
 template <size_t kKeysPerVector, class D, class ADDR_D, class Traits, class V = Vec<D>, class A = Vec<ADDR_D>,
-    OMNI_IF_LANES_GT(kKeysPerVector, 1)>
+          OMNI_IF_LANES_GT(kKeysPerVector, 1)>
 OMNI_INLINE void Merge8x2(D d, ADDR_D addrD, Traits st, V &v0, V &v1, V &v2, V &v3, V &v4, V &v5, V &v6, V &v7, A &a0,
-    A &a1, A &a2, A &a3, A &a4, A &a5, A &a6, A &a7)
+                          A &a1, A &a2, A &a3, A &a4, A &a5, A &a6, A &a7)
 {
     v7 = st.ReverseKeys2(d, v7);
     v6 = st.ReverseKeys2(d, v6);
@@ -508,9 +461,9 @@ OMNI_INLINE void Merge8x2(D d, ADDR_D addrD, Traits st, V &v0, V &v1, V &v2, V &
 }
 
 template <size_t kKeysPerVector, class D, class ADDR_D, class Traits, class V = Vec<D>, class A = Vec<ADDR_D>,
-    OMNI_IF_LANES_GT(kKeysPerVector, 2)>
+          OMNI_IF_LANES_GT(kKeysPerVector, 2)>
 OMNI_INLINE void Merge8x4(D d, ADDR_D addrD, Traits st, V &v0, V &v1, V &v2, V &v3, V &v4, V &v5, V &v6, V &v7, A &a0,
-    A &a1, A &a2, A &a3, A &a4, A &a5, A &a6, A &a7)
+                          A &a1, A &a2, A &a3, A &a4, A &a5, A &a6, A &a7)
 {
     v7 = st.ReverseKeys4(d, v7);
     v6 = st.ReverseKeys4(d, v6);
@@ -577,10 +530,10 @@ OMNI_INLINE void Merge8x4(D d, ADDR_D addrD, Traits st, V &v0, V &v1, V &v2, V &
 }
 
 template <size_t kKeysPerVector, class D, class ADDR_D, class Traits, class V = Vec<D>, class A = Vec<ADDR_D>,
-    OMNI_IF_LANES_GT(kKeysPerVector, 1)>
+          OMNI_IF_LANES_GT(kKeysPerVector, 1)>
 OMNI_INLINE void Merge16x2(D d, ADDR_D addrD, Traits st, V &v0, V &v1, V &v2, V &v3, V &v4, V &v5, V &v6, V &v7, V &v8,
-    V &v9, V &va, V &vb, V &vc, V &vd, V &ve, V &vf, A &a0, A &a1, A &a2, A &a3, A &a4, A &a5, A &a6, A &a7, A &a8,
-    A &a9, A &aa, A &ab, A &ac, A &ad, A &ae, A &af)
+                           V &v9, V &va, V &vb, V &vc, V &vd, V &ve, V &vf, A &a0, A &a1, A &a2, A &a3, A &a4, A &a5,
+                           A &a6, A &a7, A &a8, A &a9, A &aa, A &ab, A &ac, A &ad, A &ae, A &af)
 {
     vf = st.ReverseKeys2(d, vf);
     ve = st.ReverseKeys2(d, ve);
@@ -709,10 +662,10 @@ OMNI_INLINE void Merge16x2(D d, ADDR_D addrD, Traits st, V &v0, V &v1, V &v2, V 
 }
 
 template <size_t kKeysPerVector, class D, class ADDR_D, class Traits, class V = Vec<D>, class A = Vec<ADDR_D>,
-    OMNI_IF_LANES_GT(kKeysPerVector, 2)>
+          OMNI_IF_LANES_GT(kKeysPerVector, 2)>
 OMNI_INLINE void Merge16x4(D d, ADDR_D addrD, Traits st, V &v0, V &v1, V &v2, V &v3, V &v4, V &v5, V &v6, V &v7, V &v8,
-    V &v9, V &va, V &vb, V &vc, V &vd, V &ve, V &vf, A &a0, A &a1, A &a2, A &a3, A &a4, A &a5, A &a6, A &a7, A &a8,
-    A &a9, A &aa, A &ab, A &ac, A &ad, A &ae, A &af)
+                           V &v9, V &va, V &vb, V &vc, V &vd, V &ve, V &vf, A &a0, A &a1, A &a2, A &a3, A &a4, A &a5,
+                           A &a6, A &a7, A &a8, A &a9, A &aa, A &ab, A &ac, A &ad, A &ae, A &af)
 {
     vf = st.ReverseKeys4(d, vf);
     ve = st.ReverseKeys4(d, ve);
@@ -858,10 +811,10 @@ OMNI_INLINE void Merge16x4(D d, ADDR_D addrD, Traits st, V &v0, V &v1, V &v2, V 
 }
 
 template <size_t kKeysPerVector, class D, class ADDR_D, class Traits, class V = Vec<D>, class A = Vec<ADDR_D>,
-    OMNI_IF_LANES_GT(kKeysPerVector, 4)>
+          OMNI_IF_LANES_GT(kKeysPerVector, 4)>
 OMNI_INLINE void Merge16x8(D d, ADDR_D addrD, Traits st, V &v0, V &v1, V &v2, V &v3, V &v4, V &v5, V &v6, V &v7, V &v8,
-    V &v9, V &va, V &vb, V &vc, V &vd, V &ve, V &vf, A &a0, A &a1, A &a2, A &a3, A &a4, A &a5, A &a6, A &a7, A &a8,
-    A &a9, A &aa, A &ab, A &ac, A &ad, A &ae, A &af)
+                           V &v9, V &va, V &vb, V &vc, V &vd, V &ve, V &vf, A &a0, A &a1, A &a2, A &a3, A &a4, A &a5,
+                           A &a6, A &a7, A &a8, A &a9, A &aa, A &ab, A &ac, A &ad, A &ae, A &af)
 {
     vf = st.ReverseKeys8(d, vf);
     ve = st.ReverseKeys8(d, ve);
@@ -1025,7 +978,7 @@ OMNI_INLINE void Merge16x8(D d, ADDR_D addrD, Traits st, V &v0, V &v1, V &v2, V 
 
 template <class Traits, typename T>
 OMNI_API void Sort2To2(Traits st, T *OMNI_RESTRICT keys, uint64_t *OMNI_RESTRICT addr, size_t num_lanes,
-    T *OMNI_RESTRICT /* valueBuf */, uint64_t *OMNI_RESTRICT /* addrBuf */)
+                       T *OMNI_RESTRICT /* valueBuf */, uint64_t *OMNI_RESTRICT /* addrBuf */)
 {
     constexpr size_t kLPK = 1;
 
@@ -1072,7 +1025,7 @@ OMNI_INLINE void Sort3Rows(Traits st, T *OMNI_RESTRICT keys, size_t num_lanes)
 
 template <class Traits, typename T>
 OMNI_INLINE void Sort3To4(Traits st, T *OMNI_RESTRICT keys, uint64_t *OMNI_RESTRICT addr, size_t num_lanes,
-    T *OMNI_RESTRICT valueBuf, uint64_t *OMNI_RESTRICT addrBuf)
+                          T *OMNI_RESTRICT valueBuf, uint64_t *OMNI_RESTRICT addrBuf)
 {
     constexpr size_t kLPK = st.LanesPerKey();
     const size_t num_keys = num_lanes / kLPK;
@@ -1117,7 +1070,7 @@ OMNI_INLINE void Sort3To4(Traits st, T *OMNI_RESTRICT keys, uint64_t *OMNI_RESTR
 
 template <size_t kKeysPerRow, class Traits, typename T>
 void Sort8Rows(Traits st, T *OMNI_RESTRICT keys, uint64_t *OMNI_RESTRICT addresses, size_t num_lanes,
-    T *OMNI_RESTRICT valueBuf, uint64_t *OMNI_RESTRICT addrBuf)
+               T *OMNI_RESTRICT valueBuf, uint64_t *OMNI_RESTRICT addrBuf)
 {
     // kKeysPerRow <= 4 because 8 64-bit keys implies 512-bit vectors, which
     // are likely slower than 16x4, so 8x4 is the largest we handle here.
@@ -1155,7 +1108,6 @@ void Sort8Rows(Traits st, T *OMNI_RESTRICT keys, uint64_t *OMNI_RESTRICT address
     A a5 = LoadU(addrD, addrBuf + 0x5 * kLanesPerRow);
     A a6 = LoadU(addrD, addrBuf + 0x6 * kLanesPerRow);
     A a7 = LoadU(addrD, addrBuf + 0x7 * kLanesPerRow);
-
 
     Sort8(d, st, v0, v1, v2, v3, v4, v5, v6, v7, a0, a1, a2, a3, a4, a5, a6, a7);
 
@@ -1214,7 +1166,7 @@ void Sort8Rows(Traits st, T *OMNI_RESTRICT keys, uint64_t *OMNI_RESTRICT address
 
 template <size_t kKeysPerRow, class Traits, typename T>
 void Sort16Rows(Traits st, T *OMNI_RESTRICT keys, uint64_t *OMNI_RESTRICT addr, size_t num_lanes,
-    T *OMNI_RESTRICT valueBuf, uint64_t *OMNI_RESTRICT addrBuf)
+                T *OMNI_RESTRICT valueBuf, uint64_t *OMNI_RESTRICT addrBuf)
 {
     constexpr size_t kLPK = st.LanesPerKey();
 
@@ -1270,16 +1222,15 @@ void Sort16Rows(Traits st, T *OMNI_RESTRICT keys, uint64_t *OMNI_RESTRICT addr, 
     af = LoadU(addrD, addrBuf + 0xf * kLanesPerRow);
 
     Sort16(d, st, v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, va, vb, vc, vd, ve, vf, a0, a1, a2, a3, a4, a5, a6, a7, a8,
-        a9, aa, ab, ac, ad, ae, af);
+           a9, aa, ab, ac, ad, ae, af);
 
     // Merge16x4 is a no-op if kKeysPerRow < 4 etc.
     Merge16x2<kKeysPerRow>(d, addrD, st, v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, va, vb, vc, vd, ve, vf, a0, a1, a2, a3,
-        a4, a5, a6, a7, a8, a9, aa, ab, ac, ad, ae, af);
+                           a4, a5, a6, a7, a8, a9, aa, ab, ac, ad, ae, af);
     Merge16x4<kKeysPerRow>(d, addrD, st, v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, va, vb, vc, vd, ve, vf, a0, a1, a2, a3,
-        a4, a5, a6, a7, a8, a9, aa, ab, ac, ad, ae, af);
+                           a4, a5, a6, a7, a8, a9, aa, ab, ac, ad, ae, af);
     Merge16x8<kKeysPerRow>(d, addrD, st, v0, v1, v2, v3, v4, v5, v6, v7, v8, v9, va, vb, vc, vd, ve, vf, a0, a1, a2, a3,
-        a4, a5, a6, a7, a8, a9, aa, ab, ac, ad, ae, af);
-
+                           a4, a5, a6, a7, a8, a9, aa, ab, ac, ad, ae, af);
 
     StoreU(v0, d, keys + 0x0 * kLanesPerRow);
     StoreU(v1, d, keys + 0x1 * kLanesPerRow);
@@ -1342,10 +1293,10 @@ void Sort16Rows(Traits st, T *OMNI_RESTRICT keys, uint64_t *OMNI_RESTRICT addr, 
 
 template <class D, class TraitsKV, typename T>
 void SmallCaseSort(D d, TraitsKV, T *OMNI_RESTRICT keys, uint64_t *addresses, size_t num_lanes, T *valueBuf,
-    uint64_t *addrBuf)
+                   uint64_t *addrBuf)
 {
     static_assert(std::is_same<T, int64_t>::value || std::is_same<T, double>::value,
-        "Only long and double are allowed.");
+                  "Only long and double are allowed.");
     using Traits = typename TraitsKV::SharedTraitsForSortingNetwork;
     Traits st;
     constexpr size_t kLPK = 1;
@@ -1396,5 +1347,5 @@ template <class RawDataType> void SmallCaseSortDesc(int64_t *array, uint64_t *ad
     const simd::ScalableTag<LaneType> d;
     SmallCaseSort(d, st, reinterpret_cast<RawDataType *>(array + from), address + from, dataLen, valueBuf, addrBuf);
 }
-}
+} // namespace simd
 #endif // VQSORT_H

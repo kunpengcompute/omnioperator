@@ -1,5 +1,14 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2022-2022. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
  */
 
 #ifndef __OMNI_BENCHMARK_COMMON_BASE__
@@ -12,54 +21,51 @@
 #include "operator/operator_factory.h"
 
 namespace om_benchmark {
-#define OMNI_BENCHMARK_PARAM(type, name, ...)                                                \
-    om_benchmark::Arg<type> *bm_param_##name =                                               \
-        new om_benchmark::Arg<type>(&om_benchmark::ArgToS, #name, { __VA_ARGS__ }, argList); \
-    type name(const benchmark::State &state)                                                 \
-    {                                                                                        \
-        return bm_param_##name->GetValue(state);                                             \
+#define OMNI_BENCHMARK_PARAM(type, name, ...)                                                                          \
+    om_benchmark::Arg<type> *bm_param_##name =                                                                         \
+        new om_benchmark::Arg<type>(&om_benchmark::ArgToS, #name, {__VA_ARGS__}, argList);                             \
+    type name(const benchmark::State &state) { return bm_param_##name->GetValue(state); }
+
+#define OMNI_BENCHMARK_PRIVATE_DECLARE_F(BaseClass, Method)                                                            \
+    class BaseClass##_##Method##_Benchmark : public BaseClass {                                                        \
+    public:                                                                                                            \
+        BaseClass##_##Method##_Benchmark()                                                                             \
+        {                                                                                                              \
+            this->SetName(#BaseClass "/" #Method);                                                                     \
+            auto argProducts = this->ArgProducts();                                                                    \
+            if (!argProducts.empty()) {                                                                                \
+                this->ArgsProduct(argProducts);                                                                        \
+            }                                                                                                          \
+            this->Initialize();                                                                                        \
+        }                                                                                                              \
+        virtual ~BaseClass##_##Method##_Benchmark() = default;                                                         \
+                                                                                                                       \
+    protected:                                                                                                         \
+        void BenchmarkCase(::benchmark::State &) BENCHMARK_OVERRIDE;                                                   \
     }
 
-#define OMNI_BENCHMARK_PRIVATE_DECLARE_F(BaseClass, Method)          \
-    class BaseClass##_##Method##_Benchmark : public BaseClass {      \
-    public:                                                          \
-        BaseClass##_##Method##_Benchmark()                           \
-        {                                                            \
-            this->SetName(#BaseClass "/" #Method);                   \
-            auto argProducts = this->ArgProducts();                  \
-            if (!argProducts.empty()) {                              \
-                this->ArgsProduct(argProducts);                      \
-            }                                                        \
-            this->Initialize();                                      \
-        }                                                            \
-        virtual ~BaseClass##_##Method##_Benchmark() = default;       \
-                                                                     \
-    protected:                                                       \
-        void BenchmarkCase(::benchmark::State &) BENCHMARK_OVERRIDE; \
-    }
-
-#define OMNI_BENCHMARK_DECLARE(BaseClass, Method)                         \
-    OMNI_BENCHMARK_PRIVATE_DECLARE_F(BaseClass, Method);                  \
-    BENCHMARK_REGISTER_F(BaseClass, Method); /* NOLINT(cert-err58-cpp) */ \
+#define OMNI_BENCHMARK_DECLARE(BaseClass, Method)                                                                      \
+    OMNI_BENCHMARK_PRIVATE_DECLARE_F(BaseClass, Method);                                                               \
+    BENCHMARK_REGISTER_F(BaseClass, Method); /* NOLINT(cert-err58-cpp) */                                              \
     void BENCHMARK_PRIVATE_CONCAT_NAME(BaseClass, Method)::BenchmarkCase
 
-#define OMNI_BENCHMARK_DECLARE_F(BaseClass, Method)      \
-    OMNI_BENCHMARK_PRIVATE_DECLARE_F(BaseClass, Method); \
+#define OMNI_BENCHMARK_DECLARE_F(BaseClass, Method)                                                                    \
+    OMNI_BENCHMARK_PRIVATE_DECLARE_F(BaseClass, Method);                                                               \
     void BENCHMARK_PRIVATE_CONCAT_NAME(BaseClass, Method)::BenchmarkCase
 
-#define OMNI_BENCHMARK_DECLARE_R(BaseClass, Method)                   \
-    BENCHMARK_REGISTER_F(BaseClass, Method) /* NOLINT(cert-err58-cpp) \
+#define OMNI_BENCHMARK_DECLARE_R(BaseClass, Method)                                                                    \
+    BENCHMARK_REGISTER_F(BaseClass, Method) /* NOLINT(cert-err58-cpp)                                                  \
                                              */
 
-#define OMNI_BENCHMARK_DECLARE_SIMPLE(BaseClass, Method)                  \
-    class BaseClass : public om_benchmark::BaseOmniFixture {};            \
-    OMNI_BENCHMARK_PRIVATE_DECLARE_F(BaseClass, Method);                  \
-    BENCHMARK_REGISTER_F(BaseClass, Method); /* NOLINT(cert-err58-cpp) */ \
+#define OMNI_BENCHMARK_DECLARE_SIMPLE(BaseClass, Method)                                                               \
+    class BaseClass : public om_benchmark::BaseOmniFixture {};                                                         \
+    OMNI_BENCHMARK_PRIVATE_DECLARE_F(BaseClass, Method);                                                               \
+    BENCHMARK_REGISTER_F(BaseClass, Method); /* NOLINT(cert-err58-cpp) */                                              \
     void BENCHMARK_PRIVATE_CONCAT_NAME(BaseClass, Method)::BenchmarkCase
 
-#define OMNI_BENCHMARK_DECLARE_SIMPLE_F(BaseClass, Method)     \
-    class BaseClass : public om_benchmark::BaseOmniFixture {}; \
-    OMNI_BENCHMARK_PRIVATE_DECLARE_F(BaseClass, Method);       \
+#define OMNI_BENCHMARK_DECLARE_SIMPLE_F(BaseClass, Method)                                                             \
+    class BaseClass : public om_benchmark::BaseOmniFixture {};                                                         \
+    OMNI_BENCHMARK_PRIVATE_DECLARE_F(BaseClass, Method);                                                               \
     void BENCHMARK_PRIVATE_CONCAT_NAME(BaseClass, Method)::BenchmarkCase
 
 std::string ArgToS(bool arg);
@@ -101,10 +107,7 @@ public:
 
     virtual ~Arg() = default;
 
-    T GetValue(const benchmark::State &state)
-    {
-        return values.at(state.range(index));
-    }
+    T GetValue(const benchmark::State &state) { return values.at(state.range(index)); }
 
 private:
     std::vector<T> values;
@@ -112,10 +115,7 @@ private:
 
 class BaseOmniFixture : public benchmark::Fixture {
 protected:
-    virtual std::string MessageWhenSkip(const benchmark::State &state)
-    {
-        return "";
-    }
+    virtual std::string MessageWhenSkip(const benchmark::State &state) { return ""; }
 
     std::vector<BasicArg *> argList;
     std::vector<std::vector<int64_t>> ArgProducts();
@@ -123,18 +123,12 @@ protected:
     void SetUp(benchmark::State &state) override;
 };
 
-#define OMNI_BENCHMARK_DECLARE_OPERATOR_DEFAULT(BaseClass)                          \
-    OMNI_BENCHMARK_DECLARE_F(BaseClass, DefaultBenchmark)(benchmark::State & state) \
-    {                                                                               \
-        RunDefaultBenchmark(state);                                                 \
-    }                                                                               \
-    /* * NOLINT(readability-container-size-empty) * */                              \
+#define OMNI_BENCHMARK_DECLARE_OPERATOR_DEFAULT(BaseClass)                                                             \
+    OMNI_BENCHMARK_DECLARE_F(BaseClass, DefaultBenchmark)(benchmark::State & state) { RunDefaultBenchmark(state); }    \
+    /* * NOLINT(readability-container-size-empty) * */                                                                 \
     OMNI_BENCHMARK_DECLARE_R(BaseClass, DefaultBenchmark)->UseManualTime()->Unit(benchmark::kMillisecond)->Iterations(1)
 
-enum BaseFixtureGetOutputStrategy {
-    AFTER_ALL_INPUT_FINISHED = 0,
-    AFTER_EACH_INPUT_FINISHED = 1
-};
+enum BaseFixtureGetOutputStrategy { AFTER_ALL_INPUT_FINISHED = 0, AFTER_EACH_INPUT_FINISHED = 1 };
 
 using VectorBatchSupplier = std::function<omniruntime::vec::VectorBatch *()>;
 
@@ -144,10 +138,7 @@ protected:
 
     virtual std::vector<VectorBatchSupplier> createVecBatch(const benchmark::State &state) = 0;
 
-    virtual BaseFixtureGetOutputStrategy GetOutputStrategy()
-    {
-        return AFTER_ALL_INPUT_FINISHED;
-    }
+    virtual BaseFixtureGetOutputStrategy GetOutputStrategy() { return AFTER_ALL_INPUT_FINISHED; }
 
     void SetUp(benchmark::State &state) override;
 
@@ -169,10 +160,7 @@ protected:
 
     virtual omniruntime::vec::VectorBatch *createSingleVecBatch(const benchmark::State &state) = 0;
 
-    virtual BaseFixtureGetOutputStrategy GetOutputStrategy()
-    {
-        return AFTER_ALL_INPUT_FINISHED;
-    }
+    virtual BaseFixtureGetOutputStrategy GetOutputStrategy() { return AFTER_ALL_INPUT_FINISHED; }
 
     void SetUp(benchmark::State &state) override;
 
@@ -184,12 +172,9 @@ protected:
     omniruntime::op::OperatorFactory *operatorFactory;
 };
 
-#define OMNI_BENCHMARK_DECLARE_OPERATOR_LARGE(BaseClass)                            \
-    OMNI_BENCHMARK_DECLARE_F(BaseClass, DefaultBenchmark)(benchmark::State & state) \
-    {                                                                               \
-        RunDefaultBenchmark(state);                                                 \
-    }                                                                               \
-    /* * NOLINT(readability-container-size-empty) * */                              \
+#define OMNI_BENCHMARK_DECLARE_OPERATOR_LARGE(BaseClass)                                                               \
+    OMNI_BENCHMARK_DECLARE_F(BaseClass, DefaultBenchmark)(benchmark::State & state) { RunDefaultBenchmark(state); }    \
+    /* * NOLINT(readability-container-size-empty) * */                                                                 \
     OMNI_BENCHMARK_DECLARE_R(BaseClass, DefaultBenchmark)->UseManualTime()->Unit(benchmark::kMillisecond)
-}
+} // namespace om_benchmark
 #endif

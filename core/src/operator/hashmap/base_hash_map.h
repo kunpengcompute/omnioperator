@@ -1,54 +1,68 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2022-2024. All rights reserved.
+ * Copyright (c) 2022-2024 Huawei Technologies Co., Ltd. All rights reserved.
+ * The OmniOperator contributions to this file are licensed under Mulan PSL v2.
+ * You can use these contributions according to the terms and conditions of the
+ * Mulan PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ *
+ * This file has been modified for OmniOperator.
+ * The following third-party notices and license terms apply to the
+ * corresponding third-party portions.
+ *
+ * Copyright 2021-present StarRocks, Inc. All rights reserved.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * This file is based on code available under the Apache license here:
+ *   https://github.com/greg7mdp/parallel-hashmap/blob/master/parallel_hashmap/phmap.h
+ * ---------------------------------------------------------------------------
+ * Copyright (c) 2019, Gregory Popovitch - greg7mdp@gmail.com
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ *
+ * Includes work from abseil-cpp (https://github.com/abseil/abseil-cpp)
+ * with modifications.
+ *
+ * Copyright 2018 The Abseil Authors.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ * ---------------------------------------------------------------------------
  */
-// Copyright 2021-present StarRocks, Inc. All rights reserved.
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//     https://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-
-// This file is based on code available under the Apache license here:
-//   https://github.com/greg7mdp/parallel-hashmap/blob/master/parallel_hashmap/phmap.h
-// ---------------------------------------------------------------------------
-// Copyright (c) 2019, Gregory Popovitch - greg7mdp@gmail.com
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//     https://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-//
-// Includes work from abseil-cpp (https://github.com/abseil/abseil-cpp)
-// with modifications.
-//
-// Copyright 2018 The Abseil Authors.
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//     https://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
-// ---------------------------------------------------------------------------
 
 #ifndef OMNI_RUNTIME_BASE_HASH_MAP_H
 #define OMNI_RUNTIME_BASE_HASH_MAP_H
@@ -110,63 +124,36 @@ public:
 
     ~HashSlot() = default;
 
-    explicit HashSlot(const KeyType &keyParam)
-    {
-        kv.first = keyParam;
-    }
+    explicit HashSlot(const KeyType &keyParam) { kv.first = keyParam; }
 
-    explicit HashSlot(KeyType &&keyParam) : kv(std::move(keyParam), ValueType {}) {}
+    explicit HashSlot(KeyType &&keyParam) : kv(std::move(keyParam), ValueType{}) {}
 
-    HashSlot(HashSlot &&o) noexcept : kv(std::move(o.kv)), hashVal(o.hashVal)
-    {
-        o.hashVal = 0;
-    }
+    HashSlot(HashSlot &&o) noexcept : kv(std::move(o.kv)), hashVal(o.hashVal) { o.hashVal = 0; }
 
     HashSlot(const KeyType &key, const ValueType &value) : kv(key, value) {}
 
-    HashSlot &operator = (HashSlot &&o) noexcept
+    HashSlot &operator=(HashSlot &&o) noexcept
     {
         kv = std::move(o.kv);
         SetHashVal(o.GetHashVal());
         return *this;
     }
 
-    bool ALWAYS_INLINE  IsSameKey(const size_t &otherHashVal, const KeyType &key1)
-    {
-        return kv.first == key1;
-    }
+    bool ALWAYS_INLINE IsSameKey(const size_t &otherHashVal, const KeyType &key1) { return kv.first == key1; }
 
-    size_t GetHashVal() const
-    {
-        return hashVal;
-    }
+    size_t GetHashVal() const { return hashVal; }
 
-    void SetValue(const ValueType &value)
-    {
-        kv.second = value;
-    }
+    void SetValue(const ValueType &value) { kv.second = value; }
 
-    const KeyType &GetKey() const
-    {
-        return kv.first;
-    }
+    const KeyType &GetKey() const { return kv.first; }
 
-    ValueType &GetValue()
-    {
-        return kv.second;
-    }
+    ValueType &GetValue() { return kv.second; }
 
-    const ValueType &GetValue() const
-    {
-        return kv.second;
-    }
+    const ValueType &GetValue() const { return kv.second; }
 
-    void SetHashVal(const size_t hashValueIn)
-    {
-        hashVal = hashValueIn;
-    }
+    void SetHashVal(const size_t hashValueIn) { hashVal = hashValueIn; }
 
-    HashSlot &operator = (const HashSlot &o)
+    HashSlot &operator=(const HashSlot &o)
     {
         kv = o.kv;
         SetHashVal(o.GetHashVal());
@@ -205,10 +192,7 @@ public:
         return size;
     }
 
-    void Release(uint8_t *buffer, uint64_t size)
-    {
-        pool->Free((void *)buffer, size);
-    }
+    void Release(uint8_t *buffer, uint64_t size) { pool->Free((void *)buffer, size); }
 
 private:
     mem::Allocator *pool = nullptr;
@@ -220,32 +204,17 @@ public:
 
     ~InsertResult() = default;
 
-    bool IsInsert() const
-    {
-        return inserted;
-    }
+    bool IsInsert() const { return inserted; }
 
     // for copyable object use value itself, for only movable object use std::move(value)
-    void SetValue(const ValueType &value)
-    {
-        emplaceValue = value;
-    }
+    void SetValue(const ValueType &value) { emplaceValue = value; }
 
     // this interface will be used for only movable object
-    void SetValue(ValueType &&value)
-    {
-        emplaceValue = std::move(value);
-    }
+    void SetValue(ValueType &&value) { emplaceValue = std::move(value); }
 
-    const ValueType &GetValue() const
-    {
-        return emplaceValue;
-    }
+    const ValueType &GetValue() const { return emplaceValue; }
 
-    ValueType &GetValue()
-    {
-        return emplaceValue;
-    }
+    ValueType &GetValue() { return emplaceValue; }
 
 private:
     ValueType &emplaceValue;
@@ -257,10 +226,7 @@ public:
     static constexpr short enlargeThreshold = 23;
     static constexpr short expandFactoryOne = 1;
     static constexpr short expandFactoryTwo = 2;
-    explicit Grower(uint8_t degree) : degree(degree)
-    {
-        CalculateThreshold();
-    }
+    explicit Grower(uint8_t degree) : degree(degree) { CalculateThreshold(); }
 
     uint64_t GrowSize()
     {
@@ -269,15 +235,9 @@ public:
         return 1ULL << degree;
     }
 
-    uint64_t GetCurrentSize()
-    {
-        return 1ULL << degree;
-    }
+    uint64_t GetCurrentSize() { return 1ULL << degree; }
 
-    uint64_t GetThreshHold()
-    {
-        return threshold;
-    }
+    uint64_t GetThreshHold() { return threshold; }
 
     ~Grower() = default;
 
@@ -303,18 +263,13 @@ struct OutputState {
 
     explicit OutputState(uint32_t outputHashmapPos = 0, uint32_t hasBeenOutputNum = 0)
         : outputHashmapPos(outputHashmapPos), hasBeenOutputNum(hasBeenOutputNum)
-    {}
+    {
+    }
 };
 
-ALWAYS_INLINE static uint32_t CountTrailingZerosNonZero64(uint64_t n)
-{
-    return __builtin_ctzll(n);
-}
+ALWAYS_INLINE static uint32_t CountTrailingZerosNonZero64(uint64_t n) { return __builtin_ctzll(n); }
 
-ALWAYS_INLINE static uint32_t CountTrailingZerosNonZero32(uint32_t n)
-{
-    return __builtin_ctz(n);
-}
+ALWAYS_INLINE static uint32_t CountTrailingZerosNonZero32(uint32_t n) { return __builtin_ctz(n); }
 
 template <typename T> ALWAYS_INLINE uint32_t TrailingZeros(T x)
 {
@@ -338,47 +293,26 @@ template <class T, int SignificantBits, int Shift = 0> class BitMask {
 public:
     explicit BitMask(T mask) : mask_(mask) {}
 
-    BitMask &operator ++ ()
+    BitMask &operator++()
     {
         mask_ &= (mask_ - 1);
         return *this;
     }
 
-    explicit operator bool() const
-    {
-        return mask_ != 0;
-    }
+    explicit operator bool() const { return mask_ != 0; }
 
-    uint32_t operator*() const
-    {
-        return LowestBitSet();
-    }
+    uint32_t operator*() const { return LowestBitSet(); }
 
-    uint32_t LowestBitSet() const
-    {
-        return TrailingZeros(mask_) >> Shift;
-    }
+    uint32_t LowestBitSet() const { return TrailingZeros(mask_) >> Shift; }
 
-    BitMask begin() const
-    {
-        return *this;
-    }
+    BitMask begin() const { return *this; }
 
-    BitMask end() const
-    {
-        return BitMask(0);
-    }
+    BitMask end() const { return BitMask(0); }
 
 private:
-    friend bool operator == (const BitMask &left, const BitMask &right)
-    {
-        return left.mask_ == right.mask_;
-    }
+    friend bool operator==(const BitMask &left, const BitMask &right) { return left.mask_ == right.mask_; }
 
-    friend bool operator != (const BitMask &left, const BitMask &right)
-    {
-        return left.mask_ != right.mask_;
-    }
+    friend bool operator!=(const BitMask &left, const BitMask &right) { return left.mask_ != right.mask_; }
 
     T mask_;
 };
@@ -387,15 +321,9 @@ static const uint32_t SHIFT_DISTANCE_7 = 7;
 using ctrl_t = signed char;
 using h2_t = uint8_t;
 
-ALWAYS_INLINE static size_t H1(size_t hashVal)
-{
-    return (hashVal >> SHIFT_DISTANCE_7);
-}
+ALWAYS_INLINE static size_t H1(size_t hashVal) { return (hashVal >> SHIFT_DISTANCE_7); }
 
-ALWAYS_INLINE static h2_t H2(size_t hashVal)
-{
-    return (h2_t)(ctrl_t)(hashVal & 0x7F);
-}
+ALWAYS_INLINE static h2_t H2(size_t hashVal) { return (h2_t)(ctrl_t)(hashVal & 0x7F); }
 
 enum Ctrl : ctrl_t {
     kEmpty = -128, // 0b10000000 or 0x80
@@ -403,9 +331,7 @@ enum Ctrl : ctrl_t {
 };
 
 struct Group {
-    enum {
-        kWidth = 16
-    }; // the number of slots per group
+    enum { kWidth = 16 }; // the number of slots per group
 };
 
 template <size_t Width> class ProbeSeq {
@@ -416,15 +342,9 @@ public:
         offset_ = hashVal & mask_;
     }
 
-    ALWAYS_INLINE size_t GetOffset() const
-    {
-        return offset_;
-    }
+    ALWAYS_INLINE size_t GetOffset() const { return offset_; }
 
-    ALWAYS_INLINE size_t GetOffset(size_t i) const
-    {
-        return (offset_ + i) & mask_;
-    }
+    ALWAYS_INLINE size_t GetOffset(size_t i) const { return (offset_ + i) & mask_; }
 
     ALWAYS_INLINE void GetNext()
     {
@@ -433,10 +353,7 @@ public:
         offset_ &= mask_;
     }
 
-    ALWAYS_INLINE size_t GetIndex() const
-    {
-        return index_;
-    }
+    ALWAYS_INLINE size_t GetIndex() const { return index_; }
 
 private:
     size_t mask_;
@@ -453,8 +370,8 @@ private:
  * @tparam Allocator memory allocator
  */
 template <typename KeyType, typename ValueType, typename HashType, typename GrowStrategy, typename Allocator,
-    std::enable_if_t<std::is_move_constructible_v<KeyType> && std::is_move_constructible_v<ValueType> &&
-    (std::is_move_assignable_v<ValueType> || std::is_copy_assignable_v<ValueType>)>* = nullptr>
+          std::enable_if_t<std::is_move_constructible_v<KeyType> && std::is_move_constructible_v<ValueType> &&
+                           (std::is_move_assignable_v<ValueType> || std::is_copy_assignable_v<ValueType>)> * = nullptr>
 class BaseHashMap {
 public:
     using Slot = HashSlot<KeyType, ValueType>;
@@ -464,10 +381,7 @@ public:
     using Values = ValueType;
 
 public:
-    BaseHashMap(uint8_t initDegree = defaultDegreeSize) : grower(initDegree)
-    {
-        InitSlots(grower.GetCurrentSize());
-    }
+    BaseHashMap(uint8_t initDegree = defaultDegreeSize) : grower(initDegree) { InitSlots(grower.GetCurrentSize()); }
 
     ALWAYS_INLINE void InitSlots(uint64_t newCapacity)
     {
@@ -484,28 +398,22 @@ public:
 
     BaseHashMap(const BaseHashMap &) = delete;
 
-    BaseHashMap &operator = (const BaseHashMap &) = delete;
+    BaseHashMap &operator=(const BaseHashMap &) = delete;
 
-    BaseHashMap &operator = (BaseHashMap &&) = delete;
+    BaseHashMap &operator=(BaseHashMap &&) = delete;
 
     BaseHashMap(BaseHashMap &&o) = delete;
 
-    bool HasNullCell() const
-    {
-        return nullSlot != nullptr;
-    }
+    bool HasNullCell() const { return nullSlot != nullptr; }
 
-    size_t GetElementsSize() const
-    {
-        return elementsSize;
-    }
+    size_t GetElementsSize() const { return elementsSize; }
 
     /**
      * Find Matched Join Position
      * Note: We use the second element of InsertResult to indicate whether to find the matched position or not.
      */
     template <typename T,
-        std::enable_if_t<std::is_same_v<std::remove_reference_t<std::remove_cv_t<T>>, KeyType>>* = nullptr>
+              std::enable_if_t<std::is_same_v<std::remove_reference_t<std::remove_cv_t<T>>, KeyType>> * = nullptr>
     ALWAYS_INLINE InsertResult<ValueType> FindMatchPosition(T &&key)
     {
         auto hashValue = CalculateHash(key);
@@ -526,7 +434,7 @@ public:
      * value reference.
      */
     template <typename T,
-        std::enable_if_t<std::is_same_v<std::remove_reference_t<std::remove_cv_t<T>>, KeyType>>* = nullptr>
+              std::enable_if_t<std::is_same_v<std::remove_reference_t<std::remove_cv_t<T>>, KeyType>> * = nullptr>
     InsertResult<ValueType> Emplace(T &&key)
     {
         if (NeedRehash()) {
@@ -581,10 +489,10 @@ public:
         if (nullSlot == nullptr) {
             ++elementsSize;
             allocator.Allocate(sizeof(Slot), reinterpret_cast<uint8_t **>(&nullSlot));
-            new (nullSlot)Slot(std::forward<T>(key));
-            return InsertResult<ValueType>{ nullSlot->GetValue(), true };
+            new (nullSlot) Slot(std::forward<T>(key));
+            return InsertResult<ValueType>{nullSlot->GetValue(), true};
         } else {
-            return InsertResult<ValueType>{ nullSlot->GetValue(), false };
+            return InsertResult<ValueType>{nullSlot->GetValue(), false};
         }
     }
 
@@ -642,16 +550,10 @@ public:
         }
     }
 
-    size_t CalculateHash(const KeyType &key)
-    {
-        return hasher(key);
-    }
+    size_t CalculateHash(const KeyType &key) { return hasher(key); }
 
     // get the number of hash keys
-    uint64_t GetElementsSize()
-    {
-        return elementsSize;
-    }
+    uint64_t GetElementsSize() { return elementsSize; }
 
     ~BaseHashMap()
     {
@@ -687,7 +589,7 @@ public:
     class HashmapIteratorOutput {
     public:
         HashmapIteratorOutput(BaseHashMap<KeyType, ValueType, HashType, GrowStrategy, Allocator> *mapPtr, uint32_t pos,
-            uint32_t hasBeenOutputCount, ctrl_t *identifiers)
+                              uint32_t hasBeenOutputCount, ctrl_t *identifiers)
             : hashMapPtr(mapPtr)
         {
             remainSlot = hashMapPtr->GetElementsSize() - (hashMapPtr->HasNullCell() ? 1 : 0) - hasBeenOutputCount;
@@ -696,8 +598,8 @@ public:
             this->pos = pos;
         }
 
-        template <class Func, class NullFunc> OutputState HandleElements(uint32_t expectSize, Func func,
-            NullFunc nullFunc)
+        template <class Func, class NullFunc>
+        OutputState HandleElements(uint32_t expectSize, Func func, NullFunc nullFunc)
         {
             uint32_t remainHandleSize = expectSize;
             while (remainSlot && remainHandleSize) {
@@ -736,10 +638,7 @@ public:
             }
         }
 
-        void MoveToNext()
-        {
-            ++pos;
-        }
+        void MoveToNext() { ++pos; }
     };
 
     HashmapIteratorOutput GetOutputMachine(uint32_t pos = 0, uint32_t hasBeenOutputCount = 0)
@@ -788,30 +687,24 @@ private:
         allocator.Release(oldIdentifiersAddress, sizeof(ctrl_t) * (oldCapacity + Group::kWidth));
     }
 
-    bool NeedRehash()
-    {
-        return elementsSize > grower.GetThreshHold();
-    }
+    bool NeedRehash() { return elementsSize > grower.GetThreshHold(); }
 
-    static bool IsEmptyOrDeleted(ctrl_t c)
-    {
-        return c < kSentinel;
-    }
+    static bool IsEmptyOrDeleted(ctrl_t c) { return c < kSentinel; }
 
-    template <size_t kWidth>
-    ProbeSeq<kWidth> Probe(size_t hashVal) const
+    template <size_t kWidth> ProbeSeq<kWidth> Probe(size_t hashVal) const
     {
         return ProbeSeq<kWidth>(H1(hashVal), capacity - 1);
     }
 
-    size_t FindPosition(const KeyType& key, size_t hashValue, bool& inserted)
+    size_t FindPosition(const KeyType &key, size_t hashValue, bool &inserted)
     {
         auto seq = Probe<Group::kWidth>(hashValue);
         auto hashValueH2 = static_cast<ctrl_t>(H2(hashValue));
         __builtin_prefetch(identifiers + seq.GetOffset(), 0, 3);
         while (identifiers[seq.GetOffset()] != kEmpty) {
             __builtin_prefetch(identifiers + seq.GetOffset() + Group::kWidth, 0, 3);
-            auto maskIter = FindMatchNibbles<ctrl_t, Group::kWidth>(static_cast<ctrl_t>(hashValueH2), identifiers + seq.GetOffset());
+            auto maskIter = FindMatchNibbles<ctrl_t, Group::kWidth>(static_cast<ctrl_t>(hashValueH2),
+                                                                    identifiers + seq.GetOffset());
             // Traverse all the keys which match the low 7 bit hash
             while (maskIter.HasNext()) {
                 auto v = maskIter.Next();
@@ -866,10 +759,9 @@ private:
 
     static ctrl_t *EmptyGroup()
     {
-        alignas(16) static constexpr ctrl_t empty_group[] = {
-            kSentinel, kEmpty, kEmpty, kEmpty, kEmpty, kEmpty, kEmpty, kEmpty,
-            kEmpty,    kEmpty, kEmpty, kEmpty, kEmpty, kEmpty, kEmpty, kEmpty
-        };
+        alignas(16) static constexpr ctrl_t empty_group[] = {kSentinel, kEmpty, kEmpty, kEmpty, kEmpty, kEmpty,
+                                                             kEmpty,    kEmpty, kEmpty, kEmpty, kEmpty, kEmpty,
+                                                             kEmpty,    kEmpty, kEmpty, kEmpty};
         return const_cast<ctrl_t *>(empty_group);
     }
 
@@ -888,6 +780,6 @@ private:
 
 template <typename KeyType, typename ValueType>
 using DefaultHashMap = BaseHashMap<KeyType, ValueType, GroupbyHashCalculator<KeyType>, Grower, OmniHashmapAllocator>;
-}
-}
+} // namespace op
+} // namespace omniruntime
 #endif // OMNI_RUNTIME_BASE_HASH_MAP_H

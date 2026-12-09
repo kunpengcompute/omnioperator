@@ -1,7 +1,20 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2021-2023. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ */
+
+/*
  * Description: Type Util Class
  */
+
 #ifndef __TEST_UTIL_H__
 #define __TEST_UTIL_H__
 
@@ -27,14 +40,14 @@ using namespace omniruntime::expressions;
 bool VecBatchMatch(vec::VectorBatch *outputPages, vec::VectorBatch *expectPage);
 
 bool VecBatchesIgnoreOrderMatch(std::vector<omniruntime::vec::VectorBatch *> &resultBatches,
-    std::vector<omniruntime::vec::VectorBatch *> &expectedBatches);
+                                std::vector<omniruntime::vec::VectorBatch *> &expectedBatches);
 
 bool ColumnMatch(vec::BaseVector *actualColumn, vec::BaseVector *expectColumn);
 
 vec::VectorBatch *CreateVectorBatch(const type::DataTypes &types, int32_t rowCount, ...);
 
-vec::VectorBatch *CreateArrayVectorBatch(const DataTypes &types, std::vector<int32_t> &offsets,
-                                             int32_t dataSize, int32_t elementSize, ...);
+vec::VectorBatch *CreateArrayVectorBatch(const DataTypes &types, std::vector<int32_t> &offsets, int32_t dataSize,
+                                         int32_t elementSize, ...);
 std::vector<std::shared_ptr<vec::BaseVector>> CreateVectors(const type::DataTypes &types, int32_t rowCount, ...);
 
 omniruntime::vec::BaseVector *CreateVector(type::DataType &dataType, int32_t rowCount, va_list &args);
@@ -79,7 +92,7 @@ vec::BaseVector *DictionaryVectorSlice(vec::BaseVector *vector, int32_t offset, 
     using T = typename type::NativeType<typeId>::type;
     if constexpr (std::is_same_v<T, std::string_view>) {
         return reinterpret_cast<vec::Vector<vec::DictionaryContainer<std::string_view>> *>(vector)->Slice(offset,
-            length);
+                                                                                                          length);
     } else {
         return reinterpret_cast<vec::Vector<vec::DictionaryContainer<T>> *>(vector)->Slice(offset, length);
     }
@@ -91,7 +104,7 @@ vec::BaseVector *FlatVectorSlice(vec::BaseVector *vector, int32_t offset, int32_
     using T = typename type::NativeType<typeId>::type;
     if constexpr (std::is_same_v<T, std::string_view>) {
         return reinterpret_cast<vec::Vector<vec::LargeStringContainer<std::string_view>> *>(vector)->Slice(offset,
-            length);
+                                                                                                           length);
     } else {
         return reinterpret_cast<vec::Vector<T> *>(vector)->Slice(offset, length);
     }
@@ -106,20 +119,20 @@ omniruntime::vec::VectorBatch *DuplicateVectorBatch(omniruntime::vec::VectorBatc
 void FreeVecBatches(vec::VectorBatch **vecBatches, int32_t vecBatchCount);
 
 void AssertVecBatchEquals(omniruntime::vec::VectorBatch *vectorBatch, int32_t expectedVecCount,
-    int32_t expectedRowCount, ...);
+                          int32_t expectedRowCount, ...);
 void AssertDoubleVectorEquals(omniruntime::vec::BaseVector *vector, double *expectedValues);
 void AssertVarcharVectorEquals(omniruntime::vec::BaseVector *vector, std::string *expectedValues);
 
 vec::BaseVector *CreateDictionaryVector(omniruntime::type::DataType &dataType, int32_t rowCount, int32_t *ids,
-    int32_t idsCount, ...);
+                                        int32_t idsCount, ...);
 
 template <type::DataTypeId typeId>
 vec::BaseVector *CreateDictionary(vec::BaseVector *vector, int32_t *ids, int32_t size)
 {
     using T = typename type::NativeType<typeId>::type;
     if constexpr (std::is_same_v<T, std::string_view>) {
-        return vec::VectorHelper::CreateStringDictionary(ids, size,
-            reinterpret_cast<vec::Vector<vec::LargeStringContainer<std::string_view>> *>(vector));
+        return vec::VectorHelper::CreateStringDictionary(
+            ids, size, reinterpret_cast<vec::Vector<vec::LargeStringContainer<std::string_view>> *>(vector));
     } else {
         return vec::VectorHelper::CreateDictionary(ids, size, reinterpret_cast<vec::Vector<T> *>(vector));
     }
@@ -137,7 +150,6 @@ template <typename T, typename E> void AssertVectorEquals(T *vector, E *expected
 
 omniruntime::op::Operator *CreateTestOperator(omniruntime::op::OperatorFactory *operatorFactory);
 
-
 template <typename T> void AssertVectorEquals(vec::BaseVector *vector, T *expectedValues)
 {
     for (int32_t i = 0; i < vector->GetSize(); i++) {
@@ -151,13 +163,14 @@ template <typename T> void AssertVectorEquals(vec::BaseVector *vector, T *expect
 vec::BaseVector *CreateVarcharVector(std::string *values, int32_t length);
 
 omniruntime::expressions::FuncExpr *GetFuncExpr(const std::string &funcName,
-    std::vector<omniruntime::expressions::Expr *> args, omniruntime::expressions::DataTypePtr returnType);
+                                                std::vector<omniruntime::expressions::Expr *> args,
+                                                omniruntime::expressions::DataTypePtr returnType);
 
 void AssertStringEquals(std::vector<std::string> &expected, std::vector<uint8_t *> &result,
-    std::vector<int32_t> &outLen);
+                        std::vector<int32_t> &outLen);
 
 void AssertStringEquals(std::vector<std::string> &expected, int32_t offset, int32_t rowCnt,
-    std::vector<uint8_t *> &result, std::vector<int32_t> &outLen);
+                        std::vector<uint8_t *> &result, std::vector<int32_t> &outLen);
 
 void AssertIntEquals(std::vector<int32_t> &expected, std::vector<int32_t> &result);
 
@@ -189,16 +202,16 @@ int32_t DecodeFetchFlag(int32_t resultCode);
 
 template <typename D, typename V>
 bool CompareUnorderedRows(vec::BaseVector *resultVector, vec::BaseVector *expectedVector,
-    const double error = DBL_EPSILON);
+                          const double error = DBL_EPSILON);
 
 bool CompareUnorderedRowsContainer(vec::ContainerVector *resultContainerVector,
-    vec::ContainerVector *expectedContainerVector, const double error = DBL_EPSILON);
+                                   vec::ContainerVector *expectedContainerVector, const double error = DBL_EPSILON);
 
 bool ColumnMatchIgnoreOrder(vec::BaseVector *resultVector, vec::BaseVector *expectedVector,
-    const double error = DBL_EPSILON);
+                            const double error = DBL_EPSILON);
 
 bool VecBatchMatchIgnoreOrder(vec::VectorBatch *resultBatch, vec::VectorBatch *expectedBatch,
-    const double error = DBL_EPSILON);
+                              const double error = DBL_EPSILON);
 
 class Timer {
 public:
@@ -246,15 +259,9 @@ public:
         std::cout << title << " \t: wall " << wallElapsed << " \tcpu " << cpuElapsed << std::endl;
     }
 
-    double GetWallElapse()
-    {
-        return wallElapsed;
-    }
+    double GetWallElapse() { return wallElapsed; }
 
-    double GetCpuElapse()
-    {
-        return cpuElapsed;
-    }
+    double GetCpuElapse() { return cpuElapsed; }
 
     void Reset()
     {
@@ -273,5 +280,5 @@ private:
     struct timespec wallEnd;
     const char *title;
 };
-}
+} // namespace omniruntime::TestUtil
 #endif // __TEST_UTIL_H__

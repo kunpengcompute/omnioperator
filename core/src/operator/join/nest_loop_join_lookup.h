@@ -1,11 +1,20 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2020-2020. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
  */
+
 /*
- * @Copyright: Copyright (c) Huawei Technologies Co., Ltd. 2024-2024. All rights
- * reserved.
  * @Description: lookup join implementations
  */
+
 #ifndef __NEST_LOOP_JOIN_LOOKUP_H__
 #define __NEST_LOOP_JOIN_LOOKUP_H__
 
@@ -23,18 +32,19 @@ namespace omniruntime {
 namespace op {
 class NestLoopJoinLookupOperatorFactory : public OperatorFactory {
 public:
-    static NestLoopJoinLookupOperatorFactory *CreateNestLoopJoinLookupOperatorFactory(JoinType &joinTypePtr,
-        DataTypes &probeTypesPtr, int32_t *probeOutputColsPtr, int32_t probeOutputColsCount, Expr *filterExpr,
-        int64_t buildOperatorFactoryAddr, OverflowConfig *overflowConfig);
+    static NestLoopJoinLookupOperatorFactory *
+    CreateNestLoopJoinLookupOperatorFactory(JoinType &joinTypePtr, DataTypes &probeTypesPtr,
+                                            int32_t *probeOutputColsPtr, int32_t probeOutputColsCount, Expr *filterExpr,
+                                            int64_t buildOperatorFactoryAddr, OverflowConfig *overflowConfig);
 
-    static NestLoopJoinLookupOperatorFactory *CreateNestLoopJoinLookupOperatorFactory(
-        std::shared_ptr<const NestedLoopJoinNode> planNode,
-        NestedLoopJoinBuildOperatorFactory* builderOperatorFactory,
-        const config::QueryConfig &queryConfig);
+    static NestLoopJoinLookupOperatorFactory *
+    CreateNestLoopJoinLookupOperatorFactory(std::shared_ptr<const NestedLoopJoinNode> planNode,
+                                            NestedLoopJoinBuildOperatorFactory *builderOperatorFactory,
+                                            const config::QueryConfig &queryConfig);
 
     NestLoopJoinLookupOperatorFactory(JoinType joinType, DataTypes probeTypes, int32_t *probeOutputCols,
-        int32_t probeOutputColsCount, Filter *filter, DataTypes joinedTypes, int64_t buildOpFactoryAddr,
-        OverflowConfig *overflowConfig);
+                                      int32_t probeOutputColsCount, Filter *filter, DataTypes joinedTypes,
+                                      int64_t buildOpFactoryAddr, OverflowConfig *overflowConfig);
 
     ~NestLoopJoinLookupOperatorFactory() override;
 
@@ -52,8 +62,8 @@ private:
 class NestLoopJoinLookupOperator : public Operator {
 public:
     NestLoopJoinLookupOperator(JoinType joinType, std::vector<int32_t> &probeOutputCols, Filter *filter,
-        DataTypes probeTypes, VectorBatch *buildVectorBatch, DataTypes buildTypes,
-        std::vector<int32_t> &buildOutputCols, DataTypes joinedTypes);
+                               DataTypes probeTypes, VectorBatch *buildVectorBatch, DataTypes buildTypes,
+                               std::vector<int32_t> &buildOutputCols, DataTypes joinedTypes);
 
     ~NestLoopJoinLookupOperator() override;
 

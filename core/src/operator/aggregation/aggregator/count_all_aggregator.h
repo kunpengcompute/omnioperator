@@ -1,7 +1,20 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2021-2023. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ */
+
+/*
  * Description: Count aggregate
  */
+
 #ifndef OMNI_RUNTIME_COUNT_ALL_AGGREGATOR_H
 #define OMNI_RUNTIME_COUNT_ALL_AGGREGATOR_H
 
@@ -14,17 +27,19 @@ public:
     ~CountAllAggregator() override = default;
 
     static std::unique_ptr<Aggregator> Create(const DataTypes &inputTypes, const DataTypes &outputTypes,
-        std::vector<int32_t> &channels, bool inRaw, bool outPartial, bool isOverflowAsNull)
+                                              std::vector<int32_t> &channels, bool inRaw, bool outPartial,
+                                              bool isOverflowAsNull)
     {
         if constexpr (OUT_ID != OMNI_LONG) {
             LogError("Error in count all aggregator: Expecting long output type. Got %s",
-                TypeUtil::TypeToStringLog(OUT_ID).c_str());
+                     TypeUtil::TypeToStringLog(OUT_ID).c_str());
             return nullptr;
         }
         // OUT_ID == OMNI_LONG
         if (!inRaw && IN_ID != OMNI_LONG) {
-            LogError("Error in count all aggregator: Expecting long intput type for partial input. Got %s",
-                TypeUtil::TypeToStringLog(IN_ID).c_str());
+            LogError("Error in count all aggregator: Expecting long intput type " // codespell:ignore intput
+                     "for partial input. Got %s",
+                     TypeUtil::TypeToStringLog(IN_ID).c_str());
             return nullptr;
         } else {
             if (!TypedAggregator::CheckTypes("count all", inputTypes, outputTypes, IN_ID, OUT_ID)) {
@@ -36,7 +51,7 @@ public:
     }
 
     void ProcessAlignAggSchema(VectorBatch *result, BaseVector *originVector,
-        const std::shared_ptr<NullsHelper> nullMap, const bool aggFilter) override
+                               const std::shared_ptr<NullsHelper> nullMap, const bool aggFilter) override
     {
         int rowCount = result->GetRowCount();
         auto countVector = reinterpret_cast<Vector<int64_t> *>(VectorHelper::CreateFlatVector(OMNI_LONG, rowCount));
@@ -48,13 +63,15 @@ public:
 
 protected:
     CountAllAggregator(const DataTypes &outputTypes, std::vector<int32_t> &channels, const bool inputRaw,
-        const bool outputPartial, const bool isOverflowAsNull)
+                       const bool outputPartial, const bool isOverflowAsNull)
         : CountColumnAggregator<IN_ID, OUT_ID>(OMNI_AGGREGATION_TYPE_COUNT_ALL, outputTypes, channels, inputRaw,
-        outputPartial, isOverflowAsNull)
-    {}
+                                               outputPartial, isOverflowAsNull)
+    {
+    }
 
     virtual ALWAYS_INLINE BaseVector *GetVector(VectorBatch *vectorBatch, const int32_t rowOffset,
-        const int32_t rowCount,  std::shared_ptr<NullsHelper> *nullMap, const size_t channelIdx) override
+                                                const int32_t rowCount, std::shared_ptr<NullsHelper> *nullMap,
+                                                const size_t channelIdx) override
     {
         if (CountColumnAggregator<IN_ID, OUT_ID>::inputRaw) {
             *nullMap = nullptr;
@@ -64,6 +81,6 @@ protected:
         }
     }
 };
-}
-}
+} // namespace op
+} // namespace omniruntime
 #endif // OMNI_RUNTIME_COUNT_ALL_AGGREGATOR_H

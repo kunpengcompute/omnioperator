@@ -1,7 +1,20 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2021-2023. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ */
+
+/*
  * Description: Count aggregate
  */
+
 #pragma once
 #include "typed_aggregator.h"
 
@@ -20,7 +33,7 @@ inline uint8_t AddMask(NullsHelper &nullMap, const size_t length, const uint8_t 
 }
 
 inline uint8_t AddDictMask(NullsHelper &nullMap, const size_t length, const uint8_t *__restrict maskPtr,
-    const int32_t *__restrict indexMap)
+                           const int32_t *__restrict indexMap)
 {
     uint8_t nonZero = 0;
     for (size_t i = 0; i < length; ++i) {
@@ -34,7 +47,7 @@ inline uint8_t AddDictMask(NullsHelper &nullMap, const size_t length, const uint
 // mask nullable, agg vec not null OR
 // mask not null, agg vec nullable: in this case maskNullMap is actually agg vec nullMap
 inline uint8_t AddMask(NullsHelper &nullMap, const size_t length, const uint8_t *__restrict maskPtr,
-    const NullsHelper &maskNullMap)
+                       const NullsHelper &maskNullMap)
 {
     uint8_t nonZero = 0;
     for (size_t i = 0; i < length; ++i) {
@@ -46,7 +59,7 @@ inline uint8_t AddMask(NullsHelper &nullMap, const size_t length, const uint8_t 
 }
 
 inline uint8_t AddDictMask(NullsHelper &nullMap, const size_t length, const uint8_t *__restrict maskPtr,
-    const NullsHelper &maskNullMap, const int32_t *__restrict indexMap)
+                           const NullsHelper &maskNullMap, const int32_t *__restrict indexMap)
 {
     uint8_t nonZero = 0;
     for (size_t i = 0; i < length; ++i) {
@@ -59,7 +72,7 @@ inline uint8_t AddDictMask(NullsHelper &nullMap, const size_t length, const uint
 
 // mask nullable, agg vec nullable
 inline uint8_t AddMask(NullsHelper &nullMap, const size_t length, const uint8_t *__restrict maskPtr,
-    const NullsHelper &maskNullMap, const NullsHelper &vecNullMap)
+                       const NullsHelper &maskNullMap, const NullsHelper &vecNullMap)
 {
     uint8_t nonZero = 0;
     for (size_t i = 0; i < length; ++i) {
@@ -71,7 +84,8 @@ inline uint8_t AddMask(NullsHelper &nullMap, const size_t length, const uint8_t 
 }
 
 inline uint8_t AddDictMask(NullsHelper &nullMap, const size_t length, const uint8_t *__restrict maskPtr,
-    const NullsHelper &maskNullMap, const NullsHelper &vecNullMap, const int32_t *__restrict indexMap)
+                           const NullsHelper &maskNullMap, const NullsHelper &vecNullMap,
+                           const int32_t *__restrict indexMap)
 {
     uint8_t nonZero = 0;
     for (size_t i = 0; i < length; ++i) {
@@ -92,7 +106,7 @@ public:
     }
 
     void ProcessGroup(AggregateState *state, VectorBatch *vectorBatch, const int32_t rowOffset,
-        const int32_t rowCount) override
+                      const int32_t rowCount) override
     {
         const std::shared_ptr<NullsHelper> nullMap = GenerateNullMap(vectorBatch, rowOffset, rowCount);
         if (nullMap == nullptr) {
@@ -109,7 +123,7 @@ public:
     }
 
     void ProcessGroupFilter(AggregateState *state, VectorBatch *vectorBatch, const int32_t rowOffset,
-        const int32_t filterIndex) override
+                            const int32_t filterIndex) override
     {
         int32_t rowCount = vectorBatch->GetRowCount();
         std::shared_ptr<NullsHelper> nullMap = GenerateNullMap(vectorBatch, rowOffset, rowCount);
@@ -150,7 +164,7 @@ public:
     }
 
     void ProcessGroup(std::vector<AggregateState *> &rowStates, VectorBatch *vectorBatch,
-        const int32_t rowOffset) override
+                      const int32_t rowOffset) override
     {
         const size_t rowCount = rowStates.size();
         const std::shared_ptr<NullsHelper> nullMap = GenerateNullMap(vectorBatch, rowOffset, rowCount);
@@ -168,7 +182,7 @@ public:
     }
 
     void ProcessGroupFilter(std::vector<AggregateState *> &rowStates, const size_t aggIdx, VectorBatch *vectorBatch,
-        const int32_t filterStart, const int32_t rowOffset) override
+                            const int32_t filterStart, const int32_t rowOffset) override
     {
         const size_t rowCount = rowStates.size();
         std::shared_ptr<NullsHelper> nullMap = GenerateNullMap(vectorBatch, rowOffset, rowCount);
@@ -213,20 +227,11 @@ public:
         realAggregator->SetStateOffset(offset);
     }
 
-    size_t GetStateSize() override
-    {
-        return realAggregator->GetStateSize();
-    }
+    size_t GetStateSize() override { return realAggregator->GetStateSize(); }
 
-    void InitState(AggregateState *state) override
-    {
-        realAggregator->InitState(state);
-    }
+    void InitState(AggregateState *state) override { realAggregator->InitState(state); }
 
-    void InitStates(std::vector<AggregateState *> &groupStates) override
-    {
-        realAggregator->InitStates(groupStates);
-    }
+    void InitStates(std::vector<AggregateState *> &groupStates) override { realAggregator->InitStates(groupStates); }
 
     void ExtractValuesForSpill(std::vector<AggregateState *> &groupStates, std::vector<BaseVector *> &vectors) override
     {
@@ -239,51 +244,30 @@ public:
     }
 
     void ExtractValuesBatch(std::vector<AggregateState *> &groupStates, std::vector<BaseVector *> &vectors,
-        int32_t rowOffset, int32_t rowCount) override
+                            int32_t rowOffset, int32_t rowCount) override
     {
         realAggregator->ExtractValuesBatch(groupStates, vectors, rowOffset, rowCount);
     }
 
     void ProcessAlignAggSchema(VectorBatch *result, BaseVector *originVector,
-        const std::shared_ptr<NullsHelper> nullMap, const bool aggFilter) override
+                               const std::shared_ptr<NullsHelper> nullMap, const bool aggFilter) override
     {
         realAggregator->ProcessAlignAggSchema(result, originVector, nullMap, aggFilter);
     }
 
-    bool IsInputRaw() const override
-    {
-        return realAggregator->IsInputRaw();
-    }
+    bool IsInputRaw() const override { return realAggregator->IsInputRaw(); }
 
-    bool IsOutputPartial() const override
-    {
-        return realAggregator->IsOutputPartial();
-    }
+    bool IsOutputPartial() const override { return realAggregator->IsOutputPartial(); }
 
-    bool IsOverflowAsNull() const override
-    {
-        return realAggregator->IsOverflowAsNull();
-    }
+    bool IsOverflowAsNull() const override { return realAggregator->IsOverflowAsNull(); }
 
-    FunctionType GetType() const override
-    {
-        return realAggregator->GetType();
-    }
+    FunctionType GetType() const override { return realAggregator->GetType(); }
 
-    const DataTypes &GetInputTypes() const override
-    {
-        return realAggregator->GetInputTypes();
-    }
+    const DataTypes &GetInputTypes() const override { return realAggregator->GetInputTypes(); }
 
-    const DataTypes &GetOutputTypes() const override
-    {
-        return realAggregator->GetOutputTypes();
-    }
+    const DataTypes &GetOutputTypes() const override { return realAggregator->GetOutputTypes(); }
 
-    const std::vector<int32_t> &GetInputChannels() const override
-    {
-        return realAggregator->GetInputChannels();
-    }
+    const std::vector<int32_t> &GetInputChannels() const override { return realAggregator->GetInputChannels(); }
 
     static std::unique_ptr<Aggregator> Create(int32_t maskColumnId, std::unique_ptr<Aggregator> realAggregator)
     {
@@ -294,8 +278,8 @@ public:
 protected:
     TypedMaskColAggregator(int32_t maskColumnId, std::unique_ptr<Aggregator> realAggregator)
         : TypedAggregator(realAggregator->GetType(), realAggregator->GetInputTypes(), realAggregator->GetOutputTypes(),
-        realAggregator->GetInputChannels(), realAggregator->IsInputRaw(), realAggregator->IsOutputPartial(),
-        realAggregator->IsOverflowAsNull()),
+                          realAggregator->GetInputChannels(), realAggregator->IsInputRaw(),
+                          realAggregator->IsOutputPartial(), realAggregator->IsOverflowAsNull()),
           maskColumnId(maskColumnId)
     {
         this->realAggregator =
@@ -303,20 +287,23 @@ protected:
     }
 
     void ProcessSingleInternal(AggregateState *state, BaseVector *vector, const int32_t rowOffset,
-        const int32_t rowCount, const std::shared_ptr<NullsHelper> nullMap)
-    {}
+                               const int32_t rowCount, const std::shared_ptr<NullsHelper> nullMap)
+    {
+    }
 
     void ProcessGroupInternal(std::vector<AggregateState *> &rowStates, BaseVector *vector, const int32_t rowOffset,
-        const std::shared_ptr<NullsHelper> nullMap)
-    {}
+                              const std::shared_ptr<NullsHelper> nullMap)
+    {
+    }
 
 private:
     std::shared_ptr<NullsHelper> GenerateNullMap(VectorBatch *vectorBatch, const int32_t rowOffset,
-        const size_t rowCount)
+                                                 const size_t rowCount)
     {
         if (maskColumnId < 0 || maskColumnId >= vectorBatch->GetVectorCount()) {
-            throw OmniException("Illegal Arguement", "Aggregator maskColumnId " + std::to_string(maskColumnId) +
-                " out of range [0, " + std::to_string(vectorBatch->GetVectorCount()) + ") for masked aggregator");
+            throw OmniException("Illegal Arguement", // codespell:ignore arguement
+                                "Aggregator maskColumnId " + std::to_string(maskColumnId) + " out of range [0, " +
+                                    std::to_string(vectorBatch->GetVectorCount()) + ") for masked aggregator");
         }
         auto maskVector = vectorBatch->Get(maskColumnId);
         auto maskNullMap = maskVector->HasNull() ? unsafe::UnsafeBaseVector::GetNullsHelper(maskVector) : nullptr;
@@ -329,8 +316,9 @@ private:
         if (aggChannels.size() > 0) {
             auto aggColumnId = aggChannels[0];
             if (aggColumnId >= vectorBatch->GetVectorCount()) {
-                throw OmniException("Illegal Arguement", "Aggregator columnId " + std::to_string(aggColumnId) +
-                    " out of range [0, " + std::to_string(vectorBatch->GetVectorCount()) + ") for masked aggregator");
+                throw OmniException("Illegal Arguement", // codespell:ignore arguement
+                                    "Aggregator columnId " + std::to_string(aggColumnId) + " out of range [0, " +
+                                        std::to_string(vectorBatch->GetVectorCount()) + ") for masked aggregator");
             } else if (aggColumnId >= 0) {
                 auto aggVector = vectorBatch->Get(aggColumnId);
                 aggNullMap = aggVector->HasNull() ? unsafe::UnsafeBaseVector::GetNullsHelper(aggVector) : nullptr;
@@ -353,8 +341,8 @@ private:
     }
 
     bool GenerateNullMapDict(std::shared_ptr<NullsHelper> nullMap, const int32_t rowOffset, const size_t rowCount,
-        BaseVector *maskVector, const std::shared_ptr<NullsHelper> maskNullMap,
-        const std::shared_ptr<NullsHelper> aggNullMap)
+                             BaseVector *maskVector, const std::shared_ptr<NullsHelper> maskNullMap,
+                             const std::shared_ptr<NullsHelper> aggNullMap)
     {
         uint8_t hasValidRows;
         const int32_t *indexMap = GetIdsFromDict<OMNI_BOOLEAN>(maskVector) + rowOffset;
@@ -378,8 +366,8 @@ private:
     }
 
     bool GenerateNullMapFlat(std::shared_ptr<NullsHelper> nullMap, const int32_t rowOffset, const size_t rowCount,
-        BaseVector *maskVector, const std::shared_ptr<NullsHelper> maskNullMap,
-        const std::shared_ptr<NullsHelper> aggNullMap)
+                             BaseVector *maskVector, const std::shared_ptr<NullsHelper> maskNullMap,
+                             const std::shared_ptr<NullsHelper> aggNullMap)
     {
         uint8_t hasValidRows;
         uint8_t *maskPtr = reinterpret_cast<uint8_t *>(GetValuesFromVector<OMNI_BOOLEAN>(maskVector));
@@ -404,8 +392,8 @@ private:
 
     int32_t maskColumnId;
     std::unique_ptr<TypedAggregator> realAggregator;
-    // define nullmap buffer as member variable tor reduce number of memory allocaitons
+    // define nullmap buffer as member variable tor reduce number of memory allocations
     std::shared_ptr<AlignedBuffer<uint8_t>> nullMapBuffer = std::make_shared<AlignedBuffer<uint8_t>>();
 };
-}
-}
+} // namespace op
+} // namespace omniruntime

@@ -1,5 +1,17 @@
 /*
- * @Copyright: Copyright (c) Huawei Technologies Co., Ltd. 2024-2024. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ */
+
+/*
  * @Description: width integer implementations
  */
 
@@ -13,24 +25,17 @@ public:
     constexpr static int DAYS_PER_CYCLE = 146097;
     constexpr static long DAYS_0000_TO_1970 = (DAYS_PER_CYCLE * 5L) - (30L * 365L + 7L);
 
-    static inline bool IsJulianLeapYear(int year)
-    {
-        return (year & 3) == 0;
-    }
+    static inline bool IsJulianLeapYear(int year) { return (year & 3) == 0; }
 
-    static inline bool IsGregorianLeapYear(int year)
-    {
-        return (year & 3) == 0 && (year % 100 != 0 || year % 400 == 0);
-    }
+    static inline bool IsGregorianLeapYear(int year) { return (year & 3) == 0 && (year % 100 != 0 || year % 400 == 0); }
 
-    LocalDate(int32_t year, int16_t month, int16_t day) : year_(year), month_(month), day_(day)
-    {}
+    LocalDate(int32_t year, int16_t month, int16_t day) : year_(year), month_(month), day_(day) {}
 
     explicit LocalDate(int epochDay)
     {
         long dayZero = epochDay + DAYS_0000_TO_1970;
         // find the march-based year
-        dayZero -= 60;  // adjust to 0000-03-01 so leap day is at end of four year cycle
+        dayZero -= 60; // adjust to 0000-03-01 so leap day is at end of four year cycle
         long adjust = 0;
         if (dayZero < 0) {
             // adjust negative years to positive for calculation
@@ -45,8 +50,8 @@ public:
             yearEst--;
             doyEst = dayZero - (365 * yearEst + yearEst / 4 - yearEst / 100 + yearEst / 400);
         }
-        yearEst += adjust;  // reset any negative year
-        int marchDoy0 = (int) doyEst;
+        yearEst += adjust; // reset any negative year
+        int marchDoy0 = (int)doyEst;
 
         // convert march-based values back to january-based
         int marchMonth0 = (marchDoy0 * 5 + 2) / 153;
@@ -78,10 +83,7 @@ public:
         return total - DAYS_0000_TO_1970;
     }
 
-    bool IsLeapYear() const
-    {
-        return LocalDate::IsGregorianLeapYear(static_cast<int>(year_));
-    }
+    bool IsLeapYear() const { return LocalDate::IsGregorianLeapYear(static_cast<int>(year_)); }
 
     LocalDate &SetQuarter()
     {
@@ -94,43 +96,25 @@ public:
     {
         int32_t days = IsLeapYear() ? 1 : 0;
         switch (month_) {
-            case 2:
-                return 32;
-            case 4:
-                return 91 + days;
-            case 6:
-                return 152 + days;
-            case 9:
-                return 244 + days;
-            case 11:
-                return 305 + days;
-            case 1:
-                return 1;
-            case 3:
-                return 60 + days;
-            case 5:
-                return 121 + days;
-            case 7:
-                return 182 + days;
-            case 8:
-                return 213 + days;
-            case 10:
-                return 274 + days;
+            case 2: return 32;
+            case 4: return 91 + days;
+            case 6: return 152 + days;
+            case 9: return 244 + days;
+            case 11: return 305 + days;
+            case 1: return 1;
+            case 3: return 60 + days;
+            case 5: return 121 + days;
+            case 7: return 182 + days;
+            case 8: return 213 + days;
+            case 10: return 274 + days;
             case 12:
-            default:
-                return 335 + days;
+            default: return 335 + days;
         }
     }
 
-    int32_t getDayOfYear() const
-    {
-        return FirstDayOfYear() + day_ - 1;
-    }
+    int32_t getDayOfYear() const { return FirstDayOfYear() + day_ - 1; }
 
-    int16_t GetDay() const
-    {
-        return day_;
-    }
+    int16_t GetDay() const { return day_; }
 
 private:
     int32_t year_;

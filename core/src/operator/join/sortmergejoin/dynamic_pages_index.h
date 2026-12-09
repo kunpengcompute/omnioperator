@@ -1,7 +1,20 @@
 /*
- * @Copyright: Copyright (c) Huawei Technologies Co., Ltd. 2021-2021. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ */
+
+/*
  * @Description: dynamic pages index implementations
  */
+
 #ifndef __DYNAMIC_PAGES_INDEX_H__
 #define __DYNAMIC_PAGES_INDEX_H__
 
@@ -16,46 +29,28 @@ namespace op {
 class DynamicPagesIndex {
 public:
     explicit DynamicPagesIndex(const omniruntime::type::DataTypes &types, int32_t *computeCols,
-        int32_t computeColsCount);
+                               int32_t computeColsCount);
 
     ~DynamicPagesIndex();
 
     int32_t AddVecBatch(omniruntime::vec::VectorBatch *vecBatch);
 
-    ALWAYS_INLINE int32_t GetTypesCount() const
-    {
-        return typesCount;
-    }
+    ALWAYS_INLINE int32_t GetTypesCount() const { return typesCount; }
 
-    ALWAYS_INLINE int32_t GetPositionCount() const
-    {
-        return this->positionCount;
-    }
+    ALWAYS_INLINE int32_t GetPositionCount() const { return this->positionCount; }
 
-    ALWAYS_INLINE bool IsDataFinish() const
-    {
-        return this->finishAddData;
-    }
+    ALWAYS_INLINE bool IsDataFinish() const { return this->finishAddData; }
 
     ALWAYS_INLINE bool IsDataFinish(int32_t rowIndex) const
     {
         return this->finishAddData && (rowIndex >= this->positionCount - 1);
     }
 
-    ALWAYS_INLINE bool IsEmptyBatch() const
-    {
-        return this->finishAddData && this->positionCount == 0;
-    }
+    ALWAYS_INLINE bool IsEmptyBatch() const { return this->finishAddData && this->positionCount == 0; }
 
-    ALWAYS_INLINE int64_t GetValueAddresses(int32_t rowIndex) const
-    {
-        return this->valueAddressesDeque[rowIndex];
-    }
+    ALWAYS_INLINE int64_t GetValueAddresses(int32_t rowIndex) const { return this->valueAddressesDeque[rowIndex]; }
 
-    ALWAYS_INLINE bool HaveNull(int32_t rowIndex) const
-    {
-        return this->nullsDeque[rowIndex];
-    }
+    ALWAYS_INLINE bool HaveNull(int32_t rowIndex) const { return this->nullsDeque[rowIndex]; }
 
     ALWAYS_INLINE omniruntime::vec::BaseVector *GetColumn(int32_t vectorBatchIndex, int32_t columnIndex) const
     {
@@ -106,6 +101,6 @@ private:
     bool finishAddData;
     const omniruntime::type::DataTypes &dataTypes;
 };
-}
-}
+} // namespace op
+} // namespace omniruntime
 #endif

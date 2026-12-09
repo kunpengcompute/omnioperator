@@ -1,5 +1,17 @@
 /*
- * @Copyright: Copyright (c) Huawei Technologies Co., Ltd. 2021-2024. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ */
+
+/*
  * @Description: Hash Aggregation WithExpr Header
  */
 
@@ -17,15 +29,19 @@ namespace op {
 class HashAggregationWithExprOperatorFactory : public OperatorFactory {
 public:
     HashAggregationWithExprOperatorFactory(std::vector<omniruntime::expressions::Expr *> &groupByKeys,
-        uint32_t groupByNum, std::vector<std::vector<omniruntime::expressions::Expr *>> &aggsKeys,
-        std::vector<omniruntime::expressions::Expr *> &aggFilters, DataTypes &sourceDataTypes,
-        std::vector<DataTypes> &aggOutputTypes, std::vector<uint32_t> &aggFuncTypes, std::vector<uint32_t> &maskColumns,
-        std::vector<bool> &inputRaws, std::vector<bool> &outputPartial, const OperatorConfig &operatorConfig);
+                                           uint32_t groupByNum,
+                                           std::vector<std::vector<omniruntime::expressions::Expr *>> &aggsKeys,
+                                           std::vector<omniruntime::expressions::Expr *> &aggFilters,
+                                           DataTypes &sourceDataTypes, std::vector<DataTypes> &aggOutputTypes,
+                                           std::vector<uint32_t> &aggFuncTypes, std::vector<uint32_t> &maskColumns,
+                                           std::vector<bool> &inputRaws, std::vector<bool> &outputPartial,
+                                           const OperatorConfig &operatorConfig);
 
     ~HashAggregationWithExprOperatorFactory() override;
 
-    static HashAggregationWithExprOperatorFactory *CreateAggregationWithExprOperatorFactory(
-        const std::shared_ptr<const AggregationNode> &planNode, const config::QueryConfig &queryConfig);
+    static HashAggregationWithExprOperatorFactory *
+    CreateAggregationWithExprOperatorFactory(const std::shared_ptr<const AggregationNode> &planNode,
+                                             const config::QueryConfig &queryConfig);
 
     Operator *CreateOperator() override;
 
@@ -45,8 +61,9 @@ private:
 class HashAggregationWithExprOperator : public Operator {
 public:
     HashAggregationWithExprOperator(const DataTypes &originSourceTypes, const type::DataTypes &sourceTypes,
-        std::vector<std::unique_ptr<Projection>> &projections, std::vector<SimpleFilter *> &aggSimpleFilters,
-        HashAggregationOperator *hashAggOperator);
+                                    std::vector<std::unique_ptr<Projection>> &projections,
+                                    std::vector<SimpleFilter *> &aggSimpleFilters,
+                                    HashAggregationOperator *hashAggOperator);
 
     ~HashAggregationWithExprOperator() override;
 
@@ -81,6 +98,6 @@ private:
     HashAggregationOperator *hashAggOperator;
     bool hasAggFilter = false;
 };
-}
-}
+} // namespace op
+} // namespace omniruntime
 #endif // GROUP_AGGREGATION_EXPR_H

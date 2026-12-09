@@ -1,7 +1,20 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2025-2025. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ */
+
+/*
  * Description: For non-decimal type
  */
+
 #ifndef OMNI_RUNTIME_TRY_SUM_FLAT_IM_AGGREGATOR_H
 #define OMNI_RUNTIME_TRY_SUM_FLAT_IM_AGGREGATOR_H
 
@@ -31,8 +44,7 @@ template <DataTypeId IN_ID, DataTypeId OUT_ID> class TrySumFlatIMAggregator : pu
         template <typename TypeIn, typename TypeOut> static void UpdateState(AggregateState *state, const TypeIn &in)
         {
             auto *maxState = CastState(state);
-            SumOp<TypeIn, TypeOut, int64_t, StateCountHandler, true>(&(maxState->value),
-                maxState->count, in, 1ULL);
+            SumOp<TypeIn, TypeOut, int64_t, StateCountHandler, true>(&(maxState->value), maxState->count, in, 1ULL);
         }
 
         template <typename TypeIn, typename TypeOut, bool addIf>
@@ -47,57 +59,60 @@ template <DataTypeId IN_ID, DataTypeId OUT_ID> class TrySumFlatIMAggregator : pu
 
 public:
     TrySumFlatIMAggregator(const DataTypes &inputTypes, const DataTypes &outputTypes, std::vector<int32_t> &channels,
-        bool inputRaw, bool outputPartial, bool isOverflowAsNull)
+                           bool inputRaw, bool outputPartial, bool isOverflowAsNull)
         : TypedAggregator(OMNI_AGGREGATION_TYPE_SUM, inputTypes, outputTypes, channels, inputRaw, outputPartial,
-        isOverflowAsNull)
-    {}
+                          isOverflowAsNull)
+    {
+    }
     TrySumFlatIMAggregator(const FunctionType aggFunc, const DataTypes &inputTypes, const DataTypes &outputTypes,
-        std::vector<int32_t> &channels, bool inputRaw, bool outputPartial, bool isOverflowAsNull)
+                           std::vector<int32_t> &channels, bool inputRaw, bool outputPartial, bool isOverflowAsNull)
         : TypedAggregator(aggFunc, inputTypes, outputTypes, channels, inputRaw, outputPartial, isOverflowAsNull)
-    {}
+    {
+    }
     ~TrySumFlatIMAggregator() override = default;
 
     void ProcessGroupInternalFinal(std::vector<AggregateState *> &rowStates, BaseVector *vector,
-        const int32_t rowOffset, const std::shared_ptr<NullsHelper> nullMap)
+                                   const int32_t rowOffset, const std::shared_ptr<NullsHelper> nullMap)
     {
         // final stage : input vector will be Vector<ResultType>
         auto *ptr = reinterpret_cast<ResultType *>(GetValuesFromVector<OUT_ID>(vector));
         ptr += rowOffset;
         if (nullMap == nullptr) {
-            AddUseRowIndex<ResultType, TrySumFlatState::template UpdateState<ResultType, ResultType>>(rowStates,
-                aggStateOffset, ptr);
+            AddUseRowIndex<ResultType, TrySumFlatState::template UpdateState<ResultType, ResultType>>(
+                rowStates, aggStateOffset, ptr);
         } else {
-            AddConditionalUseRowIndex<ResultType,
-                TrySumFlatState::template UpdateStateWithCondition<ResultType, ResultType, false>>(rowStates,
-                aggStateOffset, ptr, *nullMap);
+            AddConditionalUseRowIndex<
+                ResultType, TrySumFlatState::template UpdateStateWithCondition<ResultType, ResultType, false>>(
+                rowStates, aggStateOffset, ptr, *nullMap);
         }
     }
 
     void ProcessGroupInternal(std::vector<AggregateState *> &rowStates, BaseVector *vector, const int32_t rowOffset,
-        const std::shared_ptr<NullsHelper> nullMap)
+                              const std::shared_ptr<NullsHelper> nullMap)
     {
         if (inputRaw) {
             if (vector->GetEncoding() != vec::OMNI_DICTIONARY) {
                 auto *ptr = reinterpret_cast<InType *>(GetValuesFromVector<IN_ID>(vector));
                 ptr += rowOffset;
                 if (nullMap == nullptr) {
-                    AddUseRowIndex<InType, TrySumFlatState::template UpdateState<InType, ResultType>>(rowStates,
-                        aggStateOffset, ptr);
+                    AddUseRowIndex<InType, TrySumFlatState::template UpdateState<InType, ResultType>>(
+                        rowStates, aggStateOffset, ptr);
                 } else {
-                    AddConditionalUseRowIndex<InType,
-                        TrySumFlatState::template UpdateStateWithCondition<InType, ResultType, false>>(rowStates,
-                        aggStateOffset, ptr, *nullMap);
+                    AddConditionalUseRowIndex<
+                        InType, TrySumFlatState::template UpdateStateWithCondition<InType, ResultType, false>>(
+                        rowStates, aggStateOffset, ptr, *nullMap);
                 }
             } else {
                 auto *ptr = reinterpret_cast<InType *>(GetValuesFromDict<IN_ID>(vector));
                 auto *indexMap = GetIdsFromDict<IN_ID>(vector) + rowOffset;
                 if (nullMap == nullptr) {
-                    AddDictUseRowIndex<InType, TrySumFlatState::template UpdateState<InType, ResultType>>(rowStates,
-                        aggStateOffset, ptr, indexMap);
+                    AddDictUseRowIndex<InType, TrySumFlatState::template UpdateState<InType, ResultType>>(
+                        rowStates, aggStateOffset, ptr, indexMap);
                 } else {
-                    AddDictConditionalUseRowIndex<InType, ResultType,
-                        TrySumFlatState::template UpdateStateWithCondition<InType, ResultType, false>>(rowStates,
-                        aggStateOffset, ptr, *nullMap, indexMap);
+                    AddDictConditionalUseRowIndex<
+                        InType, ResultType,
+                        TrySumFlatState::template UpdateStateWithCondition<InType, ResultType, false>>(
+                        rowStates, aggStateOffset, ptr, *nullMap, indexMap);
                 }
             }
         } else {
@@ -117,30 +132,32 @@ public:
             auto value = sumVector->GetValue(index);
             if (!sumVector->IsNull(index)) {
                 SumOp<ResultType, ResultType, int64_t, StateCountHandler, true>((ResultType *)(&state->value),
-                    state->count, value, 1LL);
+                                                                                state->count, value, 1LL);
             } else if (value == SPILL_OVERFLOW_VALUE) {
-                state->count=-1;
+                state->count = -1;
             }
         }
     }
 
     void ProcessSingleInternalFinal(AggregateState *state, BaseVector *vector, const int32_t rowOffset,
-        const int32_t rowCount, const std::shared_ptr<NullsHelper> nullMap)
+                                    const int32_t rowCount, const std::shared_ptr<NullsHelper> nullMap)
     {
         TrySumFlatState *trySumFlatState = TrySumFlatState::CastState(state);
         auto *ptr = reinterpret_cast<ResultType *>(GetValuesFromVector<OUT_ID>(vector));
         ptr += rowOffset;
         if (nullMap == nullptr) {
-                Add<ResultType, ResultType, int64_t, SumOp<ResultType, ResultType, int64_t, StateCountHandler>>(
-                    reinterpret_cast<ResultType *>(&trySumFlatState->value), trySumFlatState->count, ptr, rowCount);
+            Add<ResultType, ResultType, int64_t, SumOp<ResultType, ResultType, int64_t, StateCountHandler>>(
+                reinterpret_cast<ResultType *>(&trySumFlatState->value), trySumFlatState->count, ptr, rowCount);
         } else {
-                AddConditional<ResultType , ResultType, int64_t, SumConditionalOp<ResultType, ResultType, int64_t, StateCountHandler, false>>(
-                    reinterpret_cast<ResultType *>(&trySumFlatState->value), trySumFlatState->count, ptr, rowCount, *nullMap);
+            AddConditional<ResultType, ResultType, int64_t,
+                           SumConditionalOp<ResultType, ResultType, int64_t, StateCountHandler, false>>(
+                reinterpret_cast<ResultType *>(&trySumFlatState->value), trySumFlatState->count, ptr, rowCount,
+                *nullMap);
         }
     }
 
     void ProcessSingleInternal(AggregateState *state, BaseVector *vector, const int32_t rowOffset,
-        const int32_t rowCount, const std::shared_ptr<NullsHelper> nullMap)
+                               const int32_t rowCount, const std::shared_ptr<NullsHelper> nullMap)
     {
         TrySumFlatState *trySumFlatState = TrySumFlatState::CastState(state);
         if (inputRaw) {
@@ -148,22 +165,25 @@ public:
                 auto *ptr = reinterpret_cast<InType *>(GetValuesFromVector<IN_ID>(vector));
                 ptr += rowOffset;
                 if (nullMap == nullptr) {
-                        Add<InType, ResultType, int64_t, SumOp<InType, ResultType, int64_t, StateCountHandler>>(
-                            reinterpret_cast<ResultType *>(&trySumFlatState->value), trySumFlatState->count, ptr, rowCount);
+                    Add<InType, ResultType, int64_t, SumOp<InType, ResultType, int64_t, StateCountHandler>>(
+                        reinterpret_cast<ResultType *>(&trySumFlatState->value), trySumFlatState->count, ptr, rowCount);
                 } else {
-                        AddConditional<InType, ResultType, int64_t, SumConditionalOp<InType, ResultType, int64_t, StateCountHandler, false>>(
-                            reinterpret_cast<ResultType *>(&trySumFlatState->value), trySumFlatState->count, ptr, rowCount, *nullMap);
+                    AddConditional<InType, ResultType, int64_t,
+                                   SumConditionalOp<InType, ResultType, int64_t, StateCountHandler, false>>(
+                        reinterpret_cast<ResultType *>(&trySumFlatState->value), trySumFlatState->count, ptr, rowCount,
+                        *nullMap);
                 }
             } else {
                 auto *ptr = reinterpret_cast<InType *>(GetValuesFromDict<IN_ID>(vector));
                 auto *indexMap = GetIdsFromDict<IN_ID>(vector) + rowOffset;
                 if (nullMap == nullptr) {
-                        AddDict<InType, ResultType, int64_t, SumOp<InType, ResultType, int64_t, StateCountHandler>>(
-                            reinterpret_cast<ResultType *>(&trySumFlatState->value), trySumFlatState->count, ptr, rowCount, indexMap);
+                    AddDict<InType, ResultType, int64_t, SumOp<InType, ResultType, int64_t, StateCountHandler>>(
+                        reinterpret_cast<ResultType *>(&trySumFlatState->value), trySumFlatState->count, ptr, rowCount,
+                        indexMap);
                 } else {
-                        AddDictConditional<InType, ResultType, int64_t,
-                            SumConditionalOp<InType, ResultType, int64_t, StateCountHandler, false>>(
-                            &trySumFlatState->value, trySumFlatState->count, ptr, rowCount, *nullMap, indexMap);
+                    AddDictConditional<InType, ResultType, int64_t,
+                                       SumConditionalOp<InType, ResultType, int64_t, StateCountHandler, false>>(
+                        &trySumFlatState->value, trySumFlatState->count, ptr, rowCount, *nullMap, indexMap);
                 }
             }
         } else {
@@ -171,16 +191,13 @@ public:
         }
     }
 
-    size_t GetStateSize() override
-    {
-        return sizeof(TrySumFlatState);
-    }
+    size_t GetStateSize() override { return sizeof(TrySumFlatState); }
 
     void InitState(AggregateState *state) override
     {
         TrySumFlatState *trySumFlatState = TrySumFlatState::CastState(state + aggStateOffset);
         trySumFlatState->value = ResultType{};
-        trySumFlatState->count=0;
+        trySumFlatState->count = 0;
     }
 
     void InitStates(std::vector<AggregateState *> &groupStates) override
@@ -204,8 +221,8 @@ public:
         for (int32_t rowIndex = 0; rowIndex < rowCount; rowIndex++) {
             TrySumFlatState *state = TrySumFlatState::CastState(groupStates[rowIndex] + aggStateOffset);
             auto count = state->count;
-            bool isOverflow = count<0;
-            bool isEmpty = count==0;
+            bool isOverflow = count < 0;
+            bool isEmpty = count == 0;
             if (isEmpty) {
                 // set null for empty group(all rows are NULL) when spill to ensure skip empty group when unspill
                 spillValueVec->SetNull(rowIndex);
@@ -223,8 +240,8 @@ public:
     {
         auto v = static_cast<Vector<ResultType> *>(vectors[0]);
         const TrySumFlatState *trySumFlatState = TrySumFlatState::ConstCastState(state + aggStateOffset);
-        bool isOverflow = trySumFlatState->count<0;
-        bool isEmpty = trySumFlatState->count==0;
+        bool isOverflow = trySumFlatState->count < 0;
+        bool isEmpty = trySumFlatState->count == 0;
         if (isOverflow || isEmpty) {
             v->SetNull(rowIndex);
         } else {
@@ -233,7 +250,7 @@ public:
     }
 
     void ExtractValuesBatch(std::vector<AggregateState *> &groupStates, std::vector<BaseVector *> &vectors,
-        int32_t rowOffset, int32_t rowCount) override
+                            int32_t rowOffset, int32_t rowCount) override
     {
         for (int32_t rowIndex = 0; rowIndex < rowCount; rowIndex++) {
             ExtractValues(groupStates[rowIndex] + aggStateOffset, vectors, rowIndex);
@@ -241,7 +258,7 @@ public:
     }
 
     void ProcessAlignAggSchema(VectorBatch *result, BaseVector *originVector,
-        const std::shared_ptr<NullsHelper> nullMap, const bool aggFilter) override
+                               const std::shared_ptr<NullsHelper> nullMap, const bool aggFilter) override
     {
         int rowCount = originVector->GetSize();
         // opt branch
@@ -260,9 +277,9 @@ public:
         }
     }
 
-    template<typename T>
+    template <typename T>
     void ProcessAlignAggSchemaInternal(VectorBatch *result, BaseVector *originVector,
-        const std::shared_ptr<NullsHelper> nullMap)
+                                       const std::shared_ptr<NullsHelper> nullMap)
     {
         int rowCount = originVector->GetSize();
         auto sumVector = reinterpret_cast<Vector<ResultType> *>(VectorHelper::CreateFlatVector(OUT_ID, rowCount));
@@ -288,6 +305,6 @@ private:
     static constexpr ResultType SPILL_EMPTY_VALUE{0};
     static constexpr ResultType SPILL_OVERFLOW_VALUE{-1};
 };
-}
-}
+} // namespace op
+} // namespace omniruntime
 #endif // OMNI_RUNTIME_SUM_FLAT_IM_AGGREGATOR_H

@@ -1,5 +1,17 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2024-2024. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ */
+
+/*
  * Description: Metrics header
  */
 
@@ -33,13 +45,10 @@ public:
 
     ~Metrics() = default;
 
-    void SetOperatorName(const std::string &operatorName)
-    {
-        this->operatorName = operatorName;
-    }
+    void SetOperatorName(const std::string &operatorName) { this->operatorName = operatorName; }
 
     void UpdateAddInputInfo(int32_t rowCount,
-        const std::unique_ptr<omniruntime::op::ExecutionContext> &executionContext)
+                            const std::unique_ptr<omniruntime::op::ExecutionContext> &executionContext)
     {
         metricsRowCounter.UpdateAddInputInfo(rowCount);
         SetRowInfo();
@@ -50,7 +59,7 @@ public:
     }
 
     void UpdateGetOutputInfo(int32_t rowCount,
-        const std::unique_ptr<omniruntime::op::ExecutionContext> &executionContext)
+                             const std::unique_ptr<omniruntime::op::ExecutionContext> &executionContext)
     {
         metricsRowCounter.UpdateGetOutputInfo(rowCount);
         SetRowInfo();
@@ -61,7 +70,7 @@ public:
     }
 
     void UpdateSpillFileInfo(int32_t fileCount,
-        const std::unique_ptr<omniruntime::op::ExecutionContext> &executionContext)
+                             const std::unique_ptr<omniruntime::op::ExecutionContext> &executionContext)
     {
         metricsSpillInfo.UpdateSpillFileInfo(fileCount);
         SetRowInfo();
@@ -102,21 +111,15 @@ private:
     const std::string tid;
     std::string operatorName;
 
-    void SetRowInfo()
-    {
-        rowInfoStr = " pid=" + pid + ",tid=" + tid + "." + metricsRowCounter.GetRowCounterInfo();
-    }
+    void SetRowInfo() { rowInfoStr = " pid=" + pid + ",tid=" + tid + "." + metricsRowCounter.GetRowCounterInfo(); }
 
     void SetMemoryInfo(const std::unique_ptr<omniruntime::op::ExecutionContext> &executionContext)
     {
         memoryInfoStr = metricsMemoryInfo.SetMemoryInfo(executionContext);
     }
 
-    void SetSpillInfo()
-    {
-        spillInfoStr = metricsSpillInfo.GetSpillInfo();
-    }
+    void SetSpillInfo() { spillInfoStr = metricsSpillInfo.GetSpillInfo(); }
 };
-}
-}
+} // namespace op
+} // namespace omniruntime
 #endif // OMNI_RUNTIME_METRICS_H

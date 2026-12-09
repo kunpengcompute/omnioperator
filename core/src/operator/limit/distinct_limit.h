@@ -1,6 +1,16 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2020-2021. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
  */
+
 #ifndef __DISTINCT_LIMIT_H__
 #define __DISTINCT_LIMIT_H__
 
@@ -20,12 +30,14 @@ namespace op {
 class DistinctLimitOperatorFactory : public OperatorFactory {
 public:
     DistinctLimitOperatorFactory(const type::DataTypes &sourceTypes, const int32_t *distinctCols,
-        int32_t distinctColsCount, int32_t hashCol, int64_t limit);
+                                 int32_t distinctColsCount, int32_t hashCol, int64_t limit);
 
     ~DistinctLimitOperatorFactory() override;
 
     static DistinctLimitOperatorFactory *CreateDistinctLimitOperatorFactory(const type::DataTypes &inSourceTypes,
-        const int32_t *inDistinctCols, int32_t inDistinctColsCount, int32_t inHashColumn, int64_t inLimit);
+                                                                            const int32_t *inDistinctCols,
+                                                                            int32_t inDistinctColsCount,
+                                                                            int32_t inHashColumn, int64_t inLimit);
 
     Operator *CreateOperator() override;
 
@@ -43,14 +55,14 @@ using DistinctRowInfo = struct RowInfo {
 };
 
 using DuplicateValueFunc = void (*)(ValueState &distinctSlot, BaseVector *inputVector, uint32_t rowIndex,
-    ExecutionContext *context);
+                                    ExecutionContext *context);
 using GenerateHashFunc = void (*)(BaseVector *vector, const uint32_t rowCount, const int32_t *rowArray,
-    uint64_t *combinedHash);
+                                  uint64_t *combinedHash);
 using GenerateHashFuncVect = void (*)(BaseVector *vector, const uint32_t start, const uint32_t rowCount,
-    uint64_t *combinedHash);
+                                      uint64_t *combinedHash);
 using CheckEqualFunc = void (*)(BaseVector *vector, const uint32_t offset, const ValueState &slot, bool &isSame);
 using FillOutputFunc = void (*)(VectorBatch *resultBatch, std::vector<ValueState> &rowVector, int32_t rowIndex,
-    int32_t colIndex);
+                                int32_t colIndex);
 
 using DistinctLimitFuncSet = struct {
     type::DataTypeId dataTypeId;
@@ -73,7 +85,7 @@ public:
 
 public:
     DistinctLimitOperator(const type::DataTypes &sourceTypes, std::vector<int32_t> &distinctCols,
-        int32_t distinctColsCount, int32_t hashCol, int64_t limit);
+                          int32_t distinctColsCount, int32_t hashCol, int64_t limit);
 
     ~DistinctLimitOperator() override;
 
@@ -85,7 +97,7 @@ public:
 
 private:
     void FillDistinctedTuple(vec::VectorBatch *vectorBatch, int32_t rowIndex, std::vector<ValueState> &tuple,
-        ExecutionContext *executionContextPtr);
+                             ExecutionContext *executionContextPtr);
 
     void InLoop(vec::VectorBatch *vectorBatch, const int32_t rowCount, const uint64_t *combineHashVal);
 
@@ -106,7 +118,7 @@ private:
     int64_t limit;
     omniruntime::vec::VectorBatch *resultBatch;
 };
-}
-}
+} // namespace op
+} // namespace omniruntime
 
 #endif // __DISTINCT_LIMIT_H__

@@ -1,7 +1,20 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2021-2021. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ */
+
+/*
  * Description: Expression code generation utilities
  */
+
 #ifndef OMNI_RUNTIME_LLVM_ENGINE_H
 #define OMNI_RUNTIME_LLVM_ENGINE_H
 
@@ -64,12 +77,13 @@ public:
     void OptimizeModule();
 
     llvm::CallInst *CreateCall(llvm::Function *func, const std::vector<llvm::Value *> &argsVals,
-        const std::string &name);
+                               const std::string &name);
 
-    llvm::Value *CallExternFunction(const std::string &fn_name,
-        const std::vector<omniruntime::type::DataTypeId> &params, const omniruntime::type::DataTypeId returnType,
-        const std::vector<llvm::Value *> &args, llvm::Value *executionContextPtr, const std::string &msg = "",
-        omniruntime::op::OverflowConfig *overflowConfig = nullptr, llvm::Value *overflowNull = nullptr);
+    llvm::Value *
+    CallExternFunction(const std::string &fn_name, const std::vector<omniruntime::type::DataTypeId> &params,
+                       const omniruntime::type::DataTypeId returnType, const std::vector<llvm::Value *> &args,
+                       llvm::Value *executionContextPtr, const std::string &msg = "",
+                       omniruntime::op::OverflowConfig *overflowConfig = nullptr, llvm::Value *overflowNull = nullptr);
 
     static void InitializeCodegenTargets();
 
@@ -82,7 +96,7 @@ public:
     void RemoveUnusedFunctions();
 
     std::shared_ptr<DecimalValue> BuildDecimalValue(llvm::Value *data, omniruntime::type::DataType &retType,
-        llvm::Value *isNull = nullptr);
+                                                    llvm::Value *isNull = nullptr);
 
     // Make from i128 value
     DecimalSplitValue Split(llvm::Value *fullValue);
@@ -91,8 +105,9 @@ public:
     llvm::Value *ToInt128(llvm::Value *high, llvm::Value *low) const;
 
     llvm::Value *CallDecimalFunction(const std::string &function_name, llvm::Type *return_type,
-        const std::vector<llvm::Value *> &args, llvm::Value *executionContextPtr = nullptr,
-        omniruntime::op::OverflowConfig *overflowConfig = nullptr, llvm::Value *overflowNull = nullptr);
+                                     const std::vector<llvm::Value *> &args, llvm::Value *executionContextPtr = nullptr,
+                                     omniruntime::op::OverflowConfig *overflowConfig = nullptr,
+                                     llvm::Value *overflowNull = nullptr);
 
     /* *
      * optimize and compiles the generated module contained in this LLVM Engine instance
@@ -123,9 +138,9 @@ protected:
 
 private:
     std::vector<llvm::Type *> GetFunctionArgTypeVector(std::vector<omniruntime::type::DataTypeId> &params,
-        omniruntime::type::DataTypeId &retTypeId, bool needsContext);
+                                                       omniruntime::type::DataTypeId &retTypeId, bool needsContext);
 };
-}
-}
+} // namespace codegen
+} // namespace omniruntime
 
 #endif // OMNI_RUNTIME_LLVM_ENGINE_H

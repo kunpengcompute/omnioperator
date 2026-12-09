@@ -1,7 +1,20 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2021-2023. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ */
+
+/*
  * Description: Aggregate factories
  */
+
 #ifndef OMNI_RUNTIME_AGGREGATOR_FACTORY_H
 #define OMNI_RUNTIME_AGGREGATOR_FACTORY_H
 
@@ -17,55 +30,57 @@ public:
     ~TypedAggregatorFactory() override = default;
 
     std::unique_ptr<Aggregator> CreateAggregator(const DataTypes &inputTypes, const DataTypes &outputTypes,
-        std::vector<int32_t> &channels, bool inputRaw, bool outputPartial, bool isOverflowAsNull) override
+                                                 std::vector<int32_t> &channels, bool inputRaw, bool outputPartial,
+                                                 bool isOverflowAsNull) override
     {
         return CreateAggregatorInternal(inputTypes, outputTypes, channels, inputRaw, outputPartial, isOverflowAsNull);
     }
 
 protected:
     std::unique_ptr<Aggregator> CreateAggregatorInternal(const DataTypes &inputTypes, const DataTypes &outputTypes,
-        std::vector<int32_t> &channels, bool inputRaw, bool outputPartial, bool isOverflowAsNull)
+                                                         std::vector<int32_t> &channels, bool inputRaw,
+                                                         bool outputPartial, bool isOverflowAsNull)
     {
         auto outputTypeId = outputTypes.GetType(0)->GetId();
         switch (outputTypeId) {
             case OMNI_BOOLEAN:
                 return FromKnownOutput<OMNI_BOOLEAN>(std::move(inputTypes), std::move(outputTypes), channels, inputRaw,
-                    outputPartial, isOverflowAsNull);
+                                                     outputPartial, isOverflowAsNull);
             case OMNI_BYTE:
                 return FromKnownOutput<OMNI_BYTE>(std::move(inputTypes), std::move(outputTypes), channels, inputRaw,
-                    outputPartial, isOverflowAsNull);
+                                                  outputPartial, isOverflowAsNull);
             case OMNI_SHORT:
                 return FromKnownOutput<OMNI_SHORT>(std::move(inputTypes), std::move(outputTypes), channels, inputRaw,
-                    outputPartial, isOverflowAsNull);
+                                                   outputPartial, isOverflowAsNull);
             case OMNI_DATE32:
             case OMNI_TIME32:
             case OMNI_INT:
                 return FromKnownOutput<OMNI_INT>(std::move(inputTypes), std::move(outputTypes), channels, inputRaw,
-                    outputPartial, isOverflowAsNull);
+                                                 outputPartial, isOverflowAsNull);
             case OMNI_LONG:
             case OMNI_DATE64:
             case OMNI_TIME64:
             case OMNI_TIMESTAMP:
-                return FromKnownOutput<OMNI_LONG>(std::move(inputTypes), std::move(outputTypes), channels,
-                    inputRaw, outputPartial, isOverflowAsNull);
+                return FromKnownOutput<OMNI_LONG>(std::move(inputTypes), std::move(outputTypes), channels, inputRaw,
+                                                  outputPartial, isOverflowAsNull);
             case OMNI_DOUBLE:
                 return FromKnownOutput<OMNI_DOUBLE>(std::move(inputTypes), std::move(outputTypes), channels, inputRaw,
-                    outputPartial, isOverflowAsNull);
+                                                    outputPartial, isOverflowAsNull);
             case OMNI_DECIMAL64:
                 return FromKnownOutput<OMNI_DECIMAL64>(std::move(inputTypes), std::move(outputTypes), channels,
-                    inputRaw, outputPartial, isOverflowAsNull);
+                                                       inputRaw, outputPartial, isOverflowAsNull);
             case OMNI_DECIMAL128:
                 return FromKnownOutput<OMNI_DECIMAL128>(std::move(inputTypes), std::move(outputTypes), channels,
-                    inputRaw, outputPartial, isOverflowAsNull);
+                                                        inputRaw, outputPartial, isOverflowAsNull);
             case OMNI_CONTAINER:
                 return FromKnownOutput<OMNI_CONTAINER>(std::move(inputTypes), std::move(outputTypes), channels,
-                    inputRaw, outputPartial, isOverflowAsNull);
+                                                       inputRaw, outputPartial, isOverflowAsNull);
             case OMNI_VARCHAR:
                 return FromKnownOutput<OMNI_VARCHAR>(std::move(inputTypes), std::move(outputTypes), channels, inputRaw,
-                    outputPartial, isOverflowAsNull);
+                                                     outputPartial, isOverflowAsNull);
             case OMNI_CHAR:
                 return FromKnownOutput<OMNI_CHAR>(std::move(inputTypes), std::move(outputTypes), channels, inputRaw,
-                    outputPartial, isOverflowAsNull);
+                                                  outputPartial, isOverflowAsNull);
             default:
                 std::string omniExceptionInfo =
                     "In function CreateAggregatorInternal, no such input type " + std::to_string(outputTypeId);
@@ -75,54 +90,55 @@ protected:
 
     template <DataTypeId OUT_ID>
     std::unique_ptr<Aggregator> FromKnownOutput(const DataTypes &inputTypes, const DataTypes &outputTypes,
-        std::vector<int32_t> &channels, bool inputRaw, bool outputPartial, bool isOverflowAsNull)
+                                                std::vector<int32_t> &channels, bool inputRaw, bool outputPartial,
+                                                bool isOverflowAsNull)
     {
         auto inputTypeId = inputTypes.GetType(0)->GetId();
         switch (inputTypeId) {
             case OMNI_BOOLEAN:
                 return T<OMNI_BOOLEAN, OUT_ID>::Create(std::move(inputTypes), std::move(outputTypes), channels,
-                    inputRaw, outputPartial, isOverflowAsNull);
+                                                       inputRaw, outputPartial, isOverflowAsNull);
             case OMNI_BYTE:
                 return T<OMNI_BYTE, OUT_ID>::Create(std::move(inputTypes), std::move(outputTypes), channels, inputRaw,
-                    outputPartial, isOverflowAsNull);
+                                                    outputPartial, isOverflowAsNull);
             case OMNI_SHORT:
                 return T<OMNI_SHORT, OUT_ID>::Create(std::move(inputTypes), std::move(outputTypes), channels, inputRaw,
-                    outputPartial, isOverflowAsNull);
+                                                     outputPartial, isOverflowAsNull);
             case OMNI_DATE32:
             case OMNI_TIME32:
             case OMNI_INT:
                 return T<OMNI_INT, OUT_ID>::Create(std::move(inputTypes), std::move(outputTypes), channels, inputRaw,
-                    outputPartial, isOverflowAsNull);
+                                                   outputPartial, isOverflowAsNull);
             case OMNI_LONG:
             case OMNI_DATE64:
             case OMNI_TIME64:
             case OMNI_TIMESTAMP:
                 return T<OMNI_LONG, OUT_ID>::Create(std::move(inputTypes), std::move(outputTypes), channels, inputRaw,
-                    outputPartial, isOverflowAsNull);
+                                                    outputPartial, isOverflowAsNull);
             case OMNI_DOUBLE:
                 return T<OMNI_DOUBLE, OUT_ID>::Create(std::move(inputTypes), std::move(outputTypes), channels, inputRaw,
-                    outputPartial, isOverflowAsNull);
+                                                      outputPartial, isOverflowAsNull);
             case OMNI_DECIMAL64:
                 return T<OMNI_DECIMAL64, OUT_ID>::Create(std::move(inputTypes), std::move(outputTypes), channels,
-                    inputRaw, outputPartial, isOverflowAsNull);
+                                                         inputRaw, outputPartial, isOverflowAsNull);
             case OMNI_DECIMAL128:
                 return T<OMNI_DECIMAL128, OUT_ID>::Create(std::move(inputTypes), std::move(outputTypes), channels,
-                    inputRaw, outputPartial, isOverflowAsNull);
+                                                          inputRaw, outputPartial, isOverflowAsNull);
             case OMNI_CONTAINER:
                 return T<OMNI_CONTAINER, OUT_ID>::Create(std::move(inputTypes), std::move(outputTypes), channels,
-                    inputRaw, outputPartial, isOverflowAsNull);
+                                                         inputRaw, outputPartial, isOverflowAsNull);
             case OMNI_VARCHAR:
                 return T<OMNI_VARCHAR, OUT_ID>::Create(std::move(inputTypes), std::move(outputTypes), channels,
-                    inputRaw, outputPartial, isOverflowAsNull);
+                                                       inputRaw, outputPartial, isOverflowAsNull);
             case OMNI_CHAR:
                 return T<OMNI_CHAR, OUT_ID>::Create(std::move(inputTypes), std::move(outputTypes), channels, inputRaw,
-                    outputPartial, isOverflowAsNull);
+                                                    outputPartial, isOverflowAsNull);
             case OMNI_NONE:
                 return T<OMNI_NONE, OUT_ID>::Create(std::move(inputTypes), std::move(outputTypes), channels, inputRaw,
-                    outputPartial, isOverflowAsNull);
+                                                    outputPartial, isOverflowAsNull);
             case OMNI_INVALID:
                 return T<OMNI_INVALID, OUT_ID>::Create(std::move(inputTypes), std::move(outputTypes), channels,
-                    inputRaw, outputPartial, isOverflowAsNull);
+                                                       inputRaw, outputPartial, isOverflowAsNull);
             default:
                 std::string omniExceptionInfo =
                     "In function FromKnownOutput, no such input type " + std::to_string(inputTypeId);
@@ -133,7 +149,8 @@ protected:
 
 template <template <bool, bool, typename...> class T, typename... Args>
 std::unique_ptr<Aggregator> CreateAggregatorHelper(const DataTypes &inputTypes, const DataTypes &outputTypes,
-    std::vector<int32_t> &channels, bool inputRaw = true, bool outputPartial = false, bool isOverflowAsNull = true);
+                                                   std::vector<int32_t> &channels, bool inputRaw = true,
+                                                   bool outputPartial = false, bool isOverflowAsNull = true);
 
 // Implementation of Aggregator factories
 class SumSparkAggregatorFactory : public AggregatorFactory {
@@ -142,8 +159,8 @@ public:
     ~SumSparkAggregatorFactory() override = default;
 
     std::unique_ptr<Aggregator> CreateAggregator(const DataTypes &inputTypes, const DataTypes &outputTypes,
-        std::vector<int32_t> &channels, bool inputRaw = true, bool outputPartial = false,
-        bool isOverflowAsNull = true) override;
+                                                 std::vector<int32_t> &channels, bool inputRaw = true,
+                                                 bool outputPartial = false, bool isOverflowAsNull = true) override;
 };
 
 class TrySumSparkAggregatorFactory : public AggregatorFactory {
@@ -152,8 +169,8 @@ public:
     ~TrySumSparkAggregatorFactory() override = default;
 
     std::unique_ptr<Aggregator> CreateAggregator(const DataTypes &inputTypes, const DataTypes &outputTypes,
-         std::vector<int32_t> &channels, bool inputRaw = true, bool outputPartial = false,
-        bool isOverflowAsNull = true) override;
+                                                 std::vector<int32_t> &channels, bool inputRaw = true,
+                                                 bool outputPartial = false, bool isOverflowAsNull = true) override;
 };
 
 class AverageSparkAggregatorFactory : public AggregatorFactory {
@@ -161,8 +178,8 @@ public:
     AverageSparkAggregatorFactory() = default;
     ~AverageSparkAggregatorFactory() override = default;
     std::unique_ptr<Aggregator> CreateAggregator(const DataTypes &inputTypes, const DataTypes &outputTypes,
-        std::vector<int32_t> &channels, bool inputRaw = true, bool outputPartial = false,
-        bool isOverflowAsNull = true) override;
+                                                 std::vector<int32_t> &channels, bool inputRaw = true,
+                                                 bool outputPartial = false, bool isOverflowAsNull = true) override;
 };
 
 class TryAverageSparkAggregatorFactory : public AggregatorFactory {
@@ -170,18 +187,17 @@ public:
     TryAverageSparkAggregatorFactory() = default;
     ~TryAverageSparkAggregatorFactory() override = default;
     std::unique_ptr<Aggregator> CreateAggregator(const DataTypes &inputTypes, const DataTypes &outputTypes,
-         std::vector<int32_t> &channels, bool inputRaw = true, bool outputPartial = false,
-         bool isOverflowAsNull = true) override;
+                                                 std::vector<int32_t> &channels, bool inputRaw = true,
+                                                 bool outputPartial = false, bool isOverflowAsNull = true) override;
 };
-
 
 class StddevSampSparkAggregatorFactory : public AggregatorFactory {
 public:
     StddevSampSparkAggregatorFactory() = default;
     ~StddevSampSparkAggregatorFactory() override = default;
     std::unique_ptr<Aggregator> CreateAggregator(const DataTypes &inputTypes, const DataTypes &outputTypes,
-        std::vector<int32_t> &channels, bool inputRaw = true, bool outputPartial = false,
-        bool isOverflowAsNull = true) override;
+                                                 std::vector<int32_t> &channels, bool inputRaw = true,
+                                                 bool outputPartial = false, bool isOverflowAsNull = true) override;
 };
 
 class FirstAggregatorFactory : public AggregatorFactory {
@@ -190,12 +206,13 @@ public:
     ~FirstAggregatorFactory() override = default;
     template <typename InputType>
     std::unique_ptr<Aggregator> CreateFirstAggregatorHelper(FunctionType aggregateType, const DataTypes &inputTypes,
-        const DataTypes &outputTypes, std::vector<int32_t> &channels, bool inputRaw = true, bool outputPartial = false,
-        bool isOverflowAsNull = true);
+                                                            const DataTypes &outputTypes,
+                                                            std::vector<int32_t> &channels, bool inputRaw = true,
+                                                            bool outputPartial = false, bool isOverflowAsNull = true);
 
     std::unique_ptr<Aggregator> CreateAggregator(const DataTypes &inputTypes, const DataTypes &outputTypes,
-        std::vector<int32_t> &channels, bool inputRaw = true, bool outputPartial = false,
-        bool isOverflowAsNull = false) override;
+                                                 std::vector<int32_t> &channels, bool inputRaw = true,
+                                                 bool outputPartial = false, bool isOverflowAsNull = false) override;
 
 private:
     FunctionType aggregateType;
@@ -255,10 +272,11 @@ public:
     ~MaskAggregatorFactory() override = default;
 
     std::unique_ptr<Aggregator> CreateAggregator(const DataTypes &inputTypes, const DataTypes &outputTypes,
-        std::vector<int32_t> &channels, bool inputRaw, bool outputPartial, bool isOverflowAsNull) override
+                                                 std::vector<int32_t> &channels, bool inputRaw, bool outputPartial,
+                                                 bool isOverflowAsNull) override
     {
-        std::unique_ptr<Aggregator> realAggregator = realFactory->CreateAggregator(std::move(inputTypes),
-            std::move(outputTypes), channels, inputRaw, outputPartial, isOverflowAsNull);
+        std::unique_ptr<Aggregator> realAggregator = realFactory->CreateAggregator(
+            std::move(inputTypes), std::move(outputTypes), channels, inputRaw, outputPartial, isOverflowAsNull);
         if (realAggregator == nullptr) {
             LogError("Error in mask aggregate: Real aggregator is null");
             return nullptr;
@@ -277,6 +295,6 @@ private:
 
 // for window aggregation call
 std::unique_ptr<AggregatorFactory> CreateAggregatorFactory(FunctionType aggType);
-}
-}
+} // namespace op
+} // namespace omniruntime
 #endif // OMNI_RUNTIME_AGGREGATOR_FACTORY_H

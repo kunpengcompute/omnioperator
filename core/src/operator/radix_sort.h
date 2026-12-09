@@ -1,7 +1,20 @@
 /*
- * @Copyright: Copyright (c) Huawei Technologies Co., Ltd. 2021-2024. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ */
+
+/*
  * @Description: sort implementations
  */
+
 #ifndef RADIX_SORT_H
 #define RADIX_SORT_H
 #include <iostream>
@@ -20,12 +33,12 @@ constexpr uint32_t SHORT_NBYTES = 2;
 
 template <bool sortAscending>
 void SortWithRemainingBytes(const DataPtr_type origPtr, const DataPtr_type tempPtr, const uint32_t sortingSize,
-    bool swap, uint32_t rowWidth, std::array<uint32_t, VALUES_PER_RADIX + 1> &locations);
+                            bool swap, uint32_t rowWidth, std::array<uint32_t, VALUES_PER_RADIX + 1> &locations);
 
 // Textbook LSD radix sort
 template <bool sortAscending>
 void RadixSortLSD(const DataPtr_type &dataPtr, const DataPtr_type &tempPtr, const uint32_t len,
-    const uint32_t &sortingSize, bool swap, uint32_t rowWidth)
+                  const uint32_t &sortingSize, bool swap, uint32_t rowWidth)
 {
     std::array<uint32_t, VALUES_PER_RADIX> counts = {};
     for (uint32_t r = 0; r < sortingSize; ++r) {
@@ -79,7 +92,7 @@ void RadixSortLSD(const DataPtr_type &dataPtr, const DataPtr_type &tempPtr, cons
 // MSD radix sort that switches to LSD radix sort with low bucket sizes
 template <bool sortAscending>
 void RadixSortMSD(const DataPtr_type origPtr, const DataPtr_type tempPtr, const uint32_t len,
-    const uint32_t sortingSize, bool swap, uint32_t rowWidth)
+                  const uint32_t sortingSize, bool swap, uint32_t rowWidth)
 {
     std::array<uint32_t, VALUES_PER_RADIX + 1> locations = {};
     uint32_t *counts = locations.data() + 1;
@@ -137,7 +150,7 @@ void RadixSortMSD(const DataPtr_type origPtr, const DataPtr_type tempPtr, const 
 
 template <bool sortAscending>
 void SortWithRemainingBytes(const DataPtr_type origPtr, const DataPtr_type tempPtr, const uint32_t sortingSize,
-    bool swap, uint32_t rowWidth, std::array<uint32_t, VALUES_PER_RADIX + 1> &locations)
+                            bool swap, uint32_t rowWidth, std::array<uint32_t, VALUES_PER_RADIX + 1> &locations)
 {
     // sort with remaining bytes
     uint32_t radixCount = locations[0];

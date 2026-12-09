@@ -1,7 +1,20 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2022-2024. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ */
+
+/*
  * Description: Average aggregate for short decimal
  */
+
 #ifndef OMNI_RUNTIME_AVERAGE_SPARK_DECIMAL_AGGREGATOR_H
 #define OMNI_RUNTIME_AVERAGE_SPARK_DECIMAL_AGGREGATOR_H
 
@@ -21,15 +34,15 @@ public:
 
 #pragma pack(push, 1)
     struct AvgSparkDecimalState : BaseCountState<ResultType> {
-        static const AverageSparkDecimalAggregator<InDecimalId, OutDecimalId>::AvgSparkDecimalState *ConstCastState(
-            const AggregateState *state)
+        static const AverageSparkDecimalAggregator<InDecimalId, OutDecimalId>::AvgSparkDecimalState *
+        ConstCastState(const AggregateState *state)
         {
             return reinterpret_cast<
                 const AverageSparkDecimalAggregator<InDecimalId, OutDecimalId>::AvgSparkDecimalState *>(state);
         }
 
-        static AverageSparkDecimalAggregator<InDecimalId, OutDecimalId>::AvgSparkDecimalState *CastState(
-            AggregateState *state)
+        static AverageSparkDecimalAggregator<InDecimalId, OutDecimalId>::AvgSparkDecimalState *
+        CastState(AggregateState *state)
         {
             return reinterpret_cast<AverageSparkDecimalAggregator<InDecimalId, OutDecimalId>::AvgSparkDecimalState *>(
                 state);
@@ -52,10 +65,12 @@ public:
 #pragma pack(pop)
 
     AverageSparkDecimalAggregator(const DataTypes &inputTypes, const DataTypes &outputTypes,
-        std::vector<int32_t> &channels, bool inputRaw, bool outputPartial, bool isOverflowAsNull)
+                                  std::vector<int32_t> &channels, bool inputRaw, bool outputPartial,
+                                  bool isOverflowAsNull)
         : TypedAggregator(OMNI_AGGREGATION_TYPE_AVG, inputTypes, outputTypes, channels, inputRaw, outputPartial,
-        isOverflowAsNull)
-    {}
+                          isOverflowAsNull)
+    {
+    }
 
     ~AverageSparkDecimalAggregator() override {}
 
@@ -75,13 +90,10 @@ public:
         }
     }
 
-    size_t GetStateSize() override
-    {
-        return sizeof(AvgSparkDecimalState);
-    }
+    size_t GetStateSize() override { return sizeof(AvgSparkDecimalState); }
 
     void ProcessGroupInternal(std::vector<AggregateState *> &rowStates, BaseVector *vector, const int32_t rowOffset,
-        const std::shared_ptr<NullsHelper> nullMap)
+                              const std::shared_ptr<NullsHelper> nullMap)
     {
         if (inputRaw) {
             if (vector->GetEncoding() != vec::OMNI_DICTIONARY) {
@@ -92,9 +104,9 @@ public:
                         rowStates, aggStateOffset, ptr);
                 } else {
                     // Reza: can we use customize float operation similar to sumConditionalFloat
-                    AddConditionalUseRowIndex<InRawType,
-                        AvgSparkDecimalState::template UpdateStateWithCondition<InRawType, ResultType, false>>(
-                        rowStates, aggStateOffset, ptr, *nullMap);
+                    AddConditionalUseRowIndex<InRawType, AvgSparkDecimalState::template UpdateStateWithCondition<
+                                                             InRawType, ResultType, false>>(rowStates, aggStateOffset,
+                                                                                            ptr, *nullMap);
                 }
             } else {
                 auto *ptr = reinterpret_cast<InRawType *>(GetValuesFromDict<InDecimalId>(vector));
@@ -103,7 +115,8 @@ public:
                     AddDictUseRowIndex<InRawType, AvgSparkDecimalState::template UpdateState<InRawType, ResultType>>(
                         rowStates, aggStateOffset, ptr, indexMap);
                 } else {
-                    AddDictConditionalUseRowIndex<InRawType, ResultType,
+                    AddDictConditionalUseRowIndex<
+                        InRawType, ResultType,
                         AvgSparkDecimalState::template UpdateStateWithCondition<InRawType, ResultType, false>>(
                         rowStates, aggStateOffset, ptr, *nullMap, indexMap);
                 }
@@ -119,12 +132,14 @@ public:
 
             if (nullMap == nullptr) {
                 AddUseRowIndexAvg<InRawType, ResultType, AvgSparkDecimalState,
-                    SumOp<InRawType, ResultType, int64_t, StateCountHandler>>(rowStates, aggStateOffset, ptr, cntPtr);
+                                  SumOp<InRawType, ResultType, int64_t, StateCountHandler>>(rowStates, aggStateOffset,
+                                                                                            ptr, cntPtr);
             } else {
                 // Reza: can we use customize float operation similar to sumConditionalFloat
-                AddConditionalUseRowIndexAvg<InRawType, ResultType, AvgSparkDecimalState,
-                    SumConditionalOp<InRawType, ResultType, int64_t, StateCountHandler, false>>(rowStates,
-                    aggStateOffset, ptr, cntPtr, *nullMap);
+                AddConditionalUseRowIndexAvg<
+                    InRawType, ResultType, AvgSparkDecimalState,
+                    SumConditionalOp<InRawType, ResultType, int64_t, StateCountHandler, false>>(
+                    rowStates, aggStateOffset, ptr, cntPtr, *nullMap);
             }
         }
     }
@@ -155,7 +170,7 @@ public:
     }
 
     void ProcessSingleInternal(AggregateState *state, BaseVector *vector, const int32_t rowOffset,
-        const int32_t rowCount, const std::shared_ptr<NullsHelper> nullMap)
+                               const int32_t rowCount, const std::shared_ptr<NullsHelper> nullMap)
     {
         AvgSparkDecimalState *avgSparkDecimalState = AvgSparkDecimalState::CastState(state);
         if (inputRaw) {
@@ -168,7 +183,7 @@ public:
                         rowCount);
                 } else {
                     AddConditional<InRawType, ResultType, int64_t,
-                        SumConditionalOp<InRawType, ResultType, int64_t, StateCountHandler, false>>(
+                                   SumConditionalOp<InRawType, ResultType, int64_t, StateCountHandler, false>>(
                         &avgSparkDecimalState->value, avgSparkDecimalState->count, ptr, rowCount, *nullMap);
                 }
             } else {
@@ -179,7 +194,7 @@ public:
                         &avgSparkDecimalState->value, avgSparkDecimalState->count, ptr, rowCount, indexMap);
                 } else {
                     AddDictConditional<InRawType, ResultType, int64_t,
-                        SumConditionalOp<InRawType, ResultType, int64_t, StateCountHandler, false>>(
+                                       SumConditionalOp<InRawType, ResultType, int64_t, StateCountHandler, false>>(
                         &avgSparkDecimalState->value, avgSparkDecimalState->count, ptr, rowCount, *nullMap, indexMap);
                 }
             }
@@ -197,7 +212,7 @@ public:
                     &avgSparkDecimalState->value, avgSparkDecimalState->count, ptr, cntPtr, rowCount);
             } else {
                 AddConditionalAvg<InRawType, ResultType,
-                    SumConditionalOp<InRawType, ResultType, int64_t, StateCountHandler, false>>(
+                                  SumConditionalOp<InRawType, ResultType, int64_t, StateCountHandler, false>>(
                     &avgSparkDecimalState->value, avgSparkDecimalState->count, ptr, cntPtr, rowCount, *nullMap);
             }
         }
@@ -320,7 +335,7 @@ public:
     }
 
     void ExtractValuesBatch(std::vector<AggregateState *> &groupStates, std::vector<BaseVector *> &vectors,
-        int32_t rowOffset, int32_t rowCount) override
+                            int32_t rowOffset, int32_t rowCount) override
     {
         auto outputDecimalType = static_cast<DecimalDataType *>(this->outputTypes.GetType(0).get());
         auto inputDecimalType = static_cast<DecimalDataType *>(this->inputTypes.GetType(0).get());
@@ -406,7 +421,7 @@ public:
     }
 
     void ProcessAlignAggSchema(VectorBatch *result, BaseVector *originVector,
-        const std::shared_ptr<NullsHelper> nullMap, const bool aggFilter) override
+                               const std::shared_ptr<NullsHelper> nullMap, const bool aggFilter) override
     {
         int rowCount = originVector->GetSize();
         // opt branch
@@ -431,9 +446,9 @@ public:
 
 protected:
     // logic: Template-based vector encoding type, to avoid long functions and high depth.
-    template<typename T>
+    template <typename T>
     void ProcessAlignAggSchemaInternal(VectorBatch *result, BaseVector *originVector,
-        const std::shared_ptr<NullsHelper> nullMap)
+                                       const std::shared_ptr<NullsHelper> nullMap)
     {
         int rowCount = originVector->GetSize();
         auto sumVector = reinterpret_cast<Vector<ResultType> *>(VectorHelper::CreateFlatVector(OutDecimalId, rowCount));
@@ -475,7 +490,7 @@ protected:
 private:
     // calculate avg=sum/count, and rescale to the result Decimal Type
     OpStatus CalcAvg(DecimalDataType *sumType, int128_t &sumDec, int128_t &countDec, DecimalDataType *outputDecimalType,
-        int128_t &finalResultDec)
+                     int128_t &finalResultDec)
     {
         int32_t sumPrec = sumType->GetPrecision();
         int32_t sumScale = sumType->GetScale();
@@ -565,6 +580,6 @@ private:
     static constexpr int32_t COUNT_SCALE = 0;
     static constexpr int32_t MINIMUM_ADJUSTED_SCALE = 6;
 };
-}
-}
+} // namespace op
+} // namespace omniruntime
 #endif // OMNI_RUNTIME_AVERAGE_DECIMAL_AGGREGATOR_H

@@ -1,5 +1,17 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2024-2024. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ */
+
+/*
  * Description: Row buffer Header
  */
 
@@ -30,8 +42,7 @@ void TransToValue(BaseVector *vec, int32_t rowIndex, BaseSerialize *value)
     reinterpret_cast<SerializedValue<T, encoding> *>(value)->TransValue(vec, rowIndex);
 }
 
-template <type::DataTypeId id, Encoding encoding>
-std::unique_ptr<BaseSerialize> GenerateSerValue()
+template <type::DataTypeId id, Encoding encoding> std::unique_ptr<BaseSerialize> GenerateSerValue()
 {
     using T = typename NativeType<id>::type;
     return std::make_unique<SerializedValue<T, encoding>>();
@@ -86,7 +97,7 @@ static uint8_t *DecimalRowSetVecValue(uint8_t *row, Vector<Decimal128> *vec, int
     vec->SetValue(rowIndex, value);
 #ifdef DEBUG
     std::string out = "Decimal value parse highBits is " + std::to_string(value.HighBits()) + ", lowBits is " +
-        std::to_string(value.LowBits());
+                      std::to_string(value.LowBits());
     LogDebug("Row Handle:%s\n", out.c_str());
 #endif
     return row + BaseSerialize::BIT_16;
@@ -99,7 +110,7 @@ static uint8_t *DecimalRowGetValue(uint8_t *row)
 #ifdef DEBUG
     std::copy(row, row + BaseSerialize::BIT_16, reinterpret_cast<uint8_t *>(&value));
     std::string out = "Decimal value parse highBits is " + std::to_string(value.HighBits()) + ", lowBits is " +
-        std::to_string(value.LowBits()) + ".";
+                      std::to_string(value.LowBits()) + ".";
     LogDebug("Row Handle:%s\n", out.c_str());
 #endif
     return row + BaseSerialize::BIT_16;
@@ -138,17 +149,17 @@ static uint8_t *DoubleRowGetValue(uint8_t *row)
 }
 
 static uint8_t *StringRowSetVecValue(uint8_t *row, Vector<LargeStringContainer<std::string_view>> *vec,
-    int32_t rowIndex)
+                                     int32_t rowIndex)
 {
     auto valueLen = (*row) & (0b00000111);
     // point to strLen value
     ++row;
     int32_t strLen = 0;
-    std::copy(row, row + valueLen, reinterpret_cast<uint8_t*>(&strLen));
+    std::copy(row, row + valueLen, reinterpret_cast<uint8_t *>(&strLen));
     // point to str
     row += valueLen;
     // row will be copied to value 's string buffer
-    std::string_view value{ (char *)(row), strLen };
+    std::string_view value{(char *)(row), strLen};
     vec->SetValue(rowIndex, value);
 #ifdef DEBUG
     std::string out = "str parse value is ";
@@ -165,12 +176,12 @@ static uint8_t *StringRowGetValue(uint8_t *row)
     // point to strLen value
     ++row;
     int32_t strLen = 0;
-    std::copy(row, row + valueLen, reinterpret_cast<uint8_t*>(&strLen));
+    std::copy(row, row + valueLen, reinterpret_cast<uint8_t *>(&strLen));
     // point to str
     row += valueLen;
 #ifdef DEBUG
     // row will be copied to value 's string buffer
-    std::string_view value{ (char *)(row), strLen };
+    std::string_view value{(char *)(row), strLen};
     std::string out = "str parse value is ";
     out.append(value.data(), value.size());
     out += ".";
@@ -183,7 +194,7 @@ template <type::DataTypeId id> uint8_t *RowToVec(uint8_t *row, BaseVector *vec, 
 {
     using Type = typename NativeType<id>::type;
     using VectorType = std::conditional_t<std::is_same_v<Type, std::string_view>,
-        Vector<LargeStringContainer<std::string_view>>, Vector<Type>>;
+                                          Vector<LargeStringContainer<std::string_view>>, Vector<Type>>;
     auto *typeVector = reinterpret_cast<VectorType *>(vec);
 
     // check whether cur value is null, the pos is NULL_POS bit of one first bytes;
@@ -226,68 +237,68 @@ template <type::DataTypeId id> uint8_t *PrintRow(uint8_t *row)
     }
 }
 
-#define FUNC_CENTER_DEF(CENTER_NAME, FUNC_NAME, TMP_FUNC_PTR) \
-    static std::vector<FUNC_NAME> CENTER_NAME = { nullptr,    \
-        TMP_FUNC_PTR<type::OMNI_INT>,                         \
-        TMP_FUNC_PTR<type::OMNI_LONG>,                        \
-        TMP_FUNC_PTR<type::OMNI_DOUBLE>,                      \
-        TMP_FUNC_PTR<type::OMNI_BOOLEAN>,                     \
-        TMP_FUNC_PTR<type::OMNI_SHORT>,                       \
-        TMP_FUNC_PTR<type::OMNI_LONG>,                        \
-        TMP_FUNC_PTR<type::OMNI_DECIMAL128>,                  \
-        TMP_FUNC_PTR<type::OMNI_INT>,                         \
-        TMP_FUNC_PTR<type::OMNI_LONG>,                        \
-        TMP_FUNC_PTR<type::OMNI_INT>,                         \
-        TMP_FUNC_PTR<type::OMNI_LONG>,                        \
-        TMP_FUNC_PTR<type::OMNI_LONG>,                        \
-        nullptr,                                              \
-        nullptr,                                              \
-        TMP_FUNC_PTR<type::OMNI_VARCHAR>,                     \
-        TMP_FUNC_PTR<type::OMNI_VARCHAR>,                     \
-        nullptr,                                              \
-        nullptr }
+#define FUNC_CENTER_DEF(CENTER_NAME, FUNC_NAME, TMP_FUNC_PTR)                                                          \
+    static std::vector<FUNC_NAME> CENTER_NAME = {nullptr,                                                              \
+                                                 TMP_FUNC_PTR<type::OMNI_INT>,                                         \
+                                                 TMP_FUNC_PTR<type::OMNI_LONG>,                                        \
+                                                 TMP_FUNC_PTR<type::OMNI_DOUBLE>,                                      \
+                                                 TMP_FUNC_PTR<type::OMNI_BOOLEAN>,                                     \
+                                                 TMP_FUNC_PTR<type::OMNI_SHORT>,                                       \
+                                                 TMP_FUNC_PTR<type::OMNI_LONG>,                                        \
+                                                 TMP_FUNC_PTR<type::OMNI_DECIMAL128>,                                  \
+                                                 TMP_FUNC_PTR<type::OMNI_INT>,                                         \
+                                                 TMP_FUNC_PTR<type::OMNI_LONG>,                                        \
+                                                 TMP_FUNC_PTR<type::OMNI_INT>,                                         \
+                                                 TMP_FUNC_PTR<type::OMNI_LONG>,                                        \
+                                                 TMP_FUNC_PTR<type::OMNI_LONG>,                                        \
+                                                 nullptr,                                                              \
+                                                 nullptr,                                                              \
+                                                 TMP_FUNC_PTR<type::OMNI_VARCHAR>,                                     \
+                                                 TMP_FUNC_PTR<type::OMNI_VARCHAR>,                                     \
+                                                 nullptr,                                                              \
+                                                 nullptr}
 
-#define FUNC_CENTER_FLAT_DEF(CENTER_NAME, FUNC_NAME, TMP_FUNC_PTR)                 \
-    static std::vector<FUNC_NAME> CENTER_NAME = { nullptr,                         \
-        TMP_FUNC_PTR<type::OMNI_INT, Encoding::OMNI_FLAT>,                         \
-        TMP_FUNC_PTR<type::OMNI_LONG, Encoding::OMNI_FLAT>,                        \
-        TMP_FUNC_PTR<type::OMNI_DOUBLE, Encoding::OMNI_FLAT>,                      \
-        TMP_FUNC_PTR<type::OMNI_BOOLEAN, Encoding::OMNI_FLAT>,                     \
-        TMP_FUNC_PTR<type::OMNI_SHORT, Encoding::OMNI_FLAT>,                       \
-        TMP_FUNC_PTR<type::OMNI_LONG, Encoding::OMNI_FLAT>,                        \
-        TMP_FUNC_PTR<type::OMNI_DECIMAL128, Encoding::OMNI_FLAT>,                  \
-        TMP_FUNC_PTR<type::OMNI_INT, Encoding::OMNI_FLAT>,                         \
-        TMP_FUNC_PTR<type::OMNI_LONG, Encoding::OMNI_FLAT>,                        \
-        TMP_FUNC_PTR<type::OMNI_INT, Encoding::OMNI_FLAT>,                         \
-        TMP_FUNC_PTR<type::OMNI_LONG, Encoding::OMNI_FLAT>,                        \
-        TMP_FUNC_PTR<type::OMNI_LONG, Encoding::OMNI_FLAT>,                        \
-        nullptr,                                                                   \
-        nullptr,                                                                   \
-        TMP_FUNC_PTR<type::OMNI_VARCHAR, Encoding::OMNI_FLAT>,                     \
-        TMP_FUNC_PTR<type::OMNI_VARCHAR, Encoding::OMNI_FLAT>,                     \
-        nullptr,                                                                   \
-        nullptr }
+#define FUNC_CENTER_FLAT_DEF(CENTER_NAME, FUNC_NAME, TMP_FUNC_PTR)                                                     \
+    static std::vector<FUNC_NAME> CENTER_NAME = {nullptr,                                                              \
+                                                 TMP_FUNC_PTR<type::OMNI_INT, Encoding::OMNI_FLAT>,                    \
+                                                 TMP_FUNC_PTR<type::OMNI_LONG, Encoding::OMNI_FLAT>,                   \
+                                                 TMP_FUNC_PTR<type::OMNI_DOUBLE, Encoding::OMNI_FLAT>,                 \
+                                                 TMP_FUNC_PTR<type::OMNI_BOOLEAN, Encoding::OMNI_FLAT>,                \
+                                                 TMP_FUNC_PTR<type::OMNI_SHORT, Encoding::OMNI_FLAT>,                  \
+                                                 TMP_FUNC_PTR<type::OMNI_LONG, Encoding::OMNI_FLAT>,                   \
+                                                 TMP_FUNC_PTR<type::OMNI_DECIMAL128, Encoding::OMNI_FLAT>,             \
+                                                 TMP_FUNC_PTR<type::OMNI_INT, Encoding::OMNI_FLAT>,                    \
+                                                 TMP_FUNC_PTR<type::OMNI_LONG, Encoding::OMNI_FLAT>,                   \
+                                                 TMP_FUNC_PTR<type::OMNI_INT, Encoding::OMNI_FLAT>,                    \
+                                                 TMP_FUNC_PTR<type::OMNI_LONG, Encoding::OMNI_FLAT>,                   \
+                                                 TMP_FUNC_PTR<type::OMNI_LONG, Encoding::OMNI_FLAT>,                   \
+                                                 nullptr,                                                              \
+                                                 nullptr,                                                              \
+                                                 TMP_FUNC_PTR<type::OMNI_VARCHAR, Encoding::OMNI_FLAT>,                \
+                                                 TMP_FUNC_PTR<type::OMNI_VARCHAR, Encoding::OMNI_FLAT>,                \
+                                                 nullptr,                                                              \
+                                                 nullptr}
 
-#define FUNC_CENTER_DICT_DEF(CENTER_NAME, FUNC_NAME, TMP_FUNC_PTR)                 \
-    static std::vector<FUNC_NAME> CENTER_NAME = { nullptr,                         \
-        TMP_FUNC_PTR<type::OMNI_INT, Encoding::OMNI_DICTIONARY>,                   \
-        TMP_FUNC_PTR<type::OMNI_LONG, Encoding::OMNI_DICTIONARY>,                  \
-        TMP_FUNC_PTR<type::OMNI_DOUBLE, Encoding::OMNI_DICTIONARY>,                \
-        TMP_FUNC_PTR<type::OMNI_BOOLEAN, Encoding::OMNI_DICTIONARY>,               \
-        TMP_FUNC_PTR<type::OMNI_SHORT, Encoding::OMNI_DICTIONARY>,                 \
-        TMP_FUNC_PTR<type::OMNI_LONG, Encoding::OMNI_DICTIONARY>,                  \
-        TMP_FUNC_PTR<type::OMNI_DECIMAL128, Encoding::OMNI_DICTIONARY>,            \
-        TMP_FUNC_PTR<type::OMNI_INT, Encoding::OMNI_DICTIONARY>,                   \
-        TMP_FUNC_PTR<type::OMNI_LONG, Encoding::OMNI_DICTIONARY>,                  \
-        TMP_FUNC_PTR<type::OMNI_INT, Encoding::OMNI_DICTIONARY>,                   \
-        TMP_FUNC_PTR<type::OMNI_LONG, Encoding::OMNI_DICTIONARY>,                  \
-        TMP_FUNC_PTR<type::OMNI_LONG, Encoding::OMNI_DICTIONARY>,                  \
-        nullptr,                                                                   \
-        nullptr,                                                                   \
-        TMP_FUNC_PTR<type::OMNI_VARCHAR, Encoding::OMNI_DICTIONARY>,               \
-        TMP_FUNC_PTR<type::OMNI_VARCHAR, Encoding::OMNI_DICTIONARY>,               \
-        nullptr,                                                                   \
-        nullptr }
+#define FUNC_CENTER_DICT_DEF(CENTER_NAME, FUNC_NAME, TMP_FUNC_PTR)                                                     \
+    static std::vector<FUNC_NAME> CENTER_NAME = {nullptr,                                                              \
+                                                 TMP_FUNC_PTR<type::OMNI_INT, Encoding::OMNI_DICTIONARY>,              \
+                                                 TMP_FUNC_PTR<type::OMNI_LONG, Encoding::OMNI_DICTIONARY>,             \
+                                                 TMP_FUNC_PTR<type::OMNI_DOUBLE, Encoding::OMNI_DICTIONARY>,           \
+                                                 TMP_FUNC_PTR<type::OMNI_BOOLEAN, Encoding::OMNI_DICTIONARY>,          \
+                                                 TMP_FUNC_PTR<type::OMNI_SHORT, Encoding::OMNI_DICTIONARY>,            \
+                                                 TMP_FUNC_PTR<type::OMNI_LONG, Encoding::OMNI_DICTIONARY>,             \
+                                                 TMP_FUNC_PTR<type::OMNI_DECIMAL128, Encoding::OMNI_DICTIONARY>,       \
+                                                 TMP_FUNC_PTR<type::OMNI_INT, Encoding::OMNI_DICTIONARY>,              \
+                                                 TMP_FUNC_PTR<type::OMNI_LONG, Encoding::OMNI_DICTIONARY>,             \
+                                                 TMP_FUNC_PTR<type::OMNI_INT, Encoding::OMNI_DICTIONARY>,              \
+                                                 TMP_FUNC_PTR<type::OMNI_LONG, Encoding::OMNI_DICTIONARY>,             \
+                                                 TMP_FUNC_PTR<type::OMNI_LONG, Encoding::OMNI_DICTIONARY>,             \
+                                                 nullptr,                                                              \
+                                                 nullptr,                                                              \
+                                                 TMP_FUNC_PTR<type::OMNI_VARCHAR, Encoding::OMNI_DICTIONARY>,          \
+                                                 TMP_FUNC_PTR<type::OMNI_VARCHAR, Encoding::OMNI_DICTIONARY>,          \
+                                                 nullptr,                                                              \
+                                                 nullptr}
 
 using TransFuncPtr = void (*)(BaseVector *vec, int32_t rowIndex, BaseSerialize *value);
 using GenFuncPtr = std::unique_ptr<BaseSerialize> (*)();
@@ -386,15 +397,9 @@ public:
         return oneRowLen;
     }
 
-    int32_t CalculateHashPos()
-    {
-        return CalculateCompactLength(keyColumn);
-    }
+    int32_t CalculateHashPos() { return CalculateCompactLength(keyColumn); }
 
-    uint8_t *GetRowBuffer()
-    {
-        return originBuffer;
-    }
+    uint8_t *GetRowBuffer() { return originBuffer; }
 
     uint8_t *TakeRowBuffer()
     {
@@ -403,16 +408,10 @@ public:
         return retBuffer;
     }
 
-    BaseSerialize *GetOneOfRow(int32_t index)
-    {
-        return oneRow[index].get();
-    }
+    BaseSerialize *GetOneOfRow(int32_t index) { return oneRow[index].get(); }
 
     // this api can be called after FillBuffer()
-    int32_t GetCurRowLen()
-    {
-        return oneRowLen;
-    }
+    int32_t GetCurRowLen() { return oneRowLen; }
 
 private:
     void ConstructFuncById(int32_t i, DataTypeId id, Encoding encoding = OMNI_FLAT)
@@ -493,10 +492,7 @@ public:
         }
     }
 
-    ~RowParser()
-    {
-        delete[] vecs;
-    }
+    ~RowParser() { delete[] vecs; }
 
 private:
     void ResizeFuncs(int32_t size)
@@ -531,19 +527,13 @@ public:
         this->length = rowInfo.length;
     }
 
-    ~RowInfo()
-    {
-        mem::Allocator::GetAllocator()->Free(row, length);
-    }
+    ~RowInfo() { mem::Allocator::GetAllocator()->Free(row, length); }
 };
 
 // friend for shuffle
 class RowBatch {
 public:
-    RowBatch(int32_t rowCount)
-    {
-        rowArray.resize(rowCount);
-    }
+    RowBatch(int32_t rowCount) { rowArray.resize(rowCount); }
 
     RowBatch(int32_t rowCount, const std::vector<DataTypeId> &typeIds)
     {
@@ -554,15 +544,9 @@ public:
         }
     }
 
-    void Resize(int32_t rowCount)
-    {
-        rowArray.resize(rowCount);
-    }
+    void Resize(int32_t rowCount) { rowArray.resize(rowCount); }
 
-    int32_t GetRowCount()
-    {
-        return rowArray.size();
-    }
+    int32_t GetRowCount() { return rowArray.size(); }
 
     void SetTypes(std::vector<DataTypeId> typeIds)
     {
@@ -572,27 +556,18 @@ public:
         }
     }
 
-    void SetRow(int32_t index, uint8_t *buffer)
-    {
-        rowArray[index]->row = buffer;
-    }
+    void SetRow(int32_t index, uint8_t *buffer) { rowArray[index]->row = buffer; }
 
-    void SetRow(int32_t index, RowInfo *info)
-    {
-        rowArray[index] = info;
-    }
+    void SetRow(int32_t index, RowInfo *info) { rowArray[index] = info; }
 
     /*
      * get one row
      */
-    RowInfo *Get(int32_t index)
-    {
-        return rowArray[index];
-    }
+    RowInfo *Get(int32_t index) { return rowArray[index]; }
 
     ~RowBatch()
     {
-        // we cant free rowBatch now
+        // we can't free rowBatch now
         // for adaptor, memory in rowArray will be reuse
         rowArray.clear();
         types.clear();
@@ -612,6 +587,6 @@ private:
     std::vector<RowInfo *> rowArray;
     std::vector<DataTypeId> types;
 };
-}
-}
+} // namespace vec
+} // namespace omniruntime
 #endif // OMNI_RUNTIME_OMNI_ROW_H

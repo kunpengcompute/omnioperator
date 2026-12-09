@@ -1,7 +1,20 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2023-2023. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ */
+
+/*
  * Description: test
  */
+
 #ifndef OMNI_RUNTIME_VECTOR_TEST_UTIL_H
 #define OMNI_RUNTIME_VECTOR_TEST_UTIL_H
 
@@ -17,7 +30,6 @@ using boost_dec128 = boost::multiprecision::number<boost::multiprecision::cpp_de
 template <typename T> struct TYPE_UTIL {
     using DICTIONARY_TYPE = std::conditional_t<std::is_same_v<T, std::string_view>, std::string, T>;
 };
-
 
 template <typename RAW_DATA_TYPE, typename DICTIONARY_DATA_TYPE = typename TYPE_UTIL<RAW_DATA_TYPE>::DICTIONARY_TYPE>
 std::shared_ptr<AlignedBuffer<DICTIONARY_DATA_TYPE>> CreateDictionary(int size)
@@ -85,10 +97,10 @@ std::unique_ptr<Vector<DictionaryContainer<T>>> CreateStringDictionaryVector(int
     }
 
     auto dictionary = CreateStringDictionary<std::string_view, LargeStringContainer>(dictionarySize);
-    auto container = std::make_shared<DictionaryContainer<std::string_view, LargeStringContainer>>(values, valueSize,
-        dictionary, dictionarySize, 0);
-    auto vector = std::make_unique<Vector<DictionaryContainer<std::string_view, LargeStringContainer>>>(valueSize,
-        container, nullsBuffer.get());
+    auto container = std::make_shared<DictionaryContainer<std::string_view, LargeStringContainer>>(
+        values, valueSize, dictionary, dictionarySize, 0);
+    auto vector = std::make_unique<Vector<DictionaryContainer<std::string_view, LargeStringContainer>>>(
+        valueSize, container, nullsBuffer.get());
     delete[] values;
     return vector;
 }
@@ -107,5 +119,5 @@ template <typename CONTAINER> BaseVector *CreateStringTestVector(int valueSize)
     }
     return baseVector;
 }
-}
+} // namespace omniruntime::vec::test
 #endif // OMNI_RUNTIME_VECTOR_TEST_UTIL_H

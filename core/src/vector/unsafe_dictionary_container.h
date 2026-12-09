@@ -1,5 +1,14 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2022-2022. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
  */
 
 #ifndef OMNI_RUNTIME_UNSAFE_DICTIONARY_CONTAINER_H
@@ -20,14 +29,14 @@ public:
         return container->dictionary->GetBuffer() + container->dictOffset;
     }
 
-    static ALWAYS_INLINE char *GetVarCharDictionary(
-        DictionaryContainer<std::string_view, LargeStringContainer> *container)
+    static ALWAYS_INLINE char *
+    GetVarCharDictionary(DictionaryContainer<std::string_view, LargeStringContainer> *container)
     {
         return unsafe::UnsafeStringContainer::GetValues(container->dictionary.get());
     }
 
-    static ALWAYS_INLINE int32_t *GetDictionaryOffsets(
-        DictionaryContainer<std::string_view, LargeStringContainer> *container)
+    static ALWAYS_INLINE int32_t *
+    GetDictionaryOffsets(DictionaryContainer<std::string_view, LargeStringContainer> *container)
     {
         return unsafe::UnsafeStringContainer::GetOffsets(container->dictionary.get()) + container->dictOffset;
     }
@@ -38,23 +47,21 @@ public:
     }
 
     static ALWAYS_INLINE std::shared_ptr<omniruntime::vec::LargeStringContainer<std::string_view>>
-        GetStringDictionaryOriginal(DictionaryContainer<std::string_view, LargeStringContainer> *container)
+    GetStringDictionaryOriginal(DictionaryContainer<std::string_view, LargeStringContainer> *container)
     {
         return container->dictionary;
     }
 
-    template<typename DATA_TYPE>
-    static ALWAYS_INLINE int32_t GetDictSize(DictionaryContainer<DATA_TYPE> *container)
+    template <typename DATA_TYPE> static ALWAYS_INLINE int32_t GetDictSize(DictionaryContainer<DATA_TYPE> *container)
     {
         return container->dictSize;
     }
 
-    template<typename DATA_TYPE>
-    static ALWAYS_INLINE int32_t GetDictOffset(DictionaryContainer<DATA_TYPE> *container)
+    template <typename DATA_TYPE> static ALWAYS_INLINE int32_t GetDictOffset(DictionaryContainer<DATA_TYPE> *container)
     {
         return container->dictOffset;
     }
 };
-}
+} // namespace omniruntime::vec::unsafe
 
 #endif // OMNI_RUNTIME_UNSAFE_DICTIONARY_CONTAINER_H

@@ -1,5 +1,17 @@
 /*
- * @Copyright: Copyright (c) Huawei Technologies Co., Ltd. 2022-2024. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ */
+
+/*
  * @Description: spiller implementation
  */
 
@@ -23,16 +35,13 @@ public:
         }
     }
 
-    ~SpillWriter()
-    {
-        delete[] writeBuffer;
-    }
+    ~SpillWriter() { delete[] writeBuffer; }
 
     ErrorCode WriteVecBatch(vec::VectorBatch *vectorBatch, uint64_t vectorBatchSize);
 
     SpillFileInfo GetSpillFileInfo()
     {
-        SpillFileInfo file{ filePath, fileLength, totalRowCount };
+        SpillFileInfo file{filePath, fileLength, totalRowCount};
         return file;
     }
 
@@ -66,8 +75,8 @@ private:
 class Spiller {
 public:
     Spiller(const type::DataTypes &dataTypes, const std::vector<int32_t> &sortCols,
-        const std::vector<SortOrder> &sortOrders, const std::string &spillPath, uint64_t maxSpillBytes,
-        uint64_t writeBufferSize = 0)
+            const std::vector<SortOrder> &sortOrders, const std::string &spillPath, uint64_t maxSpillBytes,
+            uint64_t writeBufferSize = 0)
         : dataTypes(dataTypes), sortCols(sortCols), sortOrders(sortOrders), writeBufferSize(writeBufferSize)
     {
         dirPaths.emplace_back(spillPath);
@@ -107,15 +116,9 @@ public:
         return merger;
     }
 
-    uint64_t GetSpilledBytes()
-    {
-        return spillTracker->GetSpilledBytes();
-    }
+    uint64_t GetSpilledBytes() { return spillTracker->GetSpilledBytes(); }
 
-    SpillTracker *GetSpillTracker() const
-    {
-        return spillTracker;
-    }
+    SpillTracker *GetSpillTracker() const { return spillTracker; }
 
     // the spill files should be deleted if there is exception
     void RemoveSpillFiles()
@@ -142,6 +145,6 @@ private:
     SpillTracker *spillTracker = nullptr;
     uint64_t writeBufferSize = 0;
 };
-}
-}
+} // namespace op
+} // namespace omniruntime
 #endif // OMNI_RUNTIME_SPILLER_H

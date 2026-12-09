@@ -1,7 +1,20 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2021-2024. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ */
+
+/*
  * Description: Count aggregate
  */
+
 #ifndef OMNI_RUNTIME_COUNT_COLUMN_AGGREGATOR_H
 #define OMNI_RUNTIME_COUNT_COLUMN_AGGREGATOR_H
 
@@ -11,14 +24,11 @@
 namespace omniruntime {
 namespace op {
 SIMD_ALWAYS_INLINE
-void CountAllOp(int64_t *res, int64_t &noUsed1, const int64_t &in, const int64_t noUsed2)
-{
-    *res += in;
-}
+void CountAllOp(int64_t *res, int64_t &noUsed1, const int64_t &in, const int64_t noUsed2) { *res += in; }
 
 template <bool addIf>
 SIMD_ALWAYS_INLINE void CountAllConditionalOp(int64_t *res, int64_t &noUsed1, const int64_t &in, const int64_t noUsed2,
-    const uint8_t &condition)
+                                              const uint8_t &condition)
 {
     const int64_t mask = (!condition == addIf) - 1;
     *res += (in & mask);
@@ -27,6 +37,7 @@ SIMD_ALWAYS_INLINE void CountAllConditionalOp(int64_t *res, int64_t &noUsed1, co
 template <DataTypeId IN_ID, DataTypeId OUT_ID> class CountColumnAggregator : public TypedAggregator {
     using InType = typename AggNativeAndVectorType<IN_ID>::type;
     using ResultType = typename AggNativeAndVectorType<OUT_ID>::type;
+
 public:
     struct CountState {
         int64_t count;
@@ -46,7 +57,7 @@ public:
 
     void ExtractValues(const AggregateState *state, std::vector<BaseVector *> &vectors, int32_t rowIndex) override;
     void ExtractValuesBatch(std::vector<AggregateState *> &groupStates, std::vector<BaseVector *> &vectors,
-        int32_t rowOffset, int32_t rowCount) override;
+                            int32_t rowOffset, int32_t rowCount) override;
     void ExtractValuesForSpill(std::vector<AggregateState *> &groupStates, std::vector<BaseVector *> &vectors) override;
 
     std::vector<DataTypePtr> GetSpillType() override
@@ -56,23 +67,22 @@ public:
         return spillTypes;
     }
 
-    size_t GetStateSize() override
-    {
-        return sizeof(CountState);
-    }
+    size_t GetStateSize() override { return sizeof(CountState); }
 
     static std::unique_ptr<Aggregator> Create(const DataTypes &inputTypes, const DataTypes &outputTypes,
-        std::vector<int32_t> &channels, bool inRaw, bool outPartial, bool isOverflowAsNull)
+                                              std::vector<int32_t> &channels, bool inRaw, bool outPartial,
+                                              bool isOverflowAsNull)
     {
         if constexpr (OUT_ID != OMNI_LONG) {
             LogError("Error in count column aggregator: Expecting long output type. Got %s",
-                TypeUtil::TypeToStringLog(OUT_ID).c_str());
+                     TypeUtil::TypeToStringLog(OUT_ID).c_str());
             return nullptr;
         }
         // OUT_ID == OMNI_LONG
         if (!inRaw && IN_ID != OMNI_LONG) {
-            LogError("Error in count column aggregator: Expecting long intput type for partial input. Got %s",
-                TypeUtil::TypeToStringLog(IN_ID).c_str());
+            LogError("Error in count column aggregator: Expecting long intput type " // codespell:ignore intput
+                     "for partial input. Got %s",
+                     TypeUtil::TypeToStringLog(IN_ID).c_str());
             return nullptr;
         } else {
             if (!TypedAggregator::CheckTypes("count column", inputTypes, outputTypes, IN_ID, OUT_ID)) {
@@ -101,13 +111,13 @@ public:
     void ProcessGroupUnspill(std::vector<UnspillRowInfo> &unspillRows, int32_t rowCount, int32_t &vectorIndex) override;
 
     void ProcessAlignAggSchema(VectorBatch *result, BaseVector *originVector,
-        const std::shared_ptr<NullsHelper> nullMap, const bool aggFilter) override;
+                               const std::shared_ptr<NullsHelper> nullMap, const bool aggFilter) override;
 
 protected:
     CountColumnAggregator(const DataTypes &outputTypes, std::vector<int32_t> &channels, const bool inputRaw,
-        const bool outputPartial, const bool isOverflowAsNull)
+                          const bool outputPartial, const bool isOverflowAsNull)
         : TypedAggregator(OMNI_AGGREGATION_TYPE_COUNT_COLUMN, *DataTypes::NoneDataTypesInstance(), outputTypes,
-        channels, inputRaw, outputPartial, isOverflowAsNull)
+                          channels, inputRaw, outputPartial, isOverflowAsNull)
     {
         if (inputRaw) {
             processSingleInternalPtr = &CountColumnAggregator<IN_ID, OUT_ID>::ProcessSingleInternalFunction<true>;
@@ -119,9 +129,9 @@ protected:
     }
 
     CountColumnAggregator(FunctionType aggregateType, const DataTypes &outputTypes, std::vector<int32_t> &channels,
-        const bool inputRaw, const bool outputPartial, const bool isOverflowAsNull)
+                          const bool inputRaw, const bool outputPartial, const bool isOverflowAsNull)
         : TypedAggregator(aggregateType, *DataTypes::NoneDataTypesInstance(), outputTypes, channels, inputRaw,
-        outputPartial, isOverflowAsNull)
+                          outputPartial, isOverflowAsNull)
     {
         if (inputRaw) {
             processSingleInternalPtr = &CountColumnAggregator<IN_ID, OUT_ID>::ProcessSingleInternalFunction<true>;
@@ -133,29 +143,31 @@ protected:
     }
 
     void ProcessSingleInternal(AggregateState *state, BaseVector *vector, const int32_t rowOffset,
-        const int32_t rowCount, const std::shared_ptr<NullsHelper> nullMap) override;
+                               const int32_t rowCount, const std::shared_ptr<NullsHelper> nullMap) override;
 
     void ProcessGroupInternal(std::vector<AggregateState *> &rowStates, BaseVector *vector, const int32_t rowOffset,
-        const std::shared_ptr<NullsHelper> nullMap) override;
+                              const std::shared_ptr<NullsHelper> nullMap) override;
 
     template <bool RAW_IN>
     void ProcessSingleInternalFunction(AggregateState *state, BaseVector *vector, const int32_t rowOffset,
-        const int32_t rowCount, const std::shared_ptr<NullsHelper> nullMap);
+                                       const int32_t rowCount, const std::shared_ptr<NullsHelper> nullMap);
 
     template <bool RAW_IN>
     void ProcessGroupInternalFunction(std::vector<AggregateState *> &rowStates, BaseVector *vector,
-        const int32_t rowOffset, const std::shared_ptr<NullsHelper> nullMap);
+                                      const int32_t rowOffset, const std::shared_ptr<NullsHelper> nullMap);
 
 private:
-    void (CountColumnAggregator<IN_ID, OUT_ID>::*processGroupInternalPtr)(std::vector<AggregateState *> &rowStates,
-        BaseVector *vector, const int32_t rowOffset, const std::shared_ptr<NullsHelper> nullMap) = nullptr;
+    void (CountColumnAggregator<IN_ID, OUT_ID>::*processGroupInternalPtr)(
+        std::vector<AggregateState *> &rowStates, BaseVector *vector, const int32_t rowOffset,
+        const std::shared_ptr<NullsHelper> nullMap) = nullptr;
 
-    void (CountColumnAggregator<IN_ID, OUT_ID>::*processSingleInternalPtr)(AggregateState *state, BaseVector *vector,
-        const int32_t rowOffset, const int32_t rowCount, const std::shared_ptr<NullsHelper> nullMap) = nullptr;
+    void (CountColumnAggregator<IN_ID, OUT_ID>::*processSingleInternalPtr)(
+        AggregateState *state, BaseVector *vector, const int32_t rowOffset, const int32_t rowCount,
+        const std::shared_ptr<NullsHelper> nullMap) = nullptr;
 
     void ProcessGroupInternalFunctionForRawInput(std::vector<AggregateState *> &rowStates,
-        const std::shared_ptr<NullsHelper> nullMap);
+                                                 const std::shared_ptr<NullsHelper> nullMap);
 };
-}
-}
+} // namespace op
+} // namespace omniruntime
 #endif // OMNI_RUNTIME_COUNT_COLUMN_AGGREGATOR_H
