@@ -31,7 +31,7 @@ Run the following commands to check the environment. Continue the installation o
 >![Note](public_sys-resources/icon-note.gif) **NOTE:**
 >
 >- Hardware requirements: Kunpeng 920 or Kunpeng 950 processor, and 384 GB memory (12 x 32 GB) is recommended.
->- This document uses openEuler 22.03 LTS SP4 as the hands-on environment and Spark 3.3.1/3.5.2 and OmniOperator 2.2.0 as examples. Other patch versions of openEuler 22.03 (for example, SP1, SP2, and SP3) use the same steps. For other supported versions, only the version numbers in the package names differ.
+>- This document uses openEuler 22.03 LTS SP4 as the hands-on environment and Spark 3.3.1/3.5.2 and OmniOperator 2.3.0 as examples. Other patch versions of openEuler 22.03 (for example, SP1, SP2, and SP3) use the same steps. For other supported versions, only the version numbers in the package names differ.
 
 ### Preparing Environment Dependencies<a name="prepare_environment"></a>
 
@@ -190,7 +190,7 @@ Select one of the following installation methods based on how you want to enable
 
 #### Method 2: Installing Packages for Gluten<a name="install_gluten_package"></a>
 
-1. Upload `BoostKit-omniruntime-gluten-2.2.0.zip` and `Dependency_library_Gluten.zip` to `/opt`.
+1. Upload `BoostKit-omniruntime-gluten-2.3.0.zip` and `Dependency_library_Gluten.zip` to `/opt`.
 
 2. Create the installation script `/opt/install_gluten.sh` and add the following content.
 
@@ -223,7 +223,7 @@ Select one of the following installation methods based on how you want to enable
     unzip -o "BoostKit-omniruntime-gluten-${OMNI_VERSION}.zip" -d "$TMP_DIR"
     unzip -o Dependency_library_Gluten.zip -d "$TMP_DIR"
 
-    if [ "$OMNI_VERSION" = "2.2.0" ]; then
+    if [ "$OMNI_VERSION" = "2.3.0" ]; then
         case "$OE_VERSION_ID" in
             22.03)
                 TARGET_SUBDIR="openEuler22.03_JDK8"
@@ -291,7 +291,7 @@ Select one of the following installation methods based on how you want to enable
     ls /opt/omni-operator/lib | grep -E "omniop|gluten"
     ```
 
-    In addition to `libLLVM-15.so`, `libjemalloc.so.2`, and `libarrow_dataset.so.1100`, the output should contain the plug-in files of the corresponding version. For SparkExtension, the output contains files such as `libboostkit-omniop-*-2.0.0-aarch64.so`. For Gluten, the output contains files such as `libspark_columnar_plugin.so` and `gluten-omni-bundle-*-2.2.0.jar`.
+    In addition to `libLLVM-15.so`, `libjemalloc.so.2`, and `libarrow_dataset.so.1100`, the output should contain the plug-in files of the corresponding version. For SparkExtension, the output contains files such as `libboostkit-omniop-*-2.0.0-aarch64.so`. For Gluten, the output contains files such as `libspark_columnar_plugin.so` and `gluten-omni-bundle-*-2.3.0.jar`.
 
 ## Quick Start Example<a name="quick_start_guide"></a>
 
@@ -485,8 +485,8 @@ If no dataset is available, directly download the prebuilt hive-testbench packag
     spark.memory.offHeap.enabled true
     spark.memory.offHeap.size 35g
     spark.gluten.sql.columnar.backend.lib omni
-    spark.executor.extraClassPath ${PWD}/omni/omni-operator/lib/gluten-omni-bundle-spark3.5_2.12-openEuler_22.03_aarch_64-1.3.0-2.2.0.jar:${PWD}/omni/omni-operator/lib/boostkit-omniop-bindings-2.2.0-aarch64.jar
-    spark.driver.extraClassPath /opt/omni-operator/lib/gluten-omni-bundle-spark3.5_2.12-openEuler_22.03_aarch_64-1.3.0-2.2.0.jar:/opt/omni-operator/lib/boostkit-omniop-bindings-2.2.0-aarch64.jar
+    spark.executor.extraClassPath ${PWD}/omni/omni-operator/lib/gluten-omni-bundle-spark3.5_2.12-openEuler_22.03_aarch_64-1.3.0-2.3.0.jar:${PWD}/omni/omni-operator/lib/boostkit-omniop-bindings-2.3.0-aarch64.jar
+    spark.driver.extraClassPath /opt/omni-operator/lib/gluten-omni-bundle-spark3.5_2.12-openEuler_22.03_aarch_64-1.3.0-2.3.0.jar:/opt/omni-operator/lib/boostkit-omniop-bindings-2.3.0-aarch64.jar
     spark.executorEnv.LD_LIBRARY_PATH ${PWD}/omni/omni-operator/lib
     spark.executorEnv.OMNI_HOME ${PWD}/omni/omni-operator
     spark.driverEnv.LD_LIBRARY_PATH /opt/omni-operator/lib

@@ -7,7 +7,7 @@ project(omni-runtime)
 message(STATUS "Now processor is ${CMAKE_HOST_SYSTEM_PROCESSOR}")
 
 # omniruntime version
-set(OMNI_RUNTIME_VERSION 2.2.0)
+set(OMNI_RUNTIME_VERSION 2.3.0)
 set(OS_ARCHITECTURES "${CMAKE_HOST_SYSTEM_PROCESSOR}")
 set(OMNI_CODEGEN_SO boostkit-omniop-codegen-${OMNI_RUNTIME_VERSION}-${OS_ARCHITECTURES})
 set(OMNI_OPERATOR_SO boostkit-omniop-operator-${OMNI_RUNTIME_VERSION}-${OS_ARCHITECTURES})
