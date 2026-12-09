@@ -291,8 +291,7 @@ OmniOperator算子加速组网规划的环境由4台服务器组成，使用存�
         >GCC 10.3.0在openEuler 24.03 LTS SP1上编译libsanitizer存在兼容性问题，默认全量编译会在libsanitizer子目录失败：`make[3]: *** [Makefile:528: all-recursive] Error 1`。`configure`时请增加`--disable-libsanitizer`跳过该组件。本文编译仅使用C/C++，不依赖libsanitizer。
 
         ```shell
-        # 若前面的步骤尚未解压并进入源码目录，请先执行：
-        # tar -zxvf gcc-7.3.0.tar.gz && cd gcc-7.3.0
+        # 若前面的步骤尚未解压并进入源码目录，请先执行：tar -zxvf gcc-7.3.0.tar.gz && cd gcc-7.3.0
         mkdir build && cd build
         ../configure --prefix=/usr/local/gcc-7.3.0 --enable-languages=c,c++ --disable-multilib --disable-libsanitizer
         make -j$(nproc)
