@@ -74,29 +74,14 @@ void ArrayInsertImpl::Apply(std::stack<BaseVector *> &args, const DataTypePtr &o
 
         if (pos > 0) {
             int64_t newLen = std::max(srcSize + 1, static_cast<int64_t>(pos));
-            if (newLen > kMaxNumberOfElements) {
-                OMNI_THROW("ArrayInsert error:",
-                    "The size of result array must be less than or equal to " +
-                    std::to_string(kMaxNumberOfElements));
-            }
             newSizes[row] = newLen;
         } else {
             bool extendsLeft = -(static_cast<int64_t>(pos)) > srcSize;
             if (extendsLeft) {
                 int64_t newLen = -(static_cast<int64_t>(pos)) + (legacyNegativeIndex ? 1 : 0);
-                if (newLen > kMaxNumberOfElements) {
-                    OMNI_THROW("ArrayInsert error:",
-                        "The size of result array must be less than or equal to " +
-                        std::to_string(kMaxNumberOfElements));
-                }
                 newSizes[row] = newLen;
             } else {
                 int64_t newLen = srcSize + 1;
-                if (newLen > kMaxNumberOfElements) {
-                    OMNI_THROW("ArrayInsert error:",
-                        "The size of result array must be less than or equal to " +
-                        std::to_string(kMaxNumberOfElements));
-                }
                 newSizes[row] = newLen;
             }
         }

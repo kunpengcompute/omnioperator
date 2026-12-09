@@ -269,6 +269,117 @@ extern "C" DLLEXPORT bool LikeChar(const char *str, int32_t strWidth, int32_t st
         std::string_view(regexToMatch, static_cast<size_t>(regexLen)));
 }
 
+namespace {
+constexpr char kLikeWildcardMany = '%';
+constexpr char kLikeWildcardOne = '_';
+
+void AppendLikeRegexEscaped(char c, std::string &out)
+{
+    if (c == '\\' || c == '.' || c == '^' || c == '$' || c == '[' || c == ']' || c == '(' || c == ')' || c == '*' ||
+        c == '+' || c == '?' || c == '{' || c == '}' || c == '|') {
+        out += '\\';
+    }
+    out += c;
+}
+
+std::string_view TrimLikeEscapeSpaces(std::string_view escapeSeq)
+{
+    while (!escapeSeq.empty() && escapeSeq.back() == ' ') {
+        escapeSeq.remove_suffix(1);
+    }
+    return escapeSeq;
+}
+
+int32_t LikeUtf8LiteralLen(const char *p, size_t remaining)
+{
+    if (remaining == 0) {
+        return 0;
+    }
+    int32_t len = omniruntime::Utf8Util::LengthOfCodePoint(*p);
+    if (len < 1) {
+        return 1;
+    }
+    if (static_cast<size_t>(len) > remaining) {
+        return static_cast<int32_t>(remaining);
+    }
+    return len;
+}
+
+/// Convert SQL LIKE pattern to regex string: % -> .*, _ -> ., escape + next char -> literal.
+std::string BuildLikeRegex(const std::string_view &pattern, const std::string_view &escapeSeq)
+{
+    std::string regexStr;
+    regexStr.reserve(pattern.size() * 2 + 4);
+    regexStr += '^';
+    size_t i = 0;
+    while (i < pattern.size()) {
+        if (!escapeSeq.empty() && i + escapeSeq.size() <= pattern.size() &&
+            pattern.compare(i, escapeSeq.size(), escapeSeq) == 0) {
+            if (i + escapeSeq.size() >= pattern.size()) {
+                for (size_t j = 0; j < escapeSeq.size(); ++j) {
+                    AppendLikeRegexEscaped(pattern[i + j], regexStr);
+                }
+                i += escapeSeq.size();
+                continue;
+            }
+            i += escapeSeq.size();
+            int32_t litLen = LikeUtf8LiteralLen(pattern.data() + i, pattern.size() - i);
+            for (int32_t k = 0; k < litLen; ++k) {
+                AppendLikeRegexEscaped(pattern[i + static_cast<size_t>(k)], regexStr);
+            }
+            i += static_cast<size_t>(litLen);
+            continue;
+        }
+        char c = pattern[i];
+        if (c == kLikeWildcardMany) {
+            regexStr += ".*";
+        } else if (c == kLikeWildcardOne) {
+            regexStr += '.';
+        } else {
+            AppendLikeRegexEscaped(c, regexStr);
+        }
+        ++i;
+    }
+    regexStr += '$';
+    return regexStr;
+}
+} // namespace
+
+bool MatchLikePattern(const std::string_view &str, const std::string_view &pattern, const std::string_view &escapeSeq)
+{
+    std::string strCopy(str);
+    std::string regexStr = BuildLikeRegex(pattern, TrimLikeEscapeSpaces(escapeSeq));
+    std::wregex re(StringUtil::ToWideString(regexStr));
+    return regex_match(StringUtil::ToWideString(strCopy), re);
+}
+
+extern "C" DLLEXPORT bool LikeStrWithEscape(const char *str, int32_t strLen, const char *pattern, int32_t patternLen,
+    const char *escape, int32_t escapeLen, bool isNull)
+{
+    if (isNull) {
+        return false;
+    }
+    return MatchLikePattern(std::string_view(str, strLen), std::string_view(pattern, patternLen),
+        std::string_view(escape, escapeLen));
+}
+
+extern "C" DLLEXPORT bool LikeCharWithEscape(const char *str, int32_t strWidth, int32_t strLen, const char *pattern,
+    int32_t patternLen, const char *escape, int32_t escapeLen, bool isNull)
+{
+    if (isNull) {
+        return false;
+    }
+    int32_t paddingCount = strWidth - omniruntime::Utf8Util::CountCodePoints(str, strLen);
+    std::string originalStr;
+    originalStr.reserve(strLen + (paddingCount > 0 ? paddingCount : 0));
+    originalStr.append(str, strLen);
+    for (int i = 0; i < paddingCount; i++) {
+        originalStr.append(" ");
+    }
+    return MatchLikePattern(std::string_view(originalStr), std::string_view(pattern, patternLen),
+        std::string_view(escape, escapeLen));
+}
+
 extern "C" DLLEXPORT const char *ConcatStrStr(int64_t contextPtr, const char *ap, int32_t apLen, const char *bp,
     int32_t bpLen, bool isNull, int32_t *outLen)
 {

@@ -680,8 +680,12 @@ int32_t FormatDateTimeToBuffer(
                     width >= 4 ? kFullWeekdayNames[timeInfo.tm_wday] : kShortWeekdayNames[timeInfo.tm_wday]);
                 break;
             case 'F':
+                // date_format follows java.time, where 'F' is the aligned day-of-week-in-month
+                // ((day - 1) % 7 + 1), while legacy Hive-style formatting uses the week-of-month
+                // variant ((day - 1) / 7 + 1).
                 writer.AppendNumber(
-                    format.formatterKind == FormatterKind::FROM_UNIXTIME && !format.legacyPolicy
+                    format.formatterKind == FormatterKind::DATE_FORMAT ||
+                            (format.formatterKind == FormatterKind::FROM_UNIXTIME && !format.legacyPolicy)
                         ? ((dayOfMonth - 1) % 7) + 1
                         : ((dayOfMonth - 1) / 7) + 1);
                 break;

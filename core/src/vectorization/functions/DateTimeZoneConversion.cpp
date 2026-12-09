@@ -51,6 +51,20 @@ std::chrono::seconds SaturatingAdd(
     return std::chrono::seconds(valueCount + offsetCount);
 }
 
+// Java renders historical local-mean-time periods with the zone's standard abbreviation
+// (e.g. Asia/Shanghai reports "CST" where tzdb has "LMT"), so resolve the standard-time
+// abbreviation from a recent instant. The smaller of the January/July offsets is standard time.
+std::string StandardTimeAbbreviation(const tz::TimeZone &timeZone)
+{
+    const auto january = timeZone.getInfo(std::chrono::seconds{1705276800}, true); // 2024-01-15T00:00:00Z
+    const auto july = timeZone.getInfo(std::chrono::seconds{1721001600}, true);    // 2024-07-15T00:00:00Z
+    const auto &standard = january.offset <= july.offset ? january : july;
+    if (standard.abbreviation.empty() || standard.abbreviation == "LMT") {
+        return {};
+    }
+    return standard.abbreviation;
+}
+
 } // namespace
 
 ResolvedTimeZone ResolveTimeZone(std::string_view timeZoneName, bool failOnError)
@@ -247,6 +261,12 @@ bool ToCalendar(
                 result.zoneAbbreviation = timeZone.displayId;
             } else {
                 result.zoneAbbreviation = std::move(abbreviation);
+                if (result.zoneAbbreviation == "LMT") {
+                    auto standardAbbreviation = StandardTimeAbbreviation(*timeZone.timeZone);
+                    if (!standardAbbreviation.empty()) {
+                        result.zoneAbbreviation = std::move(standardAbbreviation);
+                    }
+                }
             }
         }
     } else if (requiresZoneName) {

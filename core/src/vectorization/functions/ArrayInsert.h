@@ -31,7 +31,6 @@ public:
         ExecutionContext *context) const override;
 
 private:
-    static constexpr int32_t kMaxNumberOfElements = 10000;
 
     int32_t GetPosValue(BaseVector *posArg, int32_t row) const;
     bool IsVectorNullAtRow(BaseVector *vec, int32_t row) const;

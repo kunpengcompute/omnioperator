@@ -7,6 +7,7 @@
 
 #include <iostream>
 #include <cmath>
+#include <type_traits>
 
 // All extern functions go here temporarily
 #ifdef _WIN32
@@ -337,11 +338,14 @@ template <typename T> extern DLLEXPORT T Round(T num, int32_t decimals)
     if (std::isnan(num) || std::isinf(num)) {
         return num;
     }
-    int32_t tenthPower = 10;
-    double factor = std::pow(tenthPower, decimals);
-    if (num < 0) {
-        return -(std::round(-num * factor) / factor);
+    if constexpr (std::is_floating_point_v<T>) {
+        // With nonnegative scale, values without a fractional part round to themselves.
+        const T largeThreshold = static_cast<T>(std::ldexp(1.0, std::is_same_v<T, float> ? 24 : 53));
+        if (decimals >= 0 && std::fabs(num) >= largeThreshold) {
+            return num;
+        }
     }
+    const double factor = std::pow(10, decimals);
 
     return std::round(num * factor) / factor;
 }

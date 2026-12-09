@@ -976,12 +976,17 @@ void CastFunction::CastNumericToString(BaseVector* input, BaseVector*& result, E
     result = VectorHelper::CreateFlatVector(toType_->GetId(), size);
     if (input->GetEncoding() == OMNI_ENCODING_CONST) {
         auto *constVec = static_cast<ConstVector<T> *>(input);
-        const auto castResult = type::util::Converter<OMNI_VARCHAR>::tryCast(constVec->GetConstValue());
-        if (castResult.hasError()) {
-            result->SetNulls(0, true, size);
-            return;
+        std::string strValue;
+        if constexpr (std::is_same_v<T, float>) {
+            strValue = codegen::function::DoubleToString::FloatToStringConverter(constVec->GetConstValue());
+        } else {
+            const auto castResult = type::util::Converter<OMNI_VARCHAR>::tryCast(constVec->GetConstValue());
+            if (castResult.hasError()) {
+                result->SetNulls(0, true, size);
+                return;
+            }
+            strValue = castResult.value();
         }
-        std::string strValue = castResult.value();
         std::string_view strView(strValue);
         for (int32_t row = 0; row < size; ++row) {
             dynamic_cast<Vector<LargeStringContainer<std::string_view>> *>(result)->SetValue(row,strView);
@@ -996,6 +1001,8 @@ void CastFunction::CastNumericToString(BaseVector* input, BaseVector*& result, E
             std::string strValue;
             if constexpr (std::is_same_v<T, double>) {
                 strValue = codegen::function::DoubleToString::DoubleToStringConverter(value);
+            } else if constexpr (std::is_same_v<T, float>) {
+                strValue = codegen::function::DoubleToString::FloatToStringConverter(value);
             } else {
                 const auto castResult = type::util::Converter<OMNI_VARCHAR>::tryCast(value);
                 if (castResult.hasError()) {

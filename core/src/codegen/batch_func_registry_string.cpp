@@ -81,6 +81,10 @@ std::vector<Function> BatchStringFunctionRegistry::GetFunctions()
             INPUT_DATA),
         Function(reinterpret_cast<void *>(BatchLikeChar), LIKE_FN_STR, {}, { OMNI_CHAR, OMNI_VARCHAR }, OMNI_BOOLEAN,
             INPUT_DATA),
+        Function(reinterpret_cast<void *>(BatchLikeStrWithEscape), LIKE_FN_STR, {},
+            { OMNI_VARCHAR, OMNI_VARCHAR, OMNI_VARCHAR }, OMNI_BOOLEAN, INPUT_DATA),
+        Function(reinterpret_cast<void *>(BatchLikeCharWithEscape), LIKE_FN_STR, {},
+            { OMNI_CHAR, OMNI_VARCHAR, OMNI_VARCHAR }, OMNI_BOOLEAN, INPUT_DATA),
 
         Function(reinterpret_cast<void *>(BatchToUpperStr), UPPER_FN_STR, {}, { OMNI_VARCHAR }, OMNI_VARCHAR,
             INPUT_DATA, true),

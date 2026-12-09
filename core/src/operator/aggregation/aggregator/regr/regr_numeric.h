@@ -20,6 +20,40 @@ namespace omniruntime::op {
 
 inline double RegrGetDoubleAt(vec::BaseVector *vec, int32_t row)
 {
+    if (vec->GetEncoding() == vec::OMNI_DICTIONARY) {
+        switch (vec->GetTypeId()) {
+            case type::OMNI_BOOLEAN: {
+                auto *p = reinterpret_cast<bool *>(GetValuesFromDict<type::OMNI_BOOLEAN>(vec));
+                return p[GetIdsFromDict<type::OMNI_BOOLEAN>(vec)[row]] ? 1.0 : 0.0;
+            }
+            case type::OMNI_BYTE: {
+                auto *p = reinterpret_cast<int8_t *>(GetValuesFromDict<type::OMNI_BYTE>(vec));
+                return static_cast<double>(p[GetIdsFromDict<type::OMNI_BYTE>(vec)[row]]);
+            }
+            case type::OMNI_SHORT: {
+                auto *p = reinterpret_cast<int16_t *>(GetValuesFromDict<type::OMNI_SHORT>(vec));
+                return static_cast<double>(p[GetIdsFromDict<type::OMNI_SHORT>(vec)[row]]);
+            }
+            case type::OMNI_INT: {
+                auto *p = reinterpret_cast<int32_t *>(GetValuesFromDict<type::OMNI_INT>(vec));
+                return static_cast<double>(p[GetIdsFromDict<type::OMNI_INT>(vec)[row]]);
+            }
+            case type::OMNI_LONG: {
+                auto *p = reinterpret_cast<int64_t *>(GetValuesFromDict<type::OMNI_LONG>(vec));
+                return static_cast<double>(p[GetIdsFromDict<type::OMNI_LONG>(vec)[row]]);
+            }
+            case type::OMNI_FLOAT: {
+                auto *p = reinterpret_cast<float *>(GetValuesFromDict<type::OMNI_FLOAT>(vec));
+                return static_cast<double>(p[GetIdsFromDict<type::OMNI_FLOAT>(vec)[row]]);
+            }
+            case type::OMNI_DOUBLE: {
+                auto *p = reinterpret_cast<double *>(GetValuesFromDict<type::OMNI_DOUBLE>(vec));
+                return p[GetIdsFromDict<type::OMNI_DOUBLE>(vec)[row]];
+            }
+            default:
+                return 0.0;
+        }
+    }
     if (vec->GetEncoding() == vec::OMNI_ENCODING_CONST) {
         switch (vec->GetTypeId()) {
             case type::OMNI_BOOLEAN:

@@ -8,6 +8,7 @@
 #include <vector>
 #include <limits>
 #include <cmath>
+#include <memory>
 
 #include "test/util/test_util.h"
 #include "vectorization/registration/Register.h"
@@ -16,6 +17,7 @@
 #include "vector/array_vector.h"
 #include "vector/map_vector.h"
 #include "vector/row_vector.h"
+#include "vector/vector_helper.h"
 #include "type/data_type.h"
 #include "util/type_util.h"
 
@@ -1528,6 +1530,57 @@ TEST_F(ArrayConstructorTest, NestedStructArray)
     EXPECT_EQ(values->GetValue(1), 10);
     EXPECT_EQ(values->GetValue(2), 2);
     EXPECT_EQ(values->GetValue(3), 20);
+
+    delete context;
+    delete input;
+    delete result;
+}
+
+TEST_F(ArrayConstructorTest, DictionaryEncodedLongArray)
+{
+    int rowSize = 4;
+
+    // The native ORC reader dictionary-encodes low-cardinality columns, so the array arguments
+    // can arrive as dictionary vectors instead of flat ones.
+    auto dictValues = std::make_unique<Vector<int64_t>>(3);
+    dictValues->SetValue(0, 100L);
+    dictValues->SetValue(1, 200L);
+    dictValues->SetValue(2, 300L);
+    int indices[4] = { 2, 0, 1, 2 };
+    auto *dictCol = VectorHelper::CreateDictionaryVector(indices, rowSize, dictValues.get(), OMNI_LONG);
+
+    auto *flatCol = new Vector<int64_t>(rowSize);
+    flatCol->SetValue(0, 10L);
+    flatCol->SetValue(1, 20L);
+    flatCol->SetValue(2, 30L);
+    flatCol->SetValue(3, 40L);
+
+    auto *input = new VectorBatch(rowSize);
+    input->Append(dictCol);
+    input->Append(flatCol);
+
+    auto expr = FuncExpr("array", {
+        new FieldExpr(0, std::make_shared<DataType>(OMNI_LONG)),
+        new FieldExpr(1, std::make_shared<DataType>(OMNI_LONG))
+    }, std::make_shared<DataType>(OMNI_ARRAY));
+
+    auto context = new ExecutionContext();
+    context->SetResultRowSize(rowSize);
+
+    ExprEval e(input, context);
+    e.VisitExpr(expr);
+    auto result = e.GetResult();
+
+    auto *arrayResult = dynamic_cast<ArrayVector *>(result);
+    ASSERT_NE(arrayResult, nullptr);
+
+    int64_t expectedDict[4] = { 300L, 100L, 200L, 300L };
+    int64_t expectedFlat[4] = { 10L, 20L, 30L, 40L };
+    for (int32_t row = 0; row < rowSize; ++row) {
+        VerifyArraySize(arrayResult, row, 2);
+        VerifyArrayElement<int64_t>(arrayResult, row, 0, expectedDict[row]);
+        VerifyArrayElement<int64_t>(arrayResult, row, 1, expectedFlat[row]);
+    }
 
     delete context;
     delete input;

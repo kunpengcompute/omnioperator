@@ -89,16 +89,16 @@ TEST(VectorizationTest, BitCountByte) {
     std::vector vecOfTypes = {ByteType()};
     DataTypes inputTypes(vecOfTypes);
     
-    // Test values: 0, 1, -1 (all bits set), 127, -128, various patterns
+    // Negative inputs are sign-extended to 64 bits before counting.
     int8_t col1[rowSize] = {
         0,                              // 0 bits
         1,                              // 1 bit
-        -1,                             // 8 bits (0xFF)
+        -1,
         INT8_MAX,                       // 127 = 0b01111111, 7 bits
-        INT8_MIN,                       // -128 = 0b10000000, 1 bit
-        static_cast<int8_t>(0b10101010),// 4 bits
+        INT8_MIN,
+        static_cast<int8_t>(0b10101010),
         static_cast<int8_t>(0b01010101),// 4 bits
-        static_cast<int8_t>(0b11110000),// 4 bits
+        static_cast<int8_t>(0b11110000),
         static_cast<int8_t>(0b00001111),// 4 bits
         42                              // 0b00101010, 3 bits
     };
@@ -114,12 +114,12 @@ TEST(VectorizationTest, BitCountByte) {
     auto* resultVector = dynamic_cast<Vector<int32_t>*>(result);
     EXPECT_EQ(resultVector->GetValue(0), 0);   // 0 has 0 bits
     EXPECT_EQ(resultVector->GetValue(1), 1);   // 1 has 1 bit
-    EXPECT_EQ(resultVector->GetValue(2), 8);   // -1 has 8 bits
+    EXPECT_EQ(resultVector->GetValue(2), 64);  // -1 after 64-bit sign extension
     EXPECT_EQ(resultVector->GetValue(3), 7);   // 127 has 7 bits
-    EXPECT_EQ(resultVector->GetValue(4), 1);   // -128 has 1 bit
+    EXPECT_EQ(resultVector->GetValue(4), 57);  // -128 after 64-bit sign extension
     EXPECT_TRUE(resultVector->IsNull(5));      // NULL handling
     EXPECT_EQ(resultVector->GetValue(6), 4);   // 0b01010101 has 4 bits
-    EXPECT_EQ(resultVector->GetValue(7), 4);   // 0b11110000 has 4 bits
+    EXPECT_EQ(resultVector->GetValue(7), 60);  // -16 (0b11110000) after 64-bit sign extension
     EXPECT_EQ(resultVector->GetValue(8), 4);   // 0b00001111 has 4 bits
     EXPECT_EQ(resultVector->GetValue(9), 3);   // 42 has 3 bits
 
@@ -146,13 +146,13 @@ TEST(VectorizationTest, BitCountShort) {
     std::vector vecOfTypes = {ShortType()};
     DataTypes inputTypes(vecOfTypes);
     
-    // Test values: 0, 1, -1 (16 bits), max, min, patterns
+    // Negative inputs are sign-extended to 64 bits before counting.
     int16_t col1[rowSize] = {
         0,                              // 0 bits
         1,                              // 1 bit
-        -1,                             // 16 bits
+        -1,
         INT16_MAX,                      // 32767 = 15 bits
-        INT16_MIN,                      // -32768 = 1 bit
+        INT16_MIN,
         255,                            // 8 bits
         256,                            // 1 bit
         1000                            // 0b1111101000 = 6 bits
@@ -169,9 +169,9 @@ TEST(VectorizationTest, BitCountShort) {
     auto* resultVector = dynamic_cast<Vector<int32_t>*>(result);
     EXPECT_EQ(resultVector->GetValue(0), 0);   // 0 has 0 bits
     EXPECT_EQ(resultVector->GetValue(1), 1);   // 1 has 1 bit
-    EXPECT_EQ(resultVector->GetValue(2), 16);  // -1 has 16 bits
+    EXPECT_EQ(resultVector->GetValue(2), 64);  // -1 after 64-bit sign extension
     EXPECT_TRUE(resultVector->IsNull(3));      // NULL handling
-    EXPECT_EQ(resultVector->GetValue(4), 1);   // -32768 has 1 bit
+    EXPECT_EQ(resultVector->GetValue(4), 49);  // INT16_MIN after 64-bit sign extension
     EXPECT_EQ(resultVector->GetValue(5), 8);   // 255 has 8 bits
     EXPECT_EQ(resultVector->GetValue(6), 1);   // 256 has 1 bit
     EXPECT_EQ(resultVector->GetValue(7), 6);   // 1000 has 6 bits
@@ -199,18 +199,18 @@ TEST(VectorizationTest, BitCountInt) {
     std::vector vecOfTypes = {IntType()};
     DataTypes inputTypes(vecOfTypes);
     
-    // Test values: 0, 1, -1 (32 bits), max, min, powers of 2, patterns
+    // Negative inputs are sign-extended to 64 bits before counting.
     int32_t col1[rowSize] = {
         0,                                      // 0 bits
         1,                                      // 1 bit
-        -1,                                     // 32 bits
+        -1,
         INT32_MAX,                              // 2147483647 = 31 bits
-        INT32_MIN,                              // -2147483648 = 1 bit
+        INT32_MIN,
         255,                                    // 8 bits
         65535,                                  // 16 bits
         1048576,                                // 2^20 = 1 bit
         0x55555555,                             // alternating bits = 16 bits
-        static_cast<int32_t>(0xAAAAAAAAU)       // alternating bits = 16 bits (signed: negative)
+        static_cast<int32_t>(0xAAAAAAAAU)
     };
     VectorBatch *input = CreateVectorBatch(inputTypes, rowSize, col1);
     input->Get(0)->SetNull(5);  // Set one value to NULL to test NULL handling
@@ -224,14 +224,14 @@ TEST(VectorizationTest, BitCountInt) {
     auto* resultVector = dynamic_cast<Vector<int32_t>*>(result);
     EXPECT_EQ(resultVector->GetValue(0), 0);   // 0 has 0 bits
     EXPECT_EQ(resultVector->GetValue(1), 1);   // 1 has 1 bit
-    EXPECT_EQ(resultVector->GetValue(2), 32);  // -1 has 32 bits
+    EXPECT_EQ(resultVector->GetValue(2), 64);  // -1 after 64-bit sign extension
     EXPECT_EQ(resultVector->GetValue(3), 31);  // INT32_MAX has 31 bits
-    EXPECT_EQ(resultVector->GetValue(4), 1);   // INT32_MIN has 1 bit
+    EXPECT_EQ(resultVector->GetValue(4), 33);  // INT32_MIN after 64-bit sign extension
     EXPECT_TRUE(resultVector->IsNull(5));      // NULL handling
     EXPECT_EQ(resultVector->GetValue(6), 16);  // 65535 has 16 bits
     EXPECT_EQ(resultVector->GetValue(7), 1);   // 2^20 has 1 bit
     EXPECT_EQ(resultVector->GetValue(8), 16);  // 0x55555555 has 16 bits
-    EXPECT_EQ(resultVector->GetValue(9), 16);  // 0xAAAAAAAA has 16 bits
+    EXPECT_EQ(resultVector->GetValue(9), 48);  // 0xAAAAAAAA after 64-bit sign extension
 
     delete result;
     delete input;

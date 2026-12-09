@@ -426,8 +426,7 @@ private:
                 continue;
             }
 
-            auto *inputVec = static_cast<Vector<int64_t> *>(inputArg);
-            int64_t micros = inputVec->GetValue(row);
+            int64_t micros = VectorHelper::GetValueFromVector<int64_t>(inputArg, row);
             int64_t seconds = micros / Timestamp::kMicrosecondsInSecond;
 
             auto *resultVec = static_cast<Vector<int64_t> *>(result);
@@ -455,8 +454,7 @@ private:
                 continue;
             }
 
-            auto *inputVec = static_cast<Vector<int32_t> *>(inputArg);
-            int32_t daysSinceEpoch = inputVec->GetValue(row);
+            int32_t daysSinceEpoch = VectorHelper::GetValueFromVector<int32_t>(inputArg, row);
             
             // Create timestamp from date and apply timezone correction if needed
             Timestamp ts = Timestamp::fromDate(daysSinceEpoch);

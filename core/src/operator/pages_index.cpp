@@ -502,15 +502,9 @@ void QuickSortVarChar(int64_t *values, std::vector<uint32_t> &varcharLength, uin
 
 template <typename RawType> static bool ALWAYS_INLINE OnlyEqual(RawType &left, RawType &right)
 {
-    if constexpr (std::is_same_v<RawType, double>) {
-        const double diff = left - right;
-        return (std::abs(diff) < __DBL_EPSILON__);
-    } else if constexpr (std::is_same_v<RawType, float>) {
-        const float diff = left - right;
-        return (std::abs(diff) < __FLT_EPSILON__);
-    } else {
-        return left == right;
-    }
+    // Must be exact equality: an epsilon based comparison is not transitive and would treat values
+    // that differ by one ULP as equal, which breaks the ordering of the following sort columns.
+    return left == right;
 }
 
 template <int32_t sortAscending> static int8_t ALWAYS_INLINE Decimal128Compare(Decimal128 &left, Decimal128 &right)
@@ -526,17 +520,13 @@ template <int32_t sortAscending> static int8_t ALWAYS_INLINE Decimal128Compare(D
     }
 }
 
+// Sorting requires a strict total order, so floating point values must be compared exactly like
+// java Float.compare/Double.compare do. A relative epsilon comparison is not transitive and treats
+// values that differ by a single ULP (typical for extreme float values) as equal, which makes the
+// quick sort skip them and leaves them in input order, diverging from Spark.
 static bool ALWAYS_INLINE DoubleEqual(double left, double right)
 {
-
-    if (left == right) return true;
-
-    double diff = std::fabs(left - right);
-
-    if (diff < __DBL_EPSILON__) return true;
-
-    double max_val = std::max(std::fabs(left), std::fabs(right));
-    return diff < max_val * __DBL_EPSILON__;
+    return left == right;
 }
 
 template <int32_t sortAscending> static int8_t ALWAYS_INLINE DoubleCompare(double left, double right)
@@ -557,14 +547,7 @@ template <int32_t sortAscending> static int8_t ALWAYS_INLINE DoubleCompare(doubl
 
 static bool ALWAYS_INLINE FloatEqual(float left, float right)
 {
-    if (left == right) return true;
-
-    float diff = std::fabs(left - right);
-
-    if (diff < __FLT_EPSILON__) return true;
-
-    float max_val = std::max(std::fabs(left), std::fabs(right));
-    return diff < max_val * __FLT_EPSILON__;
+    return left == right;
 }
 
 template <int32_t sortAscending> static int8_t ALWAYS_INLINE FloatCompare(float left, float right)
@@ -1750,9 +1733,22 @@ void PagesIndex::ColumnarSort(const int32_t *sortCols, const int32_t *sortAscend
             }
         }
     } else {
-        RawType currentValue = values[nonNullFrom];
+        // For float/double the values buffer holds the raw bit pattern of the value, so it must be read
+        // back byte-wise. Converting the bit pattern numerically would make values that only differ by a
+        // few ULP look equal and then reorder them by the following sort keys.
+        RawType currentValue;
+        if constexpr (std::is_same_v<RawType, float> || std::is_same_v<RawType, double>) {
+            memcpy(&currentValue, &values[nonNullFrom], sizeof(RawType));
+        } else {
+            currentValue = values[nonNullFrom];
+        }
         for (int32_t i = nonNullFrom + 1; i < nonNullTo; ++i) {
-            RawType value = values[i];
+            RawType value;
+            if constexpr (std::is_same_v<RawType, float> || std::is_same_v<RawType, double>) {
+                memcpy(&value, &values[i], sizeof(RawType));
+            } else {
+                value = values[i];
+            }
             if (!OnlyEqual<RawType>(value, currentValue) != 0) {
                 currentValue = value;
                 if (start + 1 != i) { // sort next column when |equivalent class| > 1

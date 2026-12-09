@@ -261,7 +261,7 @@ static void SetFinalRegrR2Value(const RegrState *s, BaseVector *outVec, int32_t 
         return;
     }
     double denom = s->m2X * s->m2Y;
-    if (denom == 0.0 || !std::isfinite(denom)) {
+    if (denom == 0.0) {
         LogInfo("regr_r2 final: row=%d branch=bad_denom denom=%g m2X=%g m2Y=%g", rowIndex, denom, s->m2X, s->m2Y);
         outVec->SetNull(rowIndex);
         return;

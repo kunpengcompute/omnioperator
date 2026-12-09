@@ -108,7 +108,7 @@ template <type::DataTypeId id> uint8_t *RowToVec(uint8_t *row, BaseVector *vec, 
         TMP_FUNC_PTR<type::OMNI_VARCHAR>,                     \
         nullptr,                                              \
         TMP_FUNC_PTR<type::OMNI_BYTE>,                        \
-        TMP_FUNC_PTR<type::OMNI_INT>,                         \
+        TMP_FUNC_PTR<type::OMNI_FLOAT>,                         \
         TMP_FUNC_PTR<type::OMNI_VARBINARY>,                   \
         nullptr,                                              \
         nullptr,                                              \
@@ -143,7 +143,7 @@ template <type::DataTypeId id> uint8_t *RowToVec(uint8_t *row, BaseVector *vec, 
         TMP_FUNC_PTR<type::OMNI_VARCHAR, Encoding::OMNI_FLAT>,                     \
         nullptr,                                                                   \
         TMP_FUNC_PTR<type::OMNI_BYTE, Encoding::OMNI_FLAT>,                        \
-        TMP_FUNC_PTR<type::OMNI_INT, Encoding::OMNI_FLAT>,                         \
+        TMP_FUNC_PTR<type::OMNI_FLOAT, Encoding::OMNI_FLAT>,                         \
         TMP_FUNC_PTR<type::OMNI_VARBINARY, Encoding::OMNI_FLAT>,                   \
         nullptr,                                                                   \
         nullptr,                                                                   \
@@ -178,7 +178,7 @@ template <type::DataTypeId id> uint8_t *RowToVec(uint8_t *row, BaseVector *vec, 
         TMP_FUNC_PTR<type::OMNI_VARCHAR, Encoding::OMNI_DICTIONARY>,               \
         nullptr,                                                                   \
         TMP_FUNC_PTR<type::OMNI_BYTE, Encoding::OMNI_DICTIONARY>,                  \
-        TMP_FUNC_PTR<type::OMNI_INT, Encoding::OMNI_DICTIONARY>,                   \
+        TMP_FUNC_PTR<type::OMNI_FLOAT, Encoding::OMNI_DICTIONARY>,                   \
         TMP_FUNC_PTR<type::OMNI_VARBINARY, Encoding::OMNI_DICTIONARY>,             \
         nullptr,                                                                   \
         nullptr,                                                                   \
@@ -208,7 +208,7 @@ template <type::DataTypeId id> uint8_t *RowToVec(uint8_t *row, BaseVector *vec, 
         TMP_FUNC_CALL(TMP_FUNC_PTR, type::OMNI_VARCHAR, Encoding::OMNI_ENCODING_CONST),           \
         nullptr,                                                                                  \
         TMP_FUNC_CALL(TMP_FUNC_PTR, type::OMNI_BYTE, Encoding::OMNI_ENCODING_CONST),              \
-        TMP_FUNC_CALL(TMP_FUNC_PTR, type::OMNI_INT, Encoding::OMNI_ENCODING_CONST),               \
+        TMP_FUNC_CALL(TMP_FUNC_PTR, type::OMNI_FLOAT, Encoding::OMNI_ENCODING_CONST),               \
         TMP_FUNC_CALL(TMP_FUNC_PTR, type::OMNI_VARBINARY, Encoding::OMNI_ENCODING_CONST),         \
         nullptr,                                                                                  \
         nullptr,                                                                                  \
@@ -298,6 +298,20 @@ inline uint8_t *BoolRowSetVecValue(uint8_t *row, Vector<bool> *vec, int32_t rowI
     bool value = (*row & 0x01);
     vec->SetValue(rowIndex, value);
     return row + BaseSerialize::BIT_1;
+}
+
+inline uint8_t *FloatRowSetVecValue(uint8_t *row, Vector<float> *vec, int32_t rowIndex)
+{
+    float value;
+    ++row;
+    std::copy(row, row + BaseSerialize::BIT_4, reinterpret_cast<uint8_t *>(&value));
+    vec->SetValue(rowIndex, value);
+    return row + BaseSerialize::BIT_4;
+}
+
+inline uint8_t *FloatRowGetValue(uint8_t *row)
+{
+    return row + BaseSerialize::PrefixLen + BaseSerialize::BIT_4;
 }
 
 inline uint8_t *DoubleRowSetVecValue(uint8_t *row, Vector<double> *vec, int32_t rowIndex)
@@ -527,6 +541,8 @@ template <type::DataTypeId id> uint8_t *RowToVec(uint8_t *row, BaseVector *vec, 
     } else {
         if constexpr (std::is_same_v<std::string_view, Type>) {
             return StringRowSetVecValue(row, typeVector, rowIndex);
+        } else if constexpr (std::is_same_v<Type, float>) {
+            return FloatRowSetVecValue(row, typeVector, rowIndex);
         } else if constexpr (std::is_same_v<Type, double>) {
             return DoubleRowSetVecValue(row, typeVector, rowIndex);
         } else if constexpr (std::is_same_v<Type, Decimal128>) {
@@ -556,6 +572,8 @@ template <type::DataTypeId id> uint8_t *PrintRow(uint8_t *row)
     } else {
         if constexpr (std::is_same_v<std::string_view, Type>) {
             return StringRowGetValue(row);
+        } else if constexpr (std::is_same_v<Type, float>) {
+            return FloatRowGetValue(row);
         } else if constexpr (std::is_same_v<Type, double>) {
             return DoubleRowGetValue(row);
         } else if constexpr (std::is_same_v<Type, Decimal128>) {

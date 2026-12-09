@@ -48,10 +48,10 @@ private:
         }
 
         for (int32_t i = 0; i < size; i++) {
-            if (leftArray->IsNull(i) && rightArray->IsNull(i)) {
-                static_cast<Vector<bool> *>(result)->SetValue(i, true);
-            } else if (leftArray->IsNull(i) || rightArray->IsNull(i)) {
+            if (leftArray->IsNull(i) || rightArray->IsNull(i)) {
+                // Spark uses three-valued logic: NULL operand yields NULL result.
                 static_cast<Vector<bool> *>(result)->SetValue(i, false);
+                result->SetNull(i);
             } else {
                 int32_t leftSize = leftArray->GetSize(i);
                 int32_t rightSize = rightArray->GetSize(i);
@@ -94,10 +94,10 @@ private:
         }
 
         for (int32_t i = 0; i < size; i++) {
-            if (leftRow->IsNull(i) && rightRow->IsNull(i)) {
-                static_cast<Vector<bool> *>(result)->SetValue(i, true);
-            } else if (leftRow->IsNull(i) || rightRow->IsNull(i)) {
+            if (leftRow->IsNull(i) || rightRow->IsNull(i)) {
+                // Spark uses three-valued logic: NULL operand yields NULL result.
                 static_cast<Vector<bool> *>(result)->SetValue(i, false);
+                result->SetNull(i);
             } else {
                 bool equal = true;
                 for (int32_t j = 0; j < childCount && equal; j++) {

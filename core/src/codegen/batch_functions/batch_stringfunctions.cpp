@@ -826,6 +826,43 @@ extern "C" DLLEXPORT void BatchLikeChar(uint8_t **str, int32_t strWidth, int32_t
     }
 }
 
+extern "C" DLLEXPORT void BatchLikeStrWithEscape(uint8_t **str, int32_t *strLen, uint8_t **pattern, int32_t *patternLen,
+    uint8_t **escape, int32_t *escapeLen, bool *isAnyNull, bool *output, int32_t rowCnt)
+{
+    for (int32_t i = 0; i < rowCnt; i++) {
+        if (isAnyNull[i]) {
+            output[i] = false;
+            continue;
+        }
+        output[i] = MatchLikePattern(
+            std::string_view(reinterpret_cast<char *>(str[i]), strLen[i]),
+            std::string_view(reinterpret_cast<char *>(pattern[i]), patternLen[i]),
+            std::string_view(reinterpret_cast<char *>(escape[i]), escapeLen[i]));
+    }
+}
+
+extern "C" DLLEXPORT void BatchLikeCharWithEscape(uint8_t **str, int32_t strWidth, int32_t *strLen, uint8_t **pattern,
+    int32_t *patternLen, uint8_t **escape, int32_t *escapeLen, bool *isAnyNull, bool *output, int32_t rowCnt)
+{
+    for (int32_t i = 0; i < rowCnt; i++) {
+        if (isAnyNull[i]) {
+            output[i] = false;
+            continue;
+        }
+        int32_t paddingCount =
+            strWidth - omniruntime::Utf8Util::CountCodePoints(reinterpret_cast<const char *>(str[i]), strLen[i]);
+        std::string originalStr;
+        originalStr.reserve(strLen[i] + (paddingCount > 0 ? paddingCount : 0));
+        originalStr.append(reinterpret_cast<char *>(str[i]), strLen[i]);
+        for (int32_t j = 0; j < paddingCount; j++) {
+            originalStr.append(" ");
+        }
+        output[i] = MatchLikePattern(std::string_view(originalStr),
+            std::string_view(reinterpret_cast<char *>(pattern[i]), patternLen[i]),
+            std::string_view(reinterpret_cast<char *>(escape[i]), escapeLen[i]));
+    }
+}
+
 extern "C" DLLEXPORT void BatchConcatStrStr(int64_t contextPtr, uint8_t **ap, int32_t *apLen, uint8_t **bp,
     int32_t *bpLen, bool *isAnyNull, uint8_t **output, int32_t *outLen, int32_t rowCnt)
 {

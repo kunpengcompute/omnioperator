@@ -43,6 +43,15 @@ extern "C" DLLEXPORT bool LikeStr(const char *str, int32_t strLen, const char *r
 extern "C" DLLEXPORT bool LikeChar(const char *str, int32_t strWidth, int32_t strLen, const char *regexToMatch,
     int32_t regexLen, bool isNull);
 
+extern "C" DLLEXPORT bool LikeStrWithEscape(const char *str, int32_t strLen, const char *pattern, int32_t patternLen,
+    const char *escape, int32_t escapeLen, bool isNull);
+
+extern "C" DLLEXPORT bool LikeCharWithEscape(const char *str, int32_t strWidth, int32_t strLen, const char *pattern,
+    int32_t patternLen, const char *escape, int32_t escapeLen, bool isNull);
+
+/// SQL LIKE full match: % matches any sequence, _ matches one character, escapeSeq escapes the next literal.
+bool MatchLikePattern(const std::string_view &str, const std::string_view &pattern, const std::string_view &escapeSeq);
+
 extern "C" DLLEXPORT const char* RegexpExtractRetNull(int64_t contextPtr, const char *str, int32_t strLen, bool strIsNull,
                                                       const char *regexToMatch, int32_t regexWidth, int32_t regexLen,
                                                       bool regexIsNull, int32_t group, bool groupIsNull, bool *outIsNull, int32_t *outLen);
