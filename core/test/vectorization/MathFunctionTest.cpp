@@ -947,6 +947,18 @@ TEST(MathFunctionsTest, Log2Double) {
     TestUnaryMathOperation<double, OMNI_DOUBLE, OMNI_DOUBLE>("log2", inputData, expectedResults);
 }
 
+// Test flink_log10 function: Flink LOG10 keeps IEEE results for out-of-domain
+// inputs (0 -> -Infinity, negative -> NaN) instead of returning NULL like the
+// generic "log10" function does.
+TEST(MathFunctionsTest, FlinkLog10Double) {
+    std::vector<double> inputData = {0.0, -1.0, 1.0, 10.0, 100.0, 2.5};
+    std::vector<double> expectedResults;
+    for (double x : inputData) {
+        expectedResults.push_back(std::log10(x));
+    }
+    TestUnaryMathOperation<double, OMNI_DOUBLE, OMNI_DOUBLE>("flink_log10", inputData, expectedResults);
+}
+
 
 // Test ln function
 TEST(MathFunctionsTest, LnDouble) {

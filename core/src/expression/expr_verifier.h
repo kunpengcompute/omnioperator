@@ -45,6 +45,11 @@ private:
     std::string unSupportedReason = "";
     bool isSupportCodegen_ = true;
     bool isSupportVectorization_ = true;
+    // > 0 while visiting the condition/branches of IF / COALESCE / CASE. The vectorized
+    // evaluator pre-evaluates every branch, so legacy decimal arithmetic inside such a
+    // branch can throw (e.g. division by zero) for rows that would never select it.
+    // Such expressions must fall back to codegen, which short-circuits branches.
+    int32_t conditionalDepth_ = 0;
 
     static bool AreInvalidDataTypes(omniruntime::type::DataTypeId type1, omniruntime::type::DataTypeId type2);
 };

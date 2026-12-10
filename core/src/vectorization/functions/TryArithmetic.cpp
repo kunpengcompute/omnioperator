@@ -5,11 +5,14 @@
 
 #include "vectorization/functions/TryArithmetic.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <limits>
 #include <memory>
 #include <type_traits>
+
+#include <boost/multiprecision/cpp_int.hpp>
 
 #include "type/decimal_operations.h"
 #include "util/debug.h"
@@ -237,6 +240,280 @@ Decimal128Wrapper<> ReadDecimal(BaseVector *vector, int32_t row, const DecimalDa
     return Decimal128Wrapper<>(ReadValue<Decimal128>(vector, row));
 }
 
+// ---------------------------------------------------------------------------
+// Flink-compatible decimal arithmetic (vectorized path only).
+//
+// Flink evaluates decimal +/-*/ with BigDecimal and then
+// DecimalData.fromBigDecimal(bd, precision, scale): it first rounds HALF_UP to
+// the result scale and then returns NULL when the result precision overflows.
+// Division additionally rounds the exact quotient to 38 significant digits
+// (MathContext(38, HALF_UP)) before the final rescale. Divide-by-zero throws.
+//
+// The helpers below reproduce that ordering with exact integer arithmetic so
+// no double rounding is introduced. They are only used when the expression
+// evaluator asks for vectorization (Flink Calc sets
+// prefer_vectorization_expression=true); other frontends keep the old path.
+// ---------------------------------------------------------------------------
+
+struct DecodedDecimal {
+    bool negative;
+    uint128_t magnitude;
+    int32_t scale;
+};
+
+DecodedDecimal DecodeDecimal(BaseVector *vector, int32_t row, const DecimalDataType &logicalType)
+{
+    if (logicalType.GetId() == OMNI_DECIMAL64) {
+        const int64_t raw = ReadValue<int64_t>(vector, row);
+        if (raw == 0) {
+            return { false, 0, logicalType.GetScale() };
+        }
+        const bool negative = raw < 0;
+        const uint128_t magnitude = negative
+            ? static_cast<uint128_t>(-static_cast<int128_t>(raw))
+            : static_cast<uint128_t>(raw);
+        return { negative, magnitude, logicalType.GetScale() };
+    }
+    const auto wrapper = ReadDecimal(vector, row, logicalType);
+    return { wrapper.GetSignum() < 0, wrapper.GetValue(), logicalType.GetScale() };
+}
+
+using FlinkBigInt = boost::multiprecision::cpp_int;
+
+FlinkBigInt FromUint128(uint128_t value)
+{
+    const uint64_t high = static_cast<uint64_t>(value >> 64);
+    const uint64_t low = static_cast<uint64_t>(value);
+    return (FlinkBigInt(high) << 64) | FlinkBigInt(low);
+}
+
+uint128_t ToUint128(const FlinkBigInt &value)
+{
+    const FlinkBigInt mask = (FlinkBigInt(1) << 64) - 1;
+    const FlinkBigInt lowPart = value & mask;
+    const FlinkBigInt highPart = (value >> 64) & mask;
+    const uint64_t low = lowPart.convert_to<uint64_t>();
+    const uint64_t high = highPart.convert_to<uint64_t>();
+    return (static_cast<uint128_t>(high) << 64) | static_cast<uint128_t>(low);
+}
+
+FlinkBigInt Pow10Big(int32_t exponent)
+{
+    FlinkBigInt result = 1;
+    for (int32_t i = 0; i < exponent; ++i) {
+        result *= 10;
+    }
+    return result;
+}
+
+FlinkBigInt AbsBig(const FlinkBigInt &value)
+{
+    FlinkBigInt result = value;
+    if (result < 0) {
+        result = -result;
+    }
+    return result;
+}
+
+// Rounds value / 10^delta HALF_UP (away from zero); delta may be negative
+// (scale up). Uses arbitrary precision so no intermediate rounding occurs.
+FlinkBigInt RescaleHalfUpBig(const FlinkBigInt &value, int32_t delta)
+{
+    if (delta == 0) {
+        return value;
+    }
+    if (delta < 0) {
+        return value * Pow10Big(-delta);
+    }
+    const FlinkBigInt divisor = Pow10Big(delta);
+    FlinkBigInt quotient = value / divisor;
+    const FlinkBigInt remainder = value % divisor;
+    if (AbsBig(remainder) * 2 >= divisor) {
+        quotient += value < 0 ? -1 : 1;
+    }
+    return quotient;
+}
+
+bool IsPrecisionOverflowBig(const FlinkBigInt &value, int32_t precision)
+{
+    return AbsBig(value) >= FromUint128(TenOfScaleMultipliers[precision]);
+}
+
+Decimal128Wrapper<> ToDecimal128WrapperBig(const FlinkBigInt &value, int32_t scale)
+{
+    const bool negative = value < 0;
+    FlinkBigInt magnitude = value;
+    if (negative) {
+        magnitude = -magnitude;
+    }
+    Decimal128Wrapper<> wrapper(ToUint128(magnitude));
+    if (negative) {
+        wrapper.Negate();
+    }
+    wrapper.SetScale(scale);
+    return wrapper;
+}
+
+int32_t DecimalDigitCount(uint128_t value)
+{
+    if (value == 0) {
+        return 1;
+    }
+    for (int32_t power = MAX_SCALE; power > 0; --power) {
+        if (value >= TenOfScaleMultipliers[power]) {
+            return power + 1;
+        }
+    }
+    return 1;
+}
+
+// floor(log10(numerator / denominator)) for non-zero 128-bit magnitudes.
+int32_t FloorLog10Ratio(uint128_t numerator, uint128_t denominator)
+{
+    const int32_t numeratorDigits = DecimalDigitCount(numerator);
+    const int32_t denominatorDigits = DecimalDigitCount(denominator);
+    const int32_t leading = numeratorDigits - denominatorDigits;
+    bool atLeast;
+    if (leading >= 0) {
+        atLeast = numerator >= denominator * TenOfScaleMultipliers[leading];
+    } else {
+        atLeast = numerator * TenOfScaleMultipliers[-leading] >= denominator;
+    }
+    return atLeast ? leading : leading - 1;
+}
+
+CheckedResult<Decimal128Wrapper<>> EvalFlinkAddOrSubtract(BaseVector *leftVector, BaseVector *rightVector,
+    int32_t row, const DecimalDataType &leftType, const DecimalDataType &rightType,
+    const DecimalDataType &outputType, bool isAddition)
+{
+    const auto left = DecodeDecimal(leftVector, row, leftType);
+    const auto right = DecodeDecimal(rightVector, row, rightType);
+    const int32_t commonScale = std::max(left.scale, right.scale);
+
+    FlinkBigInt leftValue = FromUint128(left.magnitude) * Pow10Big(commonScale - left.scale);
+    FlinkBigInt rightValue = FromUint128(right.magnitude) * Pow10Big(commonScale - right.scale);
+    if (left.negative) {
+        leftValue = -leftValue;
+    }
+    if (right.negative) {
+        rightValue = -rightValue;
+    }
+
+    FlinkBigInt sum = leftValue;
+    if (isAddition) {
+        sum += rightValue;
+    } else {
+        sum -= rightValue;
+    }
+    const int32_t resultScale = outputType.GetScale();
+    const FlinkBigInt rescaled = RescaleHalfUpBig(sum, commonScale - resultScale);
+
+    CheckedResult<Decimal128Wrapper<>> result;
+    if (IsPrecisionOverflowBig(rescaled, outputType.GetPrecision())) {
+        result.error = ArithmeticError::OVERFLOW;
+        return result;
+    }
+    result.value = ToDecimal128WrapperBig(rescaled, resultScale);
+    return result;
+}
+
+CheckedResult<Decimal128Wrapper<>> EvalFlinkMultiply(BaseVector *leftVector, BaseVector *rightVector, int32_t row,
+    const DecimalDataType &leftType, const DecimalDataType &rightType, const DecimalDataType &outputType)
+{
+    const auto left = DecodeDecimal(leftVector, row, leftType);
+    const auto right = DecodeDecimal(rightVector, row, rightType);
+    const int32_t fullScale = left.scale + right.scale;
+    const int32_t resultScale = outputType.GetScale();
+
+    FlinkBigInt product = FromUint128(left.magnitude) * FromUint128(right.magnitude);
+    FlinkBigInt rescaled = RescaleHalfUpBig(product, fullScale - resultScale);
+    if (left.negative != right.negative) {
+        rescaled = -rescaled;
+    }
+
+    CheckedResult<Decimal128Wrapper<>> result;
+    if (IsPrecisionOverflowBig(rescaled, outputType.GetPrecision())) {
+        result.error = ArithmeticError::OVERFLOW;
+        return result;
+    }
+    result.value = ToDecimal128WrapperBig(rescaled, resultScale);
+    return result;
+}
+
+CheckedResult<Decimal128Wrapper<>> EvalFlinkDivide(BaseVector *leftVector, BaseVector *rightVector, int32_t row,
+    const DecimalDataType &leftType, const DecimalDataType &rightType, const DecimalDataType &outputType)
+{
+    const auto left = DecodeDecimal(leftVector, row, leftType);
+    const auto right = DecodeDecimal(rightVector, row, rightType);
+
+    CheckedResult<Decimal128Wrapper<>> result;
+    if (right.magnitude == 0) {
+        result.error = ArithmeticError::DIVIDE_BY_ZERO;
+        return result;
+    }
+
+    const int32_t resultScale = outputType.GetScale();
+    if (left.magnitude == 0) {
+        Decimal128Wrapper<> zero;
+        zero.SetScale(resultScale);
+        result.value = zero;
+        return result;
+    }
+
+    // Emulate BigDecimal.divide(divisor, MathContext(38, HALF_UP)):
+    // first round the exact quotient to 38 significant digits ...
+    const int32_t exponent = FloorLog10Ratio(left.magnitude, right.magnitude);
+    const int32_t significantScale = 37 - exponent;
+
+    const FlinkBigInt dividend = FromUint128(left.magnitude);
+    const FlinkBigInt divisor = FromUint128(right.magnitude);
+    const FlinkBigInt numerator = dividend * Pow10Big(significantScale);
+    FlinkBigInt quotient = numerator / divisor;
+    const FlinkBigInt remainder = numerator % divisor;
+    if (remainder * 2 >= divisor) {
+        quotient += 1;
+    }
+    int32_t quotientScale = significantScale + left.scale - right.scale;
+    const FlinkBigInt tenTo38 = Pow10Big(MAX_SCALE);
+    if (quotient == tenTo38) {
+        // 10^38 needs one fewer significant digit; the value is unchanged.
+        quotient /= 10;
+        --quotientScale;
+    }
+
+    // ... then rescale to the result scale HALF_UP, matching
+    // DecimalData.fromBigDecimal.
+    FlinkBigInt rescaled = RescaleHalfUpBig(quotient, quotientScale - resultScale);
+    if (left.negative != right.negative) {
+        rescaled = -rescaled;
+    }
+    if (IsPrecisionOverflowBig(rescaled, outputType.GetPrecision())) {
+        result.error = ArithmeticError::OVERFLOW;
+        return result;
+    }
+    result.value = ToDecimal128WrapperBig(rescaled, resultScale);
+    return result;
+}
+
+CheckedResult<Decimal128Wrapper<>> EvalDecimalFlink(BaseVector *leftVector, BaseVector *rightVector, int32_t row,
+    const DecimalDataType &leftType, const DecimalDataType &rightType, const DecimalDataType &outputType,
+    ArithmeticOp operation)
+{
+    switch (operation) {
+        case ArithmeticOp::ADD:
+            return EvalFlinkAddOrSubtract(leftVector, rightVector, row, leftType, rightType, outputType, true);
+        case ArithmeticOp::SUBTRACT:
+            return EvalFlinkAddOrSubtract(leftVector, rightVector, row, leftType, rightType, outputType, false);
+        case ArithmeticOp::MULTIPLY:
+            return EvalFlinkMultiply(leftVector, rightVector, row, leftType, rightType, outputType);
+        case ArithmeticOp::DIVIDE:
+            return EvalFlinkDivide(leftVector, rightVector, row, leftType, rightType, outputType);
+        case ArithmeticOp::INVALID:
+            OMNI_THROW("BinaryArithmetic Error:", "Invalid arithmetic operation");
+    }
+    return {};
+}
+
 CheckedResult<Decimal128Wrapper<>> EvalDecimal(BaseVector *leftVector, BaseVector *rightVector, int32_t row,
     const DecimalDataType &leftType, const DecimalDataType &rightType, const DecimalDataType &outputType,
     ArithmeticOp operation)
@@ -279,9 +556,36 @@ CheckedResult<Decimal128Wrapper<>> EvalDecimal(BaseVector *leftVector, BaseVecto
     return result;
 }
 
+bool ShouldThrowOnArithmeticError(ArithmeticEvalMode evalMode, ExecutionContext *context)
+{
+    if (evalMode == ArithmeticEvalMode::ANSI) {
+        return true;
+    }
+    if (evalMode == ArithmeticEvalMode::LEGACY) {
+        // Align with the codegen path: legacy arithmetic throws when overflow is not mapped to null.
+        return context != nullptr && !context->queryConfigRef().IsOverFlowASNull();
+    }
+    // TRY keeps its null-on-error semantics regardless of the overflow configuration.
+    return false;
+}
+
+// Flink decimal semantics: precision overflow produces NULL, while division by
+// zero raises an error (BigDecimal throws ArithmeticException). A single flag
+// (is_overflow_as_null) cannot express both, so decide on the error kind.
+bool ShouldThrowOnDecimalError(ArithmeticEvalMode evalMode, ArithmeticError error)
+{
+    if (evalMode == ArithmeticEvalMode::ANSI) {
+        return true;
+    }
+    if (evalMode == ArithmeticEvalMode::TRY) {
+        return false;
+    }
+    return error == ArithmeticError::DIVIDE_BY_ZERO;
+}
+
 template <typename T>
 void ApplyPrimitive(BaseVector *left, BaseVector *right, BaseVector *result, int32_t rowSize,
-    ArithmeticOp operation, ArithmeticEvalMode evalMode)
+    ArithmeticOp operation, ArithmeticEvalMode evalMode, ExecutionContext *context)
 {
     for (int32_t row = 0; row < rowSize; ++row) {
         if (IsNullAt(left, row) || IsNullAt(right, row)) {
@@ -291,8 +595,8 @@ void ApplyPrimitive(BaseVector *left, BaseVector *right, BaseVector *result, int
         const auto checked = EvalPrimitive(
             ReadValue<T>(left, row), ReadValue<T>(right, row), operation, evalMode);
         if (!checked.ok()) {
-            if (evalMode == ArithmeticEvalMode::ANSI) {
-                OMNI_THROW("BinaryArithmetic Error:", "ANSI arithmetic failed");
+            if (ShouldThrowOnArithmeticError(evalMode, context)) {
+                OMNI_THROW("BinaryArithmetic Error:", "arithmetic failed");
             }
             result->SetNull(row);
             continue;
@@ -303,20 +607,31 @@ void ApplyPrimitive(BaseVector *left, BaseVector *right, BaseVector *result, int
 
 void ApplyDecimal(BaseVector *left, BaseVector *right, const DecimalDataType &leftType,
     const DecimalDataType &rightType, const DecimalDataType &outputType, BaseVector *result,
-    int32_t rowSize, ArithmeticOp operation, ArithmeticEvalMode evalMode)
+    int32_t rowSize, ArithmeticOp operation, ArithmeticEvalMode evalMode, ExecutionContext *context)
 {
     const bool outputIsDecimal64 = outputType.GetId() == OMNI_DECIMAL64;
     ValidateDecimalPhysicalType(outputType.GetId(), outputType);
+    // Vectorization is shared by Flink and other frontends (e.g. Spark via
+    // JNI), so require the explicit Flink semantic marker. StreamCalcBatch sets
+    // decimal_arithmetic_semantics="flink" on the Flink path only.
+    const bool flinkSemantics = context != nullptr &&
+        context->queryConfigRef().PreferVectorizationExpression() &&
+        context->queryConfigRef().DecimalArithmeticSemantics() == "flink";
 
     for (int32_t row = 0; row < rowSize; ++row) {
         if (IsNullAt(left, row) || IsNullAt(right, row)) {
             result->SetNull(row);
             continue;
         }
-        const auto checked = EvalDecimal(left, right, row, leftType, rightType, outputType, operation);
+        const auto checked = flinkSemantics
+            ? EvalDecimalFlink(left, right, row, leftType, rightType, outputType, operation)
+            : EvalDecimal(left, right, row, leftType, rightType, outputType, operation);
         if (!checked.ok()) {
-            if (evalMode == ArithmeticEvalMode::ANSI) {
-                OMNI_THROW("BinaryArithmetic Error:", "ANSI decimal arithmetic failed");
+            const bool shouldThrow = flinkSemantics
+                ? ShouldThrowOnDecimalError(evalMode, checked.error)
+                : ShouldThrowOnArithmeticError(evalMode, context);
+            if (shouldThrow) {
+                OMNI_THROW("BinaryArithmetic Error:", "decimal arithmetic failed");
             }
             result->SetNull(row);
             continue;
@@ -360,7 +675,7 @@ BinaryArithmeticFunction::BinaryArithmeticFunction(ArithmeticOp operation, Arith
 void BinaryArithmeticFunction::Apply(std::stack<BaseVector *> &args, const DataTypePtr &outputType,
     BaseVector *&result, ExecutionContext *context) const
 {
-    OMNI_CHECK(args.size() == 2, "Binary arithmetic requires exactly two arguments");
+    OMNI_CHECK(args.size() >= 2, "Binary arithmetic requires at least two arguments");
     OMNI_CHECK(outputType != nullptr && *outputType == *resultType_,
         "Binary arithmetic output type does not match expression result type");
     std::unique_ptr<BaseVector> right(args.top());
@@ -389,7 +704,7 @@ void BinaryArithmeticFunction::Apply(std::stack<BaseVector *> &args, const DataT
     if (outputIsDecimal) {
         VectorHelper::SetVectorDataType(resultHolder.get(), resultType_.get());
         ApplyDecimal(left.get(), right.get(), GetDecimalType(leftType_), GetDecimalType(rightType_),
-            GetDecimalType(resultType_), resultHolder.get(), rowSize, operation_, evalMode_);
+            GetDecimalType(resultType_), resultHolder.get(), rowSize, operation_, evalMode_, context);
         result = resultHolder.release();
         return;
     }
@@ -398,22 +713,28 @@ void BinaryArithmeticFunction::Apply(std::stack<BaseVector *> &args, const DataT
         "Binary arithmetic primitive types must match");
     switch (resultType_->GetId()) {
         case OMNI_BYTE:
-            ApplyPrimitive<int8_t>(left.get(), right.get(), resultHolder.get(), rowSize, operation_, evalMode_);
+            ApplyPrimitive<int8_t>(
+                left.get(), right.get(), resultHolder.get(), rowSize, operation_, evalMode_, context);
             break;
         case OMNI_SHORT:
-            ApplyPrimitive<int16_t>(left.get(), right.get(), resultHolder.get(), rowSize, operation_, evalMode_);
+            ApplyPrimitive<int16_t>(
+                left.get(), right.get(), resultHolder.get(), rowSize, operation_, evalMode_, context);
             break;
         case OMNI_INT:
-            ApplyPrimitive<int32_t>(left.get(), right.get(), resultHolder.get(), rowSize, operation_, evalMode_);
+            ApplyPrimitive<int32_t>(
+                left.get(), right.get(), resultHolder.get(), rowSize, operation_, evalMode_, context);
             break;
         case OMNI_LONG:
-            ApplyPrimitive<int64_t>(left.get(), right.get(), resultHolder.get(), rowSize, operation_, evalMode_);
+            ApplyPrimitive<int64_t>(
+                left.get(), right.get(), resultHolder.get(), rowSize, operation_, evalMode_, context);
             break;
         case OMNI_FLOAT:
-            ApplyPrimitive<float>(left.get(), right.get(), resultHolder.get(), rowSize, operation_, evalMode_);
+            ApplyPrimitive<float>(
+                left.get(), right.get(), resultHolder.get(), rowSize, operation_, evalMode_, context);
             break;
         case OMNI_DOUBLE:
-            ApplyPrimitive<double>(left.get(), right.get(), resultHolder.get(), rowSize, operation_, evalMode_);
+            ApplyPrimitive<double>(
+                left.get(), right.get(), resultHolder.get(), rowSize, operation_, evalMode_, context);
             break;
         default:
             OMNI_THROW("BinaryArithmetic Error:", "Unsupported primitive type");

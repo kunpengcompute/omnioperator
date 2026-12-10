@@ -5,6 +5,8 @@
 #include <string>
 #include <vector>
 #include <chrono>
+#include <memory>
+#include <unordered_map>
 #include "gtest/gtest.h"
 #include "codegen/filter_codegen.h"
 #include "operator/filter/filter_and_project.h"
@@ -2002,5 +2004,167 @@ TEST(ExpressionTest, bm_codegen_filter)
     delete col1Expr;
     delete col2Expr;
     delete overflowConfig;
+}
+
+namespace {
+// One row of DECIMAL(18,0) "max + 1", which overflows a DECIMAL(18,0) result
+// under every overflow policy.
+std::unique_ptr<VectorBatch> MakeDecimal64OverflowBatch()
+{
+    constexpr int32_t rowSize = 1;
+    auto *left = static_cast<Vector<int64_t> *>(
+        VectorHelper::CreateFlatVector(omniruntime::type::OMNI_DECIMAL64, rowSize));
+    auto *right = static_cast<Vector<int64_t> *>(
+        VectorHelper::CreateFlatVector(omniruntime::type::OMNI_DECIMAL64, rowSize));
+    left->SetValue(0, 999999999999999999LL);
+    left->SetNotNull(0);
+    right->SetValue(0, 1);
+    right->SetNotNull(0);
+    auto batch = std::make_unique<VectorBatch>(rowSize);
+    batch->Append(left);
+    batch->Append(right);
+    return batch;
+}
+
+enum class DecimalOverflowOutcome { THREW, NULL_RESULT, VALUE_RESULT };
+
+// Run the same DECIMAL(18,0) overflow projection through either the explicit
+// OverflowConfig construction entry or the QueryConfig one, and classify the
+// result so both entries can be compared for identical behavior.
+DecimalOverflowOutcome RunDecimalOverflow(bool isOverflowAsNull, bool viaOverflowConfig)
+{
+    auto type = std::make_shared<omniruntime::type::Decimal64DataType>(18, 0);
+    auto batch = MakeDecimal64OverflowBatch();
+    DataTypes inputTypes(std::vector<DataTypePtr>({ type, type }));
+    std::vector<Expr *> projections{ new BinaryExpr(omniruntime::expressions::Operator::ADD,
+        new FieldExpr(0, type), new FieldExpr(1, type), type) };
+
+    std::unique_ptr<ExpressionEvaluator> evaluator;
+    if (viaOverflowConfig) {
+        OverflowConfig of(isOverflowAsNull ? OVERFLOW_CONFIG_NULL : OVERFLOW_CONFIG_EXCEPTION);
+        evaluator = std::make_unique<ExpressionEvaluator>(projections, inputTypes, &of, true);
+    } else {
+        std::unordered_map<std::string, std::string> values{
+            { "is_overflow_as_null", isOverflowAsNull ? "true" : "false" },
+            { "prefer_vectorization_expression", "true" },
+        };
+        evaluator = std::make_unique<ExpressionEvaluator>(projections, inputTypes,
+            omniruntime::config::QueryConfig(std::move(values)));
+    }
+
+    ExecutionContext context;
+    try {
+        std::unique_ptr<VectorBatch> result(evaluator->Evaluate(batch.get(), &context));
+        if (result == nullptr || result->GetVectorCount() == 0) {
+            return DecimalOverflowOutcome::VALUE_RESULT;
+        }
+        return result->Get(0)->IsNull(0) ? DecimalOverflowOutcome::NULL_RESULT
+                                         : DecimalOverflowOutcome::VALUE_RESULT;
+    } catch (...) {
+        return DecimalOverflowOutcome::THREW;
+    }
+}
+} // namespace
+
+TEST(ExpressionTest, OverflowConfigAndQueryConfigEntriesAgreeOnOverflowThrow)
+{
+    EXPECT_EQ(RunDecimalOverflow(false, true), DecimalOverflowOutcome::THREW);
+    EXPECT_EQ(RunDecimalOverflow(false, false), DecimalOverflowOutcome::THREW);
+}
+
+TEST(ExpressionTest, OverflowConfigAndQueryConfigEntriesAgreeOnOverflowNull)
+{
+    EXPECT_EQ(RunDecimalOverflow(true, true), DecimalOverflowOutcome::NULL_RESULT);
+    EXPECT_EQ(RunDecimalOverflow(true, false), DecimalOverflowOutcome::NULL_RESULT);
+}
+
+namespace {
+// One row with DECIMAL(38,6) columns (safe, d, z). d = 1.000000, z = 0.000000, so
+// d / z divides by zero. safe is 1.000000 unless safeIsNull is set.
+std::unique_ptr<VectorBatch> MakeCoalesceDecimalBatch(bool safeIsNull)
+{
+    constexpr int32_t rowSize = 1;
+    auto *safe = static_cast<Vector<omniruntime::type::Decimal128> *>(
+        VectorHelper::CreateFlatVector(omniruntime::type::OMNI_DECIMAL128, rowSize));
+    auto *d = static_cast<Vector<omniruntime::type::Decimal128> *>(
+        VectorHelper::CreateFlatVector(omniruntime::type::OMNI_DECIMAL128, rowSize));
+    auto *z = static_cast<Vector<omniruntime::type::Decimal128> *>(
+        VectorHelper::CreateFlatVector(omniruntime::type::OMNI_DECIMAL128, rowSize));
+    safe->SetValue(0, omniruntime::type::Decimal128("1000000"));
+    if (safeIsNull) {
+        safe->SetNull(0);
+    } else {
+        safe->SetNotNull(0);
+    }
+    d->SetValue(0, omniruntime::type::Decimal128("1000000"));
+    d->SetNotNull(0);
+    z->SetValue(0, omniruntime::type::Decimal128("0"));
+    z->SetNotNull(0);
+    auto batch = std::make_unique<VectorBatch>(rowSize);
+    batch->Append(safe);
+    batch->Append(d);
+    batch->Append(z);
+    return batch;
+}
+
+// Build an evaluator for COALESCE(safe, d / z) with Flink decimal semantics and
+// vectorization preferred. The verifier must fall this back to codegen because the
+// selected branch pre-evaluation would otherwise throw on z = 0.
+std::unique_ptr<ExpressionEvaluator> MakeCoalesceDecimalEvaluator(Expr *coalesce, DataTypes &inputTypes)
+{
+    std::vector<Expr *> projections{ coalesce };
+    auto evaluator = std::make_unique<ExpressionEvaluator>(projections, inputTypes,
+        omniruntime::config::QueryConfig(std::unordered_map<std::string, std::string>{
+            { "prefer_vectorization_expression", "true" },
+            { "is_overflow_as_null", "false" },
+            { "decimal_arithmetic_semantics", "flink" },
+        }));
+    evaluator->ProjectFuncGeneration();
+    return evaluator;
+}
+} // namespace
+
+// COALESCE(safe, d / z) with safe non-null must short-circuit and NOT evaluate d / z,
+// even though z = 0. If the expression were vectorized, all branches are pre-evaluated
+// and the division would throw.
+TEST(ExpressionTest, CoalesceLegacyDecimalDivisionShortCircuitsWhenNotNull)
+{
+    auto decType = std::make_shared<omniruntime::type::Decimal128DataType>(38, 6);
+    auto *coalesce = new CoalesceExpr(new FieldExpr(0, decType),
+        new BinaryExpr(omniruntime::expressions::Operator::DIV,
+            new FieldExpr(1, decType), new FieldExpr(2, decType), decType));
+
+    ExprVerifier verifier;
+    verifier.VisitExpr(*coalesce);
+    EXPECT_FALSE(verifier.IsSupportVectorization());
+    EXPECT_TRUE(verifier.IsSupportCodegen());
+
+    DataTypes inputTypes(std::vector<DataTypePtr>({ decType, decType, decType }));
+    auto evaluator = MakeCoalesceDecimalEvaluator(coalesce, inputTypes);
+    auto batch = MakeCoalesceDecimalBatch(false);
+
+    ExecutionContext context;
+    std::unique_ptr<VectorBatch> result(evaluator->Evaluate(batch.get(), &context));
+    ASSERT_NE(result, nullptr);
+    ASSERT_FALSE(result->Get(0)->IsNull(0));
+    EXPECT_EQ(static_cast<Vector<omniruntime::type::Decimal128> *>(result->Get(0))->GetValue(0),
+        omniruntime::type::Decimal128("1000000"));
+}
+
+// COALESCE(safe, d / z) with safe null selects the else branch, so d / z (z = 0) is
+// evaluated and must throw, matching Flink's divide-by-zero exception.
+TEST(ExpressionTest, CoalesceLegacyDecimalDivisionThrowsWhenSelected)
+{
+    auto decType = std::make_shared<omniruntime::type::Decimal128DataType>(38, 6);
+    auto *coalesce = new CoalesceExpr(new FieldExpr(0, decType),
+        new BinaryExpr(omniruntime::expressions::Operator::DIV,
+            new FieldExpr(1, decType), new FieldExpr(2, decType), decType));
+
+    DataTypes inputTypes(std::vector<DataTypePtr>({ decType, decType, decType }));
+    auto evaluator = MakeCoalesceDecimalEvaluator(coalesce, inputTypes);
+    auto batch = MakeCoalesceDecimalBatch(true);
+
+    ExecutionContext context;
+    EXPECT_ANY_THROW(evaluator->Evaluate(batch.get(), &context));
 }
 }

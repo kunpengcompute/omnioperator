@@ -522,12 +522,14 @@ void ExprEval::Visit(const BinaryExpr &e)
     e.right->Accept(*this);
 
     auto vectorFunction = e.vectorFunction;
-    if (e.arithmeticOp != ArithmeticOp::INVALID && e.evalMode != ArithmeticEvalMode::LEGACY) {
-        if (e.checkedArithmeticVectorFunction == nullptr) {
-            e.checkedArithmeticVectorFunction = CreateBinaryArithmeticFunction(
-                e.arithmeticOp, e.evalMode, e.left->dataType, e.right->dataType, e.dataType);
-        }
-        vectorFunction = e.checkedArithmeticVectorFunction;
+    if (e.SupportsCheckedArithmeticVectorization()) {
+        // Build into a local instead of caching on the (possibly shared) expression
+        // tree: a single ExpressionEvaluator can be handed to several operators, so a
+        // lazy shared write here would be an unsynchronized data race on the first
+        // batch. Creation only depends on the (immutable) types and eval mode and is
+        // cheap relative to processing a batch.
+        vectorFunction = CreateBinaryArithmeticFunction(
+            e.arithmeticOp, e.evalMode, e.left->dataType, e.right->dataType, e.dataType);
     }
     if (vectorFunction == nullptr) {
         OMNI_THROW("Vectorization Error:", "Vector function not found for binary expression");
