@@ -889,14 +889,14 @@ VectorBatch *ExpressionEvaluator::ProcessProject(VectorBatch *vecBatch, Executio
                 "Codegen projection was not generated for every expression");
         }
         for (int32_t i = 0; i < projectVecCount; i++) {
-            BaseVector *outCol = projections[i]->Project(vecBatch, valueAddrs, nullAddrs, offsetAddrs, context,
-                dictionaries, GetInputDataTypes().GetIds());
+            std::unique_ptr<BaseVector> outCol(projections[i]->Project(vecBatch, valueAddrs, nullAddrs, offsetAddrs,
+                context, dictionaries, GetInputDataTypes().GetIds()));
             if (context->HasError()) {
                 context->GetArena()->Reset();
                 std::string errorMessage = context->GetError();
                 throw OmniException("OPERATOR_RUNTIME_ERROR", errorMessage);
             }
-            projectedVecs->Append(outCol);
+            projectedVecs->Append(outCol.release());
         }
     }
     context->GetArena()->Reset();
