@@ -18,6 +18,7 @@ void RegisterFlinkMathFunctions(const std::string &prefix)
     RegisterFunction<FlinkLogFunction, double, double, double>(
         prefix + "flink_log", {OMNI_DOUBLE, OMNI_DOUBLE}, OMNI_DOUBLE);
     RegisterFunction<FlinkLog2Function, double, double>(prefix + "flink_log2", {OMNI_DOUBLE}, OMNI_DOUBLE);
+    RegisterFunction<FlinkLog10Function, double, double>(prefix + "flink_log10", {OMNI_DOUBLE}, OMNI_DOUBLE);
     RegisterFunction<FlinkRoundDoubleFunction, double, double>(
         prefix + "flink_round_double", {OMNI_DOUBLE}, OMNI_DOUBLE);
     RegisterFunction<FlinkRoundDoubleFunction, double, double, int32_t>(

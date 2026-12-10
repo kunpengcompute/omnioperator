@@ -64,6 +64,15 @@ struct FlinkLog2Function {
         result = std::log(value) / std::log(2.0);
     }
 };
+
+template <typename T>
+struct FlinkLog10Function {
+    void call(double &result, double value)
+    {
+        // Flink LOG10 uses Math.log10: 0 -> -Infinity, negative -> NaN (no null).
+        result = std::log10(value);
+    }
+};
 // Flink rounds the decimal representation produced by Double.toString using HALF_UP.
 template <typename T>
 struct FlinkRoundDoubleFunction {

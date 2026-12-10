@@ -19,6 +19,24 @@ bool IsRe2SupportedRegexpPattern(const std::string &pattern)
     re2::RE2 re(pattern, re2::RE2::Quiet);
     return re.ok();
 }
+
+/** RAII guard that marks the subtree currently being verified as inside a conditional. */
+class ConditionalDepthScope {
+public:
+    explicit ConditionalDepthScope(int32_t &depth) : depth_(depth)
+    {
+        ++depth_;
+    }
+    ~ConditionalDepthScope()
+    {
+        --depth_;
+    }
+    ConditionalDepthScope(const ConditionalDepthScope &) = delete;
+    ConditionalDepthScope &operator=(const ConditionalDepthScope &) = delete;
+
+private:
+    int32_t &depth_;
+};
 } // namespace
 
 namespace omniruntime {
@@ -127,6 +145,13 @@ void ExprVerifier::Visit(const UnaryExpr &unaryExpr)
 void ExprVerifier::Visit(const BinaryExpr &binaryExpr)
 {
     if (binaryExpr.vectorFunction == nullptr && !binaryExpr.SupportsCheckedArithmeticVectorization()) {
+        this->isSupportVectorization_ = false;
+    }
+    // Legacy decimal arithmetic inside an IF/COALESCE/CASE branch must not use the
+    // vectorized path: it pre-evaluates all branches, so a division by zero in an
+    // unselected branch would wrongly throw. Fall back to the (short-circuiting) codegen path.
+    if (conditionalDepth_ > 0 && binaryExpr.evalMode == ArithmeticEvalMode::LEGACY &&
+        binaryExpr.arithmeticOp != ArithmeticOp::INVALID && TypeUtil::IsDecimalType(binaryExpr.GetReturnTypeId())) {
         this->isSupportVectorization_ = false;
     }
     const type::DataType &leftType = *(binaryExpr.left->GetReturnType());
@@ -289,6 +314,7 @@ void ExprVerifier::Visit(const BetweenExpr &betweenExpr)
 
 void ExprVerifier::Visit(const IfExpr &ifExpr)
 {
+    ConditionalDepthScope conditionalScope(conditionalDepth_);
     if (ifExpr.vectorFunction == nullptr) {
         this->isSupportVectorization_ = false;
     }
@@ -312,6 +338,7 @@ void ExprVerifier::Visit(const IfExpr &ifExpr)
 
 void ExprVerifier::Visit(const CoalesceExpr &coalesceExpr)
 {
+    ConditionalDepthScope conditionalScope(conditionalDepth_);
     if (coalesceExpr.vectorFunction == nullptr) {
         this->isSupportVectorization_ = false;
     }
@@ -439,6 +466,7 @@ void ExprVerifier::Visit(const FuncExpr &funcExpr)
 
 void ExprVerifier::Visit(const SwitchExpr &switchExpr)
 {
+    ConditionalDepthScope conditionalScope(conditionalDepth_);
     // CASE is evaluated directly by ExprEval::Visit(SwitchExpr); it does not rely on a
     // registered VectorFunction. It can be vectorized only when the result type is supported
     // by the vectorized evaluator and every WHEN condition/result and the ELSE branch are
