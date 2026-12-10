@@ -491,4 +491,198 @@ TEST_F(TryArithmeticTest, NestedDecimalArithmeticInTwoArgumentFunctionVectorizes
     EXPECT_NEAR(static_cast<Vector<double> *>(result.get())->GetValue(0), 1.0, 1e-9);
 }
 
+namespace {
+config::QueryConfig FlinkCalcQueryConfig()
+{
+    return config::QueryConfig(std::unordered_map<std::string, std::string>{
+        { "prefer_vectorization_expression", "true" },
+        { "is_overflow_as_null", "false" },
+        { "decimal_arithmetic_semantics", "flink" },
+    });
+}
+
+std::unique_ptr<BaseVector> EvaluateDecimal128Flink(ExpressionOperator operation,
+    const DataTypePtr &leftType, const DataTypePtr &rightType, const DataTypePtr &outputType,
+    const std::vector<std::string> &leftValues, const std::vector<std::string> &rightValues)
+{
+    const auto rowSize = static_cast<int32_t>(leftValues.size());
+    auto *left = static_cast<Vector<Decimal128> *>(VectorHelper::CreateFlatVector(OMNI_DECIMAL128, rowSize));
+    auto *right = static_cast<Vector<Decimal128> *>(VectorHelper::CreateFlatVector(OMNI_DECIMAL128, rowSize));
+    for (int32_t row = 0; row < rowSize; ++row) {
+        left->SetValue(row, Decimal128(leftValues[row]));
+        left->SetNotNull(row);
+        right->SetValue(row, Decimal128(rightValues[row]));
+        right->SetNotNull(row);
+    }
+    auto batch = std::make_unique<VectorBatch>(rowSize);
+    batch->Append(left);
+    batch->Append(right);
+
+    auto expression = std::make_unique<BinaryExpr>(operation,
+        new FieldExpr(0, leftType), new FieldExpr(1, rightType), outputType);
+    EXPECT_TRUE(expression->supportVectorized());
+
+    ExecutionContext context;
+    context.SetResultRowSize(rowSize);
+    context.SetConfig(FlinkCalcQueryConfig());
+    ExprEval evaluator(batch.get(), &context);
+    evaluator.Visit(*expression);
+    return std::unique_ptr<BaseVector>(evaluator.GetResult());
+}
+} // namespace
+
+TEST_F(TryArithmeticTest, FlinkLegacyDecimalOverflowBecomesNull)
+{
+    constexpr int32_t rowSize = 1;
+    auto type = std::make_shared<Decimal64DataType>(18, 0);
+    auto *left = static_cast<Vector<int64_t> *>(VectorHelper::CreateFlatVector(OMNI_DECIMAL64, rowSize));
+    auto *right = static_cast<Vector<int64_t> *>(VectorHelper::CreateFlatVector(OMNI_DECIMAL64, rowSize));
+    left->SetValue(0, 999999999999999999LL);
+    left->SetNotNull(0);
+    right->SetValue(0, 1);
+    right->SetNotNull(0);
+    auto batch = std::make_unique<VectorBatch>(rowSize);
+    batch->Append(left);
+    batch->Append(right);
+
+    auto expression = std::make_unique<BinaryExpr>(ExpressionOperator::ADD,
+        new FieldExpr(0, type), new FieldExpr(1, type), type);
+    ExecutionContext context;
+    context.SetResultRowSize(rowSize);
+    context.SetConfig(FlinkCalcQueryConfig());
+    ExprEval evaluator(batch.get(), &context);
+    ASSERT_NO_THROW(evaluator.Visit(*expression));
+    std::unique_ptr<BaseVector> result(evaluator.GetResult());
+    ASSERT_NE(result, nullptr);
+    EXPECT_TRUE(result->IsNull(0));
+}
+
+TEST_F(TryArithmeticTest, FlinkLegacyDecimalDivideByZeroThrows)
+{
+    constexpr int32_t rowSize = 1;
+    auto type = std::make_shared<Decimal64DataType>(18, 0);
+    auto *left = static_cast<Vector<int64_t> *>(VectorHelper::CreateFlatVector(OMNI_DECIMAL64, rowSize));
+    auto *right = static_cast<Vector<int64_t> *>(VectorHelper::CreateFlatVector(OMNI_DECIMAL64, rowSize));
+    left->SetValue(0, 1);
+    left->SetNotNull(0);
+    right->SetValue(0, 0);
+    right->SetNotNull(0);
+    auto batch = std::make_unique<VectorBatch>(rowSize);
+    batch->Append(left);
+    batch->Append(right);
+
+    auto expression = std::make_unique<BinaryExpr>(ExpressionOperator::DIV,
+        new FieldExpr(0, type), new FieldExpr(1, type), type);
+    ExecutionContext context;
+    context.SetResultRowSize(rowSize);
+    context.SetConfig(FlinkCalcQueryConfig());
+    ExprEval evaluator(batch.get(), &context);
+    EXPECT_ANY_THROW(evaluator.Visit(*expression));
+}
+
+TEST_F(TryArithmeticTest, SparkLikeVectorizedDecimalKeepsLegacySemantics)
+{
+    // Spark/JNI may also set prefer_vectorization_expression=true. Without the
+    // explicit Flink marker the old semantics must stay: overflow is mapped by
+    // is_overflow_as_null (false -> throw), not the Flink NULL rule.
+    constexpr int32_t rowSize = 1;
+    auto type = std::make_shared<Decimal64DataType>(18, 0);
+    auto *left = static_cast<Vector<int64_t> *>(VectorHelper::CreateFlatVector(OMNI_DECIMAL64, rowSize));
+    auto *right = static_cast<Vector<int64_t> *>(VectorHelper::CreateFlatVector(OMNI_DECIMAL64, rowSize));
+    left->SetValue(0, 999999999999999999LL);
+    left->SetNotNull(0);
+    right->SetValue(0, 1);
+    right->SetNotNull(0);
+    auto batch = std::make_unique<VectorBatch>(rowSize);
+    batch->Append(left);
+    batch->Append(right);
+
+    auto expression = std::make_unique<BinaryExpr>(ExpressionOperator::ADD,
+        new FieldExpr(0, type), new FieldExpr(1, type), type);
+    ExecutionContext context;
+    context.SetResultRowSize(rowSize);
+    context.SetConfig(config::QueryConfig(std::unordered_map<std::string, std::string>{
+        { "prefer_vectorization_expression", "true" },
+        { "is_overflow_as_null", "false" },
+        { "decimal_arithmetic_semantics", "spark" },
+    }));
+    ExprEval evaluator(batch.get(), &context);
+    EXPECT_ANY_THROW(evaluator.Visit(*expression));
+}
+
+TEST_F(TryArithmeticTest, FlinkDecimalAddRoundsHalfUpAtResultScale)
+{
+    auto inputType = std::make_shared<Decimal128DataType>(38, 10);
+    auto outputType = std::make_shared<Decimal128DataType>(38, 9);
+    auto result = EvaluateDecimal128Flink(ExpressionOperator::ADD, inputType, inputType, outputType,
+        { "10000000005" }, { "0" });
+    ASSERT_NE(result, nullptr);
+    EXPECT_FALSE(result->IsNull(0));
+    // 1.0000000005 -> 1.000000001 at scale 9
+    EXPECT_EQ(static_cast<Vector<Decimal128> *>(result.get())->GetValue(0),
+        Decimal128("1000000001"));
+}
+
+TEST_F(TryArithmeticTest, FlinkDecimalAddLargeScaleAvoidsDoubleRounding)
+{
+    auto inputType = std::make_shared<Decimal128DataType>(38, 20);
+    auto outputType = std::make_shared<Decimal128DataType>(38, 19);
+    auto result = EvaluateDecimal128Flink(ExpressionOperator::ADD, inputType, inputType, outputType,
+        { "100000000000000000005" }, { "000000000000000000005" });
+    ASSERT_NE(result, nullptr);
+    EXPECT_FALSE(result->IsNull(0));
+    // Exact sum is 1.00000000000000000010; rounding once at scale 19 gives
+    // 1.0000000000000000001 (not 1.0000000000000000002 from double rounding).
+    EXPECT_EQ(static_cast<Vector<Decimal128> *>(result.get())->GetValue(0),
+        Decimal128("10000000000000000001"));
+}
+
+TEST_F(TryArithmeticTest, FlinkDecimalDivideRoundsToResultScale)
+{
+    auto inputType = std::make_shared<Decimal128DataType>(38, 10);
+    auto outputType = std::make_shared<Decimal128DataType>(38, 6);
+    auto result = EvaluateDecimal128Flink(ExpressionOperator::DIV,
+        inputType, inputType, outputType, { "10000000000" }, { "30000000000" });
+    ASSERT_NE(result, nullptr);
+    EXPECT_FALSE(result->IsNull(0));
+    // 1 / 3 at result scale 6 -> 0.333333
+    EXPECT_EQ(static_cast<Vector<Decimal128> *>(result.get())->GetValue(0),
+        Decimal128("333333"));
+}
+
+TEST_F(TryArithmeticTest, FlinkDecimalMultiplyRoundsResult)
+{
+    auto inputType = std::make_shared<Decimal128DataType>(38, 10);
+    auto outputType = std::make_shared<Decimal128DataType>(38, 6);
+    auto result = EvaluateDecimal128Flink(ExpressionOperator::MUL,
+        inputType, inputType, outputType, { "10000000000" }, { "20000000000" });
+    ASSERT_NE(result, nullptr);
+    EXPECT_FALSE(result->IsNull(0));
+    EXPECT_EQ(static_cast<Vector<Decimal128> *>(result.get())->GetValue(0),
+        Decimal128("2000000"));
+}
+
+TEST_F(TryArithmeticTest, FlinkDecimalMultiplyOverflowBecomesNull)
+{
+    auto inputType = std::make_shared<Decimal128DataType>(38, 10);
+    auto outputType = std::make_shared<Decimal128DataType>(38, 6);
+    auto result = EvaluateDecimal128Flink(ExpressionOperator::MUL,
+        inputType, inputType, outputType,
+        { "99999999999999999999999999999999999999" },
+        { "99999999999999999999999999999999999999" });
+    ASSERT_NE(result, nullptr);
+    EXPECT_TRUE(result->IsNull(0));
+}
+
+TEST_F(TryArithmeticTest, FlinkDecimalDivideOverflowBecomesNull)
+{
+    auto inputType = std::make_shared<Decimal128DataType>(38, 10);
+    auto outputType = std::make_shared<Decimal128DataType>(38, 6);
+    auto result = EvaluateDecimal128Flink(ExpressionOperator::DIV,
+        inputType, inputType, outputType,
+        { "99999999999999999999999999999999999999" }, { "1" });
+    ASSERT_NE(result, nullptr);
+    EXPECT_TRUE(result->IsNull(0));
+}
+
 } // namespace
