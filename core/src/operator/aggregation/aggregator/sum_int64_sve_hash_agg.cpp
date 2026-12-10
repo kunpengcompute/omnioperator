@@ -4,7 +4,7 @@
  */
 #include "sum_int64_sve_hash_agg.h"
 
-#if !(defined(__aarch64__) && defined(__linux__))
+#ifndef OMNI_BUILD_SUM_INT64_SVE
 
 namespace omniruntime {
 namespace op {
@@ -24,4 +24,4 @@ void SveHashAggSumInt64Update(AggregateState ** /*rowStates*/, size_t /*aggState
 } // namespace op
 } // namespace omniruntime
 
-#endif // !(aarch64 && linux)
+#endif

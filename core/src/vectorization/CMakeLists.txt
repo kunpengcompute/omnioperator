@@ -35,7 +35,16 @@ endif()
 
 find_package(fmt REQUIRED)
 find_package(double-conversion REQUIRED)
-find_package(folly REQUIRED)
+if(NOT "$ENV{FOLLY_HOME}" STREQUAL "")
+    unset(folly_DIR CACHE)
+    find_package(folly CONFIG REQUIRED PATHS "$ENV{FOLLY_HOME}" NO_DEFAULT_PATH)
+else()
+    find_package(folly CONFIG REQUIRED)
+endif()
+message(STATUS "Folly package: ${folly_DIR}")
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    include(${CMAKE_CURRENT_LIST_DIR}/FollyArchive.cmake)
+endif()
 find_package(gflags REQUIRED)
 if(NOT TARGET gflags::gflags)
     # This is a bit convoluted, but we want to be able to use gflags::gflags as a
@@ -53,7 +62,10 @@ target_precompile_headers(${VECTORIZATION_TARGET} PRIVATE
     <type/data_type.h>
 )
 
-target_link_libraries(${VECTORIZATION_TARGET} PRIVATE util expression udf re2::re2 fmt::fmt double-conversion::double-conversion Folly::folly gflags::gflags)
+target_link_libraries(${VECTORIZATION_TARGET}
+    PRIVATE util expression udf re2::re2 fmt::fmt double-conversion::double-conversion
+    PUBLIC Folly::folly
+    PRIVATE gflags::gflags)
 file(GLOB EXPRESSION_HEAD_FILES ${SOURCE_ROOT}/src/vectorization/*.h)
 install(FILES ${EXPRESSION_HEAD_FILES} DESTINATION ${CMAKE_INSTALL_PREFIX}/include/vectorization)
 

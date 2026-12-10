@@ -44,6 +44,12 @@ target_link_libraries(${READER_TARGET} PUBLIC
         snappy
         lz4
         vectorization)
+
+if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    # Keep the reader's static Folly symbols private to avoid duplicate registration with codegen.
+    target_link_options(${READER_TARGET} PRIVATE "LINKER:--exclude-libs,libfolly.a")
+endif ()
+
 install(TARGETS ${READER_TARGET} DESTINATION ${CMAKE_INSTALL_PREFIX})
 
 file(GLOB READER_HEAD_FILES  ${SOURCE_ROOT}/src/reader/*.h)

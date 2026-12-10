@@ -9,7 +9,9 @@
 #include <stdexcept>
 #include <vector>
 
+#ifdef __ARM_FEATURE_SVE
 #include <arm_sve.h>
+#endif
 
 #include "operator/hashmap/base_hash_map.h"
 
@@ -45,9 +47,11 @@ public:
 
     static void ValidateLaneCount()
     {
+#ifdef __ARM_FEATURE_SVE
         if (unlikely(svcntw() != static_cast<uint64_t>(LANE_COUNT))) {
             throw std::runtime_error("SveHashTable32 requires fixed 256-bit SVE (8 lanes for u32)");
         }
+#endif
     }
 
     explicit SveHashTable32(uint8_t initDegree = defaultDegreeSize)
@@ -120,6 +124,10 @@ public:
         uint32_t *output_values,
         uint32_t *output_payloads) const
     {
+#ifndef __ARM_FEATURE_SVE
+        return probe_scalar<WithPayload, StoreKey, NeedEmptyProcessing>(
+            query_keys, query_payloads, num_keys, output_keys, output_values, output_payloads);
+#else
         int total_output_count = 0;
         if (num_keys < static_cast<size_t>(HT_GROUP_SIZE)) {
             return probe_scalar<WithPayload, StoreKey, NeedEmptyProcessing>(
@@ -127,7 +135,7 @@ public:
         }
 
         svbool_t pg = svptrue_b32();
-        const uint32_t *slot_base = get_slots();
+        const uint32_t *slot_base = reinterpret_cast<const uint32_t *>(slots_.data());
 
         for (size_t group_start = 0; group_start < num_keys; group_start += HT_GROUP_SIZE) {
             const size_t group_size = std::min(static_cast<size_t>(HT_GROUP_SIZE), num_keys - group_start);
@@ -293,6 +301,7 @@ public:
         }
 
         return total_output_count;
+#endif
     }
 
     inline void build_scalar(const uint32_t *build_keys, const uint32_t *build_values, size_t num_keys) {
@@ -559,6 +568,7 @@ private:
         }
     }
 
+#ifdef __ARM_FEATURE_SVE
     inline void compute_hash_u32(const uint32_t *key, uint32_t *out_hash) const
     {
         svbool_t pg32 = svptrue_b32();
@@ -583,6 +593,7 @@ private:
         svprfb_gather_u64base_offset(pg64, off_hi, base_slots, PrefetchFlag);
     }
 
+#endif
 };
 
 } // namespace hashmap

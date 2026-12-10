@@ -9,7 +9,9 @@
 #include <stdexcept>
 #include <vector>
 
+#ifdef __ARM_FEATURE_SVE
 #include <arm_sve.h>
+#endif
 
 #include "operator/hashmap/base_hash_map.h"
 
@@ -53,9 +55,11 @@ public:
 
     static void ValidateLaneCount()
     {
+#ifdef __ARM_FEATURE_SVE
         if (unlikely(svcntw() != static_cast<uint64_t>(kLaneCount))) {
             throw std::runtime_error("SveAggAosHashTable32Pair requires fixed 256-bit SVE (8 lanes for u32)");
         }
+#endif
     }
 
     explicit SveAggAosHashTable32Pair(uint8_t initDegree = defaultDegreeSize)
@@ -130,11 +134,13 @@ public:
         const uint32_t *nullMasks, const uint32_t *rowIds, int32_t count, uint32_t *hitRows,
         uint32_t *hitHandles, uint32_t *missRows, Key *missKeys, uint32_t *missSlots) const
     {
-        if (count < kGroupSize) {
-            return LookupBatchScalar(
+#ifdef __ARM_FEATURE_SVE
+        if (count >= kGroupSize) {
+            return LookupBatchSVEImpl(
                 key0, key1, nullMasks, rowIds, count, hitRows, hitHandles, missRows, missKeys, missSlots);
         }
-        return LookupBatchSVEImpl(
+#endif
+        return LookupBatchScalar(
             key0, key1, nullMasks, rowIds, count, hitRows, hitHandles, missRows, missKeys, missSlots);
     }
 #endif
@@ -143,11 +149,13 @@ public:
         const uint32_t *rowIds, int32_t count, uint32_t *hitRows, uint32_t *hitHandles, uint32_t *missRows,
         Key *missKeys) const
     {
-        if (count < kGroupSize) {
-            return LookupBatchScalar(
+#ifdef __ARM_FEATURE_SVE
+        if (count >= kGroupSize) {
+            return LookupBatchSVEImpl(
                 key0, key1, nullMasks, rowIds, count, hitRows, hitHandles, missRows, missKeys, nullptr);
         }
-        return LookupBatchSVEImpl(
+#endif
+        return LookupBatchScalar(
             key0, key1, nullMasks, rowIds, count, hitRows, hitHandles, missRows, missKeys, nullptr);
     }
 
@@ -397,6 +405,7 @@ private:
         return counts;
     }
 
+#ifdef __ARM_FEATURE_SVE
     ALWAYS_INLINE static svuint32_t Rotl32SVE(svbool_t pg, svuint32_t value, int shift)
     {
         return svorr_u32_z(pg, svlsl_n_u32_z(pg, value, shift), svlsr_n_u32_z(pg, value, 32 - shift));
@@ -644,6 +653,7 @@ private:
         }
         return total;
     }
+#endif
 };
 
 } // namespace hashmap

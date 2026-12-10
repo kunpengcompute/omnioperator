@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
+#include <cstring>
 #include "small_case_sort.h"
 #include "simd/simd.h"
 #include "libboundscheck/include/securec.h"
@@ -346,7 +347,7 @@ void QuickSortInternalSIMD(D d, Traits st, RawType *values, AddrType *addresses,
     }
 }
 // only for ut
-#ifdef COVERAGE
+#if defined(COVERAGE) || !defined(__ARM_FEATURE_SVE)
 template void QuickSortInternalSIMD<simd::Simd<long, 2ul, 0>,
     simd::SharedTraits<simd::TraitsLane<simd::OrderAscending<long> > >, long>(simd::Simd<long, 2ul, 0>,
     simd::SharedTraits<simd::TraitsLane<simd::OrderAscending<long> > >, long *, unsigned long *, int, int, long *,

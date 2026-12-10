@@ -17,7 +17,6 @@ set(OMNI_READER_SO boostkit-omniop-reader-${OMNI_RUNTIME_VERSION}-${OS_ARCHITECT
 
 # configure cmake
 set(CMAKE_CXX_STANDARD 17)
-set(CMAKE_CXX_COMPILER "g++")
 
 # this is used to generate LLVM IR for jitting
 set(IR_COMPILER "clang++-15")
@@ -58,7 +57,22 @@ endif ()
 if (IS_COVERAGE_BUILD)
     add_definitions(-DCOVERAGE)
 endif ()
-set(SIMD_COMPILE_LEVEL "-march=armv8-a+crc+sve -fpermissive")
+include(CheckCXXSourceCompiles)
+include(CMakePushCheckState)
+cmake_push_check_state(RESET)
+set(CMAKE_REQUIRED_FLAGS "-march=armv8-a+crc+sve")
+check_cxx_source_compiles("#include <arm_sve.h>
+int main() { return static_cast<int>(svcntw()); }" OMNI_COMPILER_HAS_SVE)
+cmake_pop_check_state()
+option(ENABLE_SVE "Build SVE kernels" ${OMNI_COMPILER_HAS_SVE})
+if (ENABLE_SVE)
+    if (NOT OMNI_COMPILER_HAS_SVE)
+        message(FATAL_ERROR "ENABLE_SVE requires compiler support for arm_sve.h and +sve")
+    endif ()
+    set(SIMD_COMPILE_LEVEL "-march=armv8-a+crc+sve -fpermissive")
+else ()
+    set(SIMD_COMPILE_LEVEL "-march=armv8-a+crc -fpermissive")
+endif ()
 
 # Compile SVE Join and HashAgg alongside their fallback paths; QueryConfig selects them per query.
 # SVEHTMISSES: optimize SVE agg miss handling with known miss slots
@@ -73,7 +87,7 @@ endif ()
 #-ffast-math
 #-fopt-info-vec-optimized
 set(CMAKE_CXX_FLAGS_DEBUG "${DEBUG_COMPILE_LEVEL} ${SIMD_COMPILE_LEVEL} -fno-var-tracking-assignments -pipe -g -Wall -fPIC -fno-omit-frame-pointer -fno-common -fno-stack-protector -ftest-coverage -fprofile-arcs")
-if(CMAKE_HOST_SYSTEM_PROCESSOR STREQUAL "aarch64")
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64.*|AARCH64.*|arm64.*)")
     set(CMAKE_CXX_FLAGS_RELEASE "-O3 ${SIMD_COMPILE_LEVEL} -fno-var-tracking-assignments -pipe -Wall -Wtrampolines -D_FORTIFY_SOURCE=2 -fPIC -finline-functions -fstack-protector-strong -s -Wl,-z,noexecstack -Wl,-z,relro,-z,now")
 else()
     set(CMAKE_CXX_FLAGS_RELEASE "-O3 -fno-var-tracking-assignments -pipe -Wall -Wtrampolines -D_FORTIFY_SOURCE=2 -fPIC -finline-functions -fstack-protector-strong -s -Wl,-z,noexecstack -Wl,-z,relro,-z,now")
@@ -98,7 +112,7 @@ message(STATUS "JAVA_HOME is $ENV{JAVA_HOME}")
 
 # clean all target
 set(target_generated ${CMAKE_INSTALL_PREFIX}/lib${OMNI_VECTOR_SO}.so)
-if(CMAKE_HOST_SYSTEM_PROCESSOR STREQUAL "aarch64")
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64.*|AARCH64.*|arm64.*)")
     set(target_generated ${CMAKE_INSTALL_PREFIX}/lib${OMNI_RUNTIME_SO}.so
             ${CMAKE_INSTALL_PREFIX}/lib${OMNI_CODEGEN_SO}.so
             ${CMAKE_INSTALL_PREFIX}/ir
