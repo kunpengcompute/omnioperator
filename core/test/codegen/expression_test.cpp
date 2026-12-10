@@ -5,6 +5,8 @@
 #include <string>
 #include <vector>
 #include <chrono>
+#include <memory>
+#include <unordered_map>
 #include "gtest/gtest.h"
 #include "codegen/filter_codegen.h"
 #include "operator/filter/filter_and_project.h"
@@ -2002,5 +2004,77 @@ TEST(ExpressionTest, bm_codegen_filter)
     delete col1Expr;
     delete col2Expr;
     delete overflowConfig;
+}
+
+namespace {
+// One row of DECIMAL(18,0) "max + 1", which overflows a DECIMAL(18,0) result
+// under every overflow policy.
+std::unique_ptr<VectorBatch> MakeDecimal64OverflowBatch()
+{
+    constexpr int32_t rowSize = 1;
+    auto *left = static_cast<Vector<int64_t> *>(
+        VectorHelper::CreateFlatVector(omniruntime::type::OMNI_DECIMAL64, rowSize));
+    auto *right = static_cast<Vector<int64_t> *>(
+        VectorHelper::CreateFlatVector(omniruntime::type::OMNI_DECIMAL64, rowSize));
+    left->SetValue(0, 999999999999999999LL);
+    left->SetNotNull(0);
+    right->SetValue(0, 1);
+    right->SetNotNull(0);
+    auto batch = std::make_unique<VectorBatch>(rowSize);
+    batch->Append(left);
+    batch->Append(right);
+    return batch;
+}
+
+enum class DecimalOverflowOutcome { THREW, NULL_RESULT, VALUE_RESULT };
+
+// Run the same DECIMAL(18,0) overflow projection through either the explicit
+// OverflowConfig construction entry or the QueryConfig one, and classify the
+// result so both entries can be compared for identical behavior.
+DecimalOverflowOutcome RunDecimalOverflow(bool isOverflowAsNull, bool viaOverflowConfig)
+{
+    auto type = std::make_shared<omniruntime::type::Decimal64DataType>(18, 0);
+    auto batch = MakeDecimal64OverflowBatch();
+    DataTypes inputTypes(std::vector<DataTypePtr>({ type, type }));
+    std::vector<Expr *> projections{ new BinaryExpr(omniruntime::expressions::Operator::ADD,
+        new FieldExpr(0, type), new FieldExpr(1, type), type) };
+
+    std::unique_ptr<ExpressionEvaluator> evaluator;
+    if (viaOverflowConfig) {
+        OverflowConfig of(isOverflowAsNull ? OVERFLOW_CONFIG_NULL : OVERFLOW_CONFIG_EXCEPTION);
+        evaluator = std::make_unique<ExpressionEvaluator>(projections, inputTypes, &of, true);
+    } else {
+        std::unordered_map<std::string, std::string> values{
+            { "is_overflow_as_null", isOverflowAsNull ? "true" : "false" },
+            { "prefer_vectorization_expression", "true" },
+        };
+        evaluator = std::make_unique<ExpressionEvaluator>(projections, inputTypes,
+            omniruntime::config::QueryConfig(std::move(values)));
+    }
+
+    ExecutionContext context;
+    try {
+        std::unique_ptr<VectorBatch> result(evaluator->Evaluate(batch.get(), &context));
+        if (result == nullptr || result->GetVectorCount() == 0) {
+            return DecimalOverflowOutcome::VALUE_RESULT;
+        }
+        return result->Get(0)->IsNull(0) ? DecimalOverflowOutcome::NULL_RESULT
+                                         : DecimalOverflowOutcome::VALUE_RESULT;
+    } catch (...) {
+        return DecimalOverflowOutcome::THREW;
+    }
+}
+} // namespace
+
+TEST(ExpressionTest, OverflowConfigAndQueryConfigEntriesAgreeOnOverflowThrow)
+{
+    EXPECT_EQ(RunDecimalOverflow(false, true), DecimalOverflowOutcome::THREW);
+    EXPECT_EQ(RunDecimalOverflow(false, false), DecimalOverflowOutcome::THREW);
+}
+
+TEST(ExpressionTest, OverflowConfigAndQueryConfigEntriesAgreeOnOverflowNull)
+{
+    EXPECT_EQ(RunDecimalOverflow(true, true), DecimalOverflowOutcome::NULL_RESULT);
+    EXPECT_EQ(RunDecimalOverflow(true, false), DecimalOverflowOutcome::NULL_RESULT);
 }
 }

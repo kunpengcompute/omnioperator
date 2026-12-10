@@ -654,12 +654,17 @@ TEST_F(TryArithmeticTest, FlinkDecimalMultiplyRoundsResult)
 {
     auto inputType = std::make_shared<Decimal128DataType>(38, 10);
     auto outputType = std::make_shared<Decimal128DataType>(38, 6);
-    auto result = EvaluateDecimal128Flink(ExpressionOperator::MUL,
-        inputType, inputType, outputType, { "10000000000" }, { "20000000000" });
+    // 1.0000005 * 1.0 = 1.0000005; at result scale 6 this is exactly a half-unit
+    // (1000000.5), so HALF_UP must round away from zero to 1000001 (a truncating
+    // implementation would produce 1000000). The negative row must mirror it.
+    auto result = EvaluateDecimal128Flink(ExpressionOperator::MUL, inputType, inputType, outputType,
+        { "10000005000", "-10000005000" }, { "10000000000", "10000000000" });
     ASSERT_NE(result, nullptr);
-    EXPECT_FALSE(result->IsNull(0));
-    EXPECT_EQ(static_cast<Vector<Decimal128> *>(result.get())->GetValue(0),
-        Decimal128("2000000"));
+    auto *values = static_cast<Vector<Decimal128> *>(result.get());
+    ASSERT_FALSE(values->IsNull(0));
+    ASSERT_FALSE(values->IsNull(1));
+    EXPECT_EQ(values->GetValue(0), Decimal128("1000001"));
+    EXPECT_EQ(values->GetValue(1), Decimal128("-1000001"));
 }
 
 TEST_F(TryArithmeticTest, FlinkDecimalMultiplyOverflowBecomesNull)

@@ -6,6 +6,7 @@
 #include <memory>
 #include <sstream>
 #include <mutex>
+#include <unordered_map>
 #include "expr_evaluator.h"
 #include "vectorization/ExprEval.h"
 #include "vectorization/registration/Register.h"
@@ -707,6 +708,22 @@ BaseVector *Projection::ColumnProjectionVarCharVectorHelper(VectorBatch *vecBatc
     return nullptr;
 }
 
+namespace {
+// Build a QueryConfig carrying the same overflow policy and vectorization
+// preference as an explicit OverflowConfig, so both construction entry points
+// hand the exact same strategy to the arithmetic functions. Evaluate() copies
+// queryConfig_ into the ExecutionContext and the LEGACY overflow decision reads
+// is_overflow_as_null from there, so this must not be left at its default.
+config::QueryConfig QueryConfigFromOverflowConfig(const OverflowConfig *ofConfig, bool preferVectorization)
+{
+    std::unordered_map<std::string, std::string> values{
+        { config::QueryConfig::KIsOverFlowASNull, ofConfig->IsOverflowAsNull() ? "true" : "false" },
+        { config::QueryConfig::KPreferVectorizationExpression, preferVectorization ? "true" : "false" },
+    };
+    return config::QueryConfig(std::move(values));
+}
+} // namespace
+
 ExpressionEvaluator::ExpressionEvaluator(Expr *filterExpression, const std::vector<Expr *> &projectionExprs,
     const DataTypes &inputDataTypes, const config::QueryConfig &queryConfig)
     : inputTypes(const_cast<DataTypes &>(inputDataTypes)), queryConfig_(queryConfig)
@@ -772,59 +789,15 @@ ExpressionEvaluator::ExpressionEvaluator(const std::vector<Expr *> &projectionEx
 
 ExpressionEvaluator::ExpressionEvaluator(Expr *filterExpression, const std::vector<Expr *> &projectionExprs,
     const DataTypes &inputDataTypes, OverflowConfig *ofConfig, bool preferVectorization)
-    : inputTypes(const_cast<DataTypes &>(inputDataTypes)), preferVectorization(preferVectorization)
-{
-    vectorization::link_register_functions();
-    hasFilter = true;
-    filterExpr = filterExpression;
-    for (auto &projectionExpr : projectionExprs) {
-        projectionExpr->isRoot = true;
-        projExprs.emplace_back(projectionExpr);
-    }
-    overflowConfig = std::make_unique<OverflowConfig>(*ofConfig);
-    projectVecCount = static_cast<int32_t>(projectionExprs.size());
-
-    for (int i = 0; isSupportedExpr && i < projectVecCount; ++i) {
-        outputTypes.emplace_back(projExprs[i]->GetReturnType());
-    }
-
-    ExprVerifier verifier;
-    verifier.VisitExpr(*filterExpr);
-    for (auto &projExpr : projExprs) {
-        verifier.VisitExpr(*projExpr);
-    }
-
-    isSupportVectorization = verifier.IsSupportVectorization();
-    isSupportCodegen = verifier.IsSupportCodegen();
-    useCodegen = !(preferVectorization && isSupportVectorization) && isSupportCodegen;
-}
+    : ExpressionEvaluator(filterExpression, projectionExprs, inputDataTypes,
+          QueryConfigFromOverflowConfig(ofConfig, preferVectorization))
+{}
 
 ExpressionEvaluator::ExpressionEvaluator(const std::vector<Expr *> &projectionExprs, const DataTypes &inputDataTypes,
     OverflowConfig *ofConfig, bool preferVectorization)
-    : inputTypes(const_cast<DataTypes &>(inputDataTypes)), preferVectorization(preferVectorization)
-{
-    vectorization::link_register_functions();
-    hasFilter = false;
-    for (auto &projectionExpr : projectionExprs) {
-        projectionExpr->isRoot = true;
-        projExprs.emplace_back(projectionExpr);
-    }
-    overflowConfig = std::make_unique<OverflowConfig>(*ofConfig);
-    projectVecCount = static_cast<int32_t>(projectionExprs.size());
-
-    for (int i = 0; isSupportedExpr && i < projectVecCount; ++i) {
-        outputTypes.emplace_back(projExprs[i]->GetReturnType());
-    }
-
-    ExprVerifier verifier;
-    for (auto &projExpr : projExprs) {
-        verifier.VisitExpr(*projExpr);
-    }
-
-    isSupportVectorization = verifier.IsSupportVectorization();
-    isSupportCodegen = verifier.IsSupportCodegen();
-    useCodegen = !(preferVectorization && isSupportVectorization) && isSupportCodegen;
-}
+    : ExpressionEvaluator(projectionExprs, inputDataTypes,
+          QueryConfigFromOverflowConfig(ofConfig, preferVectorization))
+{}
 
 bool ExpressionEvaluator::IsSupportedExpr() const
 {

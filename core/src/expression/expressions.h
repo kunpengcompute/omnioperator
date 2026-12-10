@@ -290,7 +290,6 @@ public:
     Operator op = Operator::EQ;
     ArithmeticOp arithmeticOp = ArithmeticOp::INVALID;
     ArithmeticEvalMode evalMode = ArithmeticEvalMode::LEGACY;
-    mutable std::shared_ptr<VectorFunction> checkedArithmeticVectorFunction;
     Expr *left = nullptr;
     Expr *right = nullptr;
 
