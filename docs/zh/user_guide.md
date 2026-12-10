@@ -1470,13 +1470,13 @@ OmniOperator算子加速特性支持Spark引擎，需在管理节点和所有计
     >
     >Spark 3.4.3 需获取依赖包有BoostKit-omniruntime-gluten-2.0.0.zip、Dependency_library_Gluten.zip。
     >
-    >Spark 3.5.2 需获取依赖包有BoostKit-omniruntime-gluten-2.2.0.zip、Dependency_library_Gluten.zip。
+    >Spark 3.5.2 需获取依赖包有BoostKit-omniruntime-gluten-2.3.0.zip、Dependency_library_Gluten.zip。
     >
     >以下安装步骤以Spark3.5.2为例。
 
 2. 下载并上传Gluten插件包。
 
-    从《[安装指南](installation_guide.md)》的“软件安装包获取”获取`BoostKit-omniruntime-gluten-2.2.0.zip`和`Dependency_library_Gluten.zip`，并上传至管理节点的`/opt/omni-operator/`目录下。
+    从《[安装指南](installation_guide.md)》的“软件安装包获取”获取`BoostKit-omniruntime-gluten-2.3.0.zip`和`Dependency_library_Gluten.zip`，并上传至管理节点的`/opt/omni-operator/`目录下。
 
 3. 安装openEuler操作系统的Gluten依赖。
     1. 配置本地Yum源。以openEuler 22.03 LTS SP1为例：
@@ -1492,7 +1492,7 @@ OmniOperator算子加速特性支持Spark引擎，需在管理节点和所有计
         ```
 
 4. 配置Gluten。
-    1. 将`BoostKit-omniruntime-gluten-2.2.0.zip`和`Dependency_library_Gluten.zip`放置在`/opt`下，然后执行如下脚本。
+    1. 将`BoostKit-omniruntime-gluten-2.3.0.zip`和`Dependency_library_Gluten.zip`放置在`/opt`下，然后执行如下脚本。
 
         ```shell
         #!/bin/bash
@@ -1524,7 +1524,7 @@ OmniOperator算子加速特性支持Spark引擎，需在管理节点和所有计
         unzip -o "BoostKit-omniruntime-gluten-${OMNI_VERSION}.zip" -d "$TMP_DIR"
         unzip -o Dependency_library_Gluten.zip -d "$TMP_DIR"
         
-        if [ "$OMNI_VERSION" = "2.2.0" ]; then
+        if [ "$OMNI_VERSION" = "2.3.0" ]; then
             case "$OE_VERSION_ID" in
                 22.03)
                     TARGET_SUBDIR="openEuler22.03_JDK8"
@@ -1693,8 +1693,8 @@ Spark使用交互式页面命令行来执行SQL任务。如果需要确认Gluten
             spark.memory.offHeap.enabled true
             spark.memory.offHeap.size 35g
             spark.gluten.sql.columnar.backend.lib omni
-            spark.executor.extraClassPath ${PWD}/omni/omni-operator/lib/gluten-omni-bundle-spark3.5_2.12-openEuler_22.03_aarch_64-1.3.0-2.2.0.jar
-            spark.driver.extraClassPath /opt/omni-operator/lib/gluten-omni-bundle-spark3.5_2.12-openEuler_22.03_aarch_64-1.3.0-2.2.0.jar
+            spark.executor.extraClassPath ${PWD}/omni/omni-operator/lib/gluten-omni-bundle-spark3.5_2.12-openEuler_22.03_aarch_64-1.3.0-2.3.0.jar
+            spark.driver.extraClassPath /opt/omni-operator/lib/gluten-omni-bundle-spark3.5_2.12-openEuler_22.03_aarch_64-1.3.0-2.3.0.jar
             spark.executorEnv.LD_LIBRARY_PATH ${PWD}/omni/omni-operator/lib
             spark.executorEnv.OMNI_HOME ${PWD}/omni/omni-operator
             spark.driverEnv.LD_LIBRARY_PATH /opt/omni-operator/lib

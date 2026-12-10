@@ -16,7 +16,7 @@ fi
 check_set_prerequisites
 
 # init variables
-BINDING_TARGET_EXPR='boostkit-omniop-\1-binding-2.2.0-aarch64'
+BINDING_TARGET_EXPR='boostkit-omniop-\1-binding-2.3.0-aarch64'
 CWD=$(pwd)
 SOURCE_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 OPTIONS=""

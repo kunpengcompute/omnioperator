@@ -31,7 +31,7 @@ OmniOperator算子加速是鲲鹏BoostKit大数据OmniRuntime的特性之一，�
 >![说明](public_sys-resources/icon-note.gif) **说明：**
 >
 >- 硬件要求：鲲鹏920系列处理器或鲲鹏950处理器，推荐384GB内存（12×32GB）。
->- 本文以openEuler 22.03 LTS SP4为实操环境，以Spark 3.3.1/3.5.2、OmniOperator 2.0.0（SparkExtension）/2.2.0（Gluten）为例进行说明；openEuler 22.03的其他补丁版本（如SP1、SP2、SP3）操作步骤相同，其他受支持版本仅软件包名称中的版本号不同。
+>- 本文以openEuler 22.03 LTS SP4为实操环境，以Spark 3.3.1/3.5.2、OmniOperator 2.0.0（SparkExtension）/2.3.0（Gluten）为例进行说明；openEuler 22.03的其他补丁版本（如SP1、SP2、SP3）操作步骤相同，其他受支持版本仅软件包名称中的版本号不同。
 
 ### 准备环境依赖<a name="prepare_environment"></a>
 
@@ -181,7 +181,7 @@ OmniOperator算子加速是鲲鹏BoostKit大数据OmniRuntime的特性之一，�
 
 #### 方式二：安装Gluten场景软件包<a name="install_gluten_package"></a>
 
-1. 将`BoostKit-omniruntime-gluten-2.2.0.zip`上传至`/opt`目录，并确认`Dependency_library_Gluten.zip`已按[安装运行依赖](#install_dependencies)放置在`/opt/omni-operator`目录。
+1. 将`BoostKit-omniruntime-gluten-2.3.0.zip`上传至`/opt`目录，并确认`Dependency_library_Gluten.zip`已按[安装运行依赖](#install_dependencies)放置在`/opt/omni-operator`目录。
 
 2. 创建安装脚本`/opt/install_gluten.sh`，写入以下内容。
 
@@ -213,7 +213,7 @@ OmniOperator算子加速是鲲鹏BoostKit大数据OmniRuntime的特性之一，�
     unzip -o "BoostKit-omniruntime-gluten-${OMNI_VERSION}.zip" -d "$TMP_DIR"
     unzip -o "$OMNI_HOME/Dependency_library_Gluten.zip" -d "$TMP_DIR"
 
-    if [ "$OMNI_VERSION" = "2.2.0" ]; then
+    if [ "$OMNI_VERSION" = "2.3.0" ]; then
         case "$OE_VERSION_ID" in
             22.03)
                 TARGET_SUBDIR="openEuler22.03_JDK8"
@@ -281,7 +281,7 @@ OmniOperator算子加速是鲲鹏BoostKit大数据OmniRuntime的特性之一，�
     ls /opt/omni-operator/lib | grep -E "omniop|gluten"
     ```
 
-    预期输出中除`libLLVM-15.so`、`libjemalloc.so.2`和`libarrow_dataset.so.1100`外，还包含对应版本的插件文件：SparkExtension场景包含`libboostkit-omniop-*-2.0.0-aarch64.so`等文件；Gluten场景包含`libspark_columnar_plugin.so`、`gluten-omni-bundle-*-2.2.0.jar`等文件。
+    预期输出中除`libLLVM-15.so`、`libjemalloc.so.2`和`libarrow_dataset.so.1100`外，还包含对应版本的插件文件：SparkExtension场景包含`libboostkit-omniop-*-2.0.0-aarch64.so`等文件；Gluten场景包含`libspark_columnar_plugin.so`、`gluten-omni-bundle-*-2.3.0.jar`等文件。
 
 ## 快速开始<a name="quick_start_guide"></a>
 
@@ -475,8 +475,8 @@ beeline -u jdbc:hive2://localhost:10000/default -e "show databases like 'tpcds%'
     spark.memory.offHeap.enabled true
     spark.memory.offHeap.size 35g
     spark.gluten.sql.columnar.backend.lib omni
-    spark.executor.extraClassPath ${PWD}/omni/omni-operator/lib/gluten-omni-bundle-spark3.5_2.12-openEuler_22.03_aarch_64-1.3.0-2.2.0.jar:${PWD}/omni/omni-operator/lib/boostkit-omniop-bindings-2.2.0-aarch64.jar
-    spark.driver.extraClassPath /opt/omni-operator/lib/gluten-omni-bundle-spark3.5_2.12-openEuler_22.03_aarch_64-1.3.0-2.2.0.jar:/opt/omni-operator/lib/boostkit-omniop-bindings-2.2.0-aarch64.jar
+    spark.executor.extraClassPath ${PWD}/omni/omni-operator/lib/gluten-omni-bundle-spark3.5_2.12-openEuler_22.03_aarch_64-1.3.0-2.3.0.jar:${PWD}/omni/omni-operator/lib/boostkit-omniop-bindings-2.3.0-aarch64.jar
+    spark.driver.extraClassPath /opt/omni-operator/lib/gluten-omni-bundle-spark3.5_2.12-openEuler_22.03_aarch_64-1.3.0-2.3.0.jar:/opt/omni-operator/lib/boostkit-omniop-bindings-2.3.0-aarch64.jar
     spark.executorEnv.LD_LIBRARY_PATH ${PWD}/omni/omni-operator/lib
     spark.executorEnv.OMNI_HOME ${PWD}/omni/omni-operator
     spark.driverEnv.LD_LIBRARY_PATH /opt/omni-operator/lib

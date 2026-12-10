@@ -8,5 +8,5 @@
 JNIEXPORT jstring JNICALL Java_nova_hetu_omniruntime_OmniLibs_getVersion(JNIEnv *env, jclass ignore)
 {
     return (*env).NewStringUTF(
-        "Product Name: Kunpeng BoostKit\nProduct Version: 26.1.0\nComponent Name: BoostKit-omniop\nComponent Version: 2.2.0");
+        "Product Name: Kunpeng BoostKit\nProduct Version: 26.3.0\nComponent Name: BoostKit-omniop\nComponent Version: 2.3.0");
 }
