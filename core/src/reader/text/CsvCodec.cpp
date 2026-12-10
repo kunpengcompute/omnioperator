@@ -172,16 +172,17 @@ void CsvCodec::EncodeRecord(const std::vector<TextFieldView>& fields, std::strin
         if (index != 0) {
             output.push_back(delimiter);
         }
-        if (fields[index].isNull) {
+        if (fields[index].isNull && (hive_ || !options_.quoteAll)) {
             if (!hive_) {
                 output.append(options_.delimited.nullLiteral);
             }
             continue;
         }
-        auto value = fields[index].value;
+        auto value = fields[index].isNull
+            ? std::string_view(options_.delimited.nullLiteral) : fields[index].value;
         const auto originalValue = value;
         bool writeTrimmedEmptyValue = false;
-        if (!hive_) {
+        if (!hive_ && !fields[index].isNull) {
             const bool originallyEmpty = value.empty();
             bool emptiedByLeadingTrim = false;
             if (options_.ignoreLeadingWhitespace) {

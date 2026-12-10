@@ -248,6 +248,7 @@ int32_t SortAggregationOperator::AddInput(VectorBatch *vecBatch)
         if (hasGroupStarted && !CompareGroupKey(vecBatch, rowIdx)) {
             FinalizeCurrentGroup();
             ResetAggStates();
+            CacheGroupKey(vecBatch, rowIdx);
         }
 
         if (!hasGroupStarted) {
@@ -275,10 +276,6 @@ int32_t SortAggregationOperator::AddInput(VectorBatch *vecBatch)
                     aggregator->ProcessGroup(rowStates, vecBatch, rowIdx);
                 }
             }
-        }
-
-        if (rowIdx < rowCount - 1 && !CompareGroupKey(vecBatch, rowIdx + 1)) {
-            CacheGroupKey(vecBatch, rowIdx + 1);
         }
     }
 

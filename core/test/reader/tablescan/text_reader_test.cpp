@@ -22,6 +22,7 @@
 #include "reader/ReaderFactory.h"
 #include "reader/ReaderOptions.h"
 #include "reader/common/UriInfo.h"
+#include "reader/text/LazySimpleComplex.h"
 #include "reader/text/TextCompressionStream.h"
 #include "reader/text/TextFormatOptions.h"
 #include "reader/text/TextLineScanner.h"
@@ -29,6 +30,9 @@
 #include "reader/text/TextWriter.h"
 #include "reader/text/TextReader.h"
 #include "type/data_type.h"
+#include "vector/array_vector.h"
+#include "vector/map_vector.h"
+#include "vector/row_vector.h"
 #include "vector/vector.h"
 #include "vector/vector_helper.h"
 
@@ -163,8 +167,13 @@ TEST(CsvCodecTest, HiveDefaultsAndSparkWriterHaveDistinctSemantics)
     csv.quoteAll = true;
     sparkOptions.dialect = csv;
     auto configuredWriter = CreateTextCodec(sparkOptions);
-    configuredWriter->EncodeRecord({{false, "plain"}, {false, "a\"b"}}, encoded);
-    EXPECT_EQ(encoded, R"("plain","a\"b")");
+    configuredWriter->EncodeRecord({{false, "plain"}, {false, "a\"b"}, {true, {}}}, encoded);
+    EXPECT_EQ(encoded, R"("plain","a\"b","NULL")");
+    csv.delimited.nullLiteral.clear();
+    sparkOptions.dialect = csv;
+    configuredWriter = CreateTextCodec(sparkOptions);
+    configuredWriter->EncodeRecord({{false, "plain"}, {true, {}}}, encoded);
+    EXPECT_EQ(encoded, R"("plain","")");
 
     csv.quoteAll = false;
     csv.escapeQuotes = false;
@@ -423,6 +432,11 @@ TEST(LazySimpleSerdeCodecTest, HandlesDelimiterEscapeAndNull)
     EXPECT_EQ(decoded.fields[0].value, "left");
     EXPECT_EQ(decoded.fields[1].value, "escaped|value");
     EXPECT_TRUE(decoded.fields[2].isNull);
+    codec->DecodeRecord(R"(a\nb|c\rd|e\\nf)", decoded);
+    ASSERT_EQ(decoded.fields.size(), 3);
+    EXPECT_EQ(decoded.fields[0].value, "a\nb");
+    EXPECT_EQ(decoded.fields[1].value, "c\rd");
+    EXPECT_EQ(decoded.fields[2].value, R"(e\nf)");
 
     std::string encoded;
     codec->EncodeRecord(
@@ -872,12 +886,173 @@ TEST(TextWriterTest, WritesLazySimpleMultipleColumns)
     ages->SetValue(1, 20);
 
     writer.Write({names, ages}, 0, 2);
+
+    int32_t ids[] = {1, 0, 1, 0, 1};
+    std::unique_ptr<vec::BaseVector> dictionary(
+        vec::VectorHelper::CreateDictionary(ids, 5, ages));
+    dictionary->SetNull(2);
+    vec::ConstVector<std::string_view> constantName("encoded", type::OMNI_VARCHAR, 5);
+    constantName.SetNull(3);
+    writer.Write({&constantName, dictionary.get()}, 1, 4);
+    vec::ConstVector<int32_t> constantAge(42, type::OMNI_INT, 5);
+    constantAge.SetNull(2);
+    writer.Write({&constantName, &constantAge}, 1, 3);
     writer.Close();
 
     delete names;
     delete ages;
-    EXPECT_EQ(ReadBytes(path), "alice|10\nNULL|20\n");
+    EXPECT_EQ(ReadBytes(path),
+        "alice|10\nNULL|20\nencoded|10\nencoded|NULL\nNULL|10\nencoded|42\nencoded|NULL\n");
     std::remove(path.c_str());
+}
+
+TEST(TextReaderTest, LazySimpleRoundTripsSingleLevelComplexColumns)
+{
+    const auto strings = type::VarcharType();
+    const auto integers = type::IntType();
+    auto schema = type::ROW({"a", "m", "s"}, {
+        std::make_shared<type::ArrayType>(strings),
+        std::make_shared<type::MapType>(strings, integers),
+        std::make_shared<type::RowType>(std::vector<type::DataTypePtr>{strings, integers},
+            std::vector<std::string>{"name", "id"})});
+    TextFormatOptions format;
+    format.sourceKind = TextSourceKind::HIVE_TEXT;
+    format.codecKind = TextCodecKind::LAZY_SIMPLE;
+    format.common.charset = "UTF-8";
+    format.common.compressionCodec = "NONE";
+    auto& lazy = format.dialect.emplace<LazySimpleOptions>();
+    lazy.delimited.fieldDelimiter = '|';
+    lazy.delimited.escapeEnabled = true;
+    lazy.delimited.escapeChar = '\\';
+    lazy.delimited.nullLiteral = "\\N";
+    lazy.separators = "|,:";
+    const auto input = MakeTempPath(".txt");
+    const auto output = MakeTempPath(".txt");
+    WriteBytes(input, "a\\,b,\\N|k:1,k:2,\\N:3,q:bad|x\\|y,7\n\\N||only\n|\\N|\\N\n");
+    auto options = MakeReaderOptions(input, 0, std::numeric_limits<int64_t>::max(), false);
+    options->SetFileRowType(schema);
+    options->SetRowType(schema);
+    TextReader reader(options, format);
+    reader.InitReader();
+    auto rows = reader.CreateRowReader();
+    std::vector<vec::BaseVector*>* raw = nullptr;
+    ASSERT_EQ(rows->Next(&raw, nullptr, 8), 3);
+    std::unique_ptr<std::vector<vec::BaseVector*>> batch(raw);
+    ASSERT_NE(batch, nullptr);
+    ASSERT_EQ(batch->size(), 3);
+    std::unique_ptr<vec::BaseVector> array((*batch)[0]);
+    std::unique_ptr<vec::BaseVector> map((*batch)[1]);
+    std::unique_ptr<vec::BaseVector> row((*batch)[2]);
+    auto* arrays = static_cast<vec::ArrayVector*>(array.get());
+    auto* maps = static_cast<vec::MapVector*>(map.get());
+    auto* structs = static_cast<vec::RowVector*>(row.get());
+    EXPECT_EQ(arrays->GetSize(0), 2);
+    EXPECT_EQ(vec::VectorHelper::GetStringValueFromVector(arrays->GetElementVector().get(), 0), "a,b");
+    EXPECT_TRUE(arrays->GetElementVector()->IsNull(1));
+    EXPECT_TRUE(arrays->IsNull(1));
+    EXPECT_FALSE(arrays->IsNull(2));
+    EXPECT_EQ(arrays->GetSize(2), 0);
+    EXPECT_EQ(maps->GetSize(0), 2);
+    EXPECT_EQ(static_cast<vec::Vector<int32_t>*>(maps->GetValueVector().get())->GetValue(0), 1);
+    EXPECT_TRUE(maps->GetValueVector()->IsNull(1));
+    EXPECT_EQ(maps->GetSize(1), 0);
+    EXPECT_TRUE(maps->IsNull(2));
+    EXPECT_TRUE(structs->ChildAt(1)->IsNull(1));
+    EXPECT_TRUE(structs->IsNull(2));
+    TextWriter writer(format, schema);
+    writer.Init(UriInfo("file", output, "", "-1"));
+    writer.Write(*batch, 0, 3);
+    writer.Close();
+    EXPECT_EQ(ReadBytes(output), "a\\,b,\\N|k:1,q:\\N|x\\|y,7\n\\N||only,\\N\n|\\N|\\N\n");
+    std::remove(input.c_str());
+    std::remove(output.c_str());
+}
+
+TEST(TextReaderTest, LazySimpleComplexLeavesFollowHiveEscapingAndIntegralRules)
+{
+    LazySimpleOptions options;
+    options.delimited.escapeEnabled = true;
+    options.delimited.escapeChar = '\\';
+    options.delimited.nullLiteral = "\\N";
+    options.separators = "|,:";
+    TextValueConverter converter("UTC");
+
+    const auto strings = std::make_shared<type::ArrayType>(type::VarcharType());
+    auto stringColumn = DecodeLazySimpleColumn({R"(a\nb,c\rd,e\\nf)"}, strings, options, converter, {}, nullptr);
+    auto* elements = static_cast<vec::ArrayVector*>(stringColumn.get())->GetElementVector().get();
+    EXPECT_EQ(vec::VectorHelper::GetStringValueFromVector(elements, 0), "a\nb");
+    EXPECT_EQ(vec::VectorHelper::GetStringValueFromVector(elements, 1), "c\rd");
+    EXPECT_EQ(vec::VectorHelper::GetStringValueFromVector(elements, 2), R"(e\nf)");
+
+    const auto integers = std::make_shared<type::ArrayType>(type::IntType());
+    auto intColumn = DecodeLazySimpleColumn({" 1,1 ,\t2,+3,2.8,.8"}, integers, options, converter, {}, nullptr);
+    auto* values = static_cast<vec::Vector<int32_t>*>(
+        static_cast<vec::ArrayVector*>(intColumn.get())->GetElementVector().get());
+    EXPECT_TRUE(values->IsNull(0));
+    EXPECT_TRUE(values->IsNull(1));
+    EXPECT_TRUE(values->IsNull(2));
+    EXPECT_EQ(values->GetValue(3), 3);
+    EXPECT_EQ(values->GetValue(4), 2);
+    EXPECT_EQ(values->GetValue(5), 0);
+}
+
+TEST(TextReaderTest, RejectsTooFewLazySimpleSeparatorsForNestedMap)
+{
+    TextFormatOptions format;
+    format.sourceKind = TextSourceKind::HIVE_TEXT;
+    format.codecKind = TextCodecKind::LAZY_SIMPLE;
+    format.common.charset = "UTF-8";
+    format.common.compressionCodec = "NONE";
+    auto& lazy = format.dialect.emplace<LazySimpleOptions>();
+    lazy.delimited.fieldDelimiter = '|';
+    lazy.separators = "|,:";
+    const auto map = std::make_shared<type::MapType>(type::VarcharType(), type::IntType());
+    const auto schema = type::ROW({"items"}, {std::make_shared<type::ArrayType>(map)});
+
+    const auto path = MakeTempPath(".txt");
+    WriteBytes(path, "a:1\n");
+    auto options = MakeReaderOptions(path, 0, std::numeric_limits<int64_t>::max(), false);
+    options->SetFileRowType(schema);
+    options->SetRowType(schema);
+    TextReader reader(options, format);
+    reader.InitReader();
+    EXPECT_THROW(reader.CreateRowReader(), std::runtime_error);
+    EXPECT_THROW((TextWriter(format, schema)), std::runtime_error);
+    std::remove(path.c_str());
+}
+
+TEST(TextValueConverterTest, LazySimpleBinaryAndFloatUseHiveRepresentations)
+{
+    TextValueConverter converter("UTC");
+    using StringVector = vec::Vector<vec::LargeStringContainer<std::string_view>>;
+    auto binaryType = std::make_shared<type::VarBinaryDataType>(0);
+    auto input = std::unique_ptr<vec::BaseVector>(vec::VectorHelper::CreateStringVector(4));
+    auto& values = static_cast<StringVector&>(*input);
+    values.SetValue(0, "AP8A");
+    values.SetValue(1, "raw!");
+    values.SetValue(2, "");
+    values.SetNull(3);
+    auto decoded = converter.DecodeLazySimpleValueColumn(std::move(input), binaryType, {});
+    ASSERT_EQ(decoded->GetTypeId(), type::OMNI_VARBINARY);
+    EXPECT_EQ(vec::VectorHelper::GetStringValueFromVector(decoded.get(), 0),
+        std::string_view("\0\xff\0", 3));
+    EXPECT_EQ(vec::VectorHelper::GetStringValueFromVector(decoded.get(), 1), "raw!");
+    EXPECT_FALSE(decoded->IsNull(2));
+    EXPECT_TRUE(decoded->IsNull(3));
+    auto encoded = converter.EncodeLazySimpleValueColumn(decoded.get(), binaryType, 0, 4);
+    EXPECT_EQ(vec::VectorHelper::GetStringValueFromVector(encoded.get(), 0), "AP8A");
+    EXPECT_EQ(vec::VectorHelper::GetStringValueFromVector(encoded.get(), 1), "cmF3IQ==");
+    EXPECT_EQ(vec::VectorHelper::GetStringValueFromVector(encoded.get(), 2), "");
+    EXPECT_TRUE(encoded->IsNull(3));
+
+    auto floatType = std::make_shared<type::FloatDataType>();
+    vec::ConstVector<float> value(-107608024.0f, type::OMNI_FLOAT, 2);
+    value.SetNull(1);
+    auto formatted = converter.EncodeLazySimpleValueColumn(&value, floatType, 0, 2);
+    EXPECT_EQ(vec::VectorHelper::GetStringValueFromVector(formatted.get(), 0), "-1.07608024E8");
+    auto reparsed = converter.DecodeLazySimpleValueColumn(std::move(formatted), floatType, {});
+    EXPECT_EQ(vec::VectorHelper::GetValueFromVector<float>(reparsed.get(), 0), -107608024.0f);
+    EXPECT_TRUE(reparsed->IsNull(1));
 }
 
 TEST(TextValueConverterTest, ReusesTimeExpressionsForCustomFormats)

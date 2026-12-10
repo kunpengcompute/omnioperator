@@ -159,32 +159,32 @@ template <typename Ret, typename... Args> int32_t Calc(const std::string &name, 
 
 template <typename T> void TestSimdWithNull(int32_t size)
 {
-    T values[size];
-    uint8_t nulls[size];
+    std::vector<T> values(size);
+    std::vector<uint8_t> nulls(size);
     for (int i = 0; i < size; ++i) {
         values[i] = i * 1000;
         nulls[i] = i % 200 == 0;
     }
-    auto ret = Calc<T>("SimdWithNull", SimdWithNull, values, nulls, (size));
-    auto expect = Calc<T>("GccSumWithNulls", GccSumWithNulls, values, nulls, (size));
+    auto ret = Calc<T>("SimdWithNull", SimdWithNull, values.data(), nulls.data(), size);
+    auto expect = Calc<T>("GccSumWithNulls", GccSumWithNulls, values.data(), nulls.data(), size);
     EXPECT_EQ(ret, expect);
 }
 
 template <typename T> void TestSimdWithNoNull(int32_t size)
 {
-    T values[size];
+    std::vector<T> values(size);
     for (int i = 0; i < size; ++i) {
         values[i] = i * 1000;
     }
-    auto ret = Calc<T>("simdNoNull", SimdNoNull, values, (size));
-    auto expect = Calc<T>("GccTestNoNull", GccTestNoNull, values, (size));
+    auto ret = Calc<T>("simdNoNull", SimdNoNull, values.data(), size);
+    auto expect = Calc<T>("GccTestNoNull", GccTestNoNull, values.data(), size);
     EXPECT_EQ(ret, expect);
 }
 
 template <typename T> void BenchWithDict(int32_t size)
 {
-    T values[size];
-    int32_t indexs[size];
+    std::vector<T> values(size);
+    std::vector<int32_t> indexs(size);
     for (int i = 0; i < size; ++i) {
         values[i] = i;
     }
@@ -192,16 +192,16 @@ template <typename T> void BenchWithDict(int32_t size)
         indexs[i] = 4;
     }
 
-    auto ret = Calc<T, int, T *, int32_t *>("SimdSumWithDict", SimdSumWithDict, (size), values, indexs);
-    auto expect = Calc<T, int, T *, int32_t *>("GccSumDict", GccSumDict, (size), values, indexs);
+    auto ret = Calc<T, int, T *, int32_t *>("SimdSumWithDict", SimdSumWithDict, size, values.data(), indexs.data());
+    auto expect = Calc<T, int, T *, int32_t *>("GccSumDict", GccSumDict, size, values.data(), indexs.data());
     EXPECT_EQ(ret, expect);
 }
 
 template <typename T> void TestSimdSumWithDictNull(int32_t size)
 {
-    int32_t indexs[size];
-    T values[size];
-    uint8_t nulls[size];
+    std::vector<int32_t> indexs(size);
+    std::vector<T> values(size);
+    std::vector<uint8_t> nulls(size);
     for (int i = 0; i < size; ++i) {
         values[i] = i;
     }
@@ -211,17 +211,17 @@ template <typename T> void TestSimdSumWithDictNull(int32_t size)
     }
 
     auto ret = Calc<T, const T *, const uint8_t *, int32_t *, int32_t>("SimdWithDictWithNull", SimdWithDictWithNull,
-        values, nulls, indexs, (size));
+        values.data(), nulls.data(), indexs.data(), size);
     auto expect = Calc<T, const T *, const uint8_t *, int32_t *, int32_t>("GccWithDictWithNull", GccWithDictWithNull,
-        values, nulls, indexs, (size));
+        values.data(), nulls.data(), indexs.data(), size);
     EXPECT_EQ(ret, expect);
 }
 
 template <typename T> void TestSimdMinWithDictNull(int32_t size)
 {
-    int32_t indexs[size];
-    T values[size];
-    uint8_t nulls[size];
+    std::vector<int32_t> indexs(size);
+    std::vector<T> values(size);
+    std::vector<uint8_t> nulls(size);
     for (int i = 0; i < size; ++i) {
         values[i] = i;
     }
@@ -231,17 +231,17 @@ template <typename T> void TestSimdMinWithDictNull(int32_t size)
     }
 
     auto ret = Calc<T, const T *, const uint8_t *, int32_t *, int32_t>("SimdMinWithDictWithNull",
-        SimdMinWithDictWithNull, values, nulls, indexs, (size));
+        SimdMinWithDictWithNull, values.data(), nulls.data(), indexs.data(), size);
     auto expect = Calc<T, const T *, const uint8_t *, int32_t *, int32_t>("GccMinWithDictWithNull",
-        GccMinWithDictWithNull, values, nulls, indexs, (size));
+        GccMinWithDictWithNull, values.data(), nulls.data(), indexs.data(), size);
     EXPECT_EQ(ret, expect);
 }
 
 template <typename T> void TestSimdMaxWithDictNull(int32_t size)
 {
-    int32_t indexs[size];
-    T values[size];
-    uint8_t nulls[size];
+    std::vector<int32_t> indexs(size);
+    std::vector<T> values(size);
+    std::vector<uint8_t> nulls(size);
     for (int i = 0; i < size; ++i) {
         values[i] = i;
     }
@@ -250,10 +250,10 @@ template <typename T> void TestSimdMaxWithDictNull(int32_t size)
         nulls[i] = i % 20 == 0;
     }
 
-    Calc<T, const T *, const uint8_t *, int32_t *, int32_t>("SimdMaxWithDictWithNull", SimdMaxWithDictWithNull, values,
-        nulls, indexs, (size));
-    Calc<T, const T *, const uint8_t *, int32_t *, int32_t>("GccMaxWithDictWithNull", GccMaxWithDictWithNull, values,
-        nulls, indexs, (size));
+    Calc<T, const T *, const uint8_t *, int32_t *, int32_t>("SimdMaxWithDictWithNull", SimdMaxWithDictWithNull,
+        values.data(), nulls.data(), indexs.data(), size);
+    Calc<T, const T *, const uint8_t *, int32_t *, int32_t>("GccMaxWithDictWithNull", GccMaxWithDictWithNull,
+        values.data(), nulls.data(), indexs.data(), size);
 }
 
 void Verify()
@@ -262,7 +262,7 @@ void Verify()
     srand(time(nullptr));
     int labCount = 1000;
     while (labCount--) {
-        int value = random() % 59999;
+        int value = random() % 59999 + 1;
         int nullNum = random();
         if (nullNum < 0) {
             nullNum = -1 * nullNum;
@@ -270,7 +270,7 @@ void Verify()
         nullNum %= value;
         std::vector<int32_t> data;
         data.resize(value);
-        uint8_t nulls[value];
+        std::vector<uint8_t> nulls(value);
         int countNull = nullNum;
         for (int i = 0; i < value; i++) {
             if ((countNull != 0) && (rand() & 0x1)) {
@@ -291,7 +291,7 @@ void Verify()
         int32_t actual = 0;
         ReduceWithNullsExternal<int32_t, int32_t, int64_t, op::StateCountHandler, ReduceFunc::Sum>(&actual, flag,
             data.data(),
-            value, nulls);
+            value, nulls.data());
         if (expect != actual) {
             for (int i = 0; i < value; ++i) {
                 std::cout << data[i] << std::endl;

@@ -5,6 +5,7 @@
 set -e
 
 source $(cd $(dirname ${BASH_SOURCE[0]}) && pwd)/env_check.sh
+source "$(dirname "${BASH_SOURCE[0]}")/linker_flags.sh"
 
 # Preserve the value passed by the top-level build.sh, while also allowing this
 # script to be used directly with the same feature flag.
@@ -111,7 +112,9 @@ OPTIONS+=" -DSTRINGVIEW_ENABLE=${STRINGVIEW_ENABLE:-OFF}"
 print_gcc_lib
 
 # need to delete the CMakeCache.txt to refresh the options
-rm -rf $CWD/build/CMakeCache.txt && cmake -S $(cd $(dirname ${BASH_SOURCE[0]})/.. && pwd)  -B $CWD/build $OPTIONS -G Ninja -DCMAKE_SHARED_LINKER_FLAGS="-fuse-ld=lld" -DCMAKE_EXE_LINKER_FLAGS="-fuse-ld=lld"
+select_cmake_linker_flags
+rm -f "$CWD/build/CMakeCache.txt"
+cmake -S "$SOURCE_DIR" -B "$CWD/build" $OPTIONS -G Ninja "${cmake_linker_flags[@]}"
 # use all available cpu cores to speed up build process
 cmake --build $CWD/build --clean-first $TARGETS -j $(test -z "${OMNI_COMPILER_THREAD_COUNT}" && echo $(nproc) || echo ${OMNI_COMPILER_THREAD_COUNT})
 # install requires root privilege

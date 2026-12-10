@@ -17,7 +17,6 @@ set(OMNI_READER_SO boostkit-omniop-reader-${OMNI_RUNTIME_VERSION}-${OS_ARCHITECT
 
 # configure cmake
 set(CMAKE_CXX_STANDARD 17)
-set(CMAKE_CXX_COMPILER "g++")
 
 # this is used to generate LLVM IR for jitting
 set(IR_COMPILER "clang++-15")
@@ -47,9 +46,51 @@ endif (CCACHE_FOUND)
 find_package(re2 REQUIRED)
 find_package(fmt REQUIRED)
 
+set(ENABLE_SVE AUTO CACHE STRING "Select SVE automatically, require it (ON), or disable it (OFF)")
+set_property(CACHE ENABLE_SVE PROPERTY STRINGS AUTO ON OFF)
+include(CheckCXXSourceCompiles)
+include(CMakePushCheckState)
+
+function(select_sve_arch output)
+    set(${output} "" PARENT_SCOPE)
+    if (CMAKE_CROSSCOMPILING OR NOT CMAKE_HOST_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64)$"
+        OR NOT EXISTS "/proc/cpuinfo")
+        return()
+    endif ()
+
+    file(STRINGS "/proc/cpuinfo" cpu_features REGEX "^Features[ \t]*:")
+    set(CMAKE_TRY_COMPILE_TARGET_TYPE STATIC_LIBRARY)
+    cmake_push_check_state(RESET)
+    foreach (extension IN ITEMS sve2 sve)
+        if (NOT cpu_features MATCHES "[ \t]${extension}([ \t;]|$)")
+            continue()
+        endif ()
+        set(arch "armv8-a+crc+${extension}")
+        set(CMAKE_REQUIRED_FLAGS "-march=${arch}")
+        string(TOUPPER "${extension}" feature)
+        check_cxx_source_compiles("#include <arm_sve.h>
+            #ifndef __ARM_FEATURE_${feature}
+            #error Target extension is unavailable
+            #endif
+            int main() { return static_cast<int>(svcntw()); }" OMNI_COMPILER_HAS_${feature})
+        if (OMNI_COMPILER_HAS_${feature})
+            set(${output} "${arch}" PARENT_SCOPE)
+            break()
+        endif ()
+    endforeach ()
+    cmake_pop_check_state()
+endfunction()
+
+set(sve_arch "")
 if (ENABLE_SVE)
-    add_definitions(-DENABLE_SVE)
-    set(SIMD_COMPILE_LEVEL "-march=armv8-a+crc+sve -fpermissive")
+    select_sve_arch(sve_arch)
+    if (NOT ENABLE_SVE STREQUAL "AUTO" AND NOT sve_arch)
+        message(FATAL_ERROR "ENABLE_SVE requires SVE support in both the CPU and the C++ compiler")
+    endif ()
+endif ()
+if (sve_arch)
+    add_compile_definitions(ENABLE_SVE)
+    set(SIMD_COMPILE_LEVEL "-march=${sve_arch} -fpermissive")
 else ()
     set(SIMD_COMPILE_LEVEL "-march=armv8-a+crc -fpermissive")
 endif ()

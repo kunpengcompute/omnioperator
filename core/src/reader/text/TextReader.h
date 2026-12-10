@@ -43,6 +43,7 @@ private:
     TextReader& reader_;
     std::unique_ptr<TextCodec> codec_;
     std::unique_ptr<TextValueConverter> valueConverter_;
+    std::vector<bool> complexColumns_;
     std::unique_ptr<TextLineScanner> lineScanner_;
     std::unique_ptr<SequentialTextLineScanner> sequentialLineScanner_;
     char csvComment_ = '\0';

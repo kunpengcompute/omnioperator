@@ -9,11 +9,58 @@
 
 namespace omniruntime::reader::text {
 
+std::string_view UnescapeLazySimpleString(
+    std::string_view value, const DelimitedOptions& options, std::string& storage)
+{
+    if (!options.escapeEnabled || value.find(options.escapeChar) == std::string_view::npos) {
+        return value;
+    }
+    const auto offset = storage.size();
+    for (size_t index = 0; index < value.size(); ++index) {
+        auto byte = value[index];
+        if (byte == options.escapeChar && index + 1 < value.size()) {
+            byte = value[++index];
+            if (byte == 'n') {
+                byte = '\n';
+            } else if (byte == 'r') {
+                byte = '\r';
+            }
+        }
+        storage.push_back(byte);
+    }
+    return std::string_view(storage).substr(offset);
+}
+
+void AppendLazySimpleField(std::string_view value, bool escape,
+    const LazySimpleOptions& options, std::string& output)
+{
+    const auto& delimited = options.delimited;
+    if (!escape || !delimited.escapeEnabled) {
+        output.append(value);
+        return;
+    }
+    for (const char byte : value) {
+        if (byte == delimited.escapeChar || byte == delimited.fieldDelimiter ||
+            (options.collectionDelimiter != '\0' && byte == options.collectionDelimiter) ||
+            (options.mapKeyDelimiter != '\0' && byte == options.mapKeyDelimiter) ||
+            options.separators.find(byte) != std::string::npos) {
+            output.push_back(delimited.escapeChar);
+            if (byte == '\n' || byte == '\r') {
+                output.push_back(byte == '\n' ? 'n' : 'r');
+                continue;
+            }
+        }
+        output.push_back(byte);
+    }
+}
+
 LazySimpleSerdeCodec::LazySimpleSerdeCodec(
     LazySimpleOptions options,
     const std::vector<int32_t>& projectedFieldIndices,
-    size_t fileFieldCount)
-    : options_(std::move(options)), projectionEnabled_(true), fileFieldCount_(fileFieldCount)
+    size_t fileFieldCount,
+    std::vector<bool> rawProjectedFields)
+    : options_(std::move(options)), projectionEnabled_(true), fileFieldCount_(fileFieldCount),
+      rawProjectedFields_(std::move(rawProjectedFields))
 {
     if (options_.lastColumnTakesRest && fileFieldCount_ == 0) {
         throw std::runtime_error("LazySimple last-column-takes-rest requires the full file schema.");
@@ -44,20 +91,7 @@ void LazySimpleSerdeCodec::DecodeField(
         field = {true, {}};
         return;
     }
-    if (!delimited.escapeEnabled ||
-        raw.find(delimited.escapeChar) == std::string_view::npos) {
-        field = {false, raw};
-        return;
-    }
-
-    const auto offset = output.storage.size();
-    for (size_t index = 0; index < raw.size(); ++index) {
-        if (raw[index] == delimited.escapeChar && index + 1 < raw.size()) {
-            ++index;
-        }
-        output.storage.push_back(raw[index]);
-    }
-    field = {false, std::string_view(output.storage).substr(offset)};
+    field = {false, UnescapeLazySimpleString(raw, delimited, output.storage)};
 }
 
 void LazySimpleSerdeCodec::AppendDecodedField(
@@ -86,7 +120,12 @@ void LazySimpleSerdeCodec::DecodeProjectedRecord(
             return false;
         }
         TextFieldView field;
-        DecodeField(raw, output, field);
+        const bool keepRaw = !rawProjectedFields_.empty() && rawProjectedFields_[projected->outputIndex];
+        if (keepRaw) {
+            field = {raw == delimited.nullLiteral, raw};
+        } else {
+            DecodeField(raw, output, field);
+        }
         do {
             output.fields[projected->outputIndex] = field;
             ++projected;
@@ -160,18 +199,7 @@ void LazySimpleSerdeCodec::EncodeRecord(
             output.append(delimited.nullLiteral);
             continue;
         }
-        for (const auto value : field.value) {
-            if (delimited.escapeEnabled &&
-                (value == delimited.fieldDelimiter ||
-                    (options_.collectionDelimiter != '\0' &&
-                        value == options_.collectionDelimiter) ||
-                    (options_.mapKeyDelimiter != '\0' &&
-                        value == options_.mapKeyDelimiter) ||
-                    value == delimited.escapeChar)) {
-                output.push_back(delimited.escapeChar);
-            }
-            output.push_back(value);
-        }
+        AppendLazySimpleField(field.value, field.escapeOnWrite, options_, output);
     }
 }
 
