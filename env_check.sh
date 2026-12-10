@@ -3,6 +3,7 @@
 # Copyright (c) Huawei Technologies Co., Ltd. 2021-2022. All rights reserved.
 
 set -e
+source "$(dirname "${BASH_SOURCE[0]}")/build_scripts/linker_flags.sh"
 
 # print_usage
 print_usage() {
@@ -180,13 +181,16 @@ setup_dependencies() {
   sudo cp libboundscheck/lib/libboundscheck.so $OMNI_HOME/lib
   sudo cp -r libboundscheck/include/ $OMNI_HOME/lib
 
+  select_cmake_linker_flags
   mkdir ${workspace}/${open_source_dir}/json/build
-  cd ${workspace}/${open_source_dir}/json/build && sudo cmake ../ -DCMAKE_SHARED_LINKER_FLAGS="-fuse-ld=lld" -DCMAKE_EXE_LINKER_FLAGS="-fuse-ld=lld" -G Ninja && sudo cmake --build . --parallel $(nproc) && sudo cmake --install .
+  cd "${workspace}/${open_source_dir}/json/build" &&
+    sudo cmake ../ -G Ninja "${cmake_linker_flags[@]}" &&
+    sudo cmake --build . --parallel "$(nproc)" && sudo cmake --install .
 
   if [ "$1" != "package" ] && [ "$1" != "release" ]; then
     cd ${workspace}/${open_source_dir}/benchmark
     cmake -E make_directory "build"
-    cmake -E chdir "build" cmake -DCMAKE_BUILD_TYPE=Release ../ -DCMAKE_SHARED_LINKER_FLAGS="-fuse-ld=lld" -DCMAKE_EXE_LINKER_FLAGS="-fuse-ld=lld" -G Ninja
+    cmake -E chdir "build" cmake -DCMAKE_BUILD_TYPE=Release ../ -G Ninja "${cmake_linker_flags[@]}"
     sudo cmake --build "build" --config Release --target install
   fi
 }
@@ -216,6 +220,6 @@ build() {
   local workspace=$(pwd)
   export OMNI_COMPILER_THREAD_COUNT=${OMNI_COMPILER_THREAD_COUNT:-2}
   echo "OMNI_COMPILER_THREAD_COUNT=${OMNI_COMPILER_THREAD_COUNT}"
-  sh $workspace/build_scripts/build.sh "$@"
+  bash "$workspace/build_scripts/build.sh" "$@"
   cd $workspace
 }

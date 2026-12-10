@@ -9,14 +9,13 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ftw.h>
 #include <string>
 #include <iostream>
 #include <sys/stat.h>
-#include <system_error>
 #include <unistd.h>
 #include <vector>
 
-#include "operator/join/join_spill_filesystem.h"
 #include "join_sub_partitioner.h"
 #include "operator/config/operator_config.h"
 #include "operator/spill/spiller.h"
@@ -32,6 +31,11 @@
 
 namespace omniruntime::op {
 namespace {
+
+int RemoveSpillEntry(const char *path, const struct stat *, int, struct FTW *)
+{
+    return std::remove(path) == 0 || errno == ENOENT ? 0 : -1;
+}
 
 std::string NormalizeLocalSpillDir(const std::string &path)
 {
@@ -161,13 +165,11 @@ JoinSpillState::~JoinSpillState()
     // Build and probe files all live under sessionDir_. Removing it also clears files left by a failed
     // restore or probe writer close, and the run/sp directories.
     try {
-        if (!sessionDir_.empty()) {
-            std::error_code error;
-            spillfs::remove_all(sessionDir_, error);
-            if (error) {
-                LogWarn("Failed to remove join spill session directory %s: %s.", sessionDir_.c_str(),
-                    error.message().c_str());
-            }
+        // Visit children first and never follow a symlink into another session.
+        if (!sessionDir_.empty() &&
+            nftw(sessionDir_.c_str(), RemoveSpillEntry, 16, FTW_DEPTH | FTW_PHYS) != 0 && errno != ENOENT) {
+            const int err = errno;
+            LogWarn("Failed to remove join spill session directory %s: %s.", sessionDir_.c_str(), std::strerror(err));
         }
     } catch (...) {
     }

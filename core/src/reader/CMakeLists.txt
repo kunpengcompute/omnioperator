@@ -20,6 +20,7 @@ add_library(${READER_TARGET} SHARED ${READER_LIST} ${PROTO_SRCS} ${PROTO_HDRS} $
 find_package(Arrow REQUIRED)
 find_package(Parquet REQUIRED)
 find_package(ArrowDataset REQUIRED)
+find_package(double-conversion REQUIRED)
 find_package(nlohmann_json REQUIRED)
 find_package(JNI REQUIRED)
 
@@ -32,7 +33,7 @@ target_link_libraries(${READER_TARGET} PUBLIC ${JAVA_JVM_LIBRARY})
 
 # from command 'llvm-config-15 --cxxflags --ldflags --libs'
 target_compile_options(${READER_TARGET} PRIVATE -D_GNU_SOURCE -D__STDC_CONSTANT_MACROS -D__STDC_FORMAT_MACROS -D__STDC_LIMIT_MACROS)
-target_link_libraries(${READER_TARGET} PRIVATE boundscheck)
+target_link_libraries(${READER_TARGET} PRIVATE boundscheck double-conversion::double-conversion)
 target_link_libraries(${READER_TARGET} PUBLIC
         Arrow::arrow_shared
         ArrowDataset::arrow_dataset_shared

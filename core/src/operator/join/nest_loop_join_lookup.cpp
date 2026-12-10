@@ -77,10 +77,17 @@ NestLoopJoinLookupOperatorFactory *NestLoopJoinLookupOperatorFactory::CreateNest
 
     auto joinType = planNode->GetJoinType();
     auto outputTypes = planNode->OutputType();
-    Filter *filterPtr = nullptr;
+    std::unique_ptr<Filter> filter;
     auto filterExpr = planNode->Filter();
-    if (filterExpr != nullptr && !(queryConfig.PreferVectorizationExpression() && filterExpr->supportVectorized())) {
-        filterPtr = new Filter(*filterExpr, *outputTypes, overflowConfig);
+    const bool supportsVectorized = filterExpr != nullptr && filterExpr->supportVectorized();
+    if (filterExpr != nullptr && !(queryConfig.PreferVectorizationExpression() && supportsVectorized)) {
+        filter = std::make_unique<Filter>(*filterExpr, *outputTypes, overflowConfig);
+        if (!filter->IsSupported()) {
+            if (!supportsVectorized) {
+                throw OmniException("UNSUPPORTED_ERROR", "Nested loop join predicate is not supported");
+            }
+            filter.reset();
+        }
     }
 
     auto buildOutputTypes = planNode->RightOutputType();
@@ -91,8 +98,10 @@ NestLoopJoinLookupOperatorFactory *NestLoopJoinLookupOperatorFactory::CreateNest
         probeOutputCols.emplace_back(index);
     }
 
-    return new NestLoopJoinLookupOperatorFactory(joinType, *probeOutputTypes, probeOutputCols.data(),
-        probeOutputColsCount, filterPtr, *outputTypes, (int64_t)builderOperatorFactory, overflowConfig, queryConfig, filterExpr);
+    auto *factory = new NestLoopJoinLookupOperatorFactory(joinType, *probeOutputTypes, probeOutputCols.data(),
+        probeOutputColsCount, filter.get(), *outputTypes, (int64_t)builderOperatorFactory, overflowConfig, queryConfig, filterExpr);
+    filter.release();
+    return factory;
 }
 
 // Pool-bound override
@@ -206,7 +215,8 @@ int32_t NestLoopJoinLookupOperator::GetNumSelectedRows()
     int32_t numSelectedRows = 0;
     ExecutionContext *context = executionContext.get();
     auto *joinedVectorBatchPtr = joinedVectorBatch.get();
-    if (executionContext->queryConfig().PreferVectorizationExpression() && filterExpr->supportVectorized()) {
+    if (filter == nullptr ||
+        (context->queryConfig().PreferVectorizationExpression() && filterExpr->supportVectorized())) {
         auto temp = context->GetResultRowSize();
         context->SetResultRowSize(joinedVectorBatchPtr->GetRowCount());
         auto joinedSnapshot = VectorHelper::CopyVectorBatch(joinedVectorBatch.get());

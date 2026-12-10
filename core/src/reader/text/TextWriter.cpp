@@ -6,6 +6,7 @@
 
 #include <arrow/result.h>
 
+#include <algorithm>
 #include <cerrno>
 #include <cstring>
 #include <stdexcept>
@@ -13,6 +14,8 @@
 
 #include "reader/arrowadapter/FileSystemAdapter.h"
 #include "reader/common/Directories.h"
+#include "reader/text/LazySimpleComplex.h"
+#include "reader/text/LazySimpleSerdeCodec.h"
 #include "util/omni_exception.h"
 #include "vector/vector_helper.h"
 
@@ -65,6 +68,9 @@ TextWriter::TextWriter(TextFormatOptions options, type::RowTypePtr rowType)
     if (rowType_ == nullptr || rowType_->size() == 0) {
         throw std::runtime_error("Text writer schema is empty.");
     }
+    if (options_.IsLazySimple()) {
+        ValidateLazySimpleSeparators(*rowType_, options_.LazySimple());
+    }
     if (options_.IsRawLine()) {
         if (rowType_->size() != 1 || rowType_->childAt(0)->GetId() != type::OMNI_VARCHAR) {
             throw std::runtime_error("RawLine writer requires exactly one String column.");
@@ -72,8 +78,12 @@ TextWriter::TextWriter(TextFormatOptions options, type::RowTypePtr rowType)
         return;
     }
     for (int32_t column = 0; column < rowType_->size(); ++column) {
-        const auto& child = rowType_->childAt(column);
-        switch (child->GetId()) {
+        const auto typeId = rowType_->childAt(column)->GetId();
+        if (options_.IsLazySimple() &&
+            (IsLazySimpleComplexType(typeId) || typeId == type::OMNI_VARBINARY)) {
+            continue;
+        }
+        switch (typeId) {
             case type::OMNI_BOOLEAN:
             case type::OMNI_BYTE:
             case type::OMNI_SHORT:
@@ -193,26 +203,52 @@ void TextWriter::Write(
         return;
     }
 
+    if (options_.IsLazySimple() && std::any_of(vectors.begin(), vectors.end(),
+            [](const auto* vector) { return IsLazySimpleComplexType(vector->GetTypeId()); })) {
+        const auto& options = options_.LazySimple();
+        std::vector<LazySimpleColumnEncoder> columns;
+        columns.reserve(vectors.size());
+        for (size_t column = 0; column < vectors.size(); ++column) {
+            columns.emplace_back(vectors[column], rowType_->childAt(column), start, end, valueConverter_);
+        }
+        for (auto row = start; row < end; ++row) {
+            encoded.clear();
+            for (size_t column = 0; column < columns.size(); ++column) {
+                if (column != 0) {
+                    encoded.push_back(options.delimited.fieldDelimiter);
+                }
+                columns[column].Append(row, 1, options, encoded);
+            }
+            writeRecord(encoded);
+        }
+        return;
+    }
+
     std::vector<std::unique_ptr<vec::BaseVector>> stringColumns;
     stringColumns.reserve(vectors.size());
     const bool useCsvFormats = options_.sourceKind == TextSourceKind::SPARK_CSV;
     const auto& timestampFormats = options_.temporal.timestampFormats;
+    std::vector<TextFieldView> fields(vectors.size());
     for (size_t column = 0; column < vectors.size(); ++column) {
-        stringColumns.emplace_back(valueConverter_.EncodeColumn(
-            vectors[column], rowType_->childAt(static_cast<int32_t>(column)), start, end,
-            useCsvFormats ? options_.temporal.dateFormat : std::string{},
-            useCsvFormats && !timestampFormats.empty() ? timestampFormats.front() : std::string{}));
+        const auto& type = rowType_->childAt(static_cast<int32_t>(column));
+        if (options_.IsLazySimple()) {
+            fields[column].escapeOnWrite = IsLazySimpleStringType(type->GetId());
+            stringColumns.emplace_back(valueConverter_.EncodeLazySimpleValueColumn(
+                vectors[column], type, start, end));
+        } else {
+            stringColumns.emplace_back(valueConverter_.EncodeColumn(
+                vectors[column], type, start, end,
+                useCsvFormats ? options_.temporal.dateFormat : std::string{},
+                useCsvFormats && !timestampFormats.empty() ? timestampFormats.front() : std::string{}));
+        }
     }
 
-    std::vector<TextFieldView> fields(vectors.size());
     for (int64_t row = 0; row < end - start; ++row) {
         for (size_t column = 0; column < stringColumns.size(); ++column) {
-            if (stringColumns[column]->IsNull(static_cast<int32_t>(row))) {
-                fields[column] = {true, {}};
-            } else {
-                fields[column] = {false, vec::VectorHelper::GetStringValueFromVector(
-                    stringColumns[column].get(), static_cast<int32_t>(row))};
-            }
+            auto& field = fields[column];
+            field.isNull = stringColumns[column]->IsNull(static_cast<int32_t>(row));
+            field.value = field.isNull ? std::string_view{} : vec::VectorHelper::GetStringValueFromVector(
+                stringColumns[column].get(), static_cast<int32_t>(row));
         }
         codec_->EncodeRecord(fields, encoded);
         writeRecord(encoded);
