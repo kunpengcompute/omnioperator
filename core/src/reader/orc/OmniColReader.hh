@@ -22,6 +22,7 @@
 #include <vector>
 
 #include "orc/ColumnReader.hh"
+#include "orc/MemoryPool.hh"
 #include "orc/RLE.hh"
 #include "orc/Type.hh"
 #include "orc/io/InputStream.hh"
@@ -414,7 +415,8 @@ namespace omniruntime::reader {
     private:
         std::unique_ptr<OmniRleDecoderV2> lengthRle;
         std::unique_ptr<::orc::SeekableInputStream> blobStream;
-        std::vector<char> readBuffer_;
+        ::orc::DataBuffer<int64_t> lengthBuffer;
+        ::orc::DataBuffer<char> blobBuffer;
         const char *lastBuffer;
         size_t lastBufferLength;
         bool isChar = false;
@@ -424,10 +426,10 @@ namespace omniruntime::reader {
          * @param lengths the array of lengths
          * @param nulls the bits of nulls flags
          * @param numValues the lengths of the arrays
+         * @param maxBytes the maximum total length
          * @return the total number of bytes for the non-null values
          */
-        size_t computeSize(const int64_t *lengths, uint64_t *nulls,
-            uint64_t numValues);
+        size_t computeSize(const int64_t *lengths, const uint64_t *nulls, uint64_t numValues, size_t maxBytes);
 
     public:
         OmniStringDirectColumnReader(const ::orc::Type& type, ::orc::StripeStreams& stipe);

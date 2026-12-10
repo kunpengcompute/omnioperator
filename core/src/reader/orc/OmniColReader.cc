@@ -965,48 +965,41 @@ namespace omniruntime::reader {
 
     void OmniStringDirectColumnReader::next(BaseVector *vec, uint64_t numValues, 
         uint64_t *incomingNulls, int omniTypeId) {
+        if (numValues == 0) {
+            return;
+        }
         auto nulls = omniruntime::vec::unsafe::UnsafeBaseVector::GetNulls(vec);
         readNulls(this, numValues, incomingNulls, nulls);
         bool hasNull = vec->HasNull();
 
-        int64_t lengthPtr[numValues];
+        lengthBuffer.resize(numValues);
+        auto* lengthPtr = lengthBuffer.data();
         auto nullsTrans = reinterpret_cast<uint64_t*>(nulls);
         // read the length vector
         lengthRle->next(lengthPtr, numValues, nullsTrans);
 
-        // figure out the total length of data we need from the blob stream
-        const size_t totalLength = computeSize(lengthPtr, nullsTrans, numValues);
-        if (totalLength > static_cast<size_t>(std::numeric_limits<int32_t>::max())) {
-            throw ::orc::ParseError("String column data exceeds the supported vector size");
-        }
-
-        // Load data from the blob stream into our buffer until we have enough
-        // to get the rest directly out of the stream's buffer.
+        // LargeStringContainer stores byte offsets in int32_t.
+        const size_t totalLength = computeSize(lengthPtr, hasNull ? nullsTrans : nullptr, numValues,
+            std::numeric_limits<int32_t>::max());
+        // Keep a valid address for empty strings even when this batch has no data bytes.
+        blobBuffer.resize(std::max(size_t{1}, totalLength));
+        char* ptr = blobBuffer.data();
         size_t bytesBuffered = 0;
-        if (totalLength > readBuffer_.size()) {
-            readBuffer_.resize(totalLength);
-        }
-        char emptyValue = '\0';
-        char *ptr = totalLength == 0 ? &emptyValue : readBuffer_.data();
-        while (lastBufferLength < totalLength - bytesBuffered) {
-            if (lastBufferLength != 0) {
-                memcpy(ptr + bytesBuffered, lastBuffer, lastBufferLength);
+        while (bytesBuffered < totalLength) {
+            while (lastBufferLength == 0) {
+                const void* readBuffer;
+                int readLength;
+                if (!blobStream->Next(&readBuffer, &readLength) || readLength < 0) {
+                    throw ::orc::ParseError("failed to read in OmniStringDirectColumnReader.next");
+                }
+                lastBuffer = static_cast<const char*>(readBuffer);
+                lastBufferLength = static_cast<size_t>(readLength);
             }
-            bytesBuffered += lastBufferLength;
-            const void* readBuffer;
-            int readLength;
-            if (!blobStream->Next(&readBuffer, &readLength)) {
-                throw ::orc::ParseError("failed to read in OmniStringDirectColumnReader.next");
-            }
-            lastBuffer = static_cast<const char*>(readBuffer);
-            lastBufferLength = static_cast<size_t>(readLength);
-        }
-
-        if (bytesBuffered < totalLength) {
-            size_t moreBytes = totalLength - bytesBuffered;
-            memcpy(ptr + bytesBuffered, lastBuffer, moreBytes);
-            lastBuffer += moreBytes;
-            lastBufferLength -= moreBytes;
+            const size_t copyLength = std::min(totalLength - bytesBuffered, lastBufferLength);
+            memcpy(ptr + bytesBuffered, lastBuffer, copyLength);
+            bytesBuffered += copyLength;
+            lastBuffer += copyLength;
+            lastBufferLength -= copyLength;
         }
 
         auto varcharVector = reinterpret_cast<omniruntime::vec::Vector<
@@ -1389,7 +1382,7 @@ namespace omniruntime::reader {
     }
 
     OmniStringDirectColumnReader::OmniStringDirectColumnReader(const Type& type, StripeStreams& stripe)
-                                                                : OmniColumnReader(type, stripe) {
+        : OmniColumnReader(type, stripe), lengthBuffer(memoryPool), blobBuffer(memoryPool) {
         RleVersion rleVersion = omniConvertRleVersion(stripe.getEncoding(columnId).kind());
         std::unique_ptr<SeekableInputStream> stream =
                 stripe.getStream(columnId, ::orc::proto::Stream_Kind_LENGTH, true);
@@ -1422,12 +1415,11 @@ namespace omniruntime::reader {
             uint64_t step = std::min(BUFFER_SIZE,
                                      static_cast<size_t>(numValues - done));
             lengthRle->next(buffer, step, nullptr);
-            const size_t chunkBytes = computeSize(buffer, nullptr, step);
-            if (chunkBytes > std::numeric_limits<size_t>::max() - totalBytes) {
-                throw ::orc::ParseError("String column skip length exceeds size_t");
-            }
-            totalBytes += chunkBytes;
+            totalBytes += computeSize(buffer, nullptr, step, std::numeric_limits<size_t>::max() - totalBytes);
             done += step;
+        }
+        if (totalBytes == 0) {
+            return numValues;
         }
         if (totalBytes <= lastBufferLength) {
             // subtract the needed bytes from the ones left over
@@ -1448,18 +1440,18 @@ namespace omniruntime::reader {
         return numValues;
     }
 
-    size_t OmniStringDirectColumnReader::computeSize(const int64_t* lengths, uint64_t *nulls,
-        uint64_t numValues) {
+    size_t OmniStringDirectColumnReader::computeSize(const int64_t* lengths, const uint64_t *nulls,
+        uint64_t numValues, size_t maxBytes) {
         size_t totalLength = 0;
         for (uint64_t i = 0; i < numValues; ++i) {
             if (nulls && BitUtil::IsBitSet(nulls, i)) {
                 continue;
             }
-            if (lengths[i] < 0 ||
-                static_cast<uint64_t>(lengths[i]) > std::numeric_limits<size_t>::max() - totalLength) {
-                throw ::orc::ParseError("Invalid string column length");
+            const int64_t length = lengths[i];
+            if (length < 0 || static_cast<uint64_t>(length) > maxBytes - totalLength) {
+                throw ::orc::ParseError("Invalid string length in OmniStringDirectColumnReader");
             }
-            totalLength += static_cast<size_t>(lengths[i]);
+            totalLength += static_cast<size_t>(length);
         }
         return totalLength;
     }
