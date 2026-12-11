@@ -1,5 +1,19 @@
 /*
-* Copyright (c) Huawei Technologies Co., Ltd. 2025-2025. All rights reserved.
+ * Copyright (c) 2025 Huawei Technologies Co., Ltd. All rights reserved.
+ * The OmniOperator contributions to this file are licensed under Mulan PSL v2.
+ * You can use these contributions according to the terms and conditions of the
+ * Mulan PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ *
+ * This file has been modified for OmniOperator.
+ * The following third-party notices and license terms apply to the
+ * corresponding third-party portions.
+ *
  * Licensed to the Apache Software Foundation (ASF) under one or more
  * contributor license agreements.  See the NOTICE file distributed with
  * this work for additional information regarding copyright ownership.
@@ -30,7 +44,7 @@ struct OmniMetrics {
     std::unique_ptr<long[]> array;
 
     // Point to array.get() after the above unique_ptr created.
-    long* arrayRawPtr = nullptr;
+    long *arrayRawPtr = nullptr;
 
     enum TYPE {
         // Begin from 0.
@@ -115,15 +129,15 @@ struct OmniMetrics {
         arrayRawPtr = array.get();
     }
 
-    OmniMetrics(const OmniMetrics&) = delete;
-    OmniMetrics(OmniMetrics&&) = delete;
-    OmniMetrics& operator=(const OmniMetrics&) = delete;
-    OmniMetrics& operator=(OmniMetrics&&) = delete;
+    OmniMetrics(const OmniMetrics &) = delete;
+    OmniMetrics(OmniMetrics &&) = delete;
+    OmniMetrics &operator=(const OmniMetrics &) = delete;
+    OmniMetrics &operator=(OmniMetrics &&) = delete;
 
-    long* get(TYPE type)
+    long *get(TYPE type)
     {
         auto offset = (static_cast<int>(type) - static_cast<int>(kBegin)) * numMetrics;
         return &arrayRawPtr[offset];
     }
 };
-} // omniruntime
+} // namespace omniruntime

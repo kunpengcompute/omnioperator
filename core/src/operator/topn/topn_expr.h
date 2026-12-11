@@ -1,5 +1,14 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2020-2021. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
  */
 
 #ifndef OMNI_RUNTIME_TOPN_EXPR_H
@@ -12,13 +21,13 @@ namespace omniruntime::op {
 class TopNWithExprOperatorFactory : public OperatorFactory {
 public:
     TopNWithExprOperatorFactory(const type::DataTypes &sourceDataTypes, int32_t limit, int32_t offset,
-        const std::vector<omniruntime::expressions::Expr *> &sortKeys, int32_t *sortAscendings, int32_t *sortNullFirsts,
-        int32_t sortKeyCount, OverflowConfig *overflowConfig);
+                                const std::vector<omniruntime::expressions::Expr *> &sortKeys, int32_t *sortAscendings,
+                                int32_t *sortNullFirsts, int32_t sortKeyCount, OverflowConfig *overflowConfig);
 
     ~TopNWithExprOperatorFactory() override;
 
-    static TopNWithExprOperatorFactory *CreateTopNWithExprOperatorFactory(
-        std::shared_ptr<const TopNNode> planNode, const config::QueryConfig &queryConfig);
+    static TopNWithExprOperatorFactory *CreateTopNWithExprOperatorFactory(std::shared_ptr<const TopNNode> planNode,
+                                                                          const config::QueryConfig &queryConfig);
 
     Operator *CreateOperator() override;
 
@@ -32,7 +41,7 @@ private:
 class TopNWithExprOperator : public Operator {
 public:
     TopNWithExprOperator(const type::DataTypes &sourceTypes, std::vector<std::unique_ptr<Projection>> &projections,
-        TopNOperator *topNOperator);
+                         TopNOperator *topNOperator);
 
     ~TopNWithExprOperator() override;
 
@@ -59,5 +68,5 @@ private:
     std::vector<std::unique_ptr<Projection>> &projections;
     TopNOperator *topNOperator;
 };
-}
+} // namespace omniruntime::op
 #endif // OMNI_RUNTIME_TOPN_EXPR_H

@@ -1,9 +1,20 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2022-2024. All rights reserved.
- * Description: average aggregate for intermedia data vector are multi vectors
- *
- *
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
  */
+
+/*
+ * Description: average aggregate for intermedia data vector are multi vectors
+ */
+
 #ifndef OMNI_RUNTIME_AVERAGE_FLAT_IM_AGGREGATOR_H
 #define OMNI_RUNTIME_AVERAGE_FLAT_IM_AGGREGATOR_H
 
@@ -46,17 +57,15 @@ template <DataTypeId IN_ID, DataTypeId OUT_ID = OMNI_DOUBLE> class AverageFlatIM
 
 public:
     AverageFlatIMAggregator(const DataTypes &inputTypes, const DataTypes &outputTypes, std::vector<int32_t> &channels,
-        bool inputRaw, bool outputPartial, bool isOverflowAsNull)
+                            bool inputRaw, bool outputPartial, bool isOverflowAsNull)
         : TypedAggregator(OMNI_AGGREGATION_TYPE_AVG, inputTypes, outputTypes, channels, inputRaw, outputPartial,
-        isOverflowAsNull)
-    {}
+                          isOverflowAsNull)
+    {
+    }
 
     ~AverageFlatIMAggregator() override = default;
 
-    size_t GetStateSize() override
-    {
-        return sizeof(AvgFlatState);
-    }
+    size_t GetStateSize() override { return sizeof(AvgFlatState); }
 
     void InitState(AggregateState *state) override
     {
@@ -75,7 +84,7 @@ public:
     }
 
     void ProcessSingleInternal(AggregateState *state, BaseVector *vector, const int32_t rowOffset,
-        const int32_t rowCount, const std::shared_ptr<NullsHelper> nullMap)
+                               const int32_t rowCount, const std::shared_ptr<NullsHelper> nullMap)
     {
         AvgFlatState *avgFlatState = AvgFlatState::CastState(state);
         if (this->inputRaw) {
@@ -88,17 +97,19 @@ public:
                 } else {
                     auto conditionArray = nullMap->convertToArray(rowCount);
                     simd::ReduceWithNullsExternal<RawInputType, ResultType, int64_t, StateCountHandler,
-                        simd::ReduceFunc::Sum>(&avgFlatState->value, avgFlatState->count, ptr, rowCount,
-                        conditionArray.data());
+                                                  simd::ReduceFunc::Sum>(&avgFlatState->value, avgFlatState->count, ptr,
+                                                                         rowCount, conditionArray.data());
                 }
             } else {
                 auto *ptr = reinterpret_cast<RawInputType *>(GetValuesFromDict<IN_ID>(vector));
                 auto *indexMap = GetIdsFromDict<IN_ID>(vector) + rowOffset;
                 if (nullMap == nullptr) {
                     simd::ReduceWithDicExternal<RawInputType, ResultType, int64_t, StateCountHandler,
-                        simd::ReduceFunc::Sum>(&avgFlatState->value, avgFlatState->count, ptr, rowCount, indexMap);
+                                                simd::ReduceFunc::Sum>(&avgFlatState->value, avgFlatState->count, ptr,
+                                                                       rowCount, indexMap);
                 } else {
-                    AddDictConditional<RawInputType, ResultType, int64_t,
+                    AddDictConditional<
+                        RawInputType, ResultType, int64_t,
                         SumConditionalOp<RawInputType, ResultType, int64_t, StateCountHandler, false, false>>(
                         &avgFlatState->value, avgFlatState->count, ptr, rowCount, *nullMap, indexMap);
                 }
@@ -120,14 +131,14 @@ public:
                     &avgFlatState->value, avgFlatState->count, ptr, cntPtr, rowCount);
             } else {
                 AddConditionalAvg<InType, ResultType,
-                    SumConditionalOp<InType, ResultType, int64_t, StateCountHandler, false, false>>(
+                                  SumConditionalOp<InType, ResultType, int64_t, StateCountHandler, false, false>>(
                     &avgFlatState->value, avgFlatState->count, ptr, cntPtr, rowCount, *nullMap);
             }
         }
     }
 
     void ProcessGroupInternal(std::vector<AggregateState *> &rowStates, BaseVector *vector, const int32_t rowOffset,
-        const std::shared_ptr<NullsHelper> nullMap)
+                              const std::shared_ptr<NullsHelper> nullMap)
     {
         if (this->inputRaw) {
             if (vector->GetEncoding() != vec::OMNI_DICTIONARY) {
@@ -137,9 +148,9 @@ public:
                     AddUseRowIndex<RawInputType, AvgFlatState::template UpdateState<RawInputType, ResultType>>(
                         rowStates, aggStateOffset, ptr);
                 } else {
-                    AddConditionalUseRowIndex<RawInputType,
-                        AvgFlatState::template UpdateStateWithCondition<RawInputType, ResultType, false>>(rowStates,
-                        aggStateOffset, ptr, *nullMap);
+                    AddConditionalUseRowIndex<
+                        RawInputType, AvgFlatState::template UpdateStateWithCondition<RawInputType, ResultType, false>>(
+                        rowStates, aggStateOffset, ptr, *nullMap);
                 }
             } else {
                 auto *ptr = reinterpret_cast<RawInputType *>(GetValuesFromDict<IN_ID>(vector));
@@ -148,9 +159,10 @@ public:
                     AddDictUseRowIndex<RawInputType, AvgFlatState::template UpdateState<RawInputType, ResultType>>(
                         rowStates, aggStateOffset, ptr, indexMap);
                 } else {
-                    AddDictConditionalUseRowIndex<RawInputType, ResultType,
-                        AvgFlatState::template UpdateStateWithCondition<RawInputType, ResultType, false>>(rowStates,
-                        aggStateOffset, ptr, *nullMap, indexMap);
+                    AddDictConditionalUseRowIndex<
+                        RawInputType, ResultType,
+                        AvgFlatState::template UpdateStateWithCondition<RawInputType, ResultType, false>>(
+                        rowStates, aggStateOffset, ptr, *nullMap, indexMap);
                 }
             }
         } else {
@@ -165,13 +177,14 @@ public:
             cntPtr += rowOffset;
             if (nullMap == nullptr) {
                 AddUseRowIndexAvg<InType, ResultType, AvgFlatState,
-                    SumOp<InType, ResultType, int64_t, StateCountHandler, false>>(rowStates, aggStateOffset, ptr,
-                    cntPtr);
+                                  SumOp<InType, ResultType, int64_t, StateCountHandler, false>>(
+                    rowStates, aggStateOffset, ptr, cntPtr);
             } else {
                 // Reza: can we use customize float operation similar to sumConditionalFloat
-                AddConditionalUseRowIndexAvg<InType, ResultType, AvgFlatState,
-                    SumConditionalOp<InType, ResultType, int64_t, StateCountHandler, false, false>>(rowStates,
-                    aggStateOffset, ptr, cntPtr, *nullMap);
+                AddConditionalUseRowIndexAvg<
+                    InType, ResultType, AvgFlatState,
+                    SumConditionalOp<InType, ResultType, int64_t, StateCountHandler, false, false>>(
+                    rowStates, aggStateOffset, ptr, cntPtr, *nullMap);
             }
         }
     }
@@ -199,7 +212,7 @@ public:
                 auto count = countVector->GetValue(index);
                 auto *state = AvgFlatState::CastState(row.state + aggStateOffset);
                 SumOp<ResultType, ResultType, int64_t, StateCountHandler, false>(&state->value, state->count, value,
-                    count);
+                                                                                 count);
             }
         }
     }
@@ -255,7 +268,7 @@ public:
     }
 
     void ExtractValuesBatch(std::vector<AggregateState *> &groupStates, std::vector<BaseVector *> &vectors,
-        int32_t rowOffset, int32_t rowCount) override
+                            int32_t rowOffset, int32_t rowCount) override
     {
         if (this->outputPartial) {
             auto avgValVector = static_cast<Vector<double> *>(vectors[0]);
@@ -290,7 +303,7 @@ public:
     }
 
     void ProcessAlignAggSchema(VectorBatch *result, BaseVector *originVector,
-        const std::shared_ptr<NullsHelper> nullMap, const bool aggFilter) override
+                               const std::shared_ptr<NullsHelper> nullMap, const bool aggFilter) override
     {
         int rowCount = originVector->GetSize();
         // opt branch
@@ -317,7 +330,7 @@ protected:
     // logic: Template-based vector encoding type, to avoid long functions and high depth.
     template <typename T>
     void ProcessAlignAggSchemaInternal(VectorBatch *result, BaseVector *originVector,
-        const std::shared_ptr<NullsHelper> nullMap)
+                                       const std::shared_ptr<NullsHelper> nullMap)
     {
         int rowCount = originVector->GetSize();
         auto sumVector = reinterpret_cast<Vector<ResultType> *>(VectorHelper::CreateFlatVector(OUT_ID, rowCount));
@@ -346,6 +359,6 @@ protected:
         result->Append(countVector);
     }
 };
-}
-}
+} // namespace op
+} // namespace omniruntime
 #endif // OMNI_RUNTIME_AVERAGE_FLAT_IM_AGGREGATOR_H

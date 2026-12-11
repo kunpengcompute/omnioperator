@@ -1,5 +1,17 @@
 /*
- * @Copyright: Copyright (c) Huawei Technologies Co., Ltd. 2023-2023. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ */
+
+/*
  * @Description: sort merge join v3 interface layer implementations
  */
 
@@ -27,15 +39,16 @@ namespace op {
 // 7) streamOperator->GetOutput(...)
 class StreamedTableWithExprOperatorFactoryV3 : public OperatorFactory {
 public:
-    static StreamedTableWithExprOperatorFactoryV3 *CreateStreamedTableWithExprOperatorFactory(
-        const type::DataTypes &streamTypes, const std::vector<omniruntime::expressions::Expr *> &streamJoinKeys,
-        const std::vector<int32_t> &streamOutputCols, JoinType inputJoinType, std::string &filterExpr,
-        const OperatorConfig &operatorConfig);
+    static StreamedTableWithExprOperatorFactoryV3 *
+    CreateStreamedTableWithExprOperatorFactory(const type::DataTypes &streamTypes,
+                                               const std::vector<omniruntime::expressions::Expr *> &streamJoinKeys,
+                                               const std::vector<int32_t> &streamOutputCols, JoinType inputJoinType,
+                                               std::string &filterExpr, const OperatorConfig &operatorConfig);
 
     StreamedTableWithExprOperatorFactoryV3(const type::DataTypes &streamTypes,
-        const std::vector<omniruntime::expressions::Expr *> &streamJoinKeys,
-        const std::vector<int32_t> &streamOutputCols, JoinType joinType, std::string &filterExpr,
-        const OperatorConfig &operatorConfig);
+                                           const std::vector<omniruntime::expressions::Expr *> &streamJoinKeys,
+                                           const std::vector<int32_t> &streamOutputCols, JoinType joinType,
+                                           std::string &filterExpr, const OperatorConfig &operatorConfig);
 
     ~StreamedTableWithExprOperatorFactoryV3() override;
 
@@ -56,7 +69,8 @@ private:
 class StreamedTableWithExprOperatorV3 : public Operator {
 public:
     StreamedTableWithExprOperatorV3(const type::DataTypes &streamTypes,
-        std::vector<std::unique_ptr<Projection>> &projections, SortMergeJoinOperatorV3 *smjOperator);
+                                    std::vector<std::unique_ptr<Projection>> &projections,
+                                    SortMergeJoinOperatorV3 *smjOperator);
 
     ~StreamedTableWithExprOperatorV3() override;
 
@@ -80,9 +94,10 @@ public:
         const OperatorConfig &operatorConfig);
 
     BufferedTableWithExprOperatorFactoryV3(const type::DataTypes &bufferTypes,
-        const std::vector<omniruntime::expressions::Expr *> &bufferJoinKeys,
-        const std::vector<int32_t> &bufferOutputCols, StreamedTableWithExprOperatorFactoryV3 *streamTableFactory,
-        const OperatorConfig &operatorConfig);
+                                           const std::vector<omniruntime::expressions::Expr *> &bufferJoinKeys,
+                                           const std::vector<int32_t> &bufferOutputCols,
+                                           StreamedTableWithExprOperatorFactoryV3 *streamTableFactory,
+                                           const OperatorConfig &operatorConfig);
 
     ~BufferedTableWithExprOperatorFactoryV3() override;
 
@@ -99,7 +114,8 @@ private:
 class BufferedTableWithExprOperatorV3 : public Operator {
 public:
     BufferedTableWithExprOperatorV3(const type::DataTypes &bufferTypes,
-        std::vector<std::unique_ptr<Projection>> &projections, SortMergeJoinOperatorV3 *smjOperator);
+                                    std::vector<std::unique_ptr<Projection>> &projections,
+                                    SortMergeJoinOperatorV3 *smjOperator);
 
     ~BufferedTableWithExprOperatorV3() override;
 
@@ -114,7 +130,7 @@ private:
     std::vector<std::unique_ptr<Projection>> &projections;
     SortMergeJoinOperatorV3 *smjOperator;
 };
-}
-}
+} // namespace op
+} // namespace omniruntime
 
 #endif // OMNI_RUNTIME_SORT_MERGE_JOIN_EXPR_V3_H

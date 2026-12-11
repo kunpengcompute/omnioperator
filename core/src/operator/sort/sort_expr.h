@@ -1,5 +1,17 @@
 /*
- * @Copyright: Copyright (c) Huawei Technologies Co., Ltd. 2021-2024. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ */
+
+/*
  * @Description: sort implementations
  */
 
@@ -16,19 +28,22 @@ namespace omniruntime {
 namespace op {
 class SortWithExprOperatorFactory : public OperatorFactory {
 public:
-    static SortWithExprOperatorFactory *CreateSortWithExprOperatorFactory(const type::DataTypes &sourceTypes,
-        int32_t *outputCols, int32_t outputColsCount, const std::vector<omniruntime::expressions::Expr *> &sortKeys,
-        int32_t *sortAscendings, int32_t *sortNullFirsts, int32_t sortKeysCount, const OperatorConfig &operatorConfig);
-    static SortWithExprOperatorFactory* CreateSortWithExprOperatorFactory(
-        std::shared_ptr<const OrderByNode> planNode, const config::QueryConfig& queryConfig);
+    static SortWithExprOperatorFactory *
+    CreateSortWithExprOperatorFactory(const type::DataTypes &sourceTypes, int32_t *outputCols, int32_t outputColsCount,
+                                      const std::vector<omniruntime::expressions::Expr *> &sortKeys,
+                                      int32_t *sortAscendings, int32_t *sortNullFirsts, int32_t sortKeysCount,
+                                      const OperatorConfig &operatorConfig);
+    static SortWithExprOperatorFactory *CreateSortWithExprOperatorFactory(std::shared_ptr<const OrderByNode> planNode,
+                                                                          const config::QueryConfig &queryConfig);
 
-    static SortWithExprOperatorFactory *CreateSortWithExprOperatorFactory(const type::DataTypes &sourceTypes,
-        int32_t *outputCols, int32_t outputColsCount, const std::vector<omniruntime::expressions::Expr *> &sortKeys,
-        int32_t *sortAscendings, int32_t *sortNullFirsts, int32_t sortKeysCount);
+    static SortWithExprOperatorFactory *
+    CreateSortWithExprOperatorFactory(const type::DataTypes &sourceTypes, int32_t *outputCols, int32_t outputColsCount,
+                                      const std::vector<omniruntime::expressions::Expr *> &sortKeys,
+                                      int32_t *sortAscendings, int32_t *sortNullFirsts, int32_t sortKeysCount);
 
     SortWithExprOperatorFactory(const type::DataTypes &sourceTypes, int32_t *outputCols, int32_t outputColsCount,
-        const std::vector<omniruntime::expressions::Expr *> &sortKeys, int32_t *sortAscendings, int32_t *sortNullFirsts,
-        int32_t sortKeysCount, const OperatorConfig &operatorConfig);
+                                const std::vector<omniruntime::expressions::Expr *> &sortKeys, int32_t *sortAscendings,
+                                int32_t *sortNullFirsts, int32_t sortKeysCount, const OperatorConfig &operatorConfig);
 
     ~SortWithExprOperatorFactory() override;
 
@@ -44,7 +59,7 @@ private:
 class SortWithExprOperator : public Operator {
 public:
     SortWithExprOperator(const type::DataTypes &sourceTypes, std::vector<std::unique_ptr<Projection>> &projections,
-        SortOperator *sortOperator);
+                         SortOperator *sortOperator);
 
     ~SortWithExprOperator() override;
 
@@ -72,6 +87,6 @@ private:
     std::vector<std::unique_ptr<Projection>> &projections;
     SortOperator *sortOperator;
 };
-}
-}
+} // namespace op
+} // namespace omniruntime
 #endif // __SORT_EXPR_H__

@@ -1,4 +1,19 @@
 /*
+ * Copyright (c) 2025 Huawei Technologies Co., Ltd. All rights reserved.
+ * The OmniOperator contributions to this file are licensed under Mulan PSL v2.
+ * You can use these contributions according to the terms and conditions of the
+ * Mulan PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ *
+ * This file has been modified for OmniOperator.
+ * The following third-party notices and license terms apply to the
+ * corresponding third-party portions.
+ *
  * Copyright (c) Facebook, Inc. and its affiliates.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -13,7 +28,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
- 
+
 #pragma once
 
 #include <cstddef>
@@ -37,13 +52,13 @@ namespace omniruntime::compute {
 struct PlanNodeStats {
     explicit PlanNodeStats() = default;
 
-    PlanNodeStats(const PlanNodeStats&) = delete;
-    PlanNodeStats& operator=(const PlanNodeStats&) = delete;
+    PlanNodeStats(const PlanNodeStats &) = delete;
+    PlanNodeStats &operator=(const PlanNodeStats &) = delete;
 
-    PlanNodeStats(PlanNodeStats&&) = default;
-    PlanNodeStats& operator=(PlanNodeStats&&) = default;
+    PlanNodeStats(PlanNodeStats &&) = default;
+    PlanNodeStats &operator=(PlanNodeStats &&) = default;
 
-    PlanNodeStats& operator+=(const struct omniruntime::compute::PlanNodeStats& another);
+    PlanNodeStats &operator+=(const struct omniruntime::compute::PlanNodeStats &another);
 
     /// Sum of input rows for all corresponding operators. Useful primarily for
     /// leaf plan nodes or plan nodes that correspond to a single operator type.
@@ -130,24 +145,18 @@ struct PlanNodeStats {
     CpuWallTiming lookupGetOutputTime;
 
     /// Add stats for a single operator instance.
-    void Add(const OperatorStats& stats);
+    void Add(const OperatorStats &stats);
 
-    std::string ToString(
-        bool includeInputStats = false) const;
+    std::string ToString(bool includeInputStats = false) const;
 
-    bool IsMultiOperatorTypeNode() const
-    {
-        return operatorStats.size() > 1;
-    }
+    bool IsMultiOperatorTypeNode() const { return operatorStats.size() > 1; }
 
 private:
-    void HashJoinOperator(const OperatorStats& stats);
-    void AddTotals(const OperatorStats& stats);
+    void HashJoinOperator(const OperatorStats &stats);
+    void AddTotals(const OperatorStats &stats);
 };
 
-std::unordered_map<std::string, PlanNodeStats> ToPlanStats(
-    const TaskStats& taskStats);
+std::unordered_map<std::string, PlanNodeStats> ToPlanStats(const TaskStats &taskStats);
 
-using PlanNodeAnnotation =
-    std::function<std::string(const PlanNodeId& id)>;
-} // namespace omniruntime:exec
+using PlanNodeAnnotation = std::function<std::string(const PlanNodeId &id)>;
+} // namespace omniruntime::compute

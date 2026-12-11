@@ -1,5 +1,17 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2024-2024. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ */
+
+/*
  * Description: Hash Aggregation Sort Header
  */
 
@@ -36,8 +48,7 @@ public:
         kv.value = value;
     }
 
-    template<typename T>
-    void ParseHashMapToVector(const T &key, AggregateState *value, size_t groupIndex)
+    template <typename T> void ParseHashMapToVector(const T &key, AggregateState *value, size_t groupIndex)
     {
         auto &kv = kvVec[groupIndex];
         kvString[groupIndex] = std::to_string(key);
@@ -46,8 +57,7 @@ public:
         kv.value = value;
     }
 
-    template<typename T>
-    void ParseNullHashMapToVector(const T &key, AggregateState *value, size_t groupIndex)
+    template <typename T> void ParseNullHashMapToVector(const T &key, AggregateState *value, size_t groupIndex)
     {
         auto &kv = kvVec[groupIndex];
         kvString[groupIndex] = std::to_string(key);
@@ -62,15 +72,9 @@ public:
         kvString.clear();
     }
 
-    size_t GetRowCount()
-    {
-        return groupCount;
-    }
+    size_t GetRowCount() { return groupCount; }
 
-    void SortKvVector()
-    {
-        std::sort(kvVec.begin(), kvVec.end(), HashKeyCompare);
-    }
+    void SortKvVector() { std::sort(kvVec.begin(), kvVec.end(), HashKeyCompare); }
 
     void SetSpillVectorBatch(vec::VectorBatch *spillVecBatch, uint64_t rowOffset);
 
@@ -92,7 +96,6 @@ private:
         }
     }
 };
-}
-
+} // namespace omniruntime::op
 
 #endif // OMNI_RUNTIME_GROUP_AGGREATION_SORT_H

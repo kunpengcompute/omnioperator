@@ -1,5 +1,14 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2020-2021. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
  */
 
 #ifndef OMNI_RUNTIME_TOPN_H
@@ -20,19 +29,17 @@ namespace op {
 class RowComparator {
 public:
     RowComparator(const int32_t *sourceTypes, int32_t *sortCols, int32_t *sortAscendings, int32_t *sortNullFirsts,
-        int32_t sortColCount, omniruntime::vec::VectorBatch *vectorBatch)
-        : sourceTypes(sourceTypes),
-          sortCols(sortCols),
-          sortAscendings(sortAscendings),
-          sortNullFirsts(sortNullFirsts),
-          sortColCount(sortColCount),
-          vectorBatch(vectorBatch)
-    {}
+                  int32_t sortColCount, omniruntime::vec::VectorBatch *vectorBatch)
+        : sourceTypes(sourceTypes), sortCols(sortCols), sortAscendings(sortAscendings), sortNullFirsts(sortNullFirsts),
+          sortColCount(sortColCount), vectorBatch(vectorBatch)
+    {
+    }
 
     RowComparator(const int32_t *sourceTypes, int32_t *sortCols, int32_t *sortAscendings, int32_t *sortNullFirsts,
-        int32_t sortColCount)
+                  int32_t sortColCount)
         : RowComparator(sourceTypes, sortCols, sortAscendings, sortNullFirsts, sortColCount, nullptr)
-    {}
+    {
+    }
 
     ~RowComparator();
 
@@ -63,15 +70,16 @@ private:
     omniruntime::vec::VectorBatch *vectorBatch = nullptr;
 };
 
-bool operator < (const RowComparator &left, const RowComparator &right);
+bool operator<(const RowComparator &left, const RowComparator &right);
 
 class TopNOperatorFactory : public OperatorFactory {
 public:
-    TopNOperatorFactory(const type::DataTypes &sourceTypes, int32_t limit, int32_t offset,
-        int32_t *sortCols, int32_t *sortAscendings, int32_t *sortNullFirsts, int32_t sortColCount);
+    TopNOperatorFactory(const type::DataTypes &sourceTypes, int32_t limit, int32_t offset, int32_t *sortCols,
+                        int32_t *sortAscendings, int32_t *sortNullFirsts, int32_t sortColCount);
 
     TopNOperatorFactory(const type::DataTypes &sourceTypes, int32_t limit, int32_t offset,
-                        std::vector<int32_t> sortCols, std::vector<int32_t> sortAscendings, std::vector<int32_t> sortNullFirsts, int32_t sortColCount);
+                        std::vector<int32_t> sortCols, std::vector<int32_t> sortAscendings,
+                        std::vector<int32_t> sortNullFirsts, int32_t sortColCount);
 
     ~TopNOperatorFactory() override;
 
@@ -90,7 +98,7 @@ private:
 class TopNOperator : public Operator {
 public:
     TopNOperator(const type::DataTypes &sourceTypes, int32_t limit, int32_t offset, std::vector<int32_t> &sortCols,
-        std::vector<int32_t> &sortAscendings, std::vector<int32_t> &sortNullFirsts, int32_t sortColCount);
+                 std::vector<int32_t> &sortAscendings, std::vector<int32_t> &sortNullFirsts, int32_t sortColCount);
 
     ~TopNOperator() override;
 
@@ -121,20 +129,17 @@ private:
     vec::VectorBatch *CreateSingleRowVecBatch(omniruntime::vec::VectorBatch *vectorBatch, int32_t position) const;
 
     void SetValueForVectorBatch(int32_t typeId, int64_t index, vec::BaseVector *pqVector,
-        vec::BaseVector *tmpVector) const;
+                                vec::BaseVector *tmpVector) const;
 
     void SetVarcharValueForVectorBatch(int64_t rowNum, vec::BaseVector *pqVector, vec::BaseVector *tmpVector) const;
 
     void UpdateSingleRowVectorBatch(vec::VectorBatch *vectorBatch, vec::VectorBatch *singleRowVecBatch,
-        int32_t position) const;
+                                    int32_t position) const;
 
     void FillResultVectorBatchList();
 
-    bool HasNext()
-    {
-        return outputtedRowCount < totalRowCount;
-    }
+    bool HasNext() { return outputtedRowCount < totalRowCount; }
 };
-}
-}
+} // namespace op
+} // namespace omniruntime
 #endif // OMNI_RUNTIME_TOPN_H

@@ -1,5 +1,17 @@
 /*
- * @Copyright: Copyright (c) Huawei Technologies Co., Ltd. 2021-2024. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ */
+
+/*
  * @Description: lookup join implementations
  */
 
@@ -19,10 +31,13 @@ namespace op {
 class LookupJoinWrapperOperatorFactory : public OperatorFactory {
 public:
     LookupJoinWrapperOperatorFactory(LookupJoinWithExprOperatorFactory &lookupJoinWithExprOperatorFactory,
-       LookupOuterJoinWithExprOperatorFactory &lookupOuterJoinWithExprOperatorFactory, bool isNeedOuterJoin);
+                                     LookupOuterJoinWithExprOperatorFactory &lookupOuterJoinWithExprOperatorFactory,
+                                     bool isNeedOuterJoin);
     ~LookupJoinWrapperOperatorFactory() override;
-    static LookupJoinWrapperOperatorFactory *CreateLookupJoinWrapperOperatorFactory(std::shared_ptr<const HashJoinNode> planNode,
-        HashBuilderWithExprOperatorFactory* hashBuilderOperatorFactory, const config::QueryConfig& queryConfig);
+    static LookupJoinWrapperOperatorFactory *
+    CreateLookupJoinWrapperOperatorFactory(std::shared_ptr<const HashJoinNode> planNode,
+                                           HashBuilderWithExprOperatorFactory *hashBuilderOperatorFactory,
+                                           const config::QueryConfig &queryConfig);
     Operator *CreateOperator() override;
 
 private:
@@ -34,7 +49,8 @@ private:
 class LookupJoinWrapperOperator : public Operator {
 public:
     LookupJoinWrapperOperator(LookupJoinWithExprOperator &lookupJoinWithExprOperatorFactory,
-        LookupOuterJoinWithExprOperator &lookupOuterJoinWithExprOperatorFactory, bool isNeedOuterJoin);
+                              LookupOuterJoinWithExprOperator &lookupOuterJoinWithExprOperatorFactory,
+                              bool isNeedOuterJoin);
     ~LookupJoinWrapperOperator() override;
     int32_t AddInput(omniruntime::vec::VectorBatch *vecBatch) override;
     int32_t GetOutput(omniruntime::vec::VectorBatch **outputVecBatch) override;
@@ -58,7 +74,7 @@ private:
     bool isNeedOuterJoin;
 };
 
-}
-}
+} // namespace op
+} // namespace omniruntime
 
 #endif

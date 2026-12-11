@@ -1,6 +1,16 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2020-2021. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
  */
+
 #ifndef __UNION_H__
 #define __UNION_H__
 
@@ -20,7 +30,7 @@ public:
     ~UnionOperatorFactory() override;
 
     static UnionOperatorFactory *CreateUnionOperatorFactory(const type::DataTypes &sourceTypesField,
-        int32_t sourceTypesCountField, bool distinct);
+                                                            int32_t sourceTypesCountField, bool distinct);
 
     static UnionOperatorFactory *CreateUnionOperatorFactory(std::shared_ptr<const UnionNode> planNode);
 
@@ -44,7 +54,7 @@ public:
 
     OmniStatus Close() override;
 
-    BlockingReason IsBlocked(ContinueFuture* future) override;
+    BlockingReason IsBlocked(ContinueFuture *future) override;
 
     void noMoreInput() override
     {
@@ -69,10 +79,7 @@ public:
 
     ~UnionBuildOperator() override = default;
 
-    int32_t AddInput(omniruntime::vec::VectorBatch *vecBatch) override
-    {
-        return unionOperator->AddInput(vecBatch);
-    }
+    int32_t AddInput(omniruntime::vec::VectorBatch *vecBatch) override { return unionOperator->AddInput(vecBatch); }
 
     int32_t GetOutput(omniruntime::vec::VectorBatch **outputVecBatch) override
     {
@@ -91,7 +98,7 @@ public:
 private:
     std::shared_ptr<Operator> unionOperator;
 };
-}
-}
+} // namespace op
+} // namespace omniruntime
 
 #endif // __UNION_H__

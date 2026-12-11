@@ -1,5 +1,17 @@
 /*
- * @Copyright: Copyright (c) Huawei Technologies Co., Ltd. 2025-2025. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ */
+
+/*
  * @Description: hash util implementations
  */
 
@@ -10,7 +22,6 @@
 #include "vector/unsafe_vector.h"
 #include <cstdint>
 #include <arm_neon.h>
-
 
 namespace omniruntime::op {
 static const uint32_t MM3_C1 = 0xcc9e2d51;
@@ -43,10 +54,7 @@ static const uint32_t REVERSE_AND_D = 0xff000000;
 
 static const uint32_t STEP_FOUR = 4;
 
-uint32_t inline RotateLeft(uint32_t i, uint32_t distance)
-{
-    return (i << distance) | (i >> (MM3_BITS_INT - distance));
-}
+uint32_t inline RotateLeft(uint32_t i, uint32_t distance) { return (i << distance) | (i >> (MM3_BITS_INT - distance)); }
 
 uint32_t inline MixK1(uint32_t k1)
 {
@@ -165,40 +173,39 @@ uint32x4_t inline Fmix_Neon(uint32x4_t h1, uint32x4_t length)
     return h1;
 }
 
-static void NeonInt(omniruntime::vec::Vector<int32_t>* currentCol, std::vector<uint32_t> &partitionIds)
+static void NeonInt(omniruntime::vec::Vector<int32_t> *currentCol, std::vector<uint32_t> &partitionIds)
 {
     auto value_ptr = omniruntime::vec::unsafe::UnsafeVector::GetRawValues(currentCol);
     uint32_t rowCount = partitionIds.size();
-    int32_t *partition_ptr = reinterpret_cast<int32_t*>(partitionIds.data());
+    int32_t *partition_ptr = reinterpret_cast<int32_t *>(partitionIds.data());
     uint32x4_t vMM3_SIZE_INT = vdupq_n_u32(MM3_SIZE_INT);
     uint32_t row = 0;
     for (; row + STEP_FOUR < rowCount; row += STEP_FOUR) {
-        uint32x4_t value = vld1q_u32(reinterpret_cast<uint32_t*>(value_ptr + row));
+        uint32x4_t value = vld1q_u32(reinterpret_cast<uint32_t *>(value_ptr + row));
         value = MixK1_Neon(value);
-        uint32x4_t vseed = vld1q_u32(reinterpret_cast<uint32_t*>(partition_ptr + row));
+        uint32x4_t vseed = vld1q_u32(reinterpret_cast<uint32_t *>(partition_ptr + row));
         vseed = MixH1_Neon(vseed, value);
         vseed = Fmix_Neon(vseed, vMM3_SIZE_INT);
         vst1q_s32(partition_ptr + row, vreinterpretq_s32_u32(vseed));
     }
-    for (; row<rowCount; row++) {
-        partitionIds[row] = static_cast<int32_t>(
-            HashInt(static_cast<uint32_t>(currentCol->GetValue(row)), partitionIds[row])
-        );
+    for (; row < rowCount; row++) {
+        partitionIds[row] =
+            static_cast<int32_t>(HashInt(static_cast<uint32_t>(currentCol->GetValue(row)), partitionIds[row]));
     }
 }
 
-static void NeonLong(omniruntime::vec::Vector<int64_t>* currentCol, std::vector<uint32_t> &partitionIds)
+static void NeonLong(omniruntime::vec::Vector<int64_t> *currentCol, std::vector<uint32_t> &partitionIds)
 {
     auto value_ptr = omniruntime::vec::unsafe::UnsafeVector::GetRawValues(currentCol);
     uint32_t rowCount = partitionIds.size();
-    uint32_t *partition_ptr = reinterpret_cast<uint32_t*>(partitionIds.data());
+    uint32_t *partition_ptr = reinterpret_cast<uint32_t *>(partitionIds.data());
     uint32x4_t vMM3_SIZE_LONG = vdupq_n_u32(MM3_SIZE_LONG);
     uint32_t row = 0;
     for (; row + STEP_FOUR < rowCount; row += STEP_FOUR) {
-        uint32x4x2_t value = vld2q_u32(reinterpret_cast<uint32_t*>(value_ptr + row));
+        uint32x4x2_t value = vld2q_u32(reinterpret_cast<uint32_t *>(value_ptr + row));
         uint32x4_t vlow = value.val[0];
         uint32x4_t vhigh = value.val[1];
-        uint32x4_t vseed = vld1q_u32(reinterpret_cast<uint32_t*>(partition_ptr + row));
+        uint32x4_t vseed = vld1q_u32(reinterpret_cast<uint32_t *>(partition_ptr + row));
         uint32x4_t k1 = MixK1_Neon(vlow);
         uint32x4_t h1 = MixH1_Neon(vseed, k1);
         k1 = MixK1_Neon(vhigh);
@@ -206,28 +213,25 @@ static void NeonLong(omniruntime::vec::Vector<int64_t>* currentCol, std::vector<
         vseed = Fmix_Neon(h1, vMM3_SIZE_LONG);
         vst1q_u32(partition_ptr + row, vseed);
     }
-    for (; row<rowCount; row++) {
-        partitionIds[row] = static_cast<int32_t>(
-            HashLong(static_cast<uint64_t>(currentCol->GetValue(row)), partitionIds[row])
-        );
+    for (; row < rowCount; row++) {
+        partitionIds[row] =
+            static_cast<int32_t>(HashLong(static_cast<uint64_t>(currentCol->GetValue(row)), partitionIds[row]));
     }
 }
 
-static void Mm3Int(omniruntime::vec::BaseVector* vec, int32_t &rowCount, std::vector<uint32_t> &partitionIds)
+static void Mm3Int(omniruntime::vec::BaseVector *vec, int32_t &rowCount, std::vector<uint32_t> &partitionIds)
 {
     if (vec->GetEncoding() == vec::OMNI_DICTIONARY) {
         auto currentCol = reinterpret_cast<vec::Vector<vec::DictionaryContainer<int32_t>> *>(vec);
         if (UNLIKELY(currentCol->HasNull())) {
             for (auto row = 0; row < rowCount; row++) {
                 if (!currentCol->IsNull(row)) {
-                    partitionIds[row] = HashInt(
-                        static_cast<uint32_t>(currentCol->GetValue(row)), partitionIds[row]);
+                    partitionIds[row] = HashInt(static_cast<uint32_t>(currentCol->GetValue(row)), partitionIds[row]);
                 }
             }
         } else {
             for (auto row = 0; row < rowCount; row++) {
-                partitionIds[row] = HashInt(
-                    static_cast<uint32_t>(currentCol->GetValue(row)), partitionIds[row]);
+                partitionIds[row] = HashInt(static_cast<uint32_t>(currentCol->GetValue(row)), partitionIds[row]);
             }
         }
     } else {
@@ -235,8 +239,7 @@ static void Mm3Int(omniruntime::vec::BaseVector* vec, int32_t &rowCount, std::ve
         if (UNLIKELY(currentCol->HasNull())) {
             for (auto row = 0; row < rowCount; row++) {
                 if (!currentCol->IsNull(row)) {
-                    partitionIds[row] = HashInt(
-                        static_cast<uint32_t>(currentCol->GetValue(row)), partitionIds[row]);
+                    partitionIds[row] = HashInt(static_cast<uint32_t>(currentCol->GetValue(row)), partitionIds[row]);
                 }
             }
         } else {
@@ -245,21 +248,19 @@ static void Mm3Int(omniruntime::vec::BaseVector* vec, int32_t &rowCount, std::ve
     }
 }
 
-static void Mm3Long(omniruntime::vec::BaseVector* vec, int32_t &rowCount, std::vector<uint32_t> &partitionIds)
+static void Mm3Long(omniruntime::vec::BaseVector *vec, int32_t &rowCount, std::vector<uint32_t> &partitionIds)
 {
     if (vec->GetEncoding() == vec::OMNI_DICTIONARY) {
         auto currentCol = reinterpret_cast<vec::Vector<vec::DictionaryContainer<int64_t>> *>(vec);
         if (UNLIKELY(currentCol->HasNull())) {
             for (auto row = 0; row < rowCount; row++) {
                 if (!currentCol->IsNull(row)) {
-                    partitionIds[row] = HashLong(
-                        static_cast<uint64_t>(currentCol->GetValue(row)), partitionIds[row]);
+                    partitionIds[row] = HashLong(static_cast<uint64_t>(currentCol->GetValue(row)), partitionIds[row]);
                 }
             }
         } else {
             for (auto row = 0; row < rowCount; row++) {
-                partitionIds[row] = HashLong(
-                    static_cast<uint64_t>(currentCol->GetValue(row)), partitionIds[row]);
+                partitionIds[row] = HashLong(static_cast<uint64_t>(currentCol->GetValue(row)), partitionIds[row]);
             }
         }
     } else {
@@ -267,8 +268,7 @@ static void Mm3Long(omniruntime::vec::BaseVector* vec, int32_t &rowCount, std::v
         if (UNLIKELY(currentCol->HasNull())) {
             for (auto row = 0; row < rowCount; row++) {
                 if (!currentCol->IsNull(row)) {
-                    partitionIds[row] = HashLong(
-                        static_cast<uint64_t>(currentCol->GetValue(row)), partitionIds[row]);
+                    partitionIds[row] = HashLong(static_cast<uint64_t>(currentCol->GetValue(row)), partitionIds[row]);
                 }
             }
         } else {
@@ -277,7 +277,7 @@ static void Mm3Long(omniruntime::vec::BaseVector* vec, int32_t &rowCount, std::v
     }
 }
 
-static void Mm3String(omniruntime::vec::BaseVector* vec, int32_t &rowCount, std::vector<uint32_t> &partitionIds)
+static void Mm3String(omniruntime::vec::BaseVector *vec, int32_t &rowCount, std::vector<uint32_t> &partitionIds)
 {
     if (vec->GetEncoding() == vec::OMNI_DICTIONARY) {
         auto currentCol = reinterpret_cast<vec::Vector<vec::DictionaryContainer<std::string_view>> *>(vec);
@@ -285,15 +285,14 @@ static void Mm3String(omniruntime::vec::BaseVector* vec, int32_t &rowCount, std:
             for (auto row = 0; row < rowCount; row++) {
                 if (!currentCol->IsNull(row)) {
                     std::string_view value = currentCol->GetValue(row);
-                    partitionIds[row] = HashUnsafeBytes(
-                        const_cast<char *>(value.data()), value.size(), partitionIds[row]);
+                    partitionIds[row] =
+                        HashUnsafeBytes(const_cast<char *>(value.data()), value.size(), partitionIds[row]);
                 }
             }
         } else {
             for (auto row = 0; row < rowCount; row++) {
                 std::string_view value = currentCol->GetValue(row);
-                partitionIds[row] = HashUnsafeBytes(
-                    const_cast<char *>(value.data()), value.size(), partitionIds[row]);
+                partitionIds[row] = HashUnsafeBytes(const_cast<char *>(value.data()), value.size(), partitionIds[row]);
             }
         }
     } else {
@@ -302,21 +301,20 @@ static void Mm3String(omniruntime::vec::BaseVector* vec, int32_t &rowCount, std:
             for (auto row = 0; row < rowCount; row++) {
                 if (!currentCol->IsNull(row)) {
                     std::string_view value = currentCol->GetValue(row);
-                    partitionIds[row] = HashUnsafeBytes(
-                        const_cast<char *>(value.data()), value.size(), partitionIds[row]);
+                    partitionIds[row] =
+                        HashUnsafeBytes(const_cast<char *>(value.data()), value.size(), partitionIds[row]);
                 }
             }
         } else {
             for (auto row = 0; row < rowCount; row++) {
                 std::string_view value = currentCol->GetValue(row);
-                partitionIds[row] = HashUnsafeBytes(
-                    const_cast<char *>(value.data()), value.size(), partitionIds[row]);
+                partitionIds[row] = HashUnsafeBytes(const_cast<char *>(value.data()), value.size(), partitionIds[row]);
             }
         }
     }
 }
 
-static void Mm3Decimal128(omniruntime::vec::BaseVector* vec, int32_t &rowCount, std::vector<uint32_t> &partitionIds)
+static void Mm3Decimal128(omniruntime::vec::BaseVector *vec, int32_t &rowCount, std::vector<uint32_t> &partitionIds)
 {
     if (vec->GetEncoding() == vec::OMNI_DICTIONARY) {
         auto currentCol = reinterpret_cast<vec::Vector<vec::DictionaryContainer<type::Decimal128>> *>(vec);
@@ -325,10 +323,9 @@ static void Mm3Decimal128(omniruntime::vec::BaseVector* vec, int32_t &rowCount, 
                 if (!currentCol->IsNull(row)) {
                     int32_t byteLen = 0;
                     auto val = currentCol->GetValue(row);
-                    auto bytes = omniruntime::type::Decimal128Utils::Decimal128ToBytes(
-                        val.HighBits(), val.LowBits(), byteLen);
-                    partitionIds[row] = HashUnsafeBytes(
-                        reinterpret_cast<char *>(bytes), byteLen, partitionIds[row]);
+                    auto bytes =
+                        omniruntime::type::Decimal128Utils::Decimal128ToBytes(val.HighBits(), val.LowBits(), byteLen);
+                    partitionIds[row] = HashUnsafeBytes(reinterpret_cast<char *>(bytes), byteLen, partitionIds[row]);
                     delete[] bytes;
                 }
             }
@@ -336,10 +333,9 @@ static void Mm3Decimal128(omniruntime::vec::BaseVector* vec, int32_t &rowCount, 
             for (auto row = 0; row < rowCount; row++) {
                 int32_t byteLen = 0;
                 auto val = currentCol->GetValue(row);
-                auto bytes = omniruntime::type::Decimal128Utils::Decimal128ToBytes(
-                    val.HighBits(), val.LowBits(), byteLen);
-                partitionIds[row] = HashUnsafeBytes(
-                    reinterpret_cast<char *>(bytes), byteLen, partitionIds[row]);
+                auto bytes =
+                    omniruntime::type::Decimal128Utils::Decimal128ToBytes(val.HighBits(), val.LowBits(), byteLen);
+                partitionIds[row] = HashUnsafeBytes(reinterpret_cast<char *>(bytes), byteLen, partitionIds[row]);
                 delete[] bytes;
             }
         }
@@ -350,10 +346,9 @@ static void Mm3Decimal128(omniruntime::vec::BaseVector* vec, int32_t &rowCount, 
                 if (!currentCol->IsNull(row)) {
                     int32_t byteLen = 0;
                     auto val = currentCol->GetValue(row);
-                    auto bytes = omniruntime::type::Decimal128Utils::Decimal128ToBytes(
-                        val.HighBits(), val.LowBits(), byteLen);
-                    partitionIds[row] = HashUnsafeBytes(
-                        reinterpret_cast<char *>(bytes), byteLen, partitionIds[row]);
+                    auto bytes =
+                        omniruntime::type::Decimal128Utils::Decimal128ToBytes(val.HighBits(), val.LowBits(), byteLen);
+                    partitionIds[row] = HashUnsafeBytes(reinterpret_cast<char *>(bytes), byteLen, partitionIds[row]);
                     delete[] bytes;
                 }
             }
@@ -361,33 +356,28 @@ static void Mm3Decimal128(omniruntime::vec::BaseVector* vec, int32_t &rowCount, 
             for (auto row = 0; row < rowCount; row++) {
                 int32_t byteLen = 0;
                 auto val = currentCol->GetValue(row);
-                auto bytes = omniruntime::type::Decimal128Utils::Decimal128ToBytes(
-                    val.HighBits(), val.LowBits(), byteLen);
-                partitionIds[row] = HashUnsafeBytes(
-                    reinterpret_cast<char *>(bytes), byteLen, partitionIds[row]);
+                auto bytes =
+                    omniruntime::type::Decimal128Utils::Decimal128ToBytes(val.HighBits(), val.LowBits(), byteLen);
+                partitionIds[row] = HashUnsafeBytes(reinterpret_cast<char *>(bytes), byteLen, partitionIds[row]);
                 delete[] bytes;
             }
         }
     }
 }
 
-static void Mm3Boolean(omniruntime::vec::BaseVector* vec, int32_t &rowCount, std::vector<uint32_t> &partitionIds)
+static void Mm3Boolean(omniruntime::vec::BaseVector *vec, int32_t &rowCount, std::vector<uint32_t> &partitionIds)
 {
     if (vec->GetEncoding() == vec::OMNI_DICTIONARY) {
         auto currentCol = reinterpret_cast<vec::Vector<vec::DictionaryContainer<bool>> *>(vec);
         if (UNLIKELY(currentCol->HasNull())) {
             for (auto row = 0; row < rowCount; row++) {
                 if (!currentCol->IsNull(row)) {
-                    partitionIds[row] = HashInt(
-                        currentCol->GetValue(row) ? 1 : 0,
-                        partitionIds[row]);
+                    partitionIds[row] = HashInt(currentCol->GetValue(row) ? 1 : 0, partitionIds[row]);
                 }
             }
         } else {
             for (auto row = 0; row < rowCount; row++) {
-                partitionIds[row] = HashInt(
-                    currentCol->GetValue(row) ? 1 : 0,
-                    partitionIds[row]);
+                partitionIds[row] = HashInt(currentCol->GetValue(row) ? 1 : 0, partitionIds[row]);
             }
         }
     } else {
@@ -395,16 +385,12 @@ static void Mm3Boolean(omniruntime::vec::BaseVector* vec, int32_t &rowCount, std
         if (UNLIKELY(currentCol->HasNull())) {
             for (auto row = 0; row < rowCount; row++) {
                 if (!currentCol->IsNull(row)) {
-                    partitionIds[row] = HashInt(
-                        currentCol->GetValue(row) ? 1 : 0,
-                        partitionIds[row]);
+                    partitionIds[row] = HashInt(currentCol->GetValue(row) ? 1 : 0, partitionIds[row]);
                 }
             }
         } else {
             for (auto row = 0; row < rowCount; row++) {
-                partitionIds[row] = HashInt(
-                    currentCol->GetValue(row) ? 1 : 0,
-                    partitionIds[row]);
+                partitionIds[row] = HashInt(currentCol->GetValue(row) ? 1 : 0, partitionIds[row]);
             }
         }
     }
@@ -419,5 +405,5 @@ static int32_t Pmod(int32_t x, int32_t y)
     return r;
 }
 
-}
+} // namespace omniruntime::op
 #endif // OMNI_RUNTIME_MM3_UTIL_H

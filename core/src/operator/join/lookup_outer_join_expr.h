@@ -1,5 +1,17 @@
 /*
- * @Copyright: Copyright (c) Huawei Technologies Co., Ltd. 2022-2022. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ */
+
+/*
  * @Description: lookup outer join implementations
  */
 
@@ -22,17 +34,21 @@ public:
         const type::DataTypes &probeTypes, int32_t *probeOutputCols, int32_t probeOutputColsCount,
         const std::vector<omniruntime::expressions::Expr *> &probeHashKeys, int32_t probeHashKeysCount,
         int32_t *buildOutputCols, const type::DataTypes &buildOutputTypes, int64_t hashBuilderFactoryAddr);
-    static LookupOuterJoinWithExprOperatorFactory *CreateLookupOuterJoinWithExprOperatorFactory(
-        std::shared_ptr<const HashJoinNode> planNode,
-        HashBuilderWithExprOperatorFactory* hashBuilderOperatorFactory, const config::QueryConfig& queryConfig);
+    static LookupOuterJoinWithExprOperatorFactory *
+    CreateLookupOuterJoinWithExprOperatorFactory(std::shared_ptr<const HashJoinNode> planNode,
+                                                 HashBuilderWithExprOperatorFactory *hashBuilderOperatorFactory,
+                                                 const config::QueryConfig &queryConfig);
     LookupOuterJoinWithExprOperatorFactory(const type::DataTypes &probeTypes, int32_t *probeOutputCols,
-        int32_t probeOutputColsCount, const std::vector<omniruntime::expressions::Expr *> &probeHashKeys,
-        int32_t probeHashKeysCount, int32_t *buildOutputCols, const type::DataTypes &buildOutputTypes,
-        int64_t hashBuilderFactoryAddr);
+                                           int32_t probeOutputColsCount,
+                                           const std::vector<omniruntime::expressions::Expr *> &probeHashKeys,
+                                           int32_t probeHashKeysCount, int32_t *buildOutputCols,
+                                           const type::DataTypes &buildOutputTypes, int64_t hashBuilderFactoryAddr);
     LookupOuterJoinWithExprOperatorFactory(const type::DataTypes &probeTypes, int32_t *probeOutputCols,
-        int32_t probeOutputColsCount, const std::vector<omniruntime::expressions::Expr *> &probeHashKeys,
-        int32_t probeHashKeysCount, int32_t *buildOutputCols, const type::DataTypes &buildOutputTypes,
-        int64_t hashBuilderFactoryAddr, BuildSide buildSide);
+                                           int32_t probeOutputColsCount,
+                                           const std::vector<omniruntime::expressions::Expr *> &probeHashKeys,
+                                           int32_t probeHashKeysCount, int32_t *buildOutputCols,
+                                           const type::DataTypes &buildOutputTypes, int64_t hashBuilderFactoryAddr,
+                                           BuildSide buildSide);
     ~LookupOuterJoinWithExprOperatorFactory() override;
     Operator *CreateOperator() override;
 
@@ -66,7 +82,7 @@ public:
 private:
     LookupOuterJoinOperator *lookupOuterJoinOperator;
 };
-}
-}
+} // namespace op
+} // namespace omniruntime
 
 #endif // __LOOKUP_OUTER_JOIN_EXPR_H__

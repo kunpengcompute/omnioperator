@@ -1,17 +1,35 @@
-// Copyright 2023 Google LLC
-// SPDX-License-Identifier: Apache-2.0
-//
-// Licensed under the Apache License, Version 2.0 (the "License");
-// you may not use this file except in compliance with the License.
-// You may obtain a copy of the License at
-//
-//      http://www.apache.org/licenses/LICENSE-2.0
-//
-// Unless required by applicable law or agreed to in writing, software
-// distributed under the License is distributed on an "AS IS" BASIS,
-// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-// See the License for the specific language governing permissions and
-// limitations under the License.
+/*
+ * Copyright (c) 2024 Huawei Technologies Co., Ltd. All rights reserved.
+ * The OmniOperator contributions to this file are licensed under Mulan PSL v2.
+ * You can use these contributions according to the terms and conditions of the
+ * Mulan PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ *
+ * This file has been modified for OmniOperator.
+ * The following third-party notices and license terms apply to the
+ * corresponding third-party portions.
+ *
+ * Copyright 2023 Google LLC
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 #ifndef OMNI_INSIDE_INL_H
 #define OMNI_INSIDE_INL_H
 
@@ -40,19 +58,16 @@ template <class D> struct Vec4 {
 };
 
 // D arg is unused but allows deducing D.
-template <class D> OMNI_API Vec2<D> Create2(D /* tag */, VFromD<D> v0, VFromD<D> v1)
-{
-    return Vec2<D>{ v0, v1 };
-}
+template <class D> OMNI_API Vec2<D> Create2(D /* tag */, VFromD<D> v0, VFromD<D> v1) { return Vec2<D>{v0, v1}; }
 
 template <class D> OMNI_API Vec3<D> Create3(D /* tag */, VFromD<D> v0, VFromD<D> v1, VFromD<D> v2)
 {
-    return Vec3<D>{ v0, v1, v2 };
+    return Vec3<D>{v0, v1, v2};
 }
 
 template <class D> OMNI_API Vec4<D> Create4(D /* tag */, VFromD<D> v0, VFromD<D> v1, VFromD<D> v2, VFromD<D> v3)
 {
-    return Vec4<D>{ v0, v1, v2, v3 };
+    return Vec4<D>{v0, v1, v2, v3};
 }
 
 template <size_t kIndex, class D> OMNI_API VFromD<D> Get2(Vec2<D> tuple)
@@ -128,7 +143,7 @@ template <class V, OMNI_IF_UI8(TFromV<V>)> OMNI_API V Rol(V a, V b)
     const RebindToSigned<decltype(d)> di;
     const RebindToUnsigned<decltype(d)> du;
 
-    const auto shift_amt_mask = Set(du, uint8_t{ 7 });
+    const auto shift_amt_mask = Set(du, uint8_t{7});
     const auto shl_amt = And(BitCast(du, b), shift_amt_mask);
     const auto shr_amt = And(BitCast(du, Neg(BitCast(di, b))), shift_amt_mask);
 
@@ -142,7 +157,7 @@ template <class V, OMNI_IF_UI8(TFromV<V>)> OMNI_API V Ror(V a, V b)
     const RebindToSigned<decltype(d)> di;
     const RebindToUnsigned<decltype(d)> du;
 
-    const auto shift_amt_mask = Set(du, uint8_t{ 7 });
+    const auto shift_amt_mask = Set(du, uint8_t{7});
     const auto shr_amt = And(BitCast(du, b), shift_amt_mask);
     const auto shl_amt = And(BitCast(du, Neg(BitCast(di, b))), shift_amt_mask);
 
@@ -165,7 +180,7 @@ template <class V, OMNI_IF_UI16(TFromV<V>)> OMNI_API V Rol(V a, V b)
     const RebindToSigned<decltype(d)> di;
     const RebindToUnsigned<decltype(d)> du;
 
-    const auto shift_amt_mask = Set(du, uint16_t{ 15 });
+    const auto shift_amt_mask = Set(du, uint16_t{15});
     const auto shl_amt = And(BitCast(du, b), shift_amt_mask);
     const auto shr_amt = And(BitCast(du, Neg(BitCast(di, b))), shift_amt_mask);
 
@@ -179,7 +194,7 @@ template <class V, OMNI_IF_UI16(TFromV<V>)> OMNI_API V Ror(V a, V b)
     const RebindToSigned<decltype(d)> di;
     const RebindToUnsigned<decltype(d)> du;
 
-    const auto shift_amt_mask = Set(du, uint16_t{ 15 });
+    const auto shift_amt_mask = Set(du, uint16_t{15});
     const auto shr_amt = And(BitCast(du, b), shift_amt_mask);
     const auto shl_amt = And(BitCast(du, Neg(BitCast(di, b))), shift_amt_mask);
 
@@ -202,7 +217,7 @@ template <class V, OMNI_IF_UI32(TFromV<V>)> OMNI_API V Rol(V a, V b)
     const RebindToSigned<decltype(d)> di;
     const RebindToUnsigned<decltype(d)> du;
 
-    const auto shift_amt_mask = Set(du, uint32_t{ 31 });
+    const auto shift_amt_mask = Set(du, uint32_t{31});
     const auto shl_amt = And(BitCast(du, b), shift_amt_mask);
     const auto shr_amt = And(BitCast(du, Neg(BitCast(di, b))), shift_amt_mask);
 
@@ -216,7 +231,7 @@ template <class V, OMNI_IF_UI32(TFromV<V>)> OMNI_API V Ror(V a, V b)
     const RebindToSigned<decltype(d)> di;
     const RebindToUnsigned<decltype(d)> du;
 
-    const auto shift_amt_mask = Set(du, uint32_t{ 31 });
+    const auto shift_amt_mask = Set(du, uint32_t{31});
     const auto shr_amt = And(BitCast(du, b), shift_amt_mask);
     const auto shl_amt = And(BitCast(du, Neg(BitCast(di, b))), shift_amt_mask);
 
@@ -232,7 +247,7 @@ template <class V, OMNI_IF_UI64(TFromV<V>)> OMNI_API V Rol(V a, V b)
     const RebindToSigned<decltype(d)> di;
     const RebindToUnsigned<decltype(d)> du;
 
-    const auto shift_amt_mask = Set(du, uint64_t{ 63 });
+    const auto shift_amt_mask = Set(du, uint64_t{63});
     const auto shl_amt = And(BitCast(du, b), shift_amt_mask);
     const auto shr_amt = And(BitCast(du, Neg(BitCast(di, b))), shift_amt_mask);
 
@@ -246,7 +261,7 @@ template <class V, OMNI_IF_UI64(TFromV<V>)> OMNI_API V Ror(V a, V b)
     const RebindToSigned<decltype(d)> di;
     const RebindToUnsigned<decltype(d)> du;
 
-    const auto shift_amt_mask = Set(du, uint64_t{ 63 });
+    const auto shift_amt_mask = Set(du, uint64_t{63});
     const auto shr_amt = And(BitCast(du, b), shift_amt_mask);
     const auto shl_amt = And(BitCast(du, Neg(BitCast(di, b))), shift_amt_mask);
 
@@ -405,7 +420,8 @@ namespace detail {
 // Signed to signed PromoteEvenTo/PromoteOddTo
 template <size_t kToLaneSize, class D, class V>
 OMNI_INLINE VFromD<D> PromoteEvenTo(simd::SignedTag /* to_type_tag */,
-    simd::SizeTag<kToLaneSize> /* to_lane_size_tag */, simd::SignedTag /* from_type_tag */, D d_to, V v)
+                                    simd::SizeTag<kToLaneSize> /* to_lane_size_tag */,
+                                    simd::SignedTag /* from_type_tag */, D d_to, V v)
 {
 #if OMNI_TARGET_IS_SVE
     // The intrinsic expects the wide lane type.
@@ -431,7 +447,8 @@ OMNI_INLINE VFromD<D> PromoteEvenTo(simd::SignedTag /* to_type_tag */,
 // Unsigned to unsigned PromoteEvenTo/PromoteOddTo
 template <size_t kToLaneSize, class D, class V>
 OMNI_INLINE VFromD<D> PromoteEvenTo(simd::UnsignedTag /* to_type_tag */,
-    simd::SizeTag<kToLaneSize> /* to_lane_size_tag */, simd::UnsignedTag /* from_type_tag */, D d_to, V v)
+                                    simd::SizeTag<kToLaneSize> /* to_lane_size_tag */,
+                                    simd::UnsignedTag /* from_type_tag */, D d_to, V v)
 {
 #if OMNI_TARGET_IS_SVE
     // The intrinsic expects the wide lane type.
@@ -458,7 +475,7 @@ OMNI_INLINE VFromD<D> PromoteEvenTo(simd::UnsignedTag /* to_type_tag */,
 
 template <size_t kToLaneSize, class D, class V>
 OMNI_INLINE VFromD<D> PromoteOddTo(simd::SignedTag /* to_type_tag */, simd::SizeTag<kToLaneSize> /* to_lane_size_tag */,
-    simd::SignedTag /* from_type_tag */, D d_to, V v)
+                                   simd::SignedTag /* from_type_tag */, D d_to, V v)
 {
 #if OMNI_IS_LITTLE_ENDIAN
     // On little-endian targets, the bits of the odd source lanes are already in
@@ -477,7 +494,8 @@ OMNI_INLINE VFromD<D> PromoteOddTo(simd::SignedTag /* to_type_tag */, simd::Size
 
 template <size_t kToLaneSize, class D, class V>
 OMNI_INLINE VFromD<D> PromoteOddTo(simd::UnsignedTag /* to_type_tag */,
-    simd::SizeTag<kToLaneSize> /* to_lane_size_tag */, simd::UnsignedTag /* from_type_tag */, D d_to, V v)
+                                   simd::SizeTag<kToLaneSize> /* to_lane_size_tag */,
+                                   simd::UnsignedTag /* from_type_tag */, D d_to, V v)
 {
 #if OMNI_IS_LITTLE_ENDIAN
     // On little-endian targets, need to shift each lane of the bitcasted vector
@@ -501,20 +519,21 @@ OMNI_INLINE VFromD<D> PromoteOddTo(simd::UnsignedTag /* to_type_tag */,
 // followed by BitCast to signed
 template <size_t kToLaneSize, class D, class V>
 OMNI_INLINE VFromD<D> PromoteEvenTo(simd::SignedTag /* to_type_tag */,
-    simd::SizeTag<kToLaneSize> /* to_lane_size_tag */, simd::UnsignedTag /* from_type_tag */, D d_to, V v)
+                                    simd::SizeTag<kToLaneSize> /* to_lane_size_tag */,
+                                    simd::UnsignedTag /* from_type_tag */, D d_to, V v)
 {
     const RebindToUnsigned<decltype(d_to)> du_to;
     return BitCast(d_to,
-        PromoteEvenTo(simd::UnsignedTag(), simd::SizeTag<kToLaneSize>(), simd::UnsignedTag(), du_to, v));
+                   PromoteEvenTo(simd::UnsignedTag(), simd::SizeTag<kToLaneSize>(), simd::UnsignedTag(), du_to, v));
 }
 
 template <size_t kToLaneSize, class D, class V>
 OMNI_INLINE VFromD<D> PromoteOddTo(simd::SignedTag /* to_type_tag */, simd::SizeTag<kToLaneSize> /* to_lane_size_tag */,
-    simd::UnsignedTag /* from_type_tag */, D d_to, V v)
+                                   simd::UnsignedTag /* from_type_tag */, D d_to, V v)
 {
     const RebindToUnsigned<decltype(d_to)> du_to;
     return BitCast(d_to,
-        PromoteOddTo(simd::UnsignedTag(), simd::SizeTag<kToLaneSize>(), simd::UnsignedTag(), du_to, v));
+                   PromoteOddTo(simd::UnsignedTag(), simd::SizeTag<kToLaneSize>(), simd::UnsignedTag(), du_to, v));
 }
 
 // BF16->F32 PromoteEvenTo
@@ -528,9 +547,9 @@ OMNI_INLINE VFromD<D> PromoteOddTo(simd::SignedTag /* to_type_tag */, simd::Size
 // The BF16->F32 PromoteEvenTo overload is only enabled if VBF16 is considered
 // to be a bfloat16_t vector.
 template <class FromTypeTag, class DF32, class VBF16, class VBF16_2 = VFromD<Repartition<bfloat16_t, DF32>>,
-    simd::EnableIf<IsSame<TFromV<VBF16>, TFromV<VBF16_2>>()> * = nullptr>
+          simd::EnableIf<IsSame<TFromV<VBF16>, TFromV<VBF16_2>>()> * = nullptr>
 OMNI_INLINE VFromD<DF32> PromoteEvenTo(simd::FloatTag /* to_type_tag */, simd::SizeTag<4> /* to_lane_size_tag */,
-    FromTypeTag /* from_type_tag */, DF32 d_to, VBF16 v)
+                                       FromTypeTag /* from_type_tag */, DF32 d_to, VBF16 v)
 {
     const RebindToUnsigned<decltype(d_to)> du_to;
 #if OMNI_IS_LITTLE_ENDIAN
@@ -543,7 +562,7 @@ OMNI_INLINE VFromD<DF32> PromoteEvenTo(simd::FloatTag /* to_type_tag */, simd::S
 
     // Need to simply zero out the lower 16 bits of each lane of the bitcasted
     // vector.
-    return BitCast(d_to, And(BitCast(du_to, v), Set(du_to, uint32_t{ 0xFFFF0000u })));
+    return BitCast(d_to, And(BitCast(du_to, v), Set(du_to, uint32_t{0xFFFF0000u})));
 #endif
 }
 
@@ -558,9 +577,9 @@ OMNI_INLINE VFromD<DF32> PromoteEvenTo(simd::FloatTag /* to_type_tag */, simd::S
 // The BF16->F32 PromoteEvenTo overload is only enabled if VBF16 is considered
 // to be a bfloat16_t vector.
 template <class FromTypeTag, class DF32, class VBF16, class VBF16_2 = VFromD<Repartition<bfloat16_t, DF32>>,
-    simd::EnableIf<IsSame<TFromV<VBF16>, TFromV<VBF16_2>>()> * = nullptr>
+          simd::EnableIf<IsSame<TFromV<VBF16>, TFromV<VBF16_2>>()> * = nullptr>
 OMNI_INLINE VFromD<DF32> PromoteOddTo(simd::FloatTag /* to_type_tag */, simd::SizeTag<4> /* to_lane_size_tag */,
-    FromTypeTag /* from_type_tag */, DF32 d_to, VBF16 v)
+                                      FromTypeTag /* from_type_tag */, DF32 d_to, VBF16 v)
 {
     const RebindToUnsigned<decltype(d_to)> du_to;
 #if OMNI_IS_LITTLE_ENDIAN
@@ -569,7 +588,7 @@ OMNI_INLINE VFromD<DF32> PromoteOddTo(simd::FloatTag /* to_type_tag */, simd::Si
 
     // Need to simply zero out the lower 16 bits of each lane of the bitcasted
     // vector.
-    return BitCast(d_to, And(BitCast(du_to, v), Set(du_to, uint32_t{ 0xFFFF0000u })));
+    return BitCast(d_to, And(BitCast(du_to, v), Set(du_to, uint32_t{0xFFFF0000u})));
 #else
     // On big-endian platforms, need to shift left each lane of the bitcasted
     // vector by 16 bits.
@@ -580,14 +599,14 @@ OMNI_INLINE VFromD<DF32> PromoteOddTo(simd::FloatTag /* to_type_tag */, simd::Si
 // Default PromoteEvenTo/PromoteOddTo implementations
 template <class ToTypeTag, size_t kToLaneSize, class FromTypeTag, class D, class V, OMNI_IF_LANES_D(D, 1)>
 OMNI_INLINE VFromD<D> PromoteEvenTo(ToTypeTag /* to_type_tag */, simd::SizeTag<kToLaneSize> /* to_lane_size_tag */,
-    FromTypeTag /* from_type_tag */, D d_to, V v)
+                                    FromTypeTag /* from_type_tag */, D d_to, V v)
 {
     return PromoteLowerTo(d_to, v);
 }
 
 template <class ToTypeTag, size_t kToLaneSize, class FromTypeTag, class D, class V, OMNI_IF_LANES_GT_D(D, 1)>
 OMNI_INLINE VFromD<D> PromoteEvenTo(ToTypeTag /* to_type_tag */, simd::SizeTag<kToLaneSize> /* to_lane_size_tag */,
-    FromTypeTag /* from_type_tag */, D d_to, V v)
+                                    FromTypeTag /* from_type_tag */, D d_to, V v)
 {
     const DFromV<decltype(v)> d;
     return PromoteLowerTo(d_to, ConcatEven(d, v, v));
@@ -595,7 +614,7 @@ OMNI_INLINE VFromD<D> PromoteEvenTo(ToTypeTag /* to_type_tag */, simd::SizeTag<k
 
 template <class ToTypeTag, size_t kToLaneSize, class FromTypeTag, class D, class V>
 OMNI_INLINE VFromD<D> PromoteOddTo(ToTypeTag /* to_type_tag */, simd::SizeTag<kToLaneSize> /* to_lane_size_tag */,
-    FromTypeTag /* from_type_tag */, D d_to, V v)
+                                   FromTypeTag /* from_type_tag */, D d_to, V v)
 {
     const DFromV<decltype(v)> d;
     return PromoteLowerTo(d_to, ConcatOdd(d, v, v));
@@ -603,19 +622,19 @@ OMNI_INLINE VFromD<D> PromoteOddTo(ToTypeTag /* to_type_tag */, simd::SizeTag<kT
 } // namespace detail
 
 template <class D, class V, OMNI_IF_T_SIZE_D(D, 2 * sizeof(TFromV<V>)), class V2 = VFromD<Repartition<TFromV<V>, D>>,
-    OMNI_IF_LANES_D(DFromV<V>, OMNI_MAX_LANES_V(V2))>
+          OMNI_IF_LANES_D(DFromV<V>, OMNI_MAX_LANES_V(V2))>
 OMNI_API VFromD<D> PromoteEvenTo(D d, V v)
 {
     return detail::PromoteEvenTo(simd::TypeTag<TFromD<D>>(), simd::SizeTag<sizeof(TFromD<D>)>(),
-        simd::TypeTag<TFromV<V>>(), d, v);
+                                 simd::TypeTag<TFromV<V>>(), d, v);
 }
 
 template <class D, class V, OMNI_IF_T_SIZE_D(D, 2 * sizeof(TFromV<V>)), class V2 = VFromD<Repartition<TFromV<V>, D>>,
-    OMNI_IF_LANES_D(DFromV<V>, OMNI_MAX_LANES_V(V2))>
+          OMNI_IF_LANES_D(DFromV<V>, OMNI_MAX_LANES_V(V2))>
 OMNI_API VFromD<D> PromoteOddTo(D d, V v)
 {
     return detail::PromoteOddTo(simd::TypeTag<TFromD<D>>(), simd::SizeTag<sizeof(TFromD<D>)>(),
-        simd::TypeTag<TFromV<V>>(), d, v);
+                                simd::TypeTag<TFromV<V>>(), d, v);
 }
 
 #endif // OMNI_TARGET != OMNI_SCALAR

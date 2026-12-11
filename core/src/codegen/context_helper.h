@@ -1,7 +1,20 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2022-2023. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ */
+
+/*
  * Description: registry  function  implementation
  */
+
 #ifndef OMNI_RUNTIME_CONTEXT_HELPER_H
 #define OMNI_RUNTIME_CONTEXT_HELPER_H
 
@@ -19,76 +32,76 @@
 #endif
 
 namespace omniruntime::codegen {
-#define CHECK_OVERFLOW_RETURN(DECIMAL, PRECISION)                     \
-    do {                                                              \
-        if ((DECIMAL).IsOverflow((PRECISION)) != OpStatus::SUCCESS) { \
-            SetError(contextPtr, DECIMAL_OVERFLOW);                   \
-            return 1;                                                 \
-        }                                                             \
+#define CHECK_OVERFLOW_RETURN(DECIMAL, PRECISION)                                                                      \
+    do {                                                                                                               \
+        if ((DECIMAL).IsOverflow((PRECISION)) != OpStatus::SUCCESS) {                                                  \
+            SetError(contextPtr, DECIMAL_OVERFLOW);                                                                    \
+            return 1;                                                                                                  \
+        }                                                                                                              \
     } while (false)
 
-#define CHECK_OVERFLOW(DECIMAL, PRECISION)                            \
-    do {                                                              \
-        if ((DECIMAL).IsOverflow((PRECISION)) != OpStatus::SUCCESS) { \
-            SetError(contextPtr, DECIMAL_OVERFLOW);                   \
-            return;                                                   \
-        }                                                             \
+#define CHECK_OVERFLOW(DECIMAL, PRECISION)                                                                             \
+    do {                                                                                                               \
+        if ((DECIMAL).IsOverflow((PRECISION)) != OpStatus::SUCCESS) {                                                  \
+            SetError(contextPtr, DECIMAL_OVERFLOW);                                                                    \
+            return;                                                                                                    \
+        }                                                                                                              \
     } while (false)
 
-#define CHECK_DIVIDE_BY_ZERO_RETURN(dividend)  \
-    do {                                       \
-        if ((dividend) == 0) {                 \
-            SetError(contextPtr, DIVIDE_ZERO); \
-            return 0;                          \
-        }                                      \
+#define CHECK_DIVIDE_BY_ZERO_RETURN(dividend)                                                                          \
+    do {                                                                                                               \
+        if ((dividend) == 0) {                                                                                         \
+            SetError(contextPtr, DIVIDE_ZERO);                                                                         \
+            return 0;                                                                                                  \
+        }                                                                                                              \
     } while (false)
 
-#define CHECK_DIVIDE_BY_ZERO(dividend)         \
-    do {                                       \
-        if ((dividend) == 0) {                 \
-            SetError(contextPtr, DIVIDE_ZERO); \
-            return;                            \
-        }                                      \
+#define CHECK_DIVIDE_BY_ZERO(dividend)                                                                                 \
+    do {                                                                                                               \
+        if ((dividend) == 0) {                                                                                         \
+            SetError(contextPtr, DIVIDE_ZERO);                                                                         \
+            return;                                                                                                    \
+        }                                                                                                              \
     } while (false)
 
-#define CHECK_OVERFLOW_RETURN_NULL(DECIMAL, PRECISION)                \
-    do {                                                              \
-        if ((DECIMAL).IsOverflow((PRECISION)) != OpStatus::SUCCESS) { \
-            *isNull = true;                                           \
-            return 0;                                                 \
-        }                                                             \
+#define CHECK_OVERFLOW_RETURN_NULL(DECIMAL, PRECISION)                                                                 \
+    do {                                                                                                               \
+        if ((DECIMAL).IsOverflow((PRECISION)) != OpStatus::SUCCESS) {                                                  \
+            *isNull = true;                                                                                            \
+            return 0;                                                                                                  \
+        }                                                                                                              \
     } while (false)
 
-#define CHECK_OVERFLOW_VOID_RETURN_NULL(DECIMAL, PRECISION)           \
-    do {                                                              \
-        if ((DECIMAL).IsOverflow((PRECISION)) != OpStatus::SUCCESS) { \
-            *isNull = true;                                           \
-            return;                                                   \
-        }                                                             \
+#define CHECK_OVERFLOW_VOID_RETURN_NULL(DECIMAL, PRECISION)                                                            \
+    do {                                                                                                               \
+        if ((DECIMAL).IsOverflow((PRECISION)) != OpStatus::SUCCESS) {                                                  \
+            *isNull = true;                                                                                            \
+            return;                                                                                                    \
+        }                                                                                                              \
     } while (false)
 
-#define CHECK_OVERFLOW_CONTINUE_NULL(DECIMAL, PRECISION)              \
-    do {                                                              \
-        if ((DECIMAL).IsOverflow((PRECISION)) != OpStatus::SUCCESS) { \
-            isNull[i] = true;                                         \
-            continue;                                                 \
-        }                                                             \
+#define CHECK_OVERFLOW_CONTINUE_NULL(DECIMAL, PRECISION)                                                               \
+    do {                                                                                                               \
+        if ((DECIMAL).IsOverflow((PRECISION)) != OpStatus::SUCCESS) {                                                  \
+            isNull[i] = true;                                                                                          \
+            continue;                                                                                                  \
+        }                                                                                                              \
     } while (false)
 
-#define CHECK_OVERFLOW_CONTINUE(DECIMAL, PRECISION)                                            \
-    do {                                                                                       \
-        if ((DECIMAL).IsOverflow((PRECISION)) != OpStatus::SUCCESS && !HasError(contextPtr)) { \
-            SetError(contextPtr, DECIMAL_OVERFLOW);                                            \
-            continue;                                                                          \
-        }                                                                                      \
+#define CHECK_OVERFLOW_CONTINUE(DECIMAL, PRECISION)                                                                    \
+    do {                                                                                                               \
+        if ((DECIMAL).IsOverflow((PRECISION)) != OpStatus::SUCCESS && !HasError(contextPtr)) {                         \
+            SetError(contextPtr, DECIMAL_OVERFLOW);                                                                    \
+            continue;                                                                                                  \
+        }                                                                                                              \
     } while (false)
 
-#define CHECK_DIVIDE_BY_ZERO_CONTINUE(dividend) \
-    do {                                        \
-        if ((dividend) == 0) {                  \
-            SetError(contextPtr, DIVIDE_ZERO);  \
-            continue;                           \
-        }                                       \
+#define CHECK_DIVIDE_BY_ZERO_CONTINUE(dividend)                                                                        \
+    do {                                                                                                               \
+        if ((dividend) == 0) {                                                                                         \
+            SetError(contextPtr, DIVIDE_ZERO);                                                                         \
+            continue;                                                                                                  \
+        }                                                                                                              \
     } while (false)
 
 extern "C" DLLEXPORT
@@ -135,5 +148,5 @@ std::string CastErrorMessage(type::DataTypeId from, type::DataTypeId to, T value
     va_end(v);
     return errorMessage.str();
 }
-}
+} // namespace omniruntime::codegen
 #endif

@@ -1,5 +1,14 @@
 /*
-* Copyright (c) Huawei Technologies Co., Ltd. 2025-2025. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
  */
 
 #pragma once
@@ -13,12 +22,16 @@ namespace omniruntime::op {
 class GroupingOperatorFactory final : public OperatorFactory {
 public:
     GroupingOperatorFactory(const std::shared_ptr<const GroupingNode> &groupingNode,
-        const config::QueryConfig &queryConfig): groupingNode_(groupingNode), queryConfig_(queryConfig) {}
+                            const config::QueryConfig &queryConfig)
+        : groupingNode_(groupingNode), queryConfig_(queryConfig)
+    {
+    }
 
     Operator *CreateOperator() override;
 
-    static GroupingOperatorFactory *CreateGroupingOperatorFactory(
-        const std::shared_ptr<const GroupingNode> &aggPlanNode, const config::QueryConfig &queryConfig);
+    static GroupingOperatorFactory *
+    CreateGroupingOperatorFactory(const std::shared_ptr<const GroupingNode> &aggPlanNode,
+                                  const config::QueryConfig &queryConfig);
 
 private:
     std::shared_ptr<const GroupingNode> groupingNode_;
@@ -47,12 +60,14 @@ public:
 
     OmniStatus Close() override;
 
-    static std::shared_ptr<OperatorFactory> CreateOperatorFactory(
-        const std::shared_ptr<const AggregationNode> &aggregationNode, const config::QueryConfig &queryConfig);
+    static std::shared_ptr<OperatorFactory>
+    CreateOperatorFactory(const std::shared_ptr<const AggregationNode> &aggregationNode,
+                          const config::QueryConfig &queryConfig);
 
-    std::shared_ptr<OperatorFactory> GroupingOperator::CreateResidualOperatorFactory(
-        const std::shared_ptr<const AggregationNode> &aggregationNode, const DataTypesPtr &sourceTypes, int rollUpSize,
-        const config::QueryConfig &queryConfig);
+    std::shared_ptr<OperatorFactory>
+    GroupingOperator::CreateResidualOperatorFactory(const std::shared_ptr<const AggregationNode> &aggregationNode,
+                                                    const DataTypesPtr &sourceTypes, int rollUpSize,
+                                                    const config::QueryConfig &queryConfig);
 
 private:
     uint32_t index_ = 1;
@@ -70,4 +85,4 @@ private:
     std::vector<ExprPtr> groupByKeys_;
     std::vector<std::vector<ExprPtr>> aggsKeys_;
 };
-}
+} // namespace omniruntime::op

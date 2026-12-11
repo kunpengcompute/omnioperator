@@ -1,5 +1,14 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2022-2022. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
  */
 
 #ifndef OMNI_RUNTIME_UNSAFE_VECTOR_H
@@ -26,10 +35,7 @@ public:
         return std::make_shared<NullsHelper>(vector->nullsBuffer);
     }
 
-    static ALWAYS_INLINE void SetSize(BaseVector *vector, int size)
-    {
-        vector->size = size;
-    }
+    static ALWAYS_INLINE void SetSize(BaseVector *vector, int size) { vector->size = size; }
 };
 
 /**
@@ -63,14 +69,14 @@ public:
         return UnsafeDictionaryContainer::GetDictionary(vector->container.get());
     }
 
-    static ALWAYS_INLINE char *GetVarCharDictionary(
-        Vector<DictionaryContainer<std::string_view, LargeStringContainer>> *vector)
+    static ALWAYS_INLINE char *
+    GetVarCharDictionary(Vector<DictionaryContainer<std::string_view, LargeStringContainer>> *vector)
     {
         return UnsafeDictionaryContainer::GetVarCharDictionary(vector->container.get());
     }
 
-    static ALWAYS_INLINE int32_t *GetDictionaryOffsets(
-        Vector<DictionaryContainer<std::string_view, LargeStringContainer>> *vector)
+    static ALWAYS_INLINE int32_t *
+    GetDictionaryOffsets(Vector<DictionaryContainer<std::string_view, LargeStringContainer>> *vector)
     {
         return UnsafeDictionaryContainer::GetDictionaryOffsets(vector->container.get());
     }
@@ -81,7 +87,8 @@ public:
     }
 
     template <typename DATA_TYPE>
-    static ALWAYS_INLINE std::shared_ptr<DictionaryContainer<DATA_TYPE>> GetDictionaryOriginal(Vector<DictionaryContainer<DATA_TYPE>> *vector)
+    static ALWAYS_INLINE std::shared_ptr<DictionaryContainer<DATA_TYPE>>
+    GetDictionaryOriginal(Vector<DictionaryContainer<DATA_TYPE>> *vector)
     {
         return vector->container;
     }
@@ -103,14 +110,14 @@ public:
         return UnsafeStringContainer::GetValues(vector->container.get());
     }
 
-    static ALWAYS_INLINE std::shared_ptr<LargeStringContainer<std::string_view>> GetContainer(
-        Vector<LargeStringContainer<std::string_view>> *vector)
+    static ALWAYS_INLINE std::shared_ptr<LargeStringContainer<std::string_view>>
+    GetContainer(Vector<LargeStringContainer<std::string_view>> *vector)
     {
         return vector->container;
     }
 
     static ALWAYS_INLINE char *ExpandStringBuffer(Vector<LargeStringContainer<std::string_view>> *vector,
-        size_t toCapacityInBytes)
+                                                  size_t toCapacityInBytes)
     {
         auto container = vector->container.get();
         if (container->GetCapacityInBytes() >= toCapacityInBytes) {
@@ -125,7 +132,6 @@ public:
         return UnsafeStringContainer::GetCapacityInBytes(vector->container.get());
     }
 };
-}
-
+} // namespace omniruntime::vec::unsafe
 
 #endif // OMNI_RUNTIME_UNSAFE_VECTOR_H

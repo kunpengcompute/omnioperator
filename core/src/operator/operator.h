@@ -1,6 +1,16 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2020-2024. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
  */
+
 #ifndef __OMNI_OPERATOR_H__
 #define __OMNI_OPERATOR_H__
 
@@ -22,128 +32,64 @@ using namespace omniruntime::compute;
 class Operator {
 public:
     Operator()
-        : sourceTypes(nullptr),
-          executionContext(std::make_unique<ExecutionContext>()),
-          inputVecBatch(nullptr),
+        : sourceTypes(nullptr), executionContext(std::make_unique<ExecutionContext>()), inputVecBatch(nullptr),
           status(OMNI_STATUS_NORMAL)
     {
     }
 
-    virtual ~Operator()
-    {
-    }
+    virtual ~Operator() {}
 
-    virtual int32_t AddInput(omniruntime::vec::VectorBatch* vecBatch) = 0;
+    virtual int32_t AddInput(omniruntime::vec::VectorBatch *vecBatch) = 0;
 
-    virtual int32_t GetOutput(omniruntime::vec::VectorBatch** result) = 0;
+    virtual int32_t GetOutput(omniruntime::vec::VectorBatch **result) = 0;
 
-    static void DeleteOperator(Operator* op)
+    static void DeleteOperator(Operator *op)
     {
         op->Close();
         delete op;
     }
 
-    OmniStatus GetStatus()
-    {
-        return status;
-    }
+    OmniStatus GetStatus() { return status; }
 
-    void SetStatus(OmniStatus omniStatus)
-    {
-        this->status = omniStatus;
-    };
+    void SetStatus(OmniStatus omniStatus) { this->status = omniStatus; };
 
-    virtual OmniStatus Init()
-    {
-        return OMNI_STATUS_NORMAL;
-    }
+    virtual OmniStatus Init() { return OMNI_STATUS_NORMAL; }
 
-    virtual OmniStatus Close()
-    {
-        return OMNI_STATUS_NORMAL;
-    }
+    virtual OmniStatus Close() { return OMNI_STATUS_NORMAL; }
 
-    virtual uint64_t GetSpilledBytes()
-    {
-        return 0;
-    }
+    virtual uint64_t GetSpilledBytes() { return 0; }
 
-    virtual uint64_t GetUsedMemBytes()
-    {
-        return 0;
-    }
+    virtual uint64_t GetUsedMemBytes() { return 0; }
 
-    virtual uint64_t GetTotalMemBytes()
-    {
-        return 0;
-    }
+    virtual uint64_t GetTotalMemBytes() { return 0; }
 
-    virtual std::vector<uint64_t> GetSpecialMetricsInfo()
-    {
-        return {};
-    }
+    virtual std::vector<uint64_t> GetSpecialMetricsInfo() { return {}; }
 
     // Obtains the number of keys in the hashmap object.
-    virtual uint64_t GetHashMapUniqueKeys()
-    {
-        return 0;
-    }
+    virtual uint64_t GetHashMapUniqueKeys() { return 0; }
 
-    virtual VectorBatch* AlignSchema(VectorBatch* inputVecBatch)
-    {
-        return inputVecBatch;
-    }
+    virtual VectorBatch *AlignSchema(VectorBatch *inputVecBatch) { return inputVecBatch; }
 
-    omniruntime::vec::VectorBatch* GetInputVecBatch()
-    {
-        return inputVecBatch;
-    }
+    omniruntime::vec::VectorBatch *GetInputVecBatch() { return inputVecBatch; }
 
-    void SetInputVecBatch(vec::VectorBatch* inVecBatch)
-    {
-        inputVecBatch = inVecBatch;
-    }
+    void SetInputVecBatch(vec::VectorBatch *inVecBatch) { inputVecBatch = inVecBatch; }
 
     // no need to clear memory when exception, so we have to reset
-    void ResetInputVecBatch()
-    {
-        inputVecBatch = nullptr;
-    }
+    void ResetInputVecBatch() { inputVecBatch = nullptr; }
 
-    virtual BlockingReason IsBlocked(ContinueFuture* future)
-    {
-        return BlockingReason::kNotBlocked;
-    }
+    virtual BlockingReason IsBlocked(ContinueFuture *future) { return BlockingReason::kNotBlocked; }
 
-    virtual void noMoreInput()
-    {
-        noMoreInput_ = true;
-    }
+    virtual void noMoreInput() { noMoreInput_ = true; }
 
-    virtual void setNoMoreInput(bool noMoreInput)
-    {
-        noMoreInput_ = noMoreInput;
-    }
+    virtual void setNoMoreInput(bool noMoreInput) { noMoreInput_ = noMoreInput; }
 
-    virtual bool needsInput()
-    {
-        return status != OMNI_STATUS_FINISHED && !noMoreInput_;
-    }
+    virtual bool needsInput() { return status != OMNI_STATUS_FINISHED && !noMoreInput_; }
 
-    bool isFinished()
-    {
-        return status == OMNI_STATUS_FINISHED;
-    }
+    bool isFinished() { return status == OMNI_STATUS_FINISHED; }
 
-    bool hasInputedData()
-    {
-        return hasInputedData_;
-    }
+    bool hasInputedData() { return hasInputedData_; }
 
-    void setInputedData(bool hasInputedData)
-    {
-        this->hasInputedData_ = hasInputedData;
-    }
+    void setInputedData(bool hasInputedData) { this->hasInputedData_ = hasInputedData; }
 
     OperatorStats stats(bool clear)
     {
@@ -155,52 +101,28 @@ public:
         return stats;
     }
 
-    void SetOperatorType(string opType)
-    {
-        operatorType_ = opType;
-    }
+    void SetOperatorType(string opType) { operatorType_ = opType; }
 
-    const std::string& operatorType() const
-    {
-        return operatorType_;
-    }
+    const std::string &operatorType() const { return operatorType_; }
 
-    const PlanNodeId& planNodeId() const
-    {
-        return planNodeId_;
-    }
+    const PlanNodeId &planNodeId() const { return planNodeId_; }
 
-    void SetPlanNodeId(PlanNodeId nodeId)
-    {
-        planNodeId_ = nodeId;
-    }
+    void SetPlanNodeId(PlanNodeId nodeId) { planNodeId_ = nodeId; }
 
-    int32_t GetOperatorId() const
-    {
-        return operatorId_;
-    }
+    int32_t GetOperatorId() const { return operatorId_; }
 
-    void SetOperatorId(int32_t opId)
-    {
-        operatorId_ = opId;
-    }
+    void SetOperatorId(int32_t opId) { operatorId_ = opId; }
 
-    OperatorStats& stats()
-    {
-        return stats_;
-    }
+    OperatorStats &stats() { return stats_; }
 
-    void setInputOperatorCnt(int32_t cnt)
-    {
-        inputOperatorCnt_ = cnt;
-    }
+    void setInputOperatorCnt(int32_t cnt) { inputOperatorCnt_ = cnt; }
 
     OperatorStats stats_;
 
 protected:
-    int32_t* sourceTypes;
+    int32_t *sourceTypes;
     std::unique_ptr<ExecutionContext> executionContext;
-    vec::VectorBatch* inputVecBatch = nullptr;
+    vec::VectorBatch *inputVecBatch = nullptr;
     bool noMoreInput_{true};
     int32_t inputOperatorCnt_{0};
 
@@ -244,7 +166,7 @@ protected:
         metrics.UpdateCloseInfo(executionContext);
     }
 
-    void SetOperatorName(const std::string& operatorName)
+    void SetOperatorName(const std::string &operatorName)
     {
         operatorType_ = operatorName;
         if (LIKELY(!IsDebugEnable())) {
@@ -262,6 +184,6 @@ private:
     // for pipeline
     bool hasInputedData_{false};
 };
-}  // namespace op
-}  // namespace omniruntime
+} // namespace op
+} // namespace omniruntime
 #endif

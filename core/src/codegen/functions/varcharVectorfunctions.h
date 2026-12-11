@@ -1,5 +1,17 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2021-2021. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ */
+
+/*
  * Description: registry varcharVector functions
  */
 
@@ -20,5 +32,5 @@ extern DLLEXPORT int32_t WrapVarcharVector(int64_t vectorAddr, int32_t index, ui
 extern DLLEXPORT void WrapSetBitNull(int32_t *bits, int32_t index, bool isNull);
 
 extern DLLEXPORT bool WrapIsBitNull(int32_t *bits, int32_t index);
-}
+} // namespace omniruntime::codegen::function
 #endif // OMNI_RUNTIME_VARCHARVECTORFUNCTIONS_H

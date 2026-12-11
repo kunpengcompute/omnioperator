@@ -1,7 +1,20 @@
 /*
- * @Copyright: Copyright (c) Huawei Technologies Co., Ltd. 2021-2024. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ */
+
+/*
  * @Description: window implementations
  */
+
 #ifndef __WINDOW_EXPR_H__
 #define __WINDOW_EXPR_H__
 
@@ -13,36 +26,42 @@ namespace op {
 class WindowWithExprOperatorFactory : public OperatorFactory {
 public:
     WindowWithExprOperatorFactory(const type::DataTypes &sourceTypes, int32_t *outputCols, int32_t outputColsCount,
-        int32_t *windowFunctionTypes, int32_t windowFunctionCount, int32_t *partitionCols, int32_t partitionCount,
-        int32_t *preGroupedCols, int32_t preGroupedCount, int32_t *sortCols, int32_t *sortAscendings,
-        int32_t *sortNullFirsts, int32_t sortColCount, int32_t preSortedChannelPrefix, int32_t expectedPositions,
+                                  int32_t *windowFunctionTypes, int32_t windowFunctionCount, int32_t *partitionCols,
+                                  int32_t partitionCount, int32_t *preGroupedCols, int32_t preGroupedCount,
+                                  int32_t *sortCols, int32_t *sortAscendings, int32_t *sortNullFirsts,
+                                  int32_t sortColCount, int32_t preSortedChannelPrefix, int32_t expectedPositions,
+                                  const type::DataTypes &outputDataTypes,
+                                  const std::vector<omniruntime::expressions::Expr *> &argumentKeys,
+                                  int32_t argumentChannelsCount, int32_t *windowFrameTypesField,
+                                  int32_t *windowFrameStartTypesField, int32_t *windowFrameStartChannelsField,
+                                  int32_t *windowFrameEndTypesField, int32_t *windowFrameEndChannelsField,
+                                  const OperatorConfig &operatorConfig);
+
+    ~WindowWithExprOperatorFactory() override;
+
+    static WindowWithExprOperatorFactory *CreateWindowWithExprOperatorFactory(
+        const type::DataTypes &sourceTypes, int32_t *outputCols, int32_t outputColsCount, int32_t *windowFunctionTypes,
+        int32_t windowFunctionCount, int32_t *partitionCols, int32_t partitionCount, int32_t *preGroupedCols,
+        int32_t preGroupedCount, int32_t *sortCols, int32_t *sortAscendings, int32_t *sortNullFirsts,
+        int32_t sortColCount, int32_t preSortedChannelPrefix, int32_t expectedPositions,
+        const type::DataTypes &outputDataTypes, const std::vector<omniruntime::expressions::Expr *> &argumentKeys,
+        int32_t argumentChannelsCount, int32_t *windowFrameTypesField, int32_t *windowFrameStartTypesField,
+        int32_t *windowFrameStartChannelsField, int32_t *windowFrameEndTypesField,
+        int32_t *windowFrameEndChannelsField);
+
+    static WindowWithExprOperatorFactory *CreateWindowWithExprOperatorFactory(
+        const type::DataTypes &sourceTypes, int32_t *outputCols, int32_t outputColsCount, int32_t *windowFunctionTypes,
+        int32_t windowFunctionCount, int32_t *partitionCols, int32_t partitionCount, int32_t *preGroupedCols,
+        int32_t preGroupedCount, int32_t *sortCols, int32_t *sortAscendings, int32_t *sortNullFirsts,
+        int32_t sortColCount, int32_t preSortedChannelPrefix, int32_t expectedPositions,
         const type::DataTypes &outputDataTypes, const std::vector<omniruntime::expressions::Expr *> &argumentKeys,
         int32_t argumentChannelsCount, int32_t *windowFrameTypesField, int32_t *windowFrameStartTypesField,
         int32_t *windowFrameStartChannelsField, int32_t *windowFrameEndTypesField, int32_t *windowFrameEndChannelsField,
         const OperatorConfig &operatorConfig);
 
-    ~WindowWithExprOperatorFactory() override;
-
-    static WindowWithExprOperatorFactory *CreateWindowWithExprOperatorFactory(const type::DataTypes &sourceTypes,
-        int32_t *outputCols, int32_t outputColsCount, int32_t *windowFunctionTypes, int32_t windowFunctionCount,
-        int32_t *partitionCols, int32_t partitionCount, int32_t *preGroupedCols, int32_t preGroupedCount,
-        int32_t *sortCols, int32_t *sortAscendings, int32_t *sortNullFirsts, int32_t sortColCount,
-        int32_t preSortedChannelPrefix, int32_t expectedPositions, const type::DataTypes &outputDataTypes,
-        const std::vector<omniruntime::expressions::Expr *> &argumentKeys, int32_t argumentChannelsCount,
-        int32_t *windowFrameTypesField, int32_t *windowFrameStartTypesField, int32_t *windowFrameStartChannelsField,
-        int32_t *windowFrameEndTypesField, int32_t *windowFrameEndChannelsField);
-
-    static WindowWithExprOperatorFactory *CreateWindowWithExprOperatorFactory(const type::DataTypes &sourceTypes,
-        int32_t *outputCols, int32_t outputColsCount, int32_t *windowFunctionTypes, int32_t windowFunctionCount,
-        int32_t *partitionCols, int32_t partitionCount, int32_t *preGroupedCols, int32_t preGroupedCount,
-        int32_t *sortCols, int32_t *sortAscendings, int32_t *sortNullFirsts, int32_t sortColCount,
-        int32_t preSortedChannelPrefix, int32_t expectedPositions, const type::DataTypes &outputDataTypes,
-        const std::vector<omniruntime::expressions::Expr *> &argumentKeys, int32_t argumentChannelsCount,
-        int32_t *windowFrameTypesField, int32_t *windowFrameStartTypesField, int32_t *windowFrameStartChannelsField,
-        int32_t *windowFrameEndTypesField, int32_t *windowFrameEndChannelsField, const OperatorConfig &operatorConfig);
-
-    static WindowWithExprOperatorFactory *CreateWindowWithExprOperatorFactory(std::shared_ptr<const WindowNode> planNode,
-        const config::QueryConfig &queryConfig);
+    static WindowWithExprOperatorFactory *
+    CreateWindowWithExprOperatorFactory(std::shared_ptr<const WindowNode> planNode,
+                                        const config::QueryConfig &queryConfig);
 
     Operator *CreateOperator() override;
 
@@ -56,7 +75,7 @@ private:
 class WindowWithExprOperator : public Operator {
 public:
     WindowWithExprOperator(const type::DataTypes &sourceTypes, std::vector<std::unique_ptr<Projection>> &projections,
-        WindowOperator *windowOperator);
+                           WindowOperator *windowOperator);
 
     ~WindowWithExprOperator() override;
 
@@ -85,7 +104,7 @@ private:
     std::vector<std::unique_ptr<Projection>> &projections;
     WindowOperator *windowOperator;
 };
-}
-}
+} // namespace op
+} // namespace omniruntime
 
 #endif

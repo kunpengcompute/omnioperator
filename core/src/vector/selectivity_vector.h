@@ -1,6 +1,16 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2025-2025. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
  */
+
 #ifndef SELECTIVITY_VECTOR_H
 #define SELECTIVITY_VECTOR_H
 
@@ -14,10 +24,7 @@
 #include "vector/unsafe_vector.h"
 
 namespace omniruntime::vec {
-enum class GetSelectivityVectorMethod {
-    AND = 0,
-    OR = 1
-};
+enum class GetSelectivityVectorMethod { AND = 0, OR = 1 };
 class SelectivityVector {
 public:
     SelectivityVector() {}
@@ -59,15 +66,9 @@ public:
         return omniruntime::IsBitSet(bits.data(), idx);
     }
 
-    size_t BeginPos() const
-    {
-        return begin;
-    }
+    size_t BeginPos() const { return begin; }
 
-    size_t EndPos() const
-    {
-        return end;
-    }
+    size_t EndPos() const { return end; }
 
     void SetAll()
     {
@@ -77,10 +78,7 @@ public:
         allSelected = true;
     }
 
-    size_t Size() const
-    {
-        return elementSize;
-    }
+    size_t Size() const { return elementSize; }
 
     bool IsAllSelected()
     {
@@ -135,18 +133,16 @@ public:
     void SetBit(size_t idx, bool flag)
     {
         if (UNLIKELY(idx >= elementSize)) {
-            throw omniruntime::exception::OmniException("OPERATOR_RUNTIME_ERROR", "idx out of range, idx is: " +
-                std::to_string(idx) + ", elementSize is: " + std::to_string(elementSize) + ".");
+            throw omniruntime::exception::OmniException("OPERATOR_RUNTIME_ERROR",
+                                                        "idx out of range, idx is: " + std::to_string(idx) +
+                                                            ", elementSize is: " + std::to_string(elementSize) + ".");
         }
         omniruntime::SetBit(bits.data(), idx, flag);
         // Some bit positions may be set to false, so allSelected needs to be reset,allSelected.has_value() is false.
         allSelected.reset();
     }
 
-    uint64_t *GetBits()
-    {
-        return bits.data();
-    }
+    uint64_t *GetBits() { return bits.data(); }
 
     void ClearAll()
     {
@@ -160,14 +156,16 @@ public:
 
     template <GetSelectivityVectorMethod type>
     static void GetSelectivityVectorFromVectorBatch(omniruntime::vec::VectorBatch *vectorBatch,
-        const std::vector<size_t> &selectedColumns, SelectivityVector &selectivityVector);
+                                                    const std::vector<size_t> &selectedColumns,
+                                                    SelectivityVector &selectivityVector);
 
     template <GetSelectivityVectorMethod type>
     static void GetSelectivityVectorFromVectorBatch(omniruntime::vec::VectorBatch *vectorBatch,
-        SelectivityVector &selectivityVector);
+                                                    SelectivityVector &selectivityVector);
 
     static bool GetFlatBaseVectorsFromSelectivityVector(std::vector<BaseVector *> &baseVectors,
-        SelectivityVector &selectivityVector, std::vector<BaseVector *> &result);
+                                                        SelectivityVector &selectivityVector,
+                                                        std::vector<BaseVector *> &result);
     void Or(const SelectivityVector &a, const SelectivityVector &b)
     {
         this->Or(a);
@@ -196,7 +194,6 @@ private:
 
     mutable std::optional<bool> allSelected;
 };
-}
-
+} // namespace omniruntime::vec
 
 #endif // SELECTIVITY_VECTOR_H

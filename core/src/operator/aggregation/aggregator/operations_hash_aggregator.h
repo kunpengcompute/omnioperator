@@ -1,7 +1,20 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2021-2023. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ */
+
+/*
  * Description: Inner supported aggregators header
  */
+
 #pragma once
 #include "operator/aggregation/definitions.h"
 
@@ -15,7 +28,7 @@ namespace op {
 //       compiler does not vectorize it
 template <typename IN, void (*UPDATER)(AggregateState *, const IN &)>
 VECTORIZE_LOOP NO_INLINE void AddUseRowIndex(std::vector<AggregateState *> &rowStates, const size_t aggStateOffset,
-    const IN *__restrict ptr)
+                                             const IN *__restrict ptr)
 {
     const size_t rowCount = rowStates.size();
     if (rowCount > 0) {
@@ -33,7 +46,7 @@ VECTORIZE_LOOP NO_INLINE void AddUseRowIndex(std::vector<AggregateState *> &rowS
 
 template <typename IN, void (*UPDATER)(AggregateState *, const IN &)>
 VECTORIZE_LOOP NO_INLINE void AddDictUseRowIndex(std::vector<AggregateState *> &rowStates, const size_t aggStateOffset,
-    const IN *__restrict ptr, const int32_t *__restrict indexMap)
+                                                 const IN *__restrict ptr, const int32_t *__restrict indexMap)
 {
     const size_t rowCount = rowStates.size();
     if (rowCount > 0) {
@@ -57,7 +70,8 @@ VECTORIZE_LOOP NO_INLINE void AddDictUseRowIndex(std::vector<AggregateState *> &
 
 template <typename IN, void (*Updater)(AggregateState *, const IN &, const uint8_t &)>
 VECTORIZE_LOOP NO_INLINE void AddConditionalUseRowIndex(std::vector<AggregateState *> &rowStates,
-    const size_t aggStateOffset, const IN *__restrict ptr, const NullsHelper &condition)
+                                                        const size_t aggStateOffset, const IN *__restrict ptr,
+                                                        const NullsHelper &condition)
 {
     const size_t rowCount = rowStates.size();
     if (rowCount > 0) {
@@ -77,8 +91,9 @@ VECTORIZE_LOOP NO_INLINE void AddConditionalUseRowIndex(std::vector<AggregateSta
 
 template <typename IN, typename OUT, void (*Updater)(AggregateState *, const IN &, const uint8_t &)>
 VECTORIZE_LOOP NO_INLINE void AddDictConditionalUseRowIndex(std::vector<AggregateState *> &rowStates,
-    const size_t aggStateOffset, const IN *__restrict ptr, const NullsHelper &condition,
-    const int32_t *__restrict indexMap)
+                                                            const size_t aggStateOffset, const IN *__restrict ptr,
+                                                            const NullsHelper &condition,
+                                                            const int32_t *__restrict indexMap)
 {
     const size_t rowCount = rowStates.size();
     if (rowCount > 0) {
@@ -102,7 +117,7 @@ VECTORIZE_LOOP NO_INLINE void AddDictConditionalUseRowIndex(std::vector<Aggregat
 
 template <typename IN, typename OUT, typename STATE, void (*OP)(OUT *, int64_t &, const IN &, const int64_t)>
 VECTORIZE_LOOP NO_INLINE void AddUseRowIndexAvg(std::vector<AggregateState *> &rowStates, const size_t aggStateOffset,
-    const IN *__restrict ptr, const int64_t *__restrict cntPtr)
+                                                const IN *__restrict ptr, const int64_t *__restrict cntPtr)
 {
     const size_t rowCount = rowStates.size();
     if (rowCount > 0) {
@@ -129,9 +144,9 @@ VECTORIZE_LOOP NO_INLINE void AddUseRowIndexAvg(std::vector<AggregateState *> &r
 }
 
 template <typename IN, typename OUT, typename STATE, void (*OP)(OUT *, int64_t &, const IN &, const int64_t)>
-VECTORIZE_LOOP NO_INLINE void AddDictUseRowIndexAvg(std::vector<AggregateState *> &rowStates,
-    const size_t aggStateOffset, const IN *__restrict ptr, const int64_t *__restrict cntPtr,
-    const int32_t *__restrict indexMap)
+VECTORIZE_LOOP NO_INLINE void
+AddDictUseRowIndexAvg(std::vector<AggregateState *> &rowStates, const size_t aggStateOffset, const IN *__restrict ptr,
+                      const int64_t *__restrict cntPtr, const int32_t *__restrict indexMap)
 {
     const size_t rowCount = rowStates.size();
     if (rowCount > 0) {
@@ -159,10 +174,10 @@ VECTORIZE_LOOP NO_INLINE void AddDictUseRowIndexAvg(std::vector<AggregateState *
 }
 
 template <typename IN, typename OUT, typename STATE,
-    void (*OP)(OUT *, int64_t &, const IN &, const int64_t, const uint8_t &)>
-VECTORIZE_LOOP NO_INLINE void AddConditionalUseRowIndexAvg(std::vector<AggregateState *> &rowStates,
-    const size_t aggStateOffset, const IN *__restrict ptr, const int64_t *__restrict cntPtr,
-    const NullsHelper &condition)
+          void (*OP)(OUT *, int64_t &, const IN &, const int64_t, const uint8_t &)>
+VECTORIZE_LOOP NO_INLINE void
+AddConditionalUseRowIndexAvg(std::vector<AggregateState *> &rowStates, const size_t aggStateOffset,
+                             const IN *__restrict ptr, const int64_t *__restrict cntPtr, const NullsHelper &condition)
 {
     const size_t rowCount = rowStates.size();
     if (rowCount > 0) {
@@ -189,10 +204,11 @@ VECTORIZE_LOOP NO_INLINE void AddConditionalUseRowIndexAvg(std::vector<Aggregate
 }
 
 template <typename IN, typename OUT, typename STATE,
-    void (*OP)(OUT *, int64_t &, const IN &, const int64_t, const uint8_t &)>
-VECTORIZE_LOOP NO_INLINE void AddDictConditionalUseRowIndexAvg(std::vector<AggregateState *> &rowStates,
-    const size_t aggStateOffset, const IN *__restrict ptr, const int64_t *__restrict cntPtr,
-    const NullsHelper &condition, const int32_t *__restrict indexMap)
+          void (*OP)(OUT *, int64_t &, const IN &, const int64_t, const uint8_t &)>
+VECTORIZE_LOOP NO_INLINE void
+AddDictConditionalUseRowIndexAvg(std::vector<AggregateState *> &rowStates, const size_t aggStateOffset,
+                                 const IN *__restrict ptr, const int64_t *__restrict cntPtr,
+                                 const NullsHelper &condition, const int32_t *__restrict indexMap)
 {
     const size_t rowCount = rowStates.size();
     if (rowCount > 0) {
@@ -219,10 +235,10 @@ VECTORIZE_LOOP NO_INLINE void AddDictConditionalUseRowIndexAvg(std::vector<Aggre
     }
 }
 
-template<typename STATE, void (*OP)(double &, double &, int64_t &, const double &, const int64_t)>
+template <typename STATE, void (*OP)(double &, double &, int64_t &, const double &, const int64_t)>
 VECTORIZE_LOOP NO_INLINE void AddUseRowIndexStdDev(std::vector<AggregateState *> &rowStates,
-    const size_t aggStateOffset,
-    const double *__restrict ptr, const int64_t *__restrict cntPtr)
+                                                   const size_t aggStateOffset, const double *__restrict ptr,
+                                                   const int64_t *__restrict cntPtr)
 {
     const size_t rowCount = rowStates.size();
     if (rowCount > 0) {
@@ -248,10 +264,11 @@ VECTORIZE_LOOP NO_INLINE void AddUseRowIndexStdDev(std::vector<AggregateState *>
     }
 }
 
-template<typename STATE, void (*OP)(double &, double &, int64_t &, const double &, const int64_t)>
+template <typename STATE, void (*OP)(double &, double &, int64_t &, const double &, const int64_t)>
 VECTORIZE_LOOP NO_INLINE void AddDictUseRowIndexStdDev(std::vector<AggregateState *> &rowStates,
-    const size_t aggStateOffset, const double *__restrict ptr, const int64_t *__restrict cntPtr,
-    const int32_t *__restrict indexMap)
+                                                       const size_t aggStateOffset, const double *__restrict ptr,
+                                                       const int64_t *__restrict cntPtr,
+                                                       const int32_t *__restrict indexMap)
 {
     const size_t rowCount = rowStates.size();
     if (rowCount > 0) {
@@ -278,10 +295,11 @@ VECTORIZE_LOOP NO_INLINE void AddDictUseRowIndexStdDev(std::vector<AggregateStat
     }
 }
 
-template<typename STATE, void (*OP)(double &, double &, int64_t &, const double &, const int64_t, const uint8_t &)>
+template <typename STATE, void (*OP)(double &, double &, int64_t &, const double &, const int64_t, const uint8_t &)>
 VECTORIZE_LOOP NO_INLINE void AddConditionalUseRowIndexStdDev(std::vector<AggregateState *> &rowStates,
-    const size_t aggStateOffset, const double *__restrict ptr, const int64_t *__restrict cntPtr,
-    const NullsHelper &condition)
+                                                              const size_t aggStateOffset, const double *__restrict ptr,
+                                                              const int64_t *__restrict cntPtr,
+                                                              const NullsHelper &condition)
 {
     const size_t rowCount = rowStates.size();
     if (rowCount > 0) {
@@ -307,10 +325,11 @@ VECTORIZE_LOOP NO_INLINE void AddConditionalUseRowIndexStdDev(std::vector<Aggreg
     }
 }
 
-template<typename STATE, void (*OP)(double &, double &, int64_t &, const double &, const int64_t, const uint8_t &)>
-VECTORIZE_LOOP NO_INLINE void AddDictConditionalUseRowIndexStdDev(std::vector<AggregateState *> &rowStates,
-    const size_t aggStateOffset, const double *__restrict ptr, const int64_t *__restrict cntPtr,
-    const NullsHelper &condition, const int32_t *__restrict indexMap)
+template <typename STATE, void (*OP)(double &, double &, int64_t &, const double &, const int64_t, const uint8_t &)>
+VECTORIZE_LOOP NO_INLINE void
+AddDictConditionalUseRowIndexStdDev(std::vector<AggregateState *> &rowStates, const size_t aggStateOffset,
+                                    const double *__restrict ptr, const int64_t *__restrict cntPtr,
+                                    const NullsHelper &condition, const int32_t *__restrict indexMap)
 {
     const size_t rowCount = rowStates.size();
     if (rowCount > 0) {
@@ -337,10 +356,10 @@ VECTORIZE_LOOP NO_INLINE void AddDictConditionalUseRowIndexStdDev(std::vector<Ag
     }
 }
 
-template<typename STATE, void (*OP)(double &, double &, double &, double, double, double)>
+template <typename STATE, void (*OP)(double &, double &, double &, double, double, double)>
 VECTORIZE_LOOP NO_INLINE void AddUseRowIndexStdDevFinal(std::vector<AggregateState *> &rowStates,
-    int32_t aggStateOffset, double *__restrict cntPtr, double *__restrict meanPt,
-    double *__restrict m2Ptr)
+                                                        int32_t aggStateOffset, double *__restrict cntPtr,
+                                                        double *__restrict meanPt, double *__restrict m2Ptr)
 {
     const size_t rowCount = rowStates.size();
     if (rowCount > 0) {
@@ -367,10 +386,11 @@ VECTORIZE_LOOP NO_INLINE void AddUseRowIndexStdDevFinal(std::vector<AggregateSta
     }
 }
 
-template<typename STATE, void (*OP)(double &, double &, double &, double, double, double)>
-VECTORIZE_LOOP NO_INLINE void AddConditionalUseRowIndexStdDevFinal(std::vector<AggregateState *> &rowStates,
-    const size_t aggStateOffset, double *__restrict cntPtr, double *__restrict meanPt,
-    double *__restrict m2Ptr, const NullsHelper &condition)
+template <typename STATE, void (*OP)(double &, double &, double &, double, double, double)>
+VECTORIZE_LOOP NO_INLINE void
+AddConditionalUseRowIndexStdDevFinal(std::vector<AggregateState *> &rowStates, const size_t aggStateOffset,
+                                     double *__restrict cntPtr, double *__restrict meanPt, double *__restrict m2Ptr,
+                                     const NullsHelper &condition)
 {
     const size_t rowCount = rowStates.size();
     if (rowCount > 0) {

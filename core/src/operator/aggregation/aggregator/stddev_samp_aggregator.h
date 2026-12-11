@@ -1,6 +1,16 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2024-2024. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
  */
+
 #ifndef OMNI_RUNTIME_STDDEV_SAMP_AGGREGATOR_H
 #define OMNI_RUNTIME_STDDEV_SAMP_AGGREGATOR_H
 
@@ -61,20 +71,18 @@ template <DataTypeId IN_ID, DataTypeId OUT_ID = OMNI_DOUBLE> class StddevSampAgg
 
 public:
     StddevSampAggregator(const DataTypes &inputTypes, const DataTypes &outputTypes, std::vector<int32_t> &channels,
-        bool inputRaw, bool outputPartial, bool isOverflowAsNull)
+                         bool inputRaw, bool outputPartial, bool isOverflowAsNull)
         : TypedAggregator(OMNI_AGGREGATION_TYPE_SAMP, inputTypes, outputTypes, channels, inputRaw, outputPartial,
-        isOverflowAsNull)
-    {}
+                          isOverflowAsNull)
+    {
+    }
 
     ~StddevSampAggregator() override = default;
 
-    size_t GetStateSize() override
-    {
-        return sizeof(StdDevState);
-    }
+    size_t GetStateSize() override { return sizeof(StdDevState); }
 
     void ProcessSingleInternal(AggregateState *state, BaseVector *vector, const int32_t rowOffset,
-        const int32_t rowCount, const std::shared_ptr<NullsHelper> nullMap)
+                               const int32_t rowCount, const std::shared_ptr<NullsHelper> nullMap)
     {
         StdDevState *sampState = StdDevState::CastState(state);
         if (inputRaw) {
@@ -85,17 +93,17 @@ public:
                     AddSamp<StdDevSampPartialOp>(sampState->mean, sampState->m2, sampState->count, ptr, rowCount);
                 } else {
                     AddSampConditional<StdDevSampPartialOp>(sampState->mean, sampState->m2, sampState->count, ptr,
-                        rowCount, *nullMap);
+                                                            rowCount, *nullMap);
                 }
             } else {
                 auto *ptr = reinterpret_cast<RawInputType *>(GetValuesFromDict<IN_ID>(vector));
                 auto *indexMap = GetIdsFromDict<IN_ID>(vector) + rowOffset;
                 if (nullMap == nullptr) {
                     AddSampDict<StdDevSampPartialOp>(sampState->mean, sampState->m2, sampState->count, ptr, rowCount,
-                        indexMap);
+                                                     indexMap);
                 } else {
                     AddSampDictConditional<StdDevSampPartialOp>(sampState->mean, sampState->m2, sampState->count, ptr,
-                        rowCount, *nullMap, indexMap);
+                                                                rowCount, *nullMap, indexMap);
                 }
             }
         } else {
@@ -104,7 +112,7 @@ public:
     }
 
     void ProcessSingleInternalFinal(AggregateState *state, BaseVector *vector, const int32_t rowOffset,
-        const int32_t rowCount, const std::shared_ptr<NullsHelper> nullMap)
+                                    const int32_t rowCount, const std::shared_ptr<NullsHelper> nullMap)
     {
         auto *cnt = curVectorBatch->Get(channels[0]);
         auto *meanOther = curVectorBatch->Get(channels[1]);
@@ -129,7 +137,7 @@ public:
     }
 
     void ProcessGroupInternal(std::vector<AggregateState *> &rowStates, BaseVector *vector, const int32_t rowOffset,
-        const std::shared_ptr<NullsHelper> nullMap)
+                              const std::shared_ptr<NullsHelper> nullMap)
     {
         if (this->inputRaw) {
             if (vector->GetEncoding() != vec::OMNI_DICTIONARY) {
@@ -146,11 +154,11 @@ public:
                 auto *indexMap = GetIdsFromDict<IN_ID>(vector) + rowOffset;
                 if (nullMap == nullptr) {
                     AddDictUseRowIndex<RawInputType, StdDevState::UpdateState>(rowStates, aggStateOffset, ptr,
-                        indexMap);
+                                                                               indexMap);
                 } else {
                     AddDictConditionalUseRowIndex<RawInputType, ResultType,
-                        StdDevState::template UpdateStateWithCondition<false>>(rowStates, aggStateOffset, ptr, *nullMap,
-                        indexMap);
+                                                  StdDevState::template UpdateStateWithCondition<false>>(
+                        rowStates, aggStateOffset, ptr, *nullMap, indexMap);
                 }
             }
         } else {
@@ -168,11 +176,11 @@ public:
 
             if (nullMap == nullptr) {
                 AddUseRowIndexStdDevFinal<StdDevState, StdDevFinalOp>(rowStates, aggStateOffset, cntPtr, meanPtr,
-                    m2Ptr);
+                                                                      m2Ptr);
             } else {
                 // Reza: can we use customize float operation similar to sumConditionalFloat
                 AddConditionalUseRowIndexStdDevFinal<StdDevState, StdDevFinalOp>(rowStates, aggStateOffset, cntPtr,
-                    meanPtr, m2Ptr, *nullMap);
+                                                                                 meanPtr, m2Ptr, *nullMap);
             }
         }
     }
@@ -272,7 +280,7 @@ public:
     }
 
     void ExtractValuesBatch(std::vector<AggregateState *> &groupStates, std::vector<BaseVector *> &vectors,
-        int32_t rowOffset, int32_t rowCount) override
+                            int32_t rowOffset, int32_t rowCount) override
     {
         if (this->outputPartial) {
             auto countVector = static_cast<Vector<double> *>(vectors[0]);
@@ -315,7 +323,7 @@ public:
     }
 
     void ProcessAlignAggSchema(VectorBatch *result, BaseVector *originVector,
-        const std::shared_ptr<NullsHelper> nullMap, const bool aggFilter) override
+                               const std::shared_ptr<NullsHelper> nullMap, const bool aggFilter) override
     {
         auto rowCount = originVector->GetSize();
         // opt branch
@@ -347,7 +355,7 @@ protected:
     // logic: Template-based vector encoding type, to avoid long functions and high depth.
     template <typename T>
     void ProcessAlignAggSchemaInternal(VectorBatch *result, BaseVector *originVector,
-        const std::shared_ptr<NullsHelper> nullMap)
+                                       const std::shared_ptr<NullsHelper> nullMap)
     {
         int rowCount = originVector->GetSize();
         auto countVector = reinterpret_cast<Vector<double> *>(VectorHelper::CreateFlatVector(OMNI_DOUBLE, rowCount));
@@ -382,6 +390,6 @@ protected:
         result->Append(m2Vector);
     }
 };
-}
+} // namespace omniruntime::op
 
 #endif // OMNI_RUNTIME_STDDEV_SAMP_AGGREGATOR_H

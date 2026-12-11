@@ -1,7 +1,20 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2021-2021. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ */
+
+/*
  * Description: JNI Vector Operations Header
  */
+
 #ifndef OMNI_RUNTIME_TYPE_INFER_H
 #define OMNI_RUNTIME_TYPE_INFER_H
 
@@ -29,8 +42,7 @@ public:
             case omniruntime::type::OMNI_DOUBLE: {
                 return sizeof(double);
             }
-            default:
-                break;
+            default: break;
         }
         return 0;
     }
@@ -100,11 +112,11 @@ std::shared_ptr<omniruntime::type::DataType> Decimal128Type(int32_t precision, i
 
 std::shared_ptr<omniruntime::type::DataType> ContainerType();
 
-std::shared_ptr<omniruntime::type::ContainerDataType> ContainerType(
-    std::vector<omniruntime::type::DataTypePtr> &fieldTypes);
+std::shared_ptr<omniruntime::type::ContainerDataType>
+ContainerType(std::vector<omniruntime::type::DataTypePtr> &fieldTypes);
 
-std::shared_ptr<omniruntime::type::ContainerDataType> ContainerType(
-    std::vector<omniruntime::type::DataTypePtr> &&fieldTypes);
+std::shared_ptr<omniruntime::type::ContainerDataType>
+ContainerType(std::vector<omniruntime::type::DataTypePtr> &&fieldTypes);
 
 std::shared_ptr<omniruntime::type::ArrayType> ArrayDataType(std::shared_ptr<DataType> child);
 
@@ -120,7 +132,7 @@ template <typename oneType, typename... RemainTypes> struct CheckTypesContainsDe
     static constexpr bool value =
         CheckTypesContainsDecimal128<oneType>::value || CheckTypesContainsDecimal128<RemainTypes...>::value;
 };
-}
-}
+} // namespace type
+} // namespace omniruntime
 
 #endif // OMNI_RUNTIME_TYPE_INFER_H

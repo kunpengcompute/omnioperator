@@ -1,5 +1,17 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2021-2023. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ */
+
+/*
  * Description: Inner supported aggregators header
  */
 
@@ -112,7 +124,7 @@ public:
 
     // for no groupby aggregation
     void ProcessGroup(AggregateState *state, VectorBatch *vectorBatch, const int32_t rowOffset,
-        const int32_t rowCount) override
+                      const int32_t rowCount) override
     {
         curVectorBatch = vectorBatch;
         std::shared_ptr<NullsHelper> nullMap = nullptr;
@@ -123,7 +135,7 @@ public:
 
     // for no groupby aggregation with filter
     void ProcessGroupFilter(AggregateState *state, VectorBatch *vectorBatch, const int32_t rowOffset,
-        const int32_t filterIndex) override
+                            const int32_t filterIndex) override
     {
         curVectorBatch = vectorBatch;
         std::shared_ptr<NullsHelper> nullMap = nullptr;
@@ -161,7 +173,7 @@ public:
 
     // for groupby hash aggregation
     void ProcessGroup(std::vector<AggregateState *> &rowStates, VectorBatch *vectorBatch,
-        const int32_t rowOffset) override
+                      const int32_t rowOffset) override
     {
         curVectorBatch = vectorBatch;
         std::shared_ptr<NullsHelper> nullMap = nullptr;
@@ -172,7 +184,7 @@ public:
 
     // for groupby hash aggregation with Filter
     void ProcessGroupFilter(std::vector<AggregateState *> &rowStates, const size_t aggIdx, VectorBatch *vectorBatch,
-        const int32_t filterOffset, const int32_t rowOffset) override
+                            const int32_t filterOffset, const int32_t rowOffset) override
     {
         curVectorBatch = vectorBatch;
         std::shared_ptr<NullsHelper> nullMap = nullptr;
@@ -248,27 +260,24 @@ public:
         ProcessAlignAggSchema(result, originVector, nullMap, false);
     }
 
-    bool IsTypedAggregator() override
-    {
-        return true;
-    }
+    bool IsTypedAggregator() override { return true; }
 
 protected:
     TypedAggregator(const FunctionType aggregateType, const DataTypes &inputTypes, const DataTypes &outputTypes,
-        const std::vector<int32_t> &channels, const bool inputRaw, const bool outputPartial,
-        const bool isOverflowAsNull);
+                    const std::vector<int32_t> &channels, const bool inputRaw, const bool outputPartial,
+                    const bool isOverflowAsNull);
 
     /*
      * The state pointer has offset aggStateOffset bytes.
      */
     virtual void ProcessSingleInternal(AggregateState *state, BaseVector *vector, const int32_t rowOffset,
-        const int32_t rowCount, const std::shared_ptr<NullsHelper> nullMap) = 0;
+                                       const int32_t rowCount, const std::shared_ptr<NullsHelper> nullMap) = 0;
 
     virtual void ProcessGroupInternal(std::vector<AggregateState *> &rowStates, BaseVector *vector,
-        const int32_t rowOffset, const std::shared_ptr<NullsHelper> nullMap) = 0;
+                                      const int32_t rowOffset, const std::shared_ptr<NullsHelper> nullMap) = 0;
 
     virtual void ProcessAlignAggSchema(VectorBatch *vecBatch, BaseVector *originVector,
-        const std::shared_ptr<NullsHelper> nullMap, const bool aggFilter) = 0;
+                                       const std::shared_ptr<NullsHelper> nullMap, const bool aggFilter) = 0;
 
     // set vector value null or throw exception when overflow
     void SetNullOrThrowException(BaseVector *vector, const int index, const char *errorMsg)
@@ -280,11 +289,11 @@ protected:
     }
 
     virtual BaseVector *GetVector(VectorBatch *vectorBatch, const int32_t rowOffset, const int32_t rowCount,
-        std::shared_ptr<NullsHelper> *nullMap, const size_t channelIdx);
+                                  std::shared_ptr<NullsHelper> *nullMap, const size_t channelIdx);
 
     // this is needed in case, we directly create aggregator (using Aggregator::Create) without using AggregatorFactory
     static bool CheckTypes(const std::string &aggName, const DataTypes &inputTypes, const DataTypes &outputTypes,
-        const DataTypeId inId, const DataTypeId outId);
+                           const DataTypeId inId, const DataTypeId outId);
 
     // template<DataTypeId IN_ID, DataTypeId OUT_ID, typename OutType = typename AggNativeAndVectorType<OUT_ID>::type,
     // typename InType = typename AggNativeAndVectorType<IN_ID>::type>
@@ -310,15 +319,12 @@ protected:
         switch (actual) {
             case OMNI_DATE32:
             case OMNI_TIME32:
-            case OMNI_INT:
-                return expected == OMNI_INT;
+            case OMNI_INT: return expected == OMNI_INT;
             case OMNI_LONG:
             case OMNI_DATE64:
             case OMNI_TIME64:
-            case OMNI_TIMESTAMP:
-                return expected == OMNI_LONG;
-            default:
-                return expected == actual;
+            case OMNI_TIMESTAMP: return expected == OMNI_LONG;
+            default: return expected == actual;
         }
     }
 
@@ -339,7 +345,7 @@ private:
             OutType result{};
             Decimal128Wrapper val128(val);
 
-            // so we shoud add decimal part separately if input is acutally decimal not varchar
+            // so we should add decimal part separately if input is actually decimal not varchar
             if (inputType->GetId() == OMNI_DECIMAL128) {
                 int32_t scale = -static_cast<DecimalDataType *>(inputType.get())->GetScale();
                 val128.ReScale(scale).SetScale(0);
@@ -366,7 +372,8 @@ private:
     template <typename InType> Decimal128 CastWithOverflowDecimalOutput(const InType &val, bool &overflow)
     {
         if constexpr (std::is_same_v<InType, Decimal128>) {
-            throw OmniException("Invalid Arguement", "Unexpected decimal input for 'CastWithOverflowDecimalOutput'");
+            throw OmniException("Invalid Arguement", // codespell:ignore arguement
+                                "Unexpected decimal input for 'CastWithOverflowDecimalOutput'");
         } else if constexpr (std::is_same_v<InType, int64_t>) {
             return this->CastWithOverflowLongToDecimal(val, overflow);
         } else if constexpr (std::is_floating_point_v<InType>) {
@@ -389,12 +396,12 @@ private:
         auto &inputType = inputTypes.GetType(0);
         auto &outputType = outputTypes.GetType(0);
         Decimal128Wrapper result(val);
-        // following if condition makes sure that both input and output are acutally decimal,
+        // following if condition makes sure that both input and output are actually decimal,
         // not varchare (which has no scale)
         if ((inputType->GetId() == OMNI_DECIMAL128 || inputType->GetId() == OMNI_DECIMAL64) &&
             (outputType->GetId() == OMNI_DECIMAL64 || outputType->GetId() == OMNI_DECIMAL128)) {
             int32_t scale = static_cast<DecimalDataType *>(outputType.get())->GetScale() -
-                static_cast<DecimalDataType *>(inputType.get())->GetScale();
+                            static_cast<DecimalDataType *>(inputType.get())->GetScale();
             if (scale != 0) {
                 result.ReScale(scale).SetScale(0);
                 overflow = (result.IsOverflow() != OpStatus::SUCCESS);
@@ -412,14 +419,14 @@ private:
         Decimal128Wrapper resultDec(val);
         int32_t scale = 0;
         if (outputType->GetId() == OMNI_DECIMAL64) {
-            // following if condition makes sure that input is acutally decimal,
+            // following if condition makes sure that input is actually decimal,
             // not varchare (which has no scale)
             if (inputType->GetId() == OMNI_DECIMAL128 || inputType->GetId() == OMNI_DECIMAL64) {
                 scale = static_cast<DecimalDataType *>(outputType.get())->GetScale() -
-                    static_cast<DecimalDataType *>(inputType.get())->GetScale();
+                        static_cast<DecimalDataType *>(inputType.get())->GetScale();
             }
         } else {
-            // regular long output. so we shoud remove decimal part if input is acutally decimal not varchar
+            // regular long output. so we should remove decimal part if input is actually decimal not varchar
             if (inputType->GetId() == OMNI_DECIMAL128 || inputType->GetId() == OMNI_DECIMAL64) {
                 scale = -static_cast<DecimalDataType *>(inputType.get())->GetScale();
             }
@@ -444,7 +451,7 @@ private:
 
     template <typename OutType> OutType CastWithOverflowDecimalToFloatingPoint(const Decimal128 &val, bool &overflow)
     {
-        // so we shoud add decimal part separately if input is acutally decimal not varchar
+        // so we should add decimal part separately if input is actually decimal not varchar
         auto &inputType = inputTypes.GetType(0);
         int32_t scale =
             (inputType->GetId() == OMNI_DECIMAL128) ? static_cast<DecimalDataType *>(inputType.get())->GetScale() : 0;
@@ -460,14 +467,14 @@ private:
         Decimal128Wrapper result(val);
         int32_t scale = 0;
         if (inputType->GetId() == OMNI_DECIMAL64) {
-            // following if condition makes sure that output is acutally decimal,
+            // following if condition makes sure that output is actually decimal,
             // not varchare (which has no scale)
             if (outputType->GetId() == OMNI_DECIMAL128 || outputType->GetId() == OMNI_DECIMAL64) {
                 scale = static_cast<DecimalDataType *>(outputType.get())->GetScale() -
-                    static_cast<DecimalDataType *>(inputType.get())->GetScale();
+                        static_cast<DecimalDataType *>(inputType.get())->GetScale();
             }
         } else {
-            // regular long output. so we shoud remove decimal part if input is acutally decimal not varchar
+            // regular long output. so we should remove decimal part if input is actually decimal not varchar
             if (outputType->GetId() == OMNI_DECIMAL128 || outputType->GetId() == OMNI_DECIMAL64) {
                 scale = static_cast<DecimalDataType *>(outputType.get())->GetScale();
             }
@@ -556,9 +563,8 @@ private:
             }
         } else {
             // at this point input and output are either integral or deciaml64
-            scale = outputType->GetId() == OMNI_DECIMAL64 ?
-                static_cast<DecimalDataType *>(outputType.get())->GetScale() :
-                0;
+            scale = outputType->GetId() == OMNI_DECIMAL64 ? static_cast<DecimalDataType *>(outputType.get())->GetScale()
+                                                          : 0;
             scale -=
                 inputType->GetId() == OMNI_DECIMAL64 ? static_cast<DecimalDataType *>(inputType.get())->GetScale() : 0;
             if (scale == 0) {

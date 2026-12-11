@@ -1,7 +1,20 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2022-2023. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ */
+
+/*
  * Description: Base codegen generator
  */
+
 #ifndef OMNI_RUNTIME_CODEGEN_BASE_H
 #define OMNI_RUNTIME_CODEGEN_BASE_H
 
@@ -26,7 +39,7 @@ using CodeGenValuePtr = std::shared_ptr<CodeGenValue>;
 class CodegenBase : public LLVMEngine {
 public:
     CodegenBase(std::string name, const omniruntime::expressions::Expr &cpExpr,
-        omniruntime::op::OverflowConfig *overflowConfig);
+                omniruntime::op::OverflowConfig *overflowConfig);
 
     Value *GetPtrTypeFromInt(omniruntime::type::DataTypeId dataTypeId, Value *elementAddr);
 
@@ -52,6 +65,6 @@ protected:
     CodeGenValuePtr value = nullptr;
     omniruntime::op::OverflowConfig *overflowConfig;
 };
-}
+} // namespace omniruntime::codegen
 
 #endif

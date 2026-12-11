@@ -1,4 +1,19 @@
 /*
+ * Copyright (c) 2025 Huawei Technologies Co., Ltd. All rights reserved.
+ * The OmniOperator contributions to this file are licensed under Mulan PSL v2.
+ * You can use these contributions according to the terms and conditions of the
+ * Mulan PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ *
+ * This file has been modified for OmniOperator.
+ * The following third-party notices and license terms apply to the
+ * corresponding third-party portions.
+ *
  * Licensed to the Apache Software Foundation (ASF) under one or more
  * contributor license agreements.  See the NOTICE file distributed with
  * this work for additional information regarding copyright ownership.
@@ -14,6 +29,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+
 #pragma once
 
 #include "compute/ResultIterator.h"
@@ -26,29 +42,17 @@ namespace omniruntime {
 class ValueStreamNode final : public PlanNode {
 public:
     ValueStreamNode(const PlanNodeId &id, const DataTypesPtr &outputType, std::shared_ptr<ResultIterator> iterator)
-        : PlanNode(id),
-          outputType_(outputType),
-          iterator_(std::move(iterator)) {}
-
-    const DataTypesPtr &OutputType() const override
+        : PlanNode(id), outputType_(outputType), iterator_(std::move(iterator))
     {
-        return outputType_;
     }
 
-    const std::vector<PlanNodePtr> &Sources() const override
-    {
-        return kEmptySources_;
-    }
+    const DataTypesPtr &OutputType() const override { return outputType_; }
 
-    ResultIterator *Iterator() const
-    {
-        return iterator_.get();
-    }
+    const std::vector<PlanNodePtr> &Sources() const override { return kEmptySources_; }
 
-    std::string_view Name() const override
-    {
-        return "ValueStream";
-    }
+    ResultIterator *Iterator() const { return iterator_.get(); }
+
+    std::string_view Name() const override { return "ValueStream"; }
 
 private:
     const DataTypesPtr outputType_;
@@ -59,7 +63,9 @@ private:
 class RowVectorStream {
 public:
     RowVectorStream(ResultIterator *iterator, const DataTypesPtr &outputType)
-        : outputType_(outputType), iterator_(iterator) {}
+        : outputType_(outputType), iterator_(iterator)
+    {
+    }
 
     bool HasNext()
     {
@@ -102,10 +108,7 @@ public:
         rvStream_ = std::make_unique<RowVectorStream>(itr, valueStreamNode->OutputType());
     }
 
-    int32_t AddInput(VectorBatch *vecBatch) override
-    {
-        OMNI_THROW("runtime_error:", "ValueStream_ERROR");
-    }
+    int32_t AddInput(VectorBatch *vecBatch) override { OMNI_THROW("runtime_error:", "ValueStream_ERROR"); }
 
     int32_t GetOutput(VectorBatch **result) override
     {
@@ -122,10 +125,7 @@ public:
         }
     }
 
-    bool IsFinished() const
-    {
-        return finished_;
-    }
+    bool IsFinished() const { return finished_; }
 
 private:
     bool finished_ = false;
@@ -134,8 +134,7 @@ private:
 
 class ValueStreamFactory : public OperatorFactory {
 public:
-    explicit ValueStreamFactory(std::shared_ptr<const ValueStreamNode> planNode)
-        : planNode_(planNode) {}
+    explicit ValueStreamFactory(std::shared_ptr<const ValueStreamNode> planNode) : planNode_(planNode) {}
 
     ~ValueStreamFactory() override = default;
 
@@ -144,12 +143,9 @@ public:
         return new ValueStreamFactory(planNode);
     }
 
-    op::Operator *CreateOperator() override
-    {
-        return new ValueStream(planNode_);
-    }
+    op::Operator *CreateOperator() override { return new ValueStream(planNode_); }
 
 private:
     std::shared_ptr<const ValueStreamNode> planNode_;
 };
-}
+} // namespace omniruntime

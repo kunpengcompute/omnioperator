@@ -1,5 +1,17 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2025-2025. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ */
+
+/*
  * Description: arrayVector  implementation
  */
 
@@ -14,71 +26,42 @@ namespace omniruntime::vec {
 class ArrayVector : public BaseVector {
 public:
     ArrayVector(int64_t size, std::shared_ptr<BaseVector> elementVector)
-        : BaseVector(size, OMNI_ENCODING_ARRAY, OMNI_ARRAY),
-          elements(std::move(elementVector)), capacity(size)
+        : BaseVector(size, OMNI_ENCODING_ARRAY, OMNI_ARRAY), elements(std::move(elementVector)), capacity(size)
     {
         offsetsBuffer = std::make_shared<AlignedBuffer<int64_t>>(size + 1);
         offsets = offsetsBuffer->GetBuffer();
         offsets[0] = 0;
     }
 
-    ArrayVector(int64_t size)
-        : BaseVector(size, OMNI_ENCODING_ARRAY, OMNI_ARRAY), capacity(size)
+    ArrayVector(int64_t size) : BaseVector(size, OMNI_ENCODING_ARRAY, OMNI_ARRAY), capacity(size)
     {
         offsetsBuffer = std::make_shared<AlignedBuffer<int64_t>>(size + 1);
         offsets = offsetsBuffer->GetBuffer();
         offsets[0] = 0;
     }
 
-    const std::shared_ptr<AlignedBuffer<int64_t>>& GetOffsetsBuffer() const
-    {
-        return offsetsBuffer;
-    }
+    const std::shared_ptr<AlignedBuffer<int64_t>> &GetOffsetsBuffer() const { return offsetsBuffer; }
 
-    int64_t* GetOffsets()
-    {
-        return offsets;
-    }
+    int64_t *GetOffsets() { return offsets; }
 
-    int64_t GetOffset(int64_t index)
-    {
-        return offsets[index];
-    }
+    int64_t GetOffset(int64_t index) { return offsets[index]; }
 
     // Return the number of elements in the array at the index-th position
-    int64_t GetSize(int64_t index)
-    {
-        return offsets[index + 1] - offsets[index];
-    }
+    int64_t GetSize(int64_t index) { return offsets[index + 1] - offsets[index]; }
 
     using BaseVector::GetSize;
 
-    BaseVector* GetValue(int index);
+    BaseVector *GetValue(int index);
 
-    const std::shared_ptr<BaseVector> GetElementVector() const
-    {
-        return elements;
-    }
+    const std::shared_ptr<BaseVector> GetElementVector() const { return elements; }
 
-    void SetOffset(int32_t index, int32_t offset)
-    {
-        offsets[index] = offset;
-    }
+    void SetOffset(int32_t index, int32_t offset) { offsets[index] = offset; }
 
-    void SetSize(int32_t index, int32_t size)
-    {
-        offsets[index + 1] = offsets[index] + size;
-    }
+    void SetSize(int32_t index, int32_t size) { offsets[index + 1] = offsets[index] + size; }
 
-    void SetElementVector(std::shared_ptr<BaseVector> elementVector)
-    {
-        elements = std::move(elementVector);
-    }
+    void SetElementVector(std::shared_ptr<BaseVector> elementVector) { elements = std::move(elementVector); }
 
-    void AddElements(BaseVector* addedElements)
-    {
-        elements = std::shared_ptr<BaseVector>(addedElements);
-    }
+    void AddElements(BaseVector *addedElements) { elements = std::shared_ptr<BaseVector>(addedElements); }
 
     void ALWAYS_INLINE SetNull(int64_t index)
     {
@@ -86,7 +69,7 @@ public:
         SetSize(index, 0);
     }
 
-    void SetValue(int index, BaseVector* elements);
+    void SetValue(int index, BaseVector *elements);
 
     /* *
      * Get the array at the specified index with optional copying.
@@ -98,8 +81,7 @@ public:
     std::shared_ptr<BaseVector> GetArrayAt(int64_t index, bool copy = false)
     {
         if (UNLIKELY(index < 0 || index >= size)) {
-            std::string message("index out of range(needed size:%d, real size:%d).", index,
-                size);
+            std::string message("index out of range(needed size:%d, real size:%d).", index, size);
             throw OmniException("OPERATOR_RUNTIME_ERROR", message);
         }
 
@@ -126,7 +108,7 @@ public:
     {
         if (UNLIKELY(positionOffset + length > size)) {
             std::string message("slice vector out of range(needed size:%d, real size:%d).", positionOffset + length,
-                size);
+                                size);
             throw OmniException("OPERATOR_RUNTIME_ERROR", message);
         }
         auto sliced = new ArrayVector(length);
@@ -140,13 +122,8 @@ public:
                 sliced->SetNull(i);
             }
         }
-        sliced->SetElementVector(
-            std::shared_ptr(
-                std::unique_ptr<BaseVector>(
-                    GetElementVector()->Slice(startOffset, sliced->GetOffset(length), isCopy)
-                )
-            )
-        );
+        sliced->SetElementVector(std::shared_ptr(
+            std::unique_ptr<BaseVector>(GetElementVector()->Slice(startOffset, sliced->GetOffset(length), isCopy))));
         return sliced;
     }
 
@@ -184,12 +161,8 @@ public:
         offsets = offsetsBuffer->GetBuffer();
 
         if (oldOffsetsBuffer != nullptr) {
-            errno_t res = memcpy_s(
-                    offsets,
-                    (newCapacity + 1) * sizeof(int64_t),
-                    oldOffsetsBuffer->GetBuffer(),
-                    (oldSize + 1) * sizeof(int64_t)
-            );
+            errno_t res = memcpy_s(offsets, (newCapacity + 1) * sizeof(int64_t), oldOffsetsBuffer->GetBuffer(),
+                                   (oldSize + 1) * sizeof(int64_t));
             if (res != EOK) {
                 throw OmniException("ERROR : ArrayVector Expand memcpy_s failed ! ", std::to_string(res));
             }
@@ -245,11 +218,11 @@ public:
     }
 
 protected:
-    int64_t* offsets;
+    int64_t *offsets;
     std::shared_ptr<AlignedBuffer<int64_t>> offsetsBuffer;
     std::shared_ptr<BaseVector> elements;
     int64_t capacity;
 };
-}
+} // namespace omniruntime::vec
 
 #endif // OMNI_RUNTIME_ARRAY_VECTOR_H

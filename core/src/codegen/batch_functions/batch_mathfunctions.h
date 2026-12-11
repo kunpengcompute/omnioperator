@@ -1,7 +1,20 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2022-2022. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ */
+
+/*
  * Description: batch math functions implementation
  */
+
 #ifndef OMNI_RUNTIME_BATCH_MATHFUNCTIONS_H
 #define OMNI_RUNTIME_BATCH_MATHFUNCTIONS_H
 
@@ -73,10 +86,10 @@ extern "C" DLLEXPORT void BatchSubtractInt64(int64_t *left, int64_t *right, int3
 extern "C" DLLEXPORT void BatchMultiplyInt64(int64_t *left, int64_t *right, int32_t rowCnt);
 
 extern "C" DLLEXPORT void BatchDivideInt64(int64_t contextPtr, int64_t *left, int64_t *right, int32_t rowCnt,
-    bool *isNull);
+                                           bool *isNull);
 
 extern "C" DLLEXPORT void BatchModulusInt64(int64_t contextPtr, int64_t *left, int64_t *right, int32_t rowCnt,
-    bool *isNull);
+                                            bool *isNull);
 
 extern "C" DLLEXPORT void BatchLessThanInt64(int64_t *left, int64_t *right, bool *output, int32_t rowCnt);
 
@@ -98,10 +111,10 @@ extern "C" DLLEXPORT void BatchSubtractInt32(int32_t *left, int32_t *right, int3
 extern "C" DLLEXPORT void BatchMultiplyInt32(int32_t *left, int32_t *right, int32_t rowCnt);
 
 extern "C" DLLEXPORT void BatchDivideInt32(int64_t contextPtr, int32_t *left, int32_t *right, int32_t rowCnt,
-    bool *isNull);
+                                           bool *isNull);
 
 extern "C" DLLEXPORT void BatchModulusInt32(int64_t contextPtr, int32_t *left, int32_t *right, int32_t rowCnt,
-    bool *isNull);
+                                            bool *isNull);
 
 extern "C" DLLEXPORT void BatchLessThanInt32(int32_t *left, int32_t *right, bool *output, int32_t rowCnt);
 
@@ -120,7 +133,7 @@ extern "C" DLLEXPORT void BatchEqualBool(bool *left, bool toCmp, int32_t rowCnt)
 extern "C" DLLEXPORT void BatchPmod(int32_t *x, int32_t *y, bool *isAnyNull, int32_t *output, int32_t rowCnt);
 
 extern "C" DLLEXPORT void BatchRoundLong(int64_t *num, int32_t *decimals, bool *isAnyNull, int64_t *output,
-    int32_t rowCnt);
+                                         int32_t rowCnt);
 
 template <typename T>
 extern DLLEXPORT void BatchRound(T *num, int32_t *decimals, bool *isAnyNull, T *output, int32_t rowCnt)
@@ -145,7 +158,7 @@ extern DLLEXPORT void BatchRound(T *num, int32_t *decimals, bool *isAnyNull, T *
 
 template <typename T>
 extern DLLEXPORT void BatchGreatest(T *xValue, bool *xIsNull, T *yValue, bool *yIsNull, bool *retIsNull, T *output,
-    int32_t rowCnt)
+                                    int32_t rowCnt)
 {
     for (int i = 0; i < rowCnt; ++i) {
         if (xIsNull[i] && yIsNull[i]) {
@@ -160,5 +173,5 @@ extern DLLEXPORT void BatchGreatest(T *xValue, bool *xIsNull, T *yValue, bool *y
         output[i] = xValue[i];
     }
 }
-}
+} // namespace omniruntime::codegen::function
 #endif // OMNI_RUNTIME_BATCH_MATHFUNCTIONS_H

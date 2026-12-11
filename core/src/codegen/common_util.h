@@ -1,5 +1,17 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2024. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ */
+
+/*
  * Description: timezone util
  */
 
@@ -68,11 +80,11 @@ static const int16_t ROUND_INT16_MAX = INT16_MAX;
 static const int16_t ROUND_INT16_MIN = INT16_MIN;
 
 static int64_t INT16_POWERS_TABLE[] = {
-    1L,      // 0 / 10^0
-    10L,     // 1 / 10^1
-    100L,    // 2 / 10^2
-    1000L,   // 3 / 10^3
-    10000L   // 4 / 10^4
+    1L,    // 0 / 10^0
+    10L,   // 1 / 10^1
+    100L,  // 2 / 10^2
+    1000L, // 3 / 10^3
+    10000L // 4 / 10^4
 };
 
 static inline int16_t RoundOperatorInt16(int16_t num, int32_t decimals)
@@ -112,9 +124,9 @@ static const int8_t ROUND_INT8_MAX = INT8_MAX;
 static const int8_t ROUND_INT8_MIN = INT8_MIN;
 
 static int64_t INT8_POWERS_TABLE[] = {
-    1L,     // 0 / 10^0
-    10L,    // 1 / 10^1
-    100L    // 2 / 10^2
+    1L,  // 0 / 10^0
+    10L, // 1 / 10^1
+    100L // 2 / 10^2
 };
 
 static inline int8_t RoundOperatorInt8(int8_t num, int32_t decimals)
@@ -148,6 +160,6 @@ static inline int8_t RoundOperatorInt8(int8_t num, int32_t decimals)
         return static_cast<int8_t>(result);
     }
 }
-}
+} // namespace omniruntime::codegen::function
 
 #endif // OMNI_RUNTIME_COMMON_UTIL_H

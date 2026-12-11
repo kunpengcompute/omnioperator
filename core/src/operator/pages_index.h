@@ -1,7 +1,20 @@
 /*
- * @Copyright: Copyright (c) Huawei Technologies Co., Ltd. 2021-2024. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ */
+
+/*
  * @Description: pages index implementations
  */
+
 #ifndef __PAGES_INDEX_H__
 #define __PAGES_INDEX_H__
 
@@ -55,81 +68,60 @@ public:
     }
 
     void Sort(const int32_t *sortCols, const int32_t *sortAscendings, const int32_t *sortNullFirsts,
-        int32_t sortColCount, int32_t from, int32_t to);
+              int32_t sortColCount, int32_t from, int32_t to);
 
     void SortWithRadixSort(const int32_t *sortCols, const int32_t *sortAscendings, const int32_t *sortNullFirsts,
-        int32_t sortColCount, int32_t from, int32_t to);
+                           int32_t sortColCount, int32_t from, int32_t to);
 
     void SortInplace(const int32_t *sortCols, const int32_t *sortAscendings, const int32_t *sortNullFirsts,
-        int32_t sortColCount, int32_t from, int32_t to);
+                     int32_t sortColCount, int32_t from, int32_t to);
 
     void GetOutput(int32_t *outputCols, int32_t outputColsCount, omniruntime::vec::VectorBatch *outputVecBatch,
-        const int32_t *sourceTypes, int32_t offset, int32_t length, int32_t outputIndex = 0) const;
+                   const int32_t *sourceTypes, int32_t offset, int32_t length, int32_t outputIndex = 0) const;
 
     void GetOutputInplaceSort(int32_t *outputCols, int32_t outputColsCount,
-        omniruntime::vec::VectorBatch *outputVecBatch, const int32_t *sourceTypes, int32_t offset,
-        int32_t length) const;
+                              omniruntime::vec::VectorBatch *outputVecBatch, const int32_t *sourceTypes, int32_t offset,
+                              int32_t length) const;
 
     void GetOutputRadixSort(int32_t *outputCols, int32_t outputColsCount, omniruntime::vec::VectorBatch *outputVecBatch,
-        const int32_t *sourceTypes, int32_t offset, int32_t length) const;
+                            const int32_t *sourceTypes, int32_t offset, int32_t length) const;
 
     void SetSpillVecBatch(vec::VectorBatch *spillVecBatch, std::vector<int32_t> &outputCols, uint64_t rowOffset,
-        bool canInplaceSort, bool canRadixSort);
+                          bool canInplaceSort, bool canRadixSort);
 
     void Clear();
 
-    ALWAYS_INLINE const DataTypes &GetTypes() const
-    {
-        return dataTypes;
-    }
+    ALWAYS_INLINE const DataTypes &GetTypes() const { return dataTypes; }
 
-    ALWAYS_INLINE int32_t GetTypesCount() const
-    {
-        return typesCount;
-    }
+    ALWAYS_INLINE int32_t GetTypesCount() const { return typesCount; }
 
-    ALWAYS_INLINE uint64_t *GetValueAddresses() const
-    {
-        return this->valueAddresses;
-    }
+    ALWAYS_INLINE uint64_t *GetValueAddresses() const { return this->valueAddresses; }
 
-    ALWAYS_INLINE int64_t GetRowCount() override
-    {
-        return this->rowCount;
-    }
+    ALWAYS_INLINE int64_t GetRowCount() override { return this->rowCount; }
 
-    ALWAYS_INLINE omniruntime::vec::BaseVector ***GetColumns() const
-    {
-        return this->columns;
-    }
+    ALWAYS_INLINE omniruntime::vec::BaseVector ***GetColumns() const { return this->columns; }
 
-    ALWAYS_INLINE bool HasDictionary(uint32_t index) const
-    {
-        return hasDictionaries[index];
-    }
+    ALWAYS_INLINE bool HasDictionary(uint32_t index) const { return hasDictionaries[index]; }
 
-    ALWAYS_INLINE size_t GetVectorBatchSize() const
-    {
-        return inputVecBatches.size();
-    }
+    ALWAYS_INLINE size_t GetVectorBatchSize() const { return inputVecBatches.size(); }
 
 private:
     void ColumnarSort(const int32_t *sortCols, const int32_t *sortAscendings, const int32_t *sortNullFirsts,
-        int32_t sortColCount, int64_t *values, std::vector<uint32_t> &varcharLength, int32_t from, int32_t to,
-        int32_t currentCol);
+                      int32_t sortColCount, int64_t *values, std::vector<uint32_t> &varcharLength, int32_t from,
+                      int32_t to, int32_t currentCol);
 
     template <typename RawType>
     void ColumnarSort(const int32_t *sortCols, const int32_t *sortAscendings, const int32_t *sortNullFirsts,
-        int32_t sortColCount, int64_t *values, std::vector<uint32_t> &varcharLength, int32_t from, int32_t to,
-        int32_t currentCol);
+                      int32_t sortColCount, int64_t *values, std::vector<uint32_t> &varcharLength, int32_t from,
+                      int32_t to, int32_t currentCol);
 
     void VarcharColumnarSort(const int32_t *sortCols, const int32_t *sortAscendings, const int32_t *sortNullFirsts,
-        int32_t sortColCount, int64_t *values, std::vector<uint32_t> &varcharLength, int32_t from, int32_t to,
-        int32_t currentCol);
+                             int32_t sortColCount, int64_t *values, std::vector<uint32_t> &varcharLength, int32_t from,
+                             int32_t to, int32_t currentCol);
 
     void ArrayColumnarSort(const int32_t *sortCols, const int32_t *sortAscendings, const int32_t *sortNullFirsts,
-        int32_t sortColCount, int64_t *values, std::vector<uint32_t> &varcharLength, int32_t from, int32_t to,
-        int32_t currentCol);
+                           int32_t sortColCount, int64_t *values, std::vector<uint32_t> &varcharLength, int32_t from,
+                           int32_t to, int32_t currentCol);
 
     template <DataTypeId typeId> void PartitionNonNull()
     {
@@ -223,15 +215,12 @@ static ALWAYS_INLINE uint32_t DecodeSliceIndex(uint64_t sliceAddress)
     return static_cast<uint32_t>(sliceAddress >> SHIFT_SIZE_32);
 }
 
-static ALWAYS_INLINE uint32_t DecodePosition(uint64_t sliceAddress)
-{
-    return static_cast<uint32_t>(sliceAddress);
-}
+static ALWAYS_INLINE uint32_t DecodePosition(uint64_t sliceAddress) { return static_cast<uint32_t>(sliceAddress); }
 
 template <bool columnsNullFlag, int32_t sortAscendings>
 static int32_t ALWAYS_INLINE Compare(const int32_t sortNullFirsts, const uint64_t *valueAddresses,
-    omniruntime::vec::BaseVector **columns, int32_t leftPosition, int32_t rightPosition,
-    omniruntime::op::OperatorUtil::CompareFunc compareFunc)
+                                     omniruntime::vec::BaseVector **columns, int32_t leftPosition,
+                                     int32_t rightPosition, omniruntime::op::OperatorUtil::CompareFunc compareFunc)
 {
     int64_t leftValueAddress = valueAddresses[leftPosition];
     uint32_t leftColumnIndex = DecodeSliceIndex(leftValueAddress);
@@ -246,7 +235,7 @@ static int32_t ALWAYS_INLINE Compare(const int32_t sortNullFirsts, const uint64_
     int32_t compare = omniruntime::op::OperatorUtil::COMPARE_STATUS_OTHER;
     if constexpr (columnsNullFlag) {
         compare = omniruntime::op::OperatorUtil::CompareNull(leftColumn, leftColumnPosition, rightColumn,
-            rightColumnPosition, sortNullFirsts);
+                                                             rightColumnPosition, sortNullFirsts);
         if (compare == omniruntime::op::OperatorUtil::COMPARE_STATUS_OTHER) {
             compare = compareFunc(leftColumn, leftColumnPosition, rightColumn, rightColumnPosition);
             if constexpr (sortAscendings == 0) {
@@ -263,6 +252,6 @@ static int32_t ALWAYS_INLINE Compare(const int32_t sortNullFirsts, const uint64_
 
     return compare;
 }
-}
-}
+} // namespace op
+} // namespace omniruntime
 #endif

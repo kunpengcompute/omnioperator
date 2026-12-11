@@ -1,5 +1,17 @@
 /*
- * @Copyright: Copyright (c) Huawei Technologies Co., Ltd. 2021-2021. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ */
+
+/*
  * @Description: sort merge join core implementations
  */
 
@@ -22,15 +34,15 @@ constexpr uint32_t SHIFT_SIZE_16 = 16;
 class SortMergeJoinOperator : public Operator {
 public:
     SortMergeJoinOperator(JoinType joinType, std::string &filter);
-    SortMergeJoinOperator(JoinType joinType, Expr* filter);
+    SortMergeJoinOperator(JoinType joinType, Expr *filter);
 
     ~SortMergeJoinOperator() override;
 
     void ConfigStreamedTblInfo(const DataTypes &streamedTypes, const std::vector<int32_t> &streamedKeysCols,
-        const std::vector<int32_t> &streamedOutputCols, int32_t originalInputStreamColsCount);
+                               const std::vector<int32_t> &streamedOutputCols, int32_t originalInputStreamColsCount);
 
     void ConfigBufferedTblInfo(const DataTypes &bufferedTypes, std::vector<int32_t> &bufferedKeysCols,
-        std::vector<int32_t> &bufferedOutputCols, int32_t originalInputBufferedColsCount);
+                               std::vector<int32_t> &bufferedOutputCols, int32_t originalInputBufferedColsCount);
 
     // see SortMergeJoinAddInputCode
     int32_t AddStreamedTableInput(omniruntime::vec::VectorBatch *vecBatch);
@@ -67,14 +79,12 @@ public:
 
     bool isScanFinish() const
     {
-        return static_cast<SortMergeJoinAddInputCode>(flowControlCode) ==
-               SortMergeJoinAddInputCode::SMJ_SCAN_FINISH;
+        return static_cast<SortMergeJoinAddInputCode>(flowControlCode) == SortMergeJoinAddInputCode::SMJ_SCAN_FINISH;
     }
 
     bool isJoinHasData() const
     {
-        return static_cast<SortMergeJoinAddInputCode>(resCode) ==
-               SortMergeJoinAddInputCode::SMJ_FETCH_JOIN_DATA;
+        return static_cast<SortMergeJoinAddInputCode>(resCode) == SortMergeJoinAddInputCode::SMJ_FETCH_JOIN_DATA;
     }
 
 private:
@@ -99,7 +109,7 @@ private:
     // When using the adapter, the incoming filter is of type String. When using the Gluten engine, the incoming filter
     // is of type Expr*.
     std::string filter;
-    Expr* filterExpr = nullptr;
+    Expr *filterExpr = nullptr;
 
     SortMergeJoinScanner *smjScanner;
     JoinResultBuilder *joinResultBuilder;
@@ -116,8 +126,7 @@ inline int32_t SetFetchFlag(int16_t fetchFlag, int32_t resultCode)
 {
     return ((resultCode >> SHIFT_SIZE_16) << SHIFT_SIZE_16) | fetchFlag;
 }
-}
-}
-
+} // namespace op
+} // namespace omniruntime
 
 #endif // __SORT_MERGE_JOIN_H__

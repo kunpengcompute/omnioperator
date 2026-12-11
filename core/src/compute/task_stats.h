@@ -1,4 +1,19 @@
 /*
+ * Copyright (c) 2025 Huawei Technologies Co., Ltd. All rights reserved.
+ * The OmniOperator contributions to this file are licensed under Mulan PSL v2.
+ * You can use these contributions according to the terms and conditions of the
+ * Mulan PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ *
+ * This file has been modified for OmniOperator.
+ * The following third-party notices and license terms apply to the
+ * corresponding third-party portions.
+ *
  * Copyright (c) Facebook, Inc. and its affiliates.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -13,6 +28,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+
 #ifndef TASK_STATS_H
 #define TASK_STATS_H
 
@@ -29,7 +45,7 @@
 namespace omniruntime::compute {
 struct OperatorStats;
 
-    /// Stores execution stats per pipeline.
+/// Stores execution stats per pipeline.
 struct PipelineStats {
     /// Cumulative OperatorStats for finished Drivers. The subscript is the
     /// operator id, which is the initial ordinal position of the operator in the
@@ -45,7 +61,9 @@ struct PipelineStats {
     explicit PipelineStats() = default;
 
     PipelineStats(bool _inputPipeline, bool _outputPipeline)
-        : inputPipeline{_inputPipeline}, outputPipeline{_outputPipeline} {}
+        : inputPipeline{_inputPipeline}, outputPipeline{_outputPipeline}
+    {
+    }
 };
 
 /// Stores execution stats per task.

@@ -1,7 +1,20 @@
 /*
- * @Copyright: Copyright (c) Huawei Technologies Co., Ltd. 2021-2021. All rights reserved.
- * @Description: window partiton implementations
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
  */
+
+/*
+ * @Description: window partition implementations
+ */
+
 #ifndef __WINDOW_PARTITION_H__
 #define __WINDOW_PARTITION_H__
 
@@ -19,15 +32,9 @@ public:
 
     ~Range() = default;
 
-    int32_t GetStart() const
-    {
-        return start;
-    }
+    int32_t GetStart() const { return start; }
 
-    int32_t GetEnd() const
-    {
-        return end;
-    }
+    int32_t GetEnd() const { return end; }
 
 private:
     int32_t start;
@@ -37,20 +44,15 @@ private:
 class WindowPartition {
 public:
     WindowPartition(const type::DataTypes &sourceTypes, PagesIndex *pagesIndex, int32_t partitionStart,
-        int32_t partitionEnd, int32_t *outputChannels, int32_t outputChannelsCount,
-        std::vector<std::unique_ptr<WindowFunction>> &windowFunctions, PagesHashStrategy *peerGroupHashStrategy);
+                    int32_t partitionEnd, int32_t *outputChannels, int32_t outputChannelsCount,
+                    std::vector<std::unique_ptr<WindowFunction>> &windowFunctions,
+                    PagesHashStrategy *peerGroupHashStrategy);
 
     ~WindowPartition();
 
-    int32_t GetPartitionEnd() const
-    {
-        return partitionEnd;
-    }
+    int32_t GetPartitionEnd() const { return partitionEnd; }
 
-    bool HasNext() const
-    {
-        return currentPosition < partitionEnd;
-    }
+    bool HasNext() const { return currentPosition < partitionEnd; }
 
     void ProcessNextRow(VectorBatch *inputVecBatchForAgg, VectorBatch *outputVecBatch, int32_t index);
 
@@ -91,7 +93,7 @@ private:
 };
 
 bool PositionEqualsPosition(PagesIndex *pagesIndex, PagesHashStrategy *partitionHashStrategy, int32_t leftPosition,
-    int32_t rightPosition);
-}
-}
+                            int32_t rightPosition);
+} // namespace op
+} // namespace omniruntime
 #endif

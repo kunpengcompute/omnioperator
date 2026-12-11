@@ -1,7 +1,20 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2021-2024. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ */
+
+/*
  * Description: Hash Aggregation Header
  */
+
 #ifndef GROUP_AGGREGATION_H
 #define GROUP_AGGREGATION_H
 
@@ -32,20 +45,15 @@ class HashAggregationOperator;
 class HashAggregationOperator : public AggregationCommonOperator {
 public:
     HashAggregationOperator(std::vector<ColumnIndex> &groupByCols, std::vector<std::vector<int32_t>> &aggInputCols,
-        uint32_t aggInputColsSize, std::vector<DataTypes> &aggInputTypes, std::vector<DataTypes> &aggOutputTypes,
-        std::vector<std::unique_ptr<Aggregator>> &&aggs, std::vector<bool> &inputRaws,
-        std::vector<bool> &outputPartials, const std::vector<int8_t> &hasAggFilters,
-        const OperatorConfig &operatorConfig)
-        : AggregationCommonOperator(std::move(aggs), inputRaws, outputPartials),
-          groupByCols(groupByCols),
-          aggInputCols(aggInputCols),
-          aggInputColsSize(aggInputColsSize),
-          aggInputTypes(aggInputTypes),
-          aggOutputTypes(aggOutputTypes),
-          hasAggFilters(hasAggFilters),
-          operatorConfig(operatorConfig)
+                            uint32_t aggInputColsSize, std::vector<DataTypes> &aggInputTypes,
+                            std::vector<DataTypes> &aggOutputTypes, std::vector<std::unique_ptr<Aggregator>> &&aggs,
+                            std::vector<bool> &inputRaws, std::vector<bool> &outputPartials,
+                            const std::vector<int8_t> &hasAggFilters, const OperatorConfig &operatorConfig)
+        : AggregationCommonOperator(std::move(aggs), inputRaws, outputPartials), groupByCols(groupByCols),
+          aggInputCols(aggInputCols), aggInputColsSize(aggInputColsSize), aggInputTypes(aggInputTypes),
+          aggOutputTypes(aggOutputTypes), hasAggFilters(hasAggFilters), operatorConfig(operatorConfig)
     {
-        for (auto hasFilter: hasAggFilters) {
+        for (auto hasFilter : hasAggFilters) {
             if (hasFilter == 1) {
                 aggFiltersCount++;
             }
@@ -62,14 +70,13 @@ public:
 
     OmniStatus Close() override;
 
-    template<typename Serialize>
+    template <typename Serialize>
     void Emplace(Serialize &emplaceKey, VectorBatch *vecBatch, BaseVector **groupVectors, int32_t groupColNum);
 
     void EmplaceToArrayMap(VectorBatch *vecBatch, BaseVector *groupVector);
 
-    template<typename T, typename GroupMap>
-    void InsertValueToArrayMap(GroupMap &arrayMap, BaseVector *groupVector,
-                               int32_t rowIdx);
+    template <typename T, typename GroupMap>
+    void InsertValueToArrayMap(GroupMap &arrayMap, BaseVector *groupVector, int32_t rowIdx);
 
     uint64_t GetSpilledBytes() override;
 
@@ -83,10 +90,7 @@ public:
 
     VectorBatch *AlignSchema(VectorBatch *inputVecBatch) override;
 
-    void SetRowCountPerBatch(int32_t rowCount)
-    {
-        this->rowsPerBatch = rowCount;
-    }
+    void SetRowCountPerBatch(int32_t rowCount) { this->rowsPerBatch = rowCount; }
 
 private:
     int32_t InitMaxRowCountAndOutputTypes();
@@ -99,14 +103,13 @@ private:
 
     void SetVectors(VectorBatch *output, const std::vector<DataTypePtr> &types, int32_t rowCount);
 
-    template<typename Deserialize>
-    int32_t Output(Deserialize &deserializeHashmap, VectorBatch **outputVecBatch);
+    template <typename Deserialize> int32_t Output(Deserialize &deserializeHashmap, VectorBatch **outputVecBatch);
 
     void SetGroupByColumnsHandleType(HandleType t);
 
     friend class HashAggregationOperatorFactory;
 
-    template<typename V, typename D>
+    template <typename V, typename D>
     friend void FillValueImpl(BaseVector *vector, int32_t rowIndex, const AggregateState &state);
 
     friend void FillVarcharValue(BaseVector *vector, int32_t rowIndex, const AggregateState &state);
@@ -115,24 +118,20 @@ private:
 
     void ProcessStates(VectorBatch *vecBatch);
 
-    template<typename T>
-    inline void InsertAggStatesToArrayMap(T *hashes, int32_t vecLanes, bool *isAssigned,
-                                    int64_t *slots, mem::SimpleArenaAllocator &arenaAllocator,
-                                   int32_t probePosition);
+    template <typename T>
+    inline void InsertAggStatesToArrayMap(T *hashes, int32_t vecLanes, bool *isAssigned, int64_t *slots,
+                                          mem::SimpleArenaAllocator &arenaAllocator, int32_t probePosition);
 
-    template<typename T, bool hasNull>
-    void ArrayGroupProbeSIMD(BaseVector *groupVector, VectorBatch *vecBatch);
+    template <typename T, bool hasNull> void ArrayGroupProbeSIMD(BaseVector *groupVector, VectorBatch *vecBatch);
 
     void ResizeArrayMap(int64_t oldMin);
 
     void MoveEntryArrayTableToHashMap(int64_t minValue);
 
-    template<bool hasAgg, typename T>
-    void TraverseArrayMapGetOutput(BaseVector *groupVector,
-                                   std::vector<AggregateState *> *states, int64_t minValue);
+    template <bool hasAgg, typename T>
+    void TraverseArrayMapGetOutput(BaseVector *groupVector, std::vector<AggregateState *> *states, int64_t minValue);
 
-    template<bool hasAgg>
-    void TraverseArrayMap(BaseVector *groupVector, std::vector<AggregateState *> *states);
+    template <bool hasAgg> void TraverseArrayMap(BaseVector *groupVector, std::vector<AggregateState *> *states);
 
     std::unique_ptr<GroupbySingleFixHandler<DefaultHashMap<int16_t, AggregateState *>, int16_t>> fixedInt16 = nullptr;
 
@@ -168,7 +167,7 @@ private:
 
     OutputState outputState;
 
-    template<typename Deserialize>
+    template <typename Deserialize>
     void TraverseHashmapToGetOneResult(Deserialize &deserializeHashmap, VectorBatch *output);
 
     int32_t rowsPerBatch;
@@ -215,34 +214,30 @@ public:
      * @param operatorConfig  the operator config
      */
     HashAggregationOperatorFactory(std::vector<uint32_t> &groupByCol, const DataTypes &groupInputTypes,
-        std::vector<std::vector<uint32_t>> &aggsCols, std::vector<DataTypes> &aggInputTypes,
-        std::vector<DataTypes> &aggOutputTypes, std::vector<uint32_t> &aggFuncTypes,
-        std::vector<uint32_t> &maskColsVector, std::vector<bool> inputRaws, std::vector<bool> outputPartials,
-        const OperatorConfig &operatorConfig)
+                                   std::vector<std::vector<uint32_t>> &aggsCols, std::vector<DataTypes> &aggInputTypes,
+                                   std::vector<DataTypes> &aggOutputTypes, std::vector<uint32_t> &aggFuncTypes,
+                                   std::vector<uint32_t> &maskColsVector, std::vector<bool> inputRaws,
+                                   std::vector<bool> outputPartials, const OperatorConfig &operatorConfig)
         : AggregationCommonOperatorFactory(inputRaws, outputPartials, maskColsVector,
-        operatorConfig.GetOverflowConfig()->IsOverflowAsNull(), operatorConfig.IsStatisticalAggregate()),
-          groupByColsVector(groupByCol),
-          groupByTypes(groupInputTypes),
-          aggsInputColsVector(aggsCols),
-          aggInputTypes(aggInputTypes),
-          aggOutputTypes(aggOutputTypes),
-          aggFuncTypesVector(aggFuncTypes),
+                                           operatorConfig.GetOverflowConfig()->IsOverflowAsNull(),
+                                           operatorConfig.IsStatisticalAggregate()),
+          groupByColsVector(groupByCol), groupByTypes(groupInputTypes), aggsInputColsVector(aggsCols),
+          aggInputTypes(aggInputTypes), aggOutputTypes(aggOutputTypes), aggFuncTypesVector(aggFuncTypes),
           operatorConfig(operatorConfig)
-    {}
+    {
+    }
 
     HashAggregationOperatorFactory(std::vector<uint32_t> &groupByCol, const DataTypes &groupInputTypes,
-        std::vector<std::vector<uint32_t>> &aggsCols, std::vector<DataTypes> &aggInputTypes,
-        std::vector<DataTypes> &aggOutputTypes, std::vector<uint32_t> &aggFuncTypes,
-        std::vector<uint32_t> &maskColsVector, std::vector<bool> inputRaws, std::vector<bool> outputPartials,
-        bool overflowAsNull = false, bool isStatisticalAggregate = false)
+                                   std::vector<std::vector<uint32_t>> &aggsCols, std::vector<DataTypes> &aggInputTypes,
+                                   std::vector<DataTypes> &aggOutputTypes, std::vector<uint32_t> &aggFuncTypes,
+                                   std::vector<uint32_t> &maskColsVector, std::vector<bool> inputRaws,
+                                   std::vector<bool> outputPartials, bool overflowAsNull = false,
+                                   bool isStatisticalAggregate = false)
         : AggregationCommonOperatorFactory(inputRaws, outputPartials, maskColsVector, overflowAsNull),
-          groupByColsVector(groupByCol),
-          groupByTypes(groupInputTypes),
-          aggsInputColsVector(aggsCols),
-          aggInputTypes(aggInputTypes),
-          aggOutputTypes(aggOutputTypes),
-          aggFuncTypesVector(aggFuncTypes)
-    {}
+          groupByColsVector(groupByCol), groupByTypes(groupInputTypes), aggsInputColsVector(aggsCols),
+          aggInputTypes(aggInputTypes), aggOutputTypes(aggOutputTypes), aggFuncTypesVector(aggFuncTypes)
+    {
+    }
 
     /*
      * @param groupByCol      the col index which is used as group column in VectorBatch
@@ -259,21 +254,19 @@ public:
      * this is for HashAggregationWithExprOperatorFactory
      */
     HashAggregationOperatorFactory(std::vector<uint32_t> &groupByCol, const DataTypes &groupInputTypes,
-        std::vector<std::vector<uint32_t>> &aggsCols, std::vector<DataTypes> &aggInputTypes,
-        std::vector<DataTypes> &aggOutputTypes, std::vector<uint32_t> &aggFuncTypes,
-        std::vector<uint32_t> &maskColsVector, std::vector<bool> inputRaws, std::vector<bool> outputPartials,
-        const std::vector<int8_t> &hasAggFilters, const OperatorConfig &operatorConfig)
+                                   std::vector<std::vector<uint32_t>> &aggsCols, std::vector<DataTypes> &aggInputTypes,
+                                   std::vector<DataTypes> &aggOutputTypes, std::vector<uint32_t> &aggFuncTypes,
+                                   std::vector<uint32_t> &maskColsVector, std::vector<bool> inputRaws,
+                                   std::vector<bool> outputPartials, const std::vector<int8_t> &hasAggFilters,
+                                   const OperatorConfig &operatorConfig)
         : AggregationCommonOperatorFactory(inputRaws, outputPartials, maskColsVector,
-        operatorConfig.GetOverflowConfig()->IsOverflowAsNull(), operatorConfig.IsStatisticalAggregate()),
-          groupByColsVector(groupByCol),
-          groupByTypes(groupInputTypes),
-          aggsInputColsVector(aggsCols),
-          aggInputTypes(aggInputTypes),
-          aggOutputTypes(aggOutputTypes),
-          aggFuncTypesVector(aggFuncTypes),
-          hasAggFilters(hasAggFilters),
-          operatorConfig(operatorConfig)
-    {}
+                                           operatorConfig.GetOverflowConfig()->IsOverflowAsNull(),
+                                           operatorConfig.IsStatisticalAggregate()),
+          groupByColsVector(groupByCol), groupByTypes(groupInputTypes), aggsInputColsVector(aggsCols),
+          aggInputTypes(aggInputTypes), aggOutputTypes(aggOutputTypes), aggFuncTypesVector(aggFuncTypes),
+          hasAggFilters(hasAggFilters), operatorConfig(operatorConfig)
+    {
+    }
 
     ~HashAggregationOperatorFactory() override = default;
 

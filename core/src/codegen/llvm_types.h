@@ -1,7 +1,20 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2021-2021. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ */
+
+/*
  * Description: Expression code generator
  */
+
 #ifndef OMNI_RUNTIME_LLVM_TYPES_H
 #define OMNI_RUNTIME_LLVM_TYPES_H
 
@@ -81,6 +94,6 @@ private:
     std::map<omniruntime::type::DataTypeId, llvm::Type *> VectorToLLVMTypeMap;
     llvm::LLVMContext &context;
 };
-}
+} // namespace omniruntime::codegen
 
 #endif // OMNI_RUNTIME_LLVM_TYPES_H

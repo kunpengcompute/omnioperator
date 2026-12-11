@@ -1,5 +1,14 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2022-2022. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
  */
 
 #ifndef OMNI_RUNTIME_DATA_TYPE_H
@@ -17,7 +26,7 @@ namespace omniruntime {
 namespace vec {
 class BaseVector;
 }
-}
+} // namespace omniruntime
 
 namespace omniruntime {
 namespace type {
@@ -135,55 +144,55 @@ template <> struct NativeType<DataTypeId::OMNI_TIMESTAMP> {
 };
 
 template <> struct NativeType<DataTypeId::OMNI_ARRAY> {
-    using type = vec::BaseVector*;
+    using type = vec::BaseVector *;
 };
 
-#define DYNAMIC_TYPE_DISPATCH(CALLBACK, typeId, ...)                                          \
-    [&]() {                                                                                   \
-        switch (typeId) {                                                                     \
-            case OMNI_INT: {                                                                  \
-                return CALLBACK<omniruntime::type::DataTypeId::OMNI_INT>(__VA_ARGS__);        \
-            }                                                                                 \
-            case OMNI_DATE32: {                                                               \
-                return CALLBACK<omniruntime::type::DataTypeId::OMNI_DATE32>(__VA_ARGS__);     \
-            }                                                                                 \
-            case OMNI_LONG: {                                                                 \
-                return CALLBACK<omniruntime::type::DataTypeId::OMNI_LONG>(__VA_ARGS__);       \
-            }                                                                                 \
-            case OMNI_DATE64: {                                                               \
-                return CALLBACK<omniruntime::type::DataTypeId::OMNI_DATE64>(__VA_ARGS__);     \
-            }                                                                                 \
-            case OMNI_DECIMAL64: {                                                            \
-                return CALLBACK<omniruntime::type::DataTypeId::OMNI_DECIMAL64>(__VA_ARGS__);  \
-            }                                                                                 \
-            case OMNI_DOUBLE: {                                                               \
-                return CALLBACK<omniruntime::type::DataTypeId::OMNI_DOUBLE>(__VA_ARGS__);     \
-            }                                                                                 \
-            case OMNI_BOOLEAN: {                                                              \
-                return CALLBACK<omniruntime::type::DataTypeId::OMNI_BOOLEAN>(__VA_ARGS__);    \
-            }                                                                                 \
-            case OMNI_SHORT: {                                                                \
-                return CALLBACK<omniruntime::type::DataTypeId::OMNI_SHORT>(__VA_ARGS__);      \
-            }                                                                                 \
-            case OMNI_BYTE: {                                                                \
-                return CALLBACK<omniruntime::type::DataTypeId::OMNI_BYTE>(__VA_ARGS__);      \
-            }                                                                                 \
-            case OMNI_DECIMAL128: {                                                           \
-                return CALLBACK<omniruntime::type::DataTypeId::OMNI_DECIMAL128>(__VA_ARGS__); \
-            }                                                                                 \
-            case OMNI_CHAR: {                                                                 \
-                return CALLBACK<omniruntime::type::DataTypeId::OMNI_CHAR>(__VA_ARGS__);       \
-            }                                                                                 \
-            case OMNI_VARCHAR: {                                                              \
-                return CALLBACK<omniruntime::type::DataTypeId::OMNI_VARCHAR>(__VA_ARGS__);    \
-            }                                                                                 \
-            case OMNI_TIMESTAMP: {                                                            \
-                return CALLBACK<omniruntime::type::DataTypeId::OMNI_TIMESTAMP>(__VA_ARGS__);  \
-            }                                                                                 \
-            default:                                                                          \
-                throw omniruntime::exception::OmniException("UNSUPPORTED_ERROR",              \
-                    "Can not handle this type " + std::to_string(typeId));                    \
-        }                                                                                     \
+#define DYNAMIC_TYPE_DISPATCH(CALLBACK, typeId, ...)                                                                   \
+    [&]() {                                                                                                            \
+        switch (typeId) {                                                                                              \
+            case OMNI_INT: {                                                                                           \
+                return CALLBACK<omniruntime::type::DataTypeId::OMNI_INT>(__VA_ARGS__);                                 \
+            }                                                                                                          \
+            case OMNI_DATE32: {                                                                                        \
+                return CALLBACK<omniruntime::type::DataTypeId::OMNI_DATE32>(__VA_ARGS__);                              \
+            }                                                                                                          \
+            case OMNI_LONG: {                                                                                          \
+                return CALLBACK<omniruntime::type::DataTypeId::OMNI_LONG>(__VA_ARGS__);                                \
+            }                                                                                                          \
+            case OMNI_DATE64: {                                                                                        \
+                return CALLBACK<omniruntime::type::DataTypeId::OMNI_DATE64>(__VA_ARGS__);                              \
+            }                                                                                                          \
+            case OMNI_DECIMAL64: {                                                                                     \
+                return CALLBACK<omniruntime::type::DataTypeId::OMNI_DECIMAL64>(__VA_ARGS__);                           \
+            }                                                                                                          \
+            case OMNI_DOUBLE: {                                                                                        \
+                return CALLBACK<omniruntime::type::DataTypeId::OMNI_DOUBLE>(__VA_ARGS__);                              \
+            }                                                                                                          \
+            case OMNI_BOOLEAN: {                                                                                       \
+                return CALLBACK<omniruntime::type::DataTypeId::OMNI_BOOLEAN>(__VA_ARGS__);                             \
+            }                                                                                                          \
+            case OMNI_SHORT: {                                                                                         \
+                return CALLBACK<omniruntime::type::DataTypeId::OMNI_SHORT>(__VA_ARGS__);                               \
+            }                                                                                                          \
+            case OMNI_BYTE: {                                                                                          \
+                return CALLBACK<omniruntime::type::DataTypeId::OMNI_BYTE>(__VA_ARGS__);                                \
+            }                                                                                                          \
+            case OMNI_DECIMAL128: {                                                                                    \
+                return CALLBACK<omniruntime::type::DataTypeId::OMNI_DECIMAL128>(__VA_ARGS__);                          \
+            }                                                                                                          \
+            case OMNI_CHAR: {                                                                                          \
+                return CALLBACK<omniruntime::type::DataTypeId::OMNI_CHAR>(__VA_ARGS__);                                \
+            }                                                                                                          \
+            case OMNI_VARCHAR: {                                                                                       \
+                return CALLBACK<omniruntime::type::DataTypeId::OMNI_VARCHAR>(__VA_ARGS__);                             \
+            }                                                                                                          \
+            case OMNI_TIMESTAMP: {                                                                                     \
+                return CALLBACK<omniruntime::type::DataTypeId::OMNI_TIMESTAMP>(__VA_ARGS__);                           \
+            }                                                                                                          \
+            default:                                                                                                   \
+                throw omniruntime::exception::OmniException("UNSUPPORTED_ERROR",                                       \
+                                                            "Can not handle this type " + std::to_string(typeId));     \
+        }                                                                                                              \
     }()
 
 template <typename T> constexpr DataTypeId TYPE_ID = DataTypeId::OMNI_INVALID;
@@ -196,17 +205,9 @@ template <> inline constexpr DataTypeId TYPE_ID<bool> = DataTypeId::OMNI_BOOLEAN
 template <> inline constexpr DataTypeId TYPE_ID<Decimal128> = DataTypeId::OMNI_DECIMAL128;
 template <> inline constexpr DataTypeId TYPE_ID<std::string_view> = DataTypeId::OMNI_CHAR;
 
-enum DateUnit {
-    DAY = 0,
-    MILLI = 1
-};
+enum DateUnit { DAY = 0, MILLI = 1 };
 
-enum TimeUnit {
-    SEC = 0,
-    MILLISEC = 1,
-    MICROSEC = 2,
-    NANOSEC = 3
-};
+enum TimeUnit { SEC = 0, MILLISEC = 1, MICROSEC = 2, NANOSEC = 3 };
 
 class DataType {
 public:
@@ -222,14 +223,11 @@ public:
 
     virtual ~DataType() {}
 
-    DataTypeId GetId() const
-    {
-        return id;
-    }
+    DataTypeId GetId() const { return id; }
 
     virtual void Serialize(nlohmann::json &nlohmannJson) const
     {
-        nlohmannJson = nlohmannJson = nlohmann::json { { ID, id } };
+        nlohmannJson = nlohmannJson = nlohmann::json{{ID, id}};
     }
 
     friend void to_json(nlohmann::json &nlohmannJson, const std::shared_ptr<DataType> &dataType)
@@ -237,17 +235,11 @@ public:
         dataType->Serialize(nlohmannJson);
     }
 
-    bool operator != (const DataType &right) const
-    {
-        return !operator == (right);
-    }
+    bool operator!=(const DataType &right) const { return !operator==(right); }
 
-    virtual bool operator == (const DataType &right) const
-    {
-        return id == right.id;
-    }
+    virtual bool operator==(const DataType &right) const { return id == right.id; }
 
-    DataType &operator = (const DataType &right)
+    DataType &operator=(const DataType &right)
     {
         id = right.id;
         return *this;
@@ -263,10 +255,7 @@ template <DataTypeId typeId> class FixedWidthDataType : public DataType {
 public:
     FixedWidthDataType() : DataType(typeId) {}
     ~FixedWidthDataType() override = default;
-    static DataTypePtr Instance()
-    {
-        return std::make_shared<FixedWidthDataType<typeId>>();
-    }
+    static DataTypePtr Instance() { return std::make_shared<FixedWidthDataType<typeId>>(); }
 };
 
 using ByteDataType = FixedWidthDataType<OMNI_BYTE>;
@@ -281,9 +270,9 @@ using NoneDataType = FixedWidthDataType<OMNI_NONE>;
 
 class ArrayType : public DataType {
 public:
-    explicit ArrayType(std::shared_ptr<DataType> type): DataType(OMNI_ARRAY), child(std::move(type)) {}
+    explicit ArrayType(std::shared_ptr<DataType> type) : DataType(OMNI_ARRAY), child(std::move(type)) {}
 
-    bool operator ==(const DataType &right) const override
+    bool operator==(const DataType &right) const override
     {
         if (&right == this) {
             return true;
@@ -291,32 +280,21 @@ public:
         if (right.GetId() != DataTypeId::OMNI_ARRAY) {
             return false;
         }
-        auto otherTyped = reinterpret_cast<const ArrayType*>(&right);
+        auto otherTyped = reinterpret_cast<const ArrayType *>(&right);
         return *child == *(otherTyped->child);
     }
 
-    const std::shared_ptr<DataType> ElementType() const
-    {
-        return child;
-    }
+    const std::shared_ptr<DataType> ElementType() const { return child; }
 
-    size_t Size() const
-    {
-        return 1;
-    }
+    size_t Size() const { return 1; }
 
-    size_t GetElementSize() const
-    {
-        return elementSize;
-    }
+    size_t GetElementSize() const { return elementSize; }
 
-    void SetElementSize(size_t size)
-    {
-        elementSize = size;
-    }
+    void SetElementSize(size_t size) { elementSize = size; }
 
-    void Serialize(nlohmann::json &nlohmannJson) const override {
-        nlohmannJson = nlohmann::json { {ID, id}, {ELEMENT_SIZE, elementSize} };
+    void Serialize(nlohmann::json &nlohmannJson) const override
+    {
+        nlohmannJson = nlohmann::json{{ID, id}, {ELEMENT_SIZE, elementSize}};
         nlohmann::json childJson;
         child->Serialize(childJson);
         nlohmannJson[ELEMENT_TYPE] = childJson;
@@ -329,14 +307,14 @@ protected:
 
 class RowType : public DataType {
 public:
-    RowType(std::vector<std::shared_ptr<DataType>> &types): DataType(OMNI_ROW), children(std::move(types)) {}
+    RowType(std::vector<std::shared_ptr<DataType>> &types) : DataType(OMNI_ROW), children(std::move(types)) {}
 
-    bool operator ==(const DataType &right) const override
+    bool operator==(const DataType &right) const override
     {
         if (&right == this) {
             return true;
         }
-        auto otherTyped = reinterpret_cast<const RowType*>(&right);
+        auto otherTyped = reinterpret_cast<const RowType *>(&right);
         if (otherTyped->Size() != Size()) {
             return false;
         }
@@ -348,20 +326,11 @@ public:
         return true;
     }
 
-    size_t Size() const
-    {
-        return children.size();
-    }
+    size_t Size() const { return children.size(); }
 
-    const std::vector<std::shared_ptr<DataType>> &Children() const
-    {
-        return children;
-    }
+    const std::vector<std::shared_ptr<DataType>> &Children() const { return children; }
 
-    std::shared_ptr<DataType> Type(int index) const
-    {
-        return children[index];
-    }
+    std::shared_ptr<DataType> Type(int index) const { return children[index]; }
 
     void Serialize(nlohmann::json &nlohmannJson) const override {}
 
@@ -371,17 +340,11 @@ protected:
 
 class DecimalDataType : public DataType {
 public:
-    int32_t GetPrecision() const
-    {
-        return precision;
-    }
+    int32_t GetPrecision() const { return precision; }
 
-    int32_t GetScale() const
-    {
-        return scale;
-    }
+    int32_t GetScale() const { return scale; }
 
-    bool operator == (const DataType &right) const override
+    bool operator==(const DataType &right) const override
     {
         if (id != right.GetId()) {
             return false;
@@ -396,12 +359,13 @@ public:
 
     void Serialize(nlohmann::json &nlohmannJson) const override
     {
-        nlohmannJson = nlohmann::json { { ID, id }, { SCALE, scale }, { PRECISION, precision } };
+        nlohmannJson = nlohmann::json{{ID, id}, {SCALE, scale}, {PRECISION, precision}};
     }
 
 protected:
     DecimalDataType(DataTypeId id, int32_t precision, int32_t scale) : DataType(id), precision(precision), scale(scale)
-    {}
+    {
+    }
     int32_t precision;
     int32_t scale;
 };
@@ -410,7 +374,8 @@ class Decimal64DataType : public DecimalDataType {
 public:
     Decimal64DataType() : Decimal64DataType(DECIMAL64_DEFAULT_PRECISION, DECIMAL64_DEFAULT_SCALE) {}
     Decimal64DataType(int32_t precision, int32_t scale) : DecimalDataType(DataTypeId::OMNI_DECIMAL64, precision, scale)
-    {}
+    {
+    }
 
     ~Decimal64DataType() override = default;
 
@@ -419,7 +384,7 @@ public:
         return std::make_shared<Decimal64DataType>(DECIMAL64_DEFAULT_PRECISION, DECIMAL64_DEFAULT_SCALE);
     }
 
-    Decimal64DataType &operator = (const Decimal64DataType &right)
+    Decimal64DataType &operator=(const Decimal64DataType &right)
     {
         precision = right.GetPrecision();
         scale = right.GetScale();
@@ -432,7 +397,8 @@ public:
     Decimal128DataType() : Decimal128DataType(DECIMAL128_DEFAULT_PRECISION, DECIMAL128_DEFAULT_SCALE) {}
     Decimal128DataType(int32_t precision, int32_t scale)
         : DecimalDataType(DataTypeId::OMNI_DECIMAL128, precision, scale)
-    {}
+    {
+    }
 
     ~Decimal128DataType() override {}
 
@@ -441,7 +407,7 @@ public:
         return std::make_shared<Decimal128DataType>(DECIMAL128_DEFAULT_PRECISION, DECIMAL128_DEFAULT_SCALE);
     }
 
-    Decimal128DataType &operator = (const Decimal128DataType &right)
+    Decimal128DataType &operator=(const Decimal128DataType &right)
     {
         precision = right.GetPrecision();
         scale = right.GetScale();
@@ -453,12 +419,9 @@ class DateDataType : public DataType {
 public:
     ~DateDataType() override {}
 
-    DateUnit GetDateUnit() const
-    {
-        return dateUnit;
-    }
+    DateUnit GetDateUnit() const { return dateUnit; }
 
-    bool operator == (const DataType &right) const override
+    bool operator==(const DataType &right) const override
     {
         if (id != right.GetId()) {
             return false;
@@ -471,7 +434,7 @@ public:
 
     void Serialize(nlohmann::json &nlohmannJson) const override
     {
-        nlohmannJson = nlohmann::json { { ID, id }, { DATE_UNIT, dateUnit } };
+        nlohmannJson = nlohmann::json{{ID, id}, {DATE_UNIT, dateUnit}};
     }
 
 protected:
@@ -487,12 +450,9 @@ public:
 
     ~Date32DataType() override {}
 
-    static DataTypePtr Instance()
-    {
-        return std::make_shared<Date32DataType>(DAY);
-    }
+    static DataTypePtr Instance() { return std::make_shared<Date32DataType>(DAY); }
 
-    Date32DataType &operator = (const Date32DataType &right)
+    Date32DataType &operator=(const Date32DataType &right)
     {
         dateUnit = right.GetDateUnit();
         return *this;
@@ -506,29 +466,22 @@ public:
 
     ~Date64DataType() override {}
 
-    static DataTypePtr Instance()
-    {
-        return std::make_shared<Date64DataType>(DAY);
-    }
+    static DataTypePtr Instance() { return std::make_shared<Date64DataType>(DAY); }
 
-    Date64DataType &operator = (const Date64DataType &right)
+    Date64DataType &operator=(const Date64DataType &right)
     {
         dateUnit = right.GetDateUnit();
         return *this;
     }
 };
 
-
 class TimeDataType : public DataType {
 public:
     ~TimeDataType() override {}
 
-    TimeUnit GetTimeUnit() const
-    {
-        return timeUnit;
-    }
+    TimeUnit GetTimeUnit() const { return timeUnit; }
 
-    bool operator == (const DataType &right) const override
+    bool operator==(const DataType &right) const override
     {
         if (id != right.GetId()) {
             return false;
@@ -541,7 +494,7 @@ public:
 
     void Serialize(nlohmann::json &nlohmannJson) const override
     {
-        nlohmannJson = nlohmann::json { { ID, id }, { TIME_UNIT, timeUnit } };
+        nlohmannJson = nlohmann::json{{ID, id}, {TIME_UNIT, timeUnit}};
     }
 
 protected:
@@ -556,12 +509,9 @@ public:
 
     ~Time32DataType() override {}
 
-    static DataTypePtr Instance()
-    {
-        return std::make_shared<Time32DataType>(SEC);
-    }
+    static DataTypePtr Instance() { return std::make_shared<Time32DataType>(SEC); }
 
-    Time32DataType &operator = (const Time32DataType &right)
+    Time32DataType &operator=(const Time32DataType &right)
     {
         timeUnit = right.GetTimeUnit();
         return *this;
@@ -574,12 +524,9 @@ public:
 
     ~Time64DataType() override {}
 
-    static DataTypePtr Instance()
-    {
-        return std::make_shared<Time64DataType>(SEC);
-    }
+    static DataTypePtr Instance() { return std::make_shared<Time64DataType>(SEC); }
 
-    Time64DataType &operator = (const Time64DataType &right)
+    Time64DataType &operator=(const Time64DataType &right)
     {
         timeUnit = right.GetTimeUnit();
         return *this;
@@ -591,29 +538,18 @@ public:
     explicit ContainerDataType() : DataType(DataTypeId::OMNI_CONTAINER) {}
     explicit ContainerDataType(std::vector<DataTypePtr> &fieldTypes)
         : DataType(DataTypeId::OMNI_CONTAINER), fieldTypes(std::move(fieldTypes))
-    {}
+    {
+    }
 
     ~ContainerDataType() override = default;
 
-    static DataTypePtr Instance()
-    {
-        return std::make_shared<ContainerDataType>();
-    }
+    static DataTypePtr Instance() { return std::make_shared<ContainerDataType>(); }
 
-    std::vector<DataTypePtr> &GetFieldTypes()
-    {
-        return fieldTypes;
-    }
+    std::vector<DataTypePtr> &GetFieldTypes() { return fieldTypes; }
 
-    const DataTypePtr &GetFieldType(int32_t index) const
-    {
-        return fieldTypes[index];
-    }
+    const DataTypePtr &GetFieldType(int32_t index) const { return fieldTypes[index]; }
 
-    int32_t GetSize() const
-    {
-        return fieldTypes.size();
-    }
+    int32_t GetSize() const { return fieldTypes.size(); }
 
     void GetIds(std::vector<int32_t> &ids) const
     {
@@ -623,13 +559,13 @@ public:
         }
     }
 
-    ContainerDataType &operator = (ContainerDataType &right)
+    ContainerDataType &operator=(ContainerDataType &right)
     {
         fieldTypes = right.GetFieldTypes();
         return *this;
     }
 
-    bool operator == (const DataType &right) const override
+    bool operator==(const DataType &right) const override
     {
         if (id != right.GetId()) {
             return false;
@@ -649,7 +585,7 @@ public:
 
     void Serialize(nlohmann::json &nlohmannJson) const override
     {
-        nlohmannJson = nlohmann::json { { ID, id } };
+        nlohmannJson = nlohmann::json{{ID, id}};
         for (const auto &fieldType : fieldTypes) {
             nlohmann::json fieldTypeJson;
             fieldType->Serialize(fieldTypeJson);
@@ -665,29 +601,17 @@ class VarcharDataType : public DataType {
 public:
     VarcharDataType(const VarcharDataType &type) : VarcharDataType(type.GetWidth()) {}
     explicit VarcharDataType() : VarcharDataType(INT_MAX) {}
-    explicit VarcharDataType(uint32_t width) : DataType(DataTypeId::OMNI_VARCHAR)
-    {
-        this->width = width;
-    }
+    explicit VarcharDataType(uint32_t width) : DataType(DataTypeId::OMNI_VARCHAR) { this->width = width; }
 
     ~VarcharDataType() override = default;
 
-    static DataTypePtr Instance()
-    {
-        return std::make_shared<VarcharDataType>(INT_MAX);
-    }
+    static DataTypePtr Instance() { return std::make_shared<VarcharDataType>(INT_MAX); }
 
-    uint32_t GetWidth() const
-    {
-        return width;
-    }
+    uint32_t GetWidth() const { return width; }
 
-    void SetWidth(const uint32_t newWidth)
-    {
-        width = newWidth;
-    }
+    void SetWidth(const uint32_t newWidth) { width = newWidth; }
 
-    bool operator == (const DataType &right) const override
+    bool operator==(const DataType &right) const override
     {
         if (id != right.GetId()) {
             return false;
@@ -698,7 +622,7 @@ public:
         }
     }
 
-    VarcharDataType &operator = (const VarcharDataType &right)
+    VarcharDataType &operator=(const VarcharDataType &right)
     {
         id = right.GetId();
         width = static_cast<const VarcharDataType &>(right).GetWidth();
@@ -707,16 +631,13 @@ public:
 
     void Serialize(nlohmann::json &nlohmannJson) const override
     {
-        nlohmannJson = nlohmann::json { { ID, id }, { WIDTH, width } };
+        nlohmannJson = nlohmann::json{{ID, id}, {WIDTH, width}};
     }
 
 protected:
     uint32_t width;
 
-    explicit VarcharDataType(uint32_t width, DataTypeId dataTypeId) : DataType(dataTypeId)
-    {
-        this->width = width;
-    }
+    explicit VarcharDataType(uint32_t width, DataTypeId dataTypeId) : DataType(dataTypeId) { this->width = width; }
 };
 
 class CharDataType : public VarcharDataType {
@@ -727,10 +648,7 @@ public:
 
     ~CharDataType() override = default;
 
-    static DataTypePtr Instance()
-    {
-        return std::make_shared<CharDataType>(CHAR_MAX_WIDTH);
-    }
+    static DataTypePtr Instance() { return std::make_shared<CharDataType>(CHAR_MAX_WIDTH); }
 };
 } // namespace type
 } // namespace omniruntime

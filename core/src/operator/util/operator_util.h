@@ -1,6 +1,16 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2023-2023. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
  */
+
 #ifndef OMNI_RUNTIME_OPERATOR_UTIL_H
 #define OMNI_RUNTIME_OPERATOR_UTIL_H
 
@@ -43,32 +53,22 @@ public:
     static const int32_t SIZE_OF_DATE64 = SIZE_OF_LONG;
 
     using CompareFunc = int32_t (*)(vec::BaseVector *leftVector, int32_t leftPosition, vec::BaseVector *rightVector,
-        int32_t rightPosition);
+                                    int32_t rightPosition);
 
     static int32_t GetTypeSize(const DataTypePtr dataTypePtr)
     {
         switch (dataTypePtr->GetId()) {
-            case OMNI_BYTE:
-                return OperatorUtil::SIZE_OF_BYTE;
-            case OMNI_INT:
-                return OperatorUtil::SIZE_OF_INT;
+            case OMNI_BYTE: return OperatorUtil::SIZE_OF_BYTE;
+            case OMNI_INT: return OperatorUtil::SIZE_OF_INT;
             case OMNI_TIMESTAMP:
-            case OMNI_LONG:
-                return OperatorUtil::SIZE_OF_LONG;
-            case OMNI_DOUBLE:
-                return OperatorUtil::SIZE_OF_DOUBLE;
-            case OMNI_BOOLEAN:
-                return OperatorUtil::SIZE_OF_BOOL;
-            case OMNI_SHORT:
-                return OperatorUtil::SIZE_OF_SHORT;
-            case OMNI_DECIMAL64:
-                return OperatorUtil::SIZE_OF_DECIMAL64;
-            case OMNI_DECIMAL128:
-                return OperatorUtil::SIZE_OF_DECIMAL128;
-            case OMNI_DATE32:
-                return OperatorUtil::SIZE_OF_DATE32;
-            case OMNI_DATE64:
-                return OperatorUtil::SIZE_OF_DATE64;
+            case OMNI_LONG: return OperatorUtil::SIZE_OF_LONG;
+            case OMNI_DOUBLE: return OperatorUtil::SIZE_OF_DOUBLE;
+            case OMNI_BOOLEAN: return OperatorUtil::SIZE_OF_BOOL;
+            case OMNI_SHORT: return OperatorUtil::SIZE_OF_SHORT;
+            case OMNI_DECIMAL64: return OperatorUtil::SIZE_OF_DECIMAL64;
+            case OMNI_DECIMAL128: return OperatorUtil::SIZE_OF_DECIMAL128;
+            case OMNI_DATE32: return OperatorUtil::SIZE_OF_DATE32;
+            case OMNI_DATE64: return OperatorUtil::SIZE_OF_DATE64;
             case OMNI_CHAR: {
                 // if width is not set (which is the case when width=CHAR_MAX_WIDTH), we use 'DEFAULT_CHAR_LENGTH' width
                 // otherwise, estimation of row bytes would be too large and could overflow and be
@@ -84,13 +84,12 @@ public:
             case OMNI_ARRAY:
                 // Variable-length; use a conservative estimate so GetMaxRowCount gives a reasonable batch size.
                 return DEFAULT_CHAR_LENGTH;
-            default:
-                return 0;
+            default: return 0;
         }
     }
 
     static int32_t GetOutputRowSize(const std::vector<DataTypePtr> &dataTypes, const int32_t *outputCols,
-        int32_t outputColsCount)
+                                    int32_t outputColsCount)
     {
         int32_t rowSize = 0;
         for (int32_t i = 0; i < outputColsCount; i++) {
@@ -115,7 +114,7 @@ public:
     }
 
     static int32_t GetMaxRowCount(const std::vector<DataTypePtr> &dataTypes, const int32_t *outputCols,
-        int32_t outputColsCount)
+                                  int32_t outputColsCount)
     {
         int32_t rowSize = GetOutputRowSize(dataTypes, outputCols, outputColsCount);
         return GetMaxRowCount(rowSize);
@@ -128,7 +127,7 @@ public:
     }
 
     static int32_t CompareVectorAtPosition(int32_t colTypeId, vec::BaseVector *leftColumn, int32_t leftColumnPosition,
-        vec::BaseVector *rightColumn, int32_t rightColumnPosition)
+                                           vec::BaseVector *rightColumn, int32_t rightColumnPosition)
     {
         switch (colTypeId) {
             case OMNI_BYTE:
@@ -144,58 +143,47 @@ public:
             case OMNI_TIMESTAMP:
             case OMNI_DECIMAL64:
                 return CompareTemplate<int64_t>(leftColumn, leftColumnPosition, rightColumn, rightColumnPosition);
-            case OMNI_DOUBLE:
-                return CompareDouble(leftColumn, leftColumnPosition, rightColumn, rightColumnPosition);
+            case OMNI_DOUBLE: return CompareDouble(leftColumn, leftColumnPosition, rightColumn, rightColumnPosition);
             case OMNI_VARCHAR:
-            case OMNI_CHAR:
-                return CompareVarchar(leftColumn, leftColumnPosition, rightColumn, rightColumnPosition);
+            case OMNI_CHAR: return CompareVarchar(leftColumn, leftColumnPosition, rightColumn, rightColumnPosition);
             case OMNI_DECIMAL128:
                 return CompareTemplate<type::Decimal128>(leftColumn, leftColumnPosition, rightColumn,
-                    rightColumnPosition);
-            default:
-                break;
+                                                         rightColumnPosition);
+            default: break;
         }
         return 0;
     }
 
-    static ALWAYS_INLINE int32_t CompareElementAt(vec::BaseVector *leftVec, vec::BaseVector *rightVec,
-        int32_t pos, type::DataTypeId elementTypeId)
+    static ALWAYS_INLINE int32_t CompareElementAt(vec::BaseVector *leftVec, vec::BaseVector *rightVec, int32_t pos,
+                                                  type::DataTypeId elementTypeId)
     {
         switch (elementTypeId) {
-            case OMNI_BOOLEAN:
-                return CompareValue<bool, true, true, true>(leftVec, pos, rightVec, pos);
+            case OMNI_BOOLEAN: return CompareValue<bool, true, true, true>(leftVec, pos, rightVec, pos);
             case OMNI_INT:
-            case OMNI_DATE32:
-                return CompareValue<int32_t, true, true, true>(leftVec, pos, rightVec, pos);
-            case OMNI_SHORT:
-                return CompareValue<int16_t, true, true, true>(leftVec, pos, rightVec, pos);
+            case OMNI_DATE32: return CompareValue<int32_t, true, true, true>(leftVec, pos, rightVec, pos);
+            case OMNI_SHORT: return CompareValue<int16_t, true, true, true>(leftVec, pos, rightVec, pos);
             case OMNI_LONG:
             case OMNI_TIMESTAMP:
-            case OMNI_DECIMAL64:
-                return CompareValue<int64_t, true, true, true>(leftVec, pos, rightVec, pos);
-            case OMNI_DOUBLE:
-                return CompareValue<double, true, true, true>(leftVec, pos, rightVec, pos);
+            case OMNI_DECIMAL64: return CompareValue<int64_t, true, true, true>(leftVec, pos, rightVec, pos);
+            case OMNI_DOUBLE: return CompareValue<double, true, true, true>(leftVec, pos, rightVec, pos);
             case OMNI_VARCHAR:
             case OMNI_CHAR:
-            case OMNI_VARBINARY:
-                return CompareValue<std::string_view, true, true, true>(leftVec, pos, rightVec, pos);
-            case OMNI_DECIMAL128:
-                return CompareValue<type::Decimal128, true, true, true>(leftVec, pos, rightVec, pos);
-            case OMNI_BYTE:
-                return CompareValue<int8_t, true, true, true>(leftVec, pos, rightVec, pos);
+            case OMNI_VARBINARY: return CompareValue<std::string_view, true, true, true>(leftVec, pos, rightVec, pos);
+            case OMNI_DECIMAL128: return CompareValue<type::Decimal128, true, true, true>(leftVec, pos, rightVec, pos);
+            case OMNI_BYTE: return CompareValue<int8_t, true, true, true>(leftVec, pos, rightVec, pos);
             case OMNI_ARRAY:
                 // Recursive compare: leftVec/rightVec are element slices (see CompareArrayValue), pos is the
                 // index within the slice;
                 return CompareArrayValue(leftVec, pos, rightVec, pos);
             default:
                 throw omniruntime::exception::OmniException("OperatorUtil::CompareElementAt",
-                    "unsupported array element type for compare");
+                                                            "unsupported array element type for compare");
         }
     }
 
     /** Compare two array rows. Nulls first, ascending. Used by sort and SMJ. */
-    static int32_t CompareArrayValue(vec::BaseVector *leftColumn, int32_t leftPosition,
-        vec::BaseVector *rightColumn, int32_t rightPosition)
+    static int32_t CompareArrayValue(vec::BaseVector *leftColumn, int32_t leftPosition, vec::BaseVector *rightColumn,
+                                     int32_t rightPosition)
     {
         auto *leftArr = reinterpret_cast<vec::ArrayVector *>(leftColumn);
         auto *rightArr = reinterpret_cast<vec::ArrayVector *>(rightColumn);
@@ -239,7 +227,8 @@ public:
     }
 
     static ALWAYS_INLINE CompareStatus CompareNull(vec::BaseVector *leftColumn, int32_t leftPosition,
-        vec::BaseVector *rightColumn, int32_t rightPosition, int32_t nullsFirst)
+                                                   vec::BaseVector *rightColumn, int32_t rightPosition,
+                                                   int32_t nullsFirst)
     {
         bool leftIsNull = leftColumn->IsNull(leftPosition);
         bool rightIsNull = rightColumn->IsNull(rightPosition);
@@ -292,7 +281,7 @@ public:
 
     template <typename T, bool IsAscending, bool NeedCompareNull, bool IsNullsFirst>
     static ALWAYS_INLINE int32_t CompareValue(vec::BaseVector *leftVector, int32_t leftPosition,
-            vec::BaseVector *rightVector, int32_t rightPosition)
+                                              vec::BaseVector *rightVector, int32_t rightPosition)
     {
         if constexpr (NeedCompareNull) {
             bool isNullLeft = leftVector->IsNull(leftPosition);
@@ -322,18 +311,18 @@ public:
             T right;
             if (leftVector->GetEncoding() == vec::OMNI_DICTIONARY) {
                 left = static_cast<omniruntime::vec::Vector<vec::DictionaryContainer<T>> *>(leftVector)
-                        ->GetValue(leftPosition);
+                           ->GetValue(leftPosition);
             } else {
                 left = static_cast<omniruntime::vec::Vector<T> *>(leftVector)->GetValue(leftPosition);
             }
             if (rightVector->GetEncoding() == vec::OMNI_DICTIONARY) {
                 right = static_cast<omniruntime::vec::Vector<vec::DictionaryContainer<T>> *>(rightVector)
-                        ->GetValue(rightPosition);
+                            ->GetValue(rightPosition);
             } else {
                 right = static_cast<omniruntime::vec::Vector<T> *>(rightVector)->GetValue(rightPosition);
             }
-            result = left > right ? COMPARE_STATUS_GREATER_THAN :
-                     (left < right ? COMPARE_STATUS_LESS_THAN : COMPARE_STATUS_EQUAL);
+            result = left > right ? COMPARE_STATUS_GREATER_THAN
+                                  : (left < right ? COMPARE_STATUS_LESS_THAN : COMPARE_STATUS_EQUAL);
         }
         if constexpr (IsAscending) {
             return result;
@@ -344,7 +333,7 @@ public:
 
     template <typename T, bool IsAscending, bool NeedCompareNull, bool IsNullsFirst>
     static ALWAYS_INLINE int32_t CompareFlatTemplate(vec::BaseVector *leftVector, int32_t leftPosition,
-        vec::BaseVector *rightVector, int32_t rightPosition)
+                                                     vec::BaseVector *rightVector, int32_t rightPosition)
     {
         if constexpr (NeedCompareNull) {
             bool isNullLeft = leftVector->IsNull(leftPosition);
@@ -372,8 +361,8 @@ public:
         } else {
             T left = static_cast<omniruntime::vec::Vector<T> *>(leftVector)->GetValue(leftPosition);
             T right = static_cast<omniruntime::vec::Vector<T> *>(rightVector)->GetValue(rightPosition);
-            result = left > right ? COMPARE_STATUS_GREATER_THAN :
-                (left < right ? COMPARE_STATUS_LESS_THAN : COMPARE_STATUS_EQUAL);
+            result = left > right ? COMPARE_STATUS_GREATER_THAN
+                                  : (left < right ? COMPARE_STATUS_LESS_THAN : COMPARE_STATUS_EQUAL);
         }
         if constexpr (IsAscending) {
             return result;
@@ -384,7 +373,7 @@ public:
 
     template <typename T>
     static ALWAYS_INLINE int32_t CompareTemplate(vec::BaseVector *leftVector, int32_t leftPosition,
-        vec::BaseVector *rightVector, int32_t rightPosition)
+                                                 vec::BaseVector *rightVector, int32_t rightPosition)
     {
         T left;
         T right;
@@ -400,12 +389,13 @@ public:
         } else {
             right = static_cast<omniruntime::vec::Vector<T> *>(rightVector)->GetValue(rightPosition);
         }
-        return left > right ? COMPARE_STATUS_GREATER_THAN :
-                              left < right ? COMPARE_STATUS_LESS_THAN : COMPARE_STATUS_EQUAL;
+        return left > right   ? COMPARE_STATUS_GREATER_THAN
+               : left < right ? COMPARE_STATUS_LESS_THAN
+                              : COMPARE_STATUS_EQUAL;
     }
 
     static ALWAYS_INLINE int32_t CompareDouble(vec::BaseVector *leftColumn, int32_t leftColumnPosition,
-        vec::BaseVector *rightColumn, int32_t rightColumnPosition)
+                                               vec::BaseVector *rightColumn, int32_t rightColumnPosition)
     {
         double leftDouble;
         double rightDouble;
@@ -432,13 +422,13 @@ public:
     }
 
     static ALWAYS_INLINE int32_t CompareVarchar(vec::BaseVector *leftColumn, int32_t leftColumnPosition,
-        vec::BaseVector *rightColumn, int32_t rightColumnPosition)
+                                                vec::BaseVector *rightColumn, int32_t rightColumnPosition)
     {
         std::string_view leftValue;
         if (leftColumn->GetEncoding() == vec::OMNI_DICTIONARY) {
             leftValue =
                 reinterpret_cast<vec::Vector<vec::DictionaryContainer<std::string_view, vec::LargeStringContainer>> *>(
-                leftColumn)
+                    leftColumn)
                     ->GetValue(leftColumnPosition);
         } else {
             leftValue = reinterpret_cast<VarcharVector *>(leftColumn)->GetValue(leftColumnPosition);
@@ -448,7 +438,7 @@ public:
         if (rightColumn->GetEncoding() == vec::OMNI_DICTIONARY) {
             rightValue =
                 reinterpret_cast<vec::Vector<vec::DictionaryContainer<std::string_view, vec::LargeStringContainer>> *>(
-                rightColumn)
+                    rightColumn)
                     ->GetValue(rightColumnPosition);
         } else {
             rightValue = reinterpret_cast<VarcharVector *>(rightColumn)->GetValue(rightColumnPosition);
@@ -470,7 +460,7 @@ public:
     }
 
     static ALWAYS_INLINE int32_t CompareDecimal128(vec::BaseVector *leftColumn, int32_t leftColumnPosition,
-        vec::BaseVector *rightColumn, int32_t rightColumnPosition)
+                                                   vec::BaseVector *rightColumn, int32_t rightColumnPosition)
     {
         Decimal128 leftDecimalValue;
         Decimal128 rightDecimalValue;
@@ -503,10 +493,10 @@ public:
     // add the non-raw-field expression result based on the original input cols
     // if the raw field has Projection object, then the same raw field could not have Projection object
     static int32_t CreateProjections(const DataTypes &inputTypes,
-        const std::vector<omniruntime::expressions::Expr *> &projectKeys,
-        std::vector<omniruntime::type::DataTypePtr> &newInputTypes,
-        std::vector<std::unique_ptr<Projection>> &projections, std::vector<int32_t> &projectCols,
-        OverflowConfig *overflowConfig)
+                                     const std::vector<omniruntime::expressions::Expr *> &projectKeys,
+                                     std::vector<omniruntime::type::DataTypePtr> &newInputTypes,
+                                     std::vector<std::unique_ptr<Projection>> &projections,
+                                     std::vector<int32_t> &projectCols, OverflowConfig *overflowConfig)
     {
         newInputTypes.insert(newInputTypes.end(), inputTypes.Get().begin(), inputTypes.Get().end());
         int32_t inputTypesCount = inputTypes.GetSize();
@@ -548,9 +538,10 @@ public:
      * the allCols could be 0,1,2,3,4,5  +  3,3,6,4,4,7,5,5,8 the
      * newInputTypes could be char,char,char,int,int,int,long,long,long */
     static void CreateRequiredProjections(const DataTypes &inputTypes,
-        const std::vector<omniruntime::expressions::Expr *> &projectKeys, std::vector<DataTypePtr> &newInputTypes,
-        std::vector<std::unique_ptr<Projection>> &projections, std::vector<int32_t> &allCols,
-        OverflowConfig &overflowConfig)
+                                          const std::vector<omniruntime::expressions::Expr *> &projectKeys,
+                                          std::vector<DataTypePtr> &newInputTypes,
+                                          std::vector<std::unique_ptr<Projection>> &projections,
+                                          std::vector<int32_t> &allCols, OverflowConfig &overflowConfig)
     {
         auto &inputTypeVec = inputTypes.Get();
         int32_t newProjectCol = 0;
@@ -584,7 +575,8 @@ public:
     }
 
     static vec::VectorBatch *ProjectVectors(vec::VectorBatch *inputVecBatch, const DataTypes &inputTypes,
-        const std::vector<std::unique_ptr<Projection>> &projections, ExecutionContext *executionContext)
+                                            const std::vector<std::unique_ptr<Projection>> &projections,
+                                            ExecutionContext *executionContext)
     {
         int32_t vecCount = inputVecBatch->GetVectorCount();
         int32_t rowCount = inputVecBatch->GetRowCount();
@@ -614,7 +606,7 @@ public:
                     hasSetAddr = true;
                 }
                 auto projectVec = projections[i]->Project(inputVecBatch, valueAddrs, nullAddrs, offsetAddrs,
-                    executionContext, dictionaryVectors, inputTypes.GetIds());
+                                                          executionContext, dictionaryVectors, inputTypes.GetIds());
                 if (executionContext->HasError()) {
                     executionContext->GetArena()->Reset();
                     std::string errorMessage = executionContext->GetError();
@@ -673,11 +665,11 @@ public:
     }
 
     static int64_t GetValuePtrAndLengthFromRawVector(vec::BaseVector *vector, int32_t rowIndex, int32_t *length,
-        int32_t typeId)
+                                                     int32_t typeId)
     {
         return DYNAMIC_TYPE_DISPATCH(GetFlatVectorValuePtrAndLength, typeId, vector, rowIndex, length);
     }
 };
-}
-}
+} // namespace op
+} // namespace omniruntime
 #endif // OMNI_RUNTIME_OPERATOR_UTIL_H

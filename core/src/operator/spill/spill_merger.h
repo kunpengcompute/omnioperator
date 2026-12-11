@@ -1,5 +1,17 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2024-2024. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ */
+
+/*
  * Description: spill merger implementation
  */
 
@@ -31,15 +43,9 @@ public:
 
     ~SortOrder() = default;
 
-    bool IsAscending() const
-    {
-        return sortAscending;
-    }
+    bool IsAscending() const { return sortAscending; }
 
-    bool IsNullsFirst() const
-    {
-        return sortNullsFirst;
-    }
+    bool IsNullsFirst() const { return sortNullsFirst; }
 
 private:
     bool sortAscending = true;
@@ -55,23 +61,18 @@ struct SpillFileInfo {
 class SpillReader {
 public:
     SpillReader(const type::DataTypes &dataTypes, const std::string &filePath, uint64_t fileLength,
-        uint64_t totalRowCount)
+                uint64_t totalRowCount)
         : dataTypes(dataTypes), filePath(filePath), fileLength(fileLength), totalRowCount(totalRowCount)
-    {}
+    {
+    }
 
     ~SpillReader();
 
     ErrorCode ReadVecBatch(std::unique_ptr<vec::VectorBatch> &vectorBatch, bool &isEnd);
 
-    uint64_t GetFileLength() const
-    {
-        return fileLength;
-    }
+    uint64_t GetFileLength() const { return fileLength; }
 
-    std::string GetFilePath() const
-    {
-        return filePath;
-    }
+    std::string GetFilePath() const { return filePath; }
 
 private:
     template <typename T> ErrorCode ReadVector(vec::BaseVector *vector, int32_t rowCount);
@@ -90,8 +91,9 @@ private:
 class SpillMergeStream {
 public:
     static SpillMergeStream *Create(const type::DataTypes &dataTypes, const SpillFileInfo &fileInfo,
-        const std::vector<int32_t> &sortCols, std::vector<OperatorUtil::CompareFunc> &sortCompareFuncs,
-        SpillTracker *spillTracker)
+                                    const std::vector<int32_t> &sortCols,
+                                    std::vector<OperatorUtil::CompareFunc> &sortCompareFuncs,
+                                    SpillTracker *spillTracker)
     {
         auto *stream = new SpillMergeStream(dataTypes, fileInfo, sortCols, sortCompareFuncs, spillTracker);
         auto result = stream->GetNextBatch();
@@ -102,22 +104,13 @@ public:
         return stream;
     }
 
-    ~SpillMergeStream()
-    {
-        delete reader;
-    }
+    ~SpillMergeStream() { delete reader; }
 
     int32_t CompareTo(const SpillMergeStream &other);
 
-    bool operator < (const SpillMergeStream &other)
-    {
-        return CompareTo(other) < 0;
-    }
+    bool operator<(const SpillMergeStream &other) { return CompareTo(other) < 0; }
 
-    bool HasData()
-    {
-        return currentRowIdx < currentRowCount;
-    }
+    bool HasData() { return currentRowIdx < currentRowCount; }
 
     ErrorCode GetNextBatch()
     {
@@ -135,15 +128,9 @@ public:
         return result;
     }
 
-    VectorBatch *GetCurrentBatch()
-    {
-        return currentBatchPtr;
-    }
+    VectorBatch *GetCurrentBatch() { return currentBatchPtr; }
 
-    int32_t GetCurrentRowIdx()
-    {
-        return currentRowIdx;
-    }
+    int32_t GetCurrentRowIdx() { return currentRowIdx; }
 
     int32_t GetCurrentRowIdx(bool &isLastRow)
     {
@@ -164,8 +151,8 @@ public:
 
 private:
     SpillMergeStream(const type::DataTypes &dataTypes, const SpillFileInfo &fileInfo,
-        const std::vector<int32_t> &sortCols, std::vector<OperatorUtil::CompareFunc> &sortCompareFuncs,
-        SpillTracker *spillTracker)
+                     const std::vector<int32_t> &sortCols, std::vector<OperatorUtil::CompareFunc> &sortCompareFuncs,
+                     SpillTracker *spillTracker)
         : sortCols(sortCols), sortCompareFuncs(sortCompareFuncs), spillTracker(spillTracker)
     {
         reader = new SpillReader(dataTypes, fileInfo.filePath, fileInfo.fileLength, fileInfo.totalRowCount);
@@ -184,8 +171,8 @@ private:
 class SpillMerger {
 public:
     static SpillMerger *Create(const type::DataTypes &dataTypes, const std::vector<int32_t> &sortCols,
-        const std::vector<SortOrder> &sortOrders, SpillTracker *spillTracker,
-        const std::vector<SpillFileInfo> &spillFiles)
+                               const std::vector<SortOrder> &sortOrders, SpillTracker *spillTracker,
+                               const std::vector<SpillFileInfo> &spillFiles)
     {
         std::vector<OperatorUtil::CompareFunc> sortCompareFuncs;
         SetCompareFunctions(dataTypes, sortCols, sortOrders, sortCompareFuncs);
@@ -228,46 +215,35 @@ public:
         return currentStream->GetCurrentBatch();
     }
 
-    int32_t CurrentRowIndex()
-    {
-        return currentStream->GetCurrentRowIdx();
-    }
+    int32_t CurrentRowIndex() { return currentStream->GetCurrentRowIdx(); }
 
-    int32_t CurrentRowIndex(bool &isLastRow)
-    {
-        return currentStream->GetCurrentRowIdx(isLastRow);
-    }
+    int32_t CurrentRowIndex(bool &isLastRow) { return currentStream->GetCurrentRowIdx(isLastRow); }
 
-    void Pop()
-    {
-        currentStream->Pop();
-    }
+    void Pop() { currentStream->Pop(); }
 
-    uint64_t GetTotalRowCount()
-    {
-        return totalRowCount;
-    }
+    uint64_t GetTotalRowCount() { return totalRowCount; }
 
 private:
     static void SetCompareFunctions(const type::DataTypes &dataTypes, const std::vector<int32_t> &sortCols,
-        const std::vector<SortOrder> &sortOrders, std::vector<OperatorUtil::CompareFunc> &sortCompareFuncs);
+                                    const std::vector<SortOrder> &sortOrders,
+                                    std::vector<OperatorUtil::CompareFunc> &sortCompareFuncs);
 
     template <typename T>
     static void SetCompareFunction(bool isAscending, bool isNullsFirst,
-        std::vector<OperatorUtil::CompareFunc> &sortCompareFuncs);
+                                   std::vector<OperatorUtil::CompareFunc> &sortCompareFuncs);
 
     SpillMerger(const std::vector<SpillMergeStream *> &streams, uint64_t totalRowCount, SpillTracker *spillTracker)
-        : mergeStreams(new LoserTree<SpillMergeStream>(streams)),
-          totalRowCount(totalRowCount),
+        : mergeStreams(new LoserTree<SpillMergeStream>(streams)), totalRowCount(totalRowCount),
           spillTracker(spillTracker)
-    {}
+    {
+    }
 
     LoserTree<SpillMergeStream> *mergeStreams;
     uint64_t totalRowCount = 0;
     SpillTracker *spillTracker = nullptr;
     SpillMergeStream *currentStream = nullptr;
 };
-}
-}
+} // namespace op
+} // namespace omniruntime
 
 #endif // OMNI_RUNTIME_SPILL_MERGER_H

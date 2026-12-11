@@ -1,7 +1,20 @@
 /*
- * @Copyright: Copyright (c) Huawei Technologies Co., Ltd. 2021-2024. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ */
+
+/*
  * @Description: hash util implementations
  */
+
 #ifndef __HASH_UTIL_H__
 #define __HASH_UTIL_H__
 
@@ -56,16 +69,15 @@ constexpr int32_t PTR_STEP_4 = 4;
 constexpr uint32_t MM3HASH_SEED = 42;
 
 #if __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
-    constexpr bool IS_BIG_ENDIAN = true;
+constexpr bool IS_BIG_ENDIAN = true;
 #else
-    constexpr bool IS_BIG_ENDIAN = false;
+constexpr bool IS_BIG_ENDIAN = false;
 #endif
-
 
 class HashUtil {
 public:
-    static std::unique_ptr<omniruntime::vec::Vector<int32_t>> ComputePartitionIds(
-        std::vector<omniruntime::vec::BaseVector *> &vecs, int32_t partitionNum, int32_t rowCount);
+    static std::unique_ptr<omniruntime::vec::Vector<int32_t>>
+    ComputePartitionIds(std::vector<omniruntime::vec::BaseVector *> &vecs, int32_t partitionNum, int32_t rowCount);
 
     static uint64_t NextPowerOfTwo(uint64_t x);
 
@@ -81,25 +93,16 @@ public:
         return RotateLeft(value * PRIME64_2, ROTATE_DISTANCE_31) * PRIME64_1;
     }
 
-    static ALWAYS_INLINE int64_t HashValue(double value)
-    {
-        return HashValue(DoubleToLongBits(value));
-    }
+    static ALWAYS_INLINE int64_t HashValue(double value) { return HashValue(DoubleToLongBits(value)); }
 
-    static ALWAYS_INLINE int64_t HashValue(bool value)
-    {
-        return value ? HASH_OF_TRUE : HASH_OF_FALSE;
-    }
+    static ALWAYS_INLINE int64_t HashValue(bool value) { return value ? HASH_OF_TRUE : HASH_OF_FALSE; }
 
-    static ALWAYS_INLINE int64_t HashDecimal64Value(int64_t value)
-    {
-        return value;
-    }
+    static ALWAYS_INLINE int64_t HashDecimal64Value(int64_t value) { return value; }
 
     static ALWAYS_INLINE int64_t HashValue(int64_t low, int64_t high)
     {
         return static_cast<uint64_t>(XxHash64HashValue(low)) ^
-            static_cast<uint64_t>(XxHash64HashValue(UnpackUnsignedLong(high)));
+               static_cast<uint64_t>(XxHash64HashValue(UnpackUnsignedLong(high)));
     }
 
     static ALWAYS_INLINE int64_t HashValue(int8_t *value, int32_t length)
@@ -115,10 +118,7 @@ public:
         return hash;
     }
 
-    ALWAYS_INLINE uint64_t operator () (uint64_t combinedHash) const
-    {
-        return combinedHash;
-    }
+    ALWAYS_INLINE uint64_t operator()(uint64_t combinedHash) const { return combinedHash; }
 
     static ALWAYS_INLINE int64_t CombineHash(int64_t previousHashValue, int64_t value)
     {
@@ -242,7 +242,7 @@ public:
         }
 
         int64_t hash = HashUtil::RotateLeft(v1, ROTATE_DISTANCE_1) + HashUtil::RotateLeft(v2, ROTATE_DISTANCE_7) +
-            HashUtil::RotateLeft(v3, ROTATE_DISTANCE_12) + HashUtil::RotateLeft(v4, ROTATE_DISTANCE_18);
+                       HashUtil::RotateLeft(v3, ROTATE_DISTANCE_12) + HashUtil::RotateLeft(v4, ROTATE_DISTANCE_18);
 
         hash = XxHash64Update(hash, v1);
         hash = XxHash64Update(hash, v2);
@@ -294,7 +294,7 @@ public:
         return i;
     }
 };
-}
-}
+} // namespace op
+} // namespace omniruntime
 
 #endif

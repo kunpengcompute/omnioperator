@@ -1,7 +1,20 @@
 /*
- * @Copyright: Copyright (c) Huawei Technologies Co., Ltd. 2023-2023. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ */
+
+/*
  * @Description: sort merge join v3 core implementations
  */
+
 #ifndef OMNI_RUNTIME_SORT_MERGE_JOIN_V3_H
 #define OMNI_RUNTIME_SORT_MERGE_JOIN_V3_H
 
@@ -67,10 +80,10 @@ public:
     }
 
     void ConfigStreamInfo(const DataTypes &streamTypes, const std::vector<int32_t> &streamJoinCols,
-        const std::vector<int32_t> &streamOutputCols, int32_t originalStreamColCount);
+                          const std::vector<int32_t> &streamOutputCols, int32_t originalStreamColCount);
 
     void ConfigBufferInfo(const DataTypes &bufferTypes, const std::vector<int32_t> &bufferJoinCols,
-        const std::vector<int32_t> &bufferOutputCols, int32_t originalBufferColCount);
+                          const std::vector<int32_t> &bufferOutputCols, int32_t originalBufferColCount);
 
     void JoinFilterCodeGen(OverflowConfig *overflowConfig);
 
@@ -80,24 +93,18 @@ public:
 
     OmniStatus GetOutput(omniruntime::vec::VectorBatch **outputVecBatch);
 
-    OmniStatus Close()
-    {
-        return OMNI_STATUS_NORMAL;
-    }
+    OmniStatus Close() { return OMNI_STATUS_NORMAL; }
 
-    std::vector<type::DataTypePtr> GetOutputTypes()
-    {
-        return this->outputTypes;
-    }
+    std::vector<type::DataTypePtr> GetOutputTypes() { return this->outputTypes; }
 
 private:
     void Prepare();
     void PrepareForStream();
     void PrepareForBuffer();
     void DivideRanges(vec::BaseVector **joinRows, std::vector<int32_t> &rowIdxes, int32_t joinColCount,
-        std::vector<IndexRange> &ranges);
+                      std::vector<IndexRange> &ranges);
     void DivideRanges(PagesIndex *pagesIndex, BaseVector ***joinColumns, int32_t joinColCount,
-        std::vector<IndexRange> &ranges);
+                      std::vector<IndexRange> &ranges);
     OmniStatus ProbeNullRange();
     OmniStatus ProbeNonNullRanges(bool hasFilter);
     template <JoinType joinType, bool hasJoinFilter> OmniStatus ProbeNonNullRanges();
@@ -124,10 +131,7 @@ private:
         return result;
     }
 
-    bool IsFull()
-    {
-        return probeRowCount >= maxRowCount;
-    }
+    bool IsFull() { return probeRowCount >= maxRowCount; }
 
     void AppendStreamValuesAndBufferNulls(uint32_t rangeIdx)
     {
@@ -198,7 +202,7 @@ private:
             auto streamVec = streamRow[i];
             nulls[colIdx] = streamVec->IsNull(streamRowIdx);
             values[colIdx] = OperatorUtil::GetValuePtrAndLengthFromRawVector(streamVec, streamRowIdx, lengths + colIdx,
-                streamFilterColTypes[i]);
+                                                                             streamFilterColTypes[i]);
         }
     }
 
@@ -209,7 +213,7 @@ private:
             auto bufferVec = bufferRow[i];
             nulls[colIdx] = bufferVec->IsNull(bufferRowIdx);
             values[colIdx] = OperatorUtil::GetValuePtrAndLengthFromRawVector(bufferVec, bufferRowIdx, lengths + colIdx,
-                bufferFilterColTypes[i]);
+                                                                             bufferFilterColTypes[i]);
         }
     }
 
@@ -300,6 +304,6 @@ private:
 
     OmniStatus status = OMNI_STATUS_NORMAL;
 };
-}
+} // namespace omniruntime::op
 
 #endif // OMNI_RUNTIME_SORT_MERGE_JOIN_V3_H

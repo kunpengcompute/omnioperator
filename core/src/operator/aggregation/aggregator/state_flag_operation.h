@@ -1,7 +1,20 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2024-2024. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ */
+
+/*
  * Description: state flag operation
  */
+
 #ifndef OMNI_RUNTIME_STATE_FLAG_OPERATION_H
 #define OMNI_RUNTIME_STATE_FLAG_OPERATION_H
 
@@ -9,11 +22,7 @@
 
 namespace omniruntime {
 namespace op {
-enum class AggValueState : int8_t {
-    EMPTY_VALUE,
-    NORMAL,
-    OVERFLOWED
-};
+enum class AggValueState : int8_t { EMPTY_VALUE, NORMAL, OVERFLOWED };
 
 #pragma pack(push, 1)
 
@@ -21,50 +30,26 @@ template <typename ResultType> struct BaseState {
     ResultType value;
     AggValueState valueState;
 
-    bool IsValid() const
-    {
-        return valueState != AggValueState::OVERFLOWED;
-    }
+    bool IsValid() const { return valueState != AggValueState::OVERFLOWED; }
 
-    bool IsOverFlowed() const
-    {
-        return valueState == AggValueState::OVERFLOWED;
-    }
+    bool IsOverFlowed() const { return valueState == AggValueState::OVERFLOWED; }
 
-    bool IsEmpty() const
-    {
-        return valueState == AggValueState::EMPTY_VALUE;
-    }
+    bool IsEmpty() const { return valueState == AggValueState::EMPTY_VALUE; }
 
-    void SetOverFlow()
-    {
-        valueState = AggValueState::OVERFLOWED;
-    }
+    void SetOverFlow() { valueState = AggValueState::OVERFLOWED; }
 };
 
 template <typename ResultType> struct BaseCountState {
     ResultType value;
     int64_t count;
 
-    bool IsValid() const
-    {
-        return count >= 0;
-    }
+    bool IsValid() const { return count >= 0; }
 
-    bool IsOverFlowed() const
-    {
-        return count == -1;
-    }
+    bool IsOverFlowed() const { return count == -1; }
 
-    bool IsEmpty() const
-    {
-        return count == 0;
-    }
+    bool IsEmpty() const { return count == 0; }
 
-    void SetOverFlow()
-    {
-        count = -1;
-    }
+    void SetOverFlow() { count = -1; }
 };
 
 struct BaseStdDevState {
@@ -72,10 +57,7 @@ struct BaseStdDevState {
     double m2;
     double count;
 
-    bool IsEmpty() const
-    {
-        return count == 0;
-    }
+    bool IsEmpty() const { return count == 0; }
 };
 
 #pragma pack(pop)
@@ -90,10 +72,7 @@ struct BaseStdDevState {
  * For average operations: the flag uses a counter to track the number of elements.
  */
 struct StateValueHandler {
-    static bool IsValid(AggValueState state)
-    {
-        return state != AggValueState::OVERFLOWED;
-    }
+    static bool IsValid(AggValueState state) { return state != AggValueState::OVERFLOWED; }
 
     /*
      * state has two value now: NORMAL | EMPTY_VALUE
@@ -103,40 +82,22 @@ struct StateValueHandler {
         state = count > 0 ? AggValueState::NORMAL : state;
     }
 
-    static AggValueState Overflowed()
-    {
-        return AggValueState::OVERFLOWED;
-    }
+    static AggValueState Overflowed() { return AggValueState::OVERFLOWED; }
 
-    static void SetOverFlowed(AggValueState &state)
-    {
-        state = AggValueState::OVERFLOWED;
-    }
+    static void SetOverFlowed(AggValueState &state) { state = AggValueState::OVERFLOWED; }
 };
 
 struct StateCountHandler {
     using CountType = int64_t;
 
-    static bool IsValid(CountType state)
-    {
-        return state >= 0;
-    }
+    static bool IsValid(CountType state) { return state >= 0; }
 
-    template <typename T> static void Update(CountType &state, const T count)
-    {
-        state += count;
-    }
+    template <typename T> static void Update(CountType &state, const T count) { state += count; }
 
-    static CountType Overflowed()
-    {
-        return -1;
-    }
+    static CountType Overflowed() { return -1; }
 
-    static void SetOverFlowed(CountType &state)
-    {
-        state = -1;
-    }
+    static void SetOverFlowed(CountType &state) { state = -1; }
 };
-}
-}
+} // namespace op
+} // namespace omniruntime
 #endif // OMNI_RUNTIME_STATE_FLAG_OPERATION_H

@@ -1,5 +1,17 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2021-2022. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ */
+
+/*
  * Description: decimal128 utils
  */
 
@@ -45,8 +57,8 @@ public:
     {
         bool isNegative = highBits < 0;
         highBits = isNegative ? omniruntime::op::HashUtil::UnpackUnsignedLong(highBits) : highBits;
-        int32_t tmpArray[] = { static_cast<int32_t>(highBits >> 32), static_cast<int32_t>(highBits),
-                               static_cast<int32_t>(lowBits >> 32), static_cast<int32_t>(lowBits) };
+        int32_t tmpArray[] = {static_cast<int32_t>(highBits >> 32), static_cast<int32_t>(highBits),
+                              static_cast<int32_t>(lowBits >> 32), static_cast<int32_t>(lowBits)};
         auto tmpLen = sizeof(tmpArray) / sizeof(tmpArray[0]);
         int32_t int32Array[tmpLen];
 
@@ -78,9 +90,9 @@ public:
 
         for (int32_t i = byteLen - 1, bytesCopyied = 4, nextInt = 0, intIndex = len - 1; i >= 0; i--) {
             if (bytesCopyied == 4 && intIndex >= 0) {
-                nextInt = (!isNegative) ? int32Array[intIndex--] :
-                                          ((len - 1 - intIndex) <= firstNonZeroReverseIndex ? -int32Array[intIndex--] :
-                                                                                              ~int32Array[intIndex--]);
+                nextInt = (!isNegative) ? int32Array[intIndex--]
+                                        : ((len - 1 - intIndex) <= firstNonZeroReverseIndex ? -int32Array[intIndex--]
+                                                                                            : ~int32Array[intIndex--]);
                 bytesCopyied = 1;
             } else {
                 nextInt = static_cast<uint32_t>(nextInt) >> 8;
@@ -91,7 +103,7 @@ public:
         return bytes;
     }
 };
-}
-}
+} // namespace type
+} // namespace omniruntime
 
 #endif // OMNI_RUNTIME_DECIMAL128_UTILS_H

@@ -1,7 +1,20 @@
 /*
- * @Copyright: Copyright (c) Huawei Technologies Co., Ltd. 2021-2024. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ */
+
+/*
  * @Description: hash builder implementations
  */
+
 #ifndef __HASH_BUILDER_H__
 #define __HASH_BUILDER_H__
 
@@ -18,25 +31,21 @@ namespace op {
 class HashBuilderOperatorFactory : public OperatorFactory {
 public:
     HashBuilderOperatorFactory(JoinType joinType, const DataTypes &buildTypes, const int32_t *buildHashCols,
-        int32_t buildHashColsCount, int32_t operatorCount);
+                               int32_t buildHashColsCount, int32_t operatorCount);
     HashBuilderOperatorFactory(JoinType joinType, BuildSide buildSide, const DataTypes &buildTypes,
-        const int32_t *buildHashCols, int32_t buildHashColsCount, int32_t operatorCount);
-    ~HashBuilderOperatorFactory()
-    {
-        delete hashTablesVariants;
-    }
+                               const int32_t *buildHashCols, int32_t buildHashColsCount, int32_t operatorCount);
+    ~HashBuilderOperatorFactory() { delete hashTablesVariants; }
     static HashBuilderOperatorFactory *CreateHashBuilderOperatorFactory(JoinType joinType, const DataTypes &buildTypes,
-        const int32_t *buildHashCols, int32_t buildHashColsCount, int32_t operatorCount);
-    static HashBuilderOperatorFactory *CreateHashBuilderOperatorFactory(JoinType joinType, BuildSide buildSide,
-        const DataTypes &buildTypes, const int32_t *buildHashCols, int32_t buildHashColsCount, int32_t operatorCount);
-    static HashBuilderOperatorFactory *CreateHashBuilderOperatorFactory(
-        std::shared_ptr<const HashJoinNode> planNode);
+                                                                        const int32_t *buildHashCols,
+                                                                        int32_t buildHashColsCount,
+                                                                        int32_t operatorCount);
+    static HashBuilderOperatorFactory *
+    CreateHashBuilderOperatorFactory(JoinType joinType, BuildSide buildSide, const DataTypes &buildTypes,
+                                     const int32_t *buildHashCols, int32_t buildHashColsCount, int32_t operatorCount);
+    static HashBuilderOperatorFactory *CreateHashBuilderOperatorFactory(std::shared_ptr<const HashJoinNode> planNode);
     omniruntime::op::Operator *CreateOperator() override;
 
-    HashTableVariants *GetHashTablesVariants()
-    {
-        return hashTablesVariants;
-    }
+    HashTableVariants *GetHashTablesVariants() { return hashTablesVariants; }
 
 private:
     DataTypes buildTypes;
@@ -46,7 +55,7 @@ private:
 
     template <class RowRefListType>
     HashTableVariants *InitVariant(int32_t buildHashColsCount, int32_t operatorCount, JoinType joinType,
-        BuildSide buildSide = OMNI_BUILD_UNKNOWN, bool isMultiCols = false);
+                                   BuildSide buildSide = OMNI_BUILD_UNKNOWN, bool isMultiCols = false);
 };
 
 class HashBuilderOperator : public Operator {
@@ -62,10 +71,7 @@ public:
     OmniStatus Close() override;
 
     // for test
-    DataTypes &GetBuildTypes()
-    {
-        return buildTypes;
-    }
+    DataTypes &GetBuildTypes() { return buildTypes; }
 
     HashTableImplementationType GetHashTableType()
     {
@@ -90,7 +96,7 @@ private:
     HashTableVariants *hashTablesVariants;
 };
 
-int32_t GetTypeLength(int buildHashColsCount, DataTypes& buildTypes, std::vector<int32_t>& buildHashCols);
-} // end of op
-} // end of omniruntime
+int32_t GetTypeLength(int buildHashColsCount, DataTypes &buildTypes, std::vector<int32_t> &buildHashCols);
+} // namespace op
+} // namespace omniruntime
 #endif

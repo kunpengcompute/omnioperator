@@ -1,5 +1,19 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2025-2025. All rights reserved.
+ * Copyright (c) 2025 Huawei Technologies Co., Ltd. All rights reserved.
+ * The OmniOperator contributions to this file are licensed under Mulan PSL v2.
+ * You can use these contributions according to the terms and conditions of the
+ * Mulan PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ *
+ * This file has been modified for OmniOperator.
+ * The following third-party notices and license terms apply to the
+ * corresponding third-party portions.
+ *
  * Copyright (c) Facebook, Inc. and its affiliates.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -26,11 +40,7 @@
 
 namespace omniruntime {
 namespace op {
-    enum BuildSide {
-        OMNI_BUILD_UNKNOWN = 0,
-        OMNI_BUILD_LEFT,
-        OMNI_BUILD_RIGHT
-    };
+enum BuildSide { OMNI_BUILD_UNKNOWN = 0, OMNI_BUILD_LEFT, OMNI_BUILD_RIGHT };
 }
 using namespace type;
 using namespace op;
@@ -96,16 +106,11 @@ using PlanNodePtr = std::shared_ptr<const PlanNode>;
 
 class OrderByNode : public PlanNode {
 public:
-    OrderByNode(const PlanNodeId& id, const std::vector<int32_t>& sortCols, const std::vector<int32_t>& sortAscending,
-        const std::vector<int32_t>& sortNullFirsts, const PlanNodePtr& source,
-        std::vector<omniruntime::expressions::Expr*>& sortExpressions)
-        : PlanNode(id),
-          sourceTypes(source->OutputType()),
-          sortCols(sortCols),
-          sortAscending(sortAscending),
-          sortNullFirsts(sortNullFirsts),
-          sources({source}),
-          sortExpressions(sortExpressions)
+    OrderByNode(const PlanNodeId &id, const std::vector<int32_t> &sortCols, const std::vector<int32_t> &sortAscending,
+                const std::vector<int32_t> &sortNullFirsts, const PlanNodePtr &source,
+                std::vector<omniruntime::expressions::Expr *> &sortExpressions)
+        : PlanNode(id), sourceTypes(source->OutputType()), sortCols(sortCols), sortAscending(sortAscending),
+          sortNullFirsts(sortNullFirsts), sources({source}), sortExpressions(sortExpressions)
     {
         outputCols.reserve(sourceTypes->GetSize());
         for (int i = 0; i < sourceTypes->GetSize(); ++i) {
@@ -122,10 +127,7 @@ public:
     const std::vector<int32_t> &GetSortCols() const { return sortCols; }
 
     const std::vector<int32_t> &GetOutputCols() const { return outputCols; }
-    const std::vector<omniruntime::expressions::Expr*>& GetExpressions() const
-    {
-        return sortExpressions;
-    }
+    const std::vector<omniruntime::expressions::Expr *> &GetExpressions() const { return sortExpressions; }
 
     const DataTypesPtr &GetSourceTypes() const { return sourceTypes; }
 
@@ -172,7 +174,7 @@ public:
 
     ExprPtr GetFilterExpr() const { return filter; }
 
-    const std::vector<ExprPtr> &ProjectList() const {return projectList; }
+    const std::vector<ExprPtr> &ProjectList() const { return projectList; }
 
     std::string_view Name() const override { return "Filter"; }
 
@@ -186,8 +188,9 @@ private:
 class ProjectNode : public PlanNode {
 public:
     ProjectNode(const PlanNodeId &id, std::vector<ExprPtr> &&inProjections, PlanNodePtr source)
-        : PlanNode(id), sources{source}, projections(std::move(inProjections)),
-        outputType(MakeOutputType(projections)) {}
+        : PlanNode(id), sources{source}, projections(std::move(inProjections)), outputType(MakeOutputType(projections))
+    {
+    }
 
     static DataTypesPtr MakeOutputType(const std::vector<ExprPtr> &projections)
     {
@@ -200,10 +203,7 @@ public:
 
     ~ProjectNode() override = default;
 
-    const DataTypesPtr &OutputType() const override
-    {
-        return outputType;
-    }
+    const DataTypesPtr &OutputType() const override { return outputType; }
 
     const std::vector<PlanNodePtr> &Sources() const override { return sources; }
 
@@ -231,15 +231,17 @@ public:
     };
 
     AggregationNode(const PlanNodeId &id, const std::vector<ExprPtr> &groupByKeys, const uint32_t groupByNum,
-        const std::vector<std::vector<ExprPtr>> &aggKeys, const DataTypesPtr sourceDataTypes,
-        const std::vector<DataTypes> aggsOutputTypes, const std::vector<uint32_t> &aggFuncTypes,
-        const std::vector<ExprPtr> &aggFilters, const std::vector<uint32_t> &maskColumns,
-        const std::vector<bool> &inputRaws, const std::vector<bool> &outputPartials, const bool isStatisticalAggregate,
-        const DataTypesPtr outputType, PlanNodePtr source)
+                    const std::vector<std::vector<ExprPtr>> &aggKeys, const DataTypesPtr sourceDataTypes,
+                    const std::vector<DataTypes> aggsOutputTypes, const std::vector<uint32_t> &aggFuncTypes,
+                    const std::vector<ExprPtr> &aggFilters, const std::vector<uint32_t> &maskColumns,
+                    const std::vector<bool> &inputRaws, const std::vector<bool> &outputPartials,
+                    const bool isStatisticalAggregate, const DataTypesPtr outputType, PlanNodePtr source)
         : PlanNode(id), groupByKeys(groupByKeys), groupByNum(groupByNum), aggKeys(aggKeys),
           sourceDataTypes(sourceDataTypes), aggsOutputTypes(aggsOutputTypes), aggFuncTypes(aggFuncTypes),
           aggFilters(aggFilters), maskColumns(maskColumns), inputRaws(inputRaws), outputPartials(outputPartials),
-        isStatisticalAggregate(isStatisticalAggregate), outputType(outputType), sources({source}) {}
+          isStatisticalAggregate(isStatisticalAggregate), outputType(outputType), sources({source})
+    {
+    }
 
     ~AggregationNode() override = default;
 
@@ -289,42 +291,22 @@ private:
 
 class WindowNode : public PlanNode {
 public:
-    WindowNode(const PlanNodeId &id,
-        const std::vector<int32_t> &windowFunctionTypes,
-        const std::vector<int32_t> &partitionCols,
-        const std::vector<int32_t> &preGroupedCols,
-        const std::vector<int32_t> &sortCols,
-        const std::vector<int32_t> &sortAscending,
-        const std::vector<int32_t> &sortNullFirsts,
-        const int32_t preSortedChannelPrefix,
-        const int32_t expectedPositionsCount,
-        const DataTypesPtr &windowFunctionReturnTypes,
-        const DataTypesPtr &allTypes,
-        const std::vector<omniruntime::expressions::Expr *> argumentKeys,
-        const std::vector<int32_t> &windowFrameTypes,
-        const std::vector<int32_t> &windowFrameStartTypes,
-        const std::vector<int32_t> &windowFrameStartChannels,
-        const std::vector<int32_t> &windowFrameEndTypes,
-        const std::vector<int32_t> &windowFrameEndChannels,
-        const PlanNodePtr &source)
-        : PlanNode(id),
-          windowFunctionTypes(windowFunctionTypes),
-          partitionCols(partitionCols),
-          preGroupedCols(preGroupedCols),
-          sortCols(sortCols),
-          sortAscending(sortAscending),
-          sortNullFirsts(sortNullFirsts),
-          preSortedChannelPrefix(preSortedChannelPrefix),
-          expectedPositionsCount(expectedPositionsCount),
-          windowFunctionReturnTypes(windowFunctionReturnTypes),
-          allTypes(allTypes),
-          argumentKeys(argumentKeys),
-          windowFrameTypes(windowFrameTypes),
-          windowFrameStartTypes(windowFrameStartTypes),
-          windowFrameStartChannels(windowFrameStartChannels),
-          windowFrameEndTypes(windowFrameEndTypes),
-          windowFrameEndChannels(windowFrameEndChannels),
-          sources({source}),
+    WindowNode(const PlanNodeId &id, const std::vector<int32_t> &windowFunctionTypes,
+               const std::vector<int32_t> &partitionCols, const std::vector<int32_t> &preGroupedCols,
+               const std::vector<int32_t> &sortCols, const std::vector<int32_t> &sortAscending,
+               const std::vector<int32_t> &sortNullFirsts, const int32_t preSortedChannelPrefix,
+               const int32_t expectedPositionsCount, const DataTypesPtr &windowFunctionReturnTypes,
+               const DataTypesPtr &allTypes, const std::vector<omniruntime::expressions::Expr *> argumentKeys,
+               const std::vector<int32_t> &windowFrameTypes, const std::vector<int32_t> &windowFrameStartTypes,
+               const std::vector<int32_t> &windowFrameStartChannels, const std::vector<int32_t> &windowFrameEndTypes,
+               const std::vector<int32_t> &windowFrameEndChannels, const PlanNodePtr &source)
+        : PlanNode(id), windowFunctionTypes(windowFunctionTypes), partitionCols(partitionCols),
+          preGroupedCols(preGroupedCols), sortCols(sortCols), sortAscending(sortAscending),
+          sortNullFirsts(sortNullFirsts), preSortedChannelPrefix(preSortedChannelPrefix),
+          expectedPositionsCount(expectedPositionsCount), windowFunctionReturnTypes(windowFunctionReturnTypes),
+          allTypes(allTypes), argumentKeys(argumentKeys), windowFrameTypes(windowFrameTypes),
+          windowFrameStartTypes(windowFrameStartTypes), windowFrameStartChannels(windowFrameStartChannels),
+          windowFrameEndTypes(windowFrameEndTypes), windowFrameEndChannels(windowFrameEndChannels), sources({source}),
           sourceTypes(source->OutputType())
     {
         outputCols.reserve(sourceTypes->GetSize());
@@ -367,7 +349,7 @@ public:
 
     const std::vector<int32_t> &GetWindowFrameEndTypes() const { return windowFrameEndTypes; }
 
-    const std::vector<int32_t> &GetWindowFrameEndChannels() const{ return windowFrameEndChannels; }
+    const std::vector<int32_t> &GetWindowFrameEndChannels() const { return windowFrameEndChannels; }
 
     const std::vector<PlanNodePtr> &Sources() const override { return sources; }
 
@@ -377,9 +359,7 @@ public:
 
     std::string_view Name() const override { return "Window"; }
 
-    bool CanSpill(const config::QueryConfig &queryConfig) const override {
-        return queryConfig.orderBySpillEnabled();
-    }
+    bool CanSpill(const config::QueryConfig &queryConfig) const override { return queryConfig.orderBySpillEnabled(); }
 
 private:
     const std::vector<int32_t> windowFunctionTypes;
@@ -417,10 +397,14 @@ enum JoinType {
 /// class for specific join implementations, e.g. hash and merge joins.
 class AbstractJoinNode : public PlanNode {
 public:
-    AbstractJoinNode(const PlanNodeId &id, JoinType joinType_, BuildSide buildSide_, const std::vector<ExprPtr> &leftKeys_, const std::vector<ExprPtr> &rightKeys_,
-        ExprPtr filter_, PlanNodePtr left_, PlanNodePtr right_, DataTypesPtr leftOutputType_, DataTypesPtr rightOutputType_, const std::vector<ExprPtr> &partitionKeys_)
-        : PlanNode(id), joinType(joinType_), buildSide(buildSide_), leftKeys(leftKeys_), rightKeys(rightKeys_), filter(std::move(filter_)), sources({std::move(left_),
-        std::move(right_)}), leftOutputType(std::move(leftOutputType_)), rightOutputType(std::move(rightOutputType_)), partitionKeys(partitionKeys_)
+    AbstractJoinNode(const PlanNodeId &id, JoinType joinType_, BuildSide buildSide_,
+                     const std::vector<ExprPtr> &leftKeys_, const std::vector<ExprPtr> &rightKeys_, ExprPtr filter_,
+                     PlanNodePtr left_, PlanNodePtr right_, DataTypesPtr leftOutputType_, DataTypesPtr rightOutputType_,
+                     const std::vector<ExprPtr> &partitionKeys_)
+        : PlanNode(id), joinType(joinType_), buildSide(buildSide_), leftKeys(leftKeys_), rightKeys(rightKeys_),
+          filter(std::move(filter_)), sources({std::move(left_), std::move(right_)}),
+          leftOutputType(std::move(leftOutputType_)), rightOutputType(std::move(rightOutputType_)),
+          partitionKeys(partitionKeys_)
     {
         std::vector<DataTypePtr> joinInputTypes;
         if (!partitionKeys.empty()) {
@@ -436,101 +420,47 @@ public:
     ~AbstractJoinNode()
     {
         if (!partitionKeys.empty()) {
-            for (auto expr: partitionKeys) {
+            for (auto expr : partitionKeys) {
                 delete expr;
             }
         }
     }
 
-    const std::vector<PlanNodePtr> &Sources() const override
-    {
-        return sources;
-    }
+    const std::vector<PlanNodePtr> &Sources() const override { return sources; }
 
-    const DataTypesPtr &OutputType() const override
-    {
-        return outputType;
-    }
+    const DataTypesPtr &OutputType() const override { return outputType; }
 
-    const DataTypesPtr &LeftOutputType() const
-    {
-        return leftOutputType;
-    }
+    const DataTypesPtr &LeftOutputType() const { return leftOutputType; }
 
-    const DataTypesPtr &RightOutputType() const
-    {
-        return rightOutputType;
-    }
+    const DataTypesPtr &RightOutputType() const { return rightOutputType; }
 
-    JoinType GetJoinType() const
-    {
-        return joinType;
-    }
+    JoinType GetJoinType() const { return joinType; }
 
-    BuildSide GetBuildSide() const
-    {
-        return buildSide;
-    }
+    BuildSide GetBuildSide() const { return buildSide; }
 
-    bool IsInnerJoin() const
-    {
-        return joinType == OMNI_JOIN_TYPE_INNER;
-    }
+    bool IsInnerJoin() const { return joinType == OMNI_JOIN_TYPE_INNER; }
 
-    bool IsLeftJoin() const
-    {
-        return joinType == JoinType::OMNI_JOIN_TYPE_LEFT;
-    }
+    bool IsLeftJoin() const { return joinType == JoinType::OMNI_JOIN_TYPE_LEFT; }
 
-    bool IsRightJoin() const
-    {
-        return joinType == JoinType::OMNI_JOIN_TYPE_RIGHT;
-    }
+    bool IsRightJoin() const { return joinType == JoinType::OMNI_JOIN_TYPE_RIGHT; }
 
-    bool IsFullJoin() const
-    {
-        return joinType == JoinType::OMNI_JOIN_TYPE_FULL;
-    }
+    bool IsFullJoin() const { return joinType == JoinType::OMNI_JOIN_TYPE_FULL; }
 
-    bool IsLeftSemi() const
-    {
-        return joinType == JoinType::OMNI_JOIN_TYPE_LEFT_SEMI;
-    }
+    bool IsLeftSemi() const { return joinType == JoinType::OMNI_JOIN_TYPE_LEFT_SEMI; }
 
-    bool IsLeftAnti() const
-    {
-        return joinType == JoinType::OMNI_JOIN_TYPE_LEFT_ANTI;
-    }
+    bool IsLeftAnti() const { return joinType == JoinType::OMNI_JOIN_TYPE_LEFT_ANTI; }
 
-    bool IsExistence() const
-    {
-        return joinType == JoinType::OMNI_JOIN_TYPE_EXISTENCE;
-    }
+    bool IsExistence() const { return joinType == JoinType::OMNI_JOIN_TYPE_EXISTENCE; }
 
-    bool IsBuildLeft() const
-    {
-        return buildSide == BuildSide::OMNI_BUILD_LEFT;
-    }
+    bool IsBuildLeft() const { return buildSide == BuildSide::OMNI_BUILD_LEFT; }
 
-    bool IsBuildRight() const
-    {
-        return buildSide == BuildSide::OMNI_BUILD_RIGHT;
-    }
+    bool IsBuildRight() const { return buildSide == BuildSide::OMNI_BUILD_RIGHT; }
 
-    const std::vector<ExprPtr> &LeftKeys() const
-    {
-        return leftKeys;
-    }
+    const std::vector<ExprPtr> &LeftKeys() const { return leftKeys; }
 
-    const std::vector<ExprPtr> &RightKeys() const
-    {
-        return rightKeys;
-    }
+    const std::vector<ExprPtr> &RightKeys() const { return rightKeys; }
 
-    const ExprPtr Filter() const
-    {
-        return filter;
-    }
+    const ExprPtr Filter() const { return filter; }
 
     std::shared_ptr<DataTypes> GetOutputType()
     {
@@ -541,8 +471,7 @@ public:
             std::vector<DataTypePtr> joinInputTypes;
             joinInputTypes.reserve(outputSize);
             joinInputTypes.insert(joinInputTypes.end(), leftOutputType->Get().begin(), leftOutputType->Get().end());
-            joinInputTypes.insert(joinInputTypes.end(), rightOutputType->Get().begin(),
-                                  rightOutputType->Get().end());
+            joinInputTypes.insert(joinInputTypes.end(), rightOutputType->Get().begin(), rightOutputType->Get().end());
             if (buildSide == OMNI_BUILD_LEFT) {
                 std::rotate(joinInputTypes.begin(), joinInputTypes.begin() + leftOutputType->Get().size(),
                             joinInputTypes.end());
@@ -567,8 +496,7 @@ public:
             auto outputSize = rightOutputType->GetSize() + extraCnt;
             std::vector<DataTypePtr> joinInputTypes;
             joinInputTypes.reserve(outputSize);
-            joinInputTypes.insert(joinInputTypes.end(), rightOutputType->Get().begin(),
-                                  rightOutputType->Get().end());
+            joinInputTypes.insert(joinInputTypes.end(), rightOutputType->Get().begin(), rightOutputType->Get().end());
             if (extraCnt > 0) {
                 joinInputTypes.emplace_back(BooleanDataType::Instance());
             }
@@ -606,31 +534,23 @@ protected:
 /// EXISTS.
 class HashJoinNode : public AbstractJoinNode {
 public:
-    HashJoinNode(const PlanNodeId &id, JoinType joinType, BuildSide buildSide, bool nullAware, bool isShuffle, const std::vector<ExprPtr> &leftKeys,
-        const std::vector<ExprPtr> &rightKeys, ExprPtr filter, PlanNodePtr left, PlanNodePtr right, DataTypesPtr leftOutputType,
-        DataTypesPtr rightOutputType, const std::vector<omniruntime::expressions::Expr*>& partitionKeys)
-        : AbstractJoinNode(id, joinType, buildSide, leftKeys, rightKeys, std::move(filter), std::move(left), std::move(right), std::move(leftOutputType), std::move(rightOutputType), partitionKeys),
-        nullAware{nullAware}, isShuffle{isShuffle} {}
-
-    std::string_view Name() const override
+    HashJoinNode(const PlanNodeId &id, JoinType joinType, BuildSide buildSide, bool nullAware, bool isShuffle,
+                 const std::vector<ExprPtr> &leftKeys, const std::vector<ExprPtr> &rightKeys, ExprPtr filter,
+                 PlanNodePtr left, PlanNodePtr right, DataTypesPtr leftOutputType, DataTypesPtr rightOutputType,
+                 const std::vector<omniruntime::expressions::Expr *> &partitionKeys)
+        : AbstractJoinNode(id, joinType, buildSide, leftKeys, rightKeys, std::move(filter), std::move(left),
+                           std::move(right), std::move(leftOutputType), std::move(rightOutputType), partitionKeys),
+          nullAware{nullAware}, isShuffle{isShuffle}
     {
-        return "HashJoin";
     }
 
-    bool IsNullAware() const
-    {
-        return nullAware;
-    }
+    std::string_view Name() const override { return "HashJoin"; }
 
-    bool IsShuffle() const
-    {
-        return isShuffle;
-    }
+    bool IsNullAware() const { return nullAware; }
 
-    std::vector<omniruntime::expressions::Expr*> PartitionKeys() const
-    {
-        return partitionKeys;
-    }
+    bool IsShuffle() const { return isShuffle; }
+
+    std::vector<omniruntime::expressions::Expr *> PartitionKeys() const { return partitionKeys; }
 
 private:
     const bool nullAware;
@@ -645,14 +565,14 @@ private:
 class MergeJoinNode : public AbstractJoinNode {
 public:
     MergeJoinNode(const PlanNodeId &id, JoinType joinType, BuildSide buildSide, const std::vector<ExprPtr> &leftKeys,
-        const std::vector<ExprPtr> &rightKeys, ExprPtr filter, PlanNodePtr left, PlanNodePtr right, DataTypesPtr leftOutputType, DataTypesPtr rightOutputType, const std::vector<ExprPtr>& partitionKeys)
-        : AbstractJoinNode(id, joinType, buildSide, leftKeys, rightKeys, std::move(filter), std::move(left), std::move(right),
-        std::move(leftOutputType), std::move(rightOutputType), partitionKeys) {}
-
-    std::string_view Name() const override
+                  const std::vector<ExprPtr> &rightKeys, ExprPtr filter, PlanNodePtr left, PlanNodePtr right,
+                  DataTypesPtr leftOutputType, DataTypesPtr rightOutputType, const std::vector<ExprPtr> &partitionKeys)
+        : AbstractJoinNode(id, joinType, buildSide, leftKeys, rightKeys, std::move(filter), std::move(left),
+                           std::move(right), std::move(leftOutputType), std::move(rightOutputType), partitionKeys)
     {
-        return "MergeJoin";
     }
+
+    std::string_view Name() const override { return "MergeJoin"; }
 };
 
 /// Represents inner/outer nested loop joins. Translates to an
@@ -670,9 +590,9 @@ public:
 class NestedLoopJoinNode : public PlanNode {
 public:
     NestedLoopJoinNode(const PlanNodeId &id, JoinType joinType_, ExprPtr filter_, PlanNodePtr left_, PlanNodePtr right_,
-        DataTypesPtr leftOutputType_, DataTypesPtr rightOutputType_)
+                       DataTypesPtr leftOutputType_, DataTypesPtr rightOutputType_)
         : PlanNode(id), joinType(joinType_), filter(std::move(filter_)), sources({std::move(left_), std::move(right_)}),
-        leftOutputType(std::move(leftOutputType_)), rightOutputType(std::move(rightOutputType_))
+          leftOutputType(std::move(leftOutputType_)), rightOutputType(std::move(rightOutputType_))
     {
         auto outputSize = leftOutputType->GetSize() + rightOutputType->GetSize();
         std::vector<DataTypePtr> joinInputTypes;
@@ -683,40 +603,19 @@ public:
         this->outputType = std::make_shared<DataTypes>(std::move(joinInputTypes));
     }
 
-    const std::vector<PlanNodePtr> &Sources() const override
-    {
-        return sources;
-    }
+    const std::vector<PlanNodePtr> &Sources() const override { return sources; }
 
-    const DataTypesPtr &OutputType() const override
-    {
-        return outputType;
-    }
+    const DataTypesPtr &OutputType() const override { return outputType; }
 
-    std::string_view Name() const override
-    {
-        return "NestedLoopJoin";
-    }
+    std::string_view Name() const override { return "NestedLoopJoin"; }
 
-    const ExprPtr Filter() const
-    {
-        return filter;
-    }
+    const ExprPtr Filter() const { return filter; }
 
-    const JoinType GetJoinType() const
-    {
-        return joinType;
-    }
+    const JoinType GetJoinType() const { return joinType; }
 
-    const DataTypesPtr &LeftOutputType() const
-    {
-        return leftOutputType;
-    }
+    const DataTypesPtr &LeftOutputType() const { return leftOutputType; }
 
-    const DataTypesPtr &RightOutputType() const
-    {
-        return rightOutputType;
-    }
+    const DataTypesPtr &RightOutputType() const { return rightOutputType; }
 
     /// If nested loop join supports this join type.
     static bool IsSupported(JoinType joinTypeParam)
@@ -725,10 +624,8 @@ public:
             case OMNI_JOIN_TYPE_INNER:
             case OMNI_JOIN_TYPE_LEFT:
             case OMNI_JOIN_TYPE_RIGHT:
-            case OMNI_JOIN_TYPE_FULL:
-                return true;
-            default:
-                return false;
+            case OMNI_JOIN_TYPE_FULL: return true;
+            default: return false;
         }
     }
 
@@ -744,11 +641,12 @@ private:
 class TopNNode : public PlanNode {
 public:
     TopNNode(const PlanNodeId &id, const std::vector<omniruntime::expressions::Expr *> &sortCols,
-        const std::vector<int32_t> &sortAscending, const std::vector<int32_t> &sortNullFirsts,
-        int32_t count, const PlanNodePtr &source)
+             const std::vector<int32_t> &sortAscending, const std::vector<int32_t> &sortNullFirsts, int32_t count,
+             const PlanNodePtr &source)
         : PlanNode(id), sourceTypes(source->OutputType()), sortCols(sortCols), sortAscending(sortAscending),
           sortNullFirsts(sortNullFirsts), count(count), sources({source})
-    {}
+    {
+    }
 
     const std::vector<omniruntime::expressions::Expr *> &GetSortCols() const { return sortCols; }
 
@@ -777,20 +675,23 @@ private:
 
 class TopNSortNode : public PlanNode {
 public:
-    TopNSortNode(const PlanNodeId &id, const std::vector<omniruntime::expressions::Expr*>& partitionKeys,
-        const std::vector<omniruntime::expressions::Expr*>& sortKeys, const std::vector<int32_t>& sortAscendings,
-        const std::vector<int32_t>& sortNullFirsts, int32_t n, bool isStrictTopN, const PlanNodePtr &source)
-        : PlanNode(id), sourceTypes(source->OutputType()), n(n), isStrictTopN(isStrictTopN), partitionKeys(partitionKeys),
-        sortKeys(sortKeys), sortAscendings(sortAscendings), sortNullFirsts(sortNullFirsts), sources({source})
-    {}
+    TopNSortNode(const PlanNodeId &id, const std::vector<omniruntime::expressions::Expr *> &partitionKeys,
+                 const std::vector<omniruntime::expressions::Expr *> &sortKeys,
+                 const std::vector<int32_t> &sortAscendings, const std::vector<int32_t> &sortNullFirsts, int32_t n,
+                 bool isStrictTopN, const PlanNodePtr &source)
+        : PlanNode(id), sourceTypes(source->OutputType()), n(n), isStrictTopN(isStrictTopN),
+          partitionKeys(partitionKeys), sortKeys(sortKeys), sortAscendings(sortAscendings),
+          sortNullFirsts(sortNullFirsts), sources({source})
+    {
+    }
 
     DataTypesPtr getSourceTypes() const { return sourceTypes; }
     int32_t getN() const { return n; }
     bool getIsStrictTopN() const { return isStrictTopN; }
-    const std::vector<omniruntime::expressions::Expr*>& getPartitionKeys() const { return partitionKeys; }
-    const std::vector<omniruntime::expressions::Expr*>& getSortKeys() const { return sortKeys; }
-    const std::vector<int32_t>& getSortAscendings() const { return sortAscendings; }
-    const std::vector<int32_t>& getSortNullFirsts() const { return sortNullFirsts; }
+    const std::vector<omniruntime::expressions::Expr *> &getPartitionKeys() const { return partitionKeys; }
+    const std::vector<omniruntime::expressions::Expr *> &getSortKeys() const { return sortKeys; }
+    const std::vector<int32_t> &getSortAscendings() const { return sortAscendings; }
+    const std::vector<int32_t> &getSortNullFirsts() const { return sortNullFirsts; }
 
     std::string_view Name() const override { return "TopNSort"; }
     const DataTypesPtr &OutputType() const override { return sources[0]->OutputType(); }
@@ -814,7 +715,8 @@ public:
     // nodes.
     LimitNode(const PlanNodeId &id, int32_t offset, int32_t count, bool isPartial, const PlanNodePtr &source)
         : PlanNode(id), offset(offset), count(count), isPartial(isPartial), sources{source}
-    {}
+    {
+    }
 
     const DataTypesPtr &OutputType() const override { return sources[0]->OutputType(); }
 
@@ -839,7 +741,8 @@ class UnionNode : public PlanNode {
 public:
     UnionNode(const PlanNodeId &id, std::vector<PlanNodePtr> sources, bool isDistinct)
         : PlanNode(id), isDistinct(isDistinct), sources{std::move(sources)}
-    {}
+    {
+    }
 
     const DataTypesPtr &OutputType() const override { return sources[0]->OutputType(); }
 
@@ -864,37 +767,22 @@ public:
         std::vector<DataTypePtr> types;
         if (this->projections.size() > 0) {
             types.reserve(this->projections[0].size());
-            for (const auto &projection: this->projections[0]) {
+            for (const auto &projection : this->projections[0]) {
                 types.push_back(projection->GetReturnType());
             }
         }
         this->outputType = std::make_shared<DataTypes>(std::move(types));
     }
 
-    const DataTypesPtr &OutputType() const override
-    {
-        return outputType;
-    }
+    const DataTypesPtr &OutputType() const override { return outputType; }
 
-    const DataTypesPtr& InputType() const
-    {
-        return sources[0]->OutputType();
-    }
+    const DataTypesPtr &InputType() const { return sources[0]->OutputType(); }
 
-    const std::vector<PlanNodePtr>& Sources() const override
-    {
-        return sources;
-    }
+    const std::vector<PlanNodePtr> &Sources() const override { return sources; }
 
-    const std::vector<std::vector<ExprPtr>>& GetProjections() const
-    {
-        return projections;
-    }
+    const std::vector<std::vector<ExprPtr>> &GetProjections() const { return projections; }
 
-    std::string_view Name() const override
-    {
-        return "Expand";
-    }
+    std::string_view Name() const override { return "Expand"; }
 
 private:
     const std::vector<PlanNodePtr> sources;
@@ -905,34 +793,21 @@ private:
 class GroupingNode : public PlanNode {
 public:
     GroupingNode(const PlanNodeId &id, const std::shared_ptr<const ExpandNode> &expandPlanNode,
-        const std::shared_ptr<const AggregationNode> &aggregationNode)
+                 const std::shared_ptr<const AggregationNode> &aggregationNode)
         : PlanNode(id), expandPlanNode_(expandPlanNode), aggregationNode_(aggregationNode),
-        sources_(expandPlanNode_->Sources()), outputType_(aggregationNode_->OutputType()) {}
-
-    std::shared_ptr<const ExpandNode> GetExpandPlanNode() const
+          sources_(expandPlanNode_->Sources()), outputType_(aggregationNode_->OutputType())
     {
-        return expandPlanNode_;
     }
 
-    std::shared_ptr<const AggregationNode> GetAggregationNode() const
-    {
-        return aggregationNode_;
-    }
+    std::shared_ptr<const ExpandNode> GetExpandPlanNode() const { return expandPlanNode_; }
 
-    const DataTypesPtr &OutputType() const override
-    {
-        return outputType_;
-    }
+    std::shared_ptr<const AggregationNode> GetAggregationNode() const { return aggregationNode_; }
 
-    const std::vector<PlanNodePtr> &Sources() const override
-    {
-        return sources_;
-    }
+    const DataTypesPtr &OutputType() const override { return outputType_; }
 
-    std::string_view Name() const override
-    {
-        return "Grouping";
-    }
+    const std::vector<PlanNodePtr> &Sources() const override { return sources_; }
+
+    std::string_view Name() const override { return "Grouping"; }
 
 private:
     const std::shared_ptr<const ExpandNode> expandPlanNode_;

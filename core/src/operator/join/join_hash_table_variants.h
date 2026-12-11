@@ -1,5 +1,17 @@
 /*
- * @Copyright: Copyright (c) Huawei Technologies Co., Ltd. 2023-2023. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ */
+
+/*
  * @Description: join hash table
  */
 
@@ -36,42 +48,28 @@ using JoinHashMap =
 template <typename KeyType, typename RowRefListType>
 using JoinHashTableVariant = ColumnSerializeHandler<JoinHashMap<KeyType, RowRefListType *>>;
 
-enum class HashTableImplementationType {
-    NORMAL_HASH_TABLE,
-    ARRAY_HASH_TABLE
-};
+enum class HashTableImplementationType { NORMAL_HASH_TABLE, ARRAY_HASH_TABLE };
 
 template <typename KeyType, typename RowRefListType> class JoinHashTableVariants {
 public:
     using Key = KeyType;
     using Mapped = RowRefListType;
-    static constexpr bool IS_SIMPLE_KEY = (std::is_same_v<KeyType, int16_t> || std::is_same_v<KeyType, int32_t> ||
-                                           std::is_same_v<KeyType, int64_t>);
+    static constexpr bool IS_SIMPLE_KEY =
+        (std::is_same_v<KeyType, int16_t> || std::is_same_v<KeyType, int32_t> || std::is_same_v<KeyType, int64_t>);
 
     explicit JoinHashTableVariants(uint32_t hashTableCount, DataTypes *buildDataTypes,
-        std::vector<int32_t> &buildHashCols, JoinType joinType, BuildSide buildSide, bool isMultiCols = false);
+                                   std::vector<int32_t> &buildHashCols, JoinType joinType, BuildSide buildSide,
+                                   bool isMultiCols = false);
 
     ~JoinHashTableVariants();
 
-    ALWAYS_INLINE uint32_t GetHashTableCount() const
-    {
-        return hashTableCount;
-    }
+    ALWAYS_INLINE uint32_t GetHashTableCount() const { return hashTableCount; }
 
-    ALWAYS_INLINE uint32_t GetHashTableSize() const
-    {
-        return hashTableSize;
-    }
+    ALWAYS_INLINE uint32_t GetHashTableSize() const { return hashTableSize; }
 
-    ALWAYS_INLINE DataTypes *GetBuildDataTypes()
-    {
-        return this->buildTypes;
-    }
+    ALWAYS_INLINE DataTypes *GetBuildDataTypes() { return this->buildTypes; }
 
-    ALWAYS_INLINE void SetProbeTypes(DataTypes *probeDataTypes)
-    {
-        this->probeTypes = probeDataTypes;
-    }
+    ALWAYS_INLINE void SetProbeTypes(DataTypes *probeDataTypes) { this->probeTypes = probeDataTypes; }
 
     ALWAYS_INLINE std::unique_ptr<JoinHashTableVariant<KeyType, RowRefListType>> &GetHashTable(int32_t partitionIndex)
     {
@@ -103,7 +101,7 @@ public:
                                         ExecutionContext *probeArena, BaseVector **probeHashColumns,
                                         int32_t probeHashColCount, int32_t probePosition, uint32_t partition);
 
-    ALWAYS_INLINE bool CanProbeSIMD(BaseVector** probeHashColumns, int32_t probeHashColCount, uint32_t partition)
+    ALWAYS_INLINE bool CanProbeSIMD(BaseVector **probeHashColumns, int32_t probeHashColCount, uint32_t partition)
     {
         if constexpr (IS_SIMPLE_KEY) {
             return hashTableTypes[partition] == HashTableImplementationType::ARRAY_HASH_TABLE &&
@@ -112,17 +110,14 @@ public:
         return false;
     }
 
-    ALWAYS_INLINE KeyType* GetSingleProbeHashKeyBase(BaseVector **probeHashColumns)
+    ALWAYS_INLINE KeyType *GetSingleProbeHashKeyBase(BaseVector **probeHashColumns)
     {
-        return reinterpret_cast<KeyType*>(VectorHelper::UnsafeGetValues(probeHashColumns[0]));
+        return reinterpret_cast<KeyType *>(VectorHelper::UnsafeGetValues(probeHashColumns[0]));
     }
 
-    ALWAYS_INLINE int64_t GetMinValue(uint32_t partition)
-    {
-        return maxMins[partition].second;
-    }
+    ALWAYS_INLINE int64_t GetMinValue(uint32_t partition) { return maxMins[partition].second; }
 
-    void ComputeMultiColKey(BaseVector **hashColumns, int32_t hashColCount, int32_t index, KeyType& key);
+    void ComputeMultiColKey(BaseVector **hashColumns, int32_t hashColCount, int32_t index, KeyType &key);
 
     KeyType GetKeyValue(BaseVector **probeHashColumns, int32_t probePosition);
 
@@ -136,59 +131,33 @@ public:
         }
     }
 
-    ALWAYS_INLINE uint32_t GetVisitedCounts() const
-    {
-        return visitedCounts;
-    }
+    ALWAYS_INLINE uint32_t GetVisitedCounts() const { return visitedCounts; }
 
-    ALWAYS_INLINE bool GetIsMultiCols() const
-    {
-        return isMultiCols;
-    }
+    ALWAYS_INLINE bool GetIsMultiCols() const { return isMultiCols; }
 
-    ALWAYS_INLINE uint32_t GetTotalVisitedCounts() const
-    {
-        return totalVisitedCounts;
-    }
+    ALWAYS_INLINE uint32_t GetTotalVisitedCounts() const { return totalVisitedCounts; }
 
-    ALWAYS_INLINE void SetTotalVisitedCounts(int cnt)
-    {
-        totalVisitedCounts += cnt;
-    }
+    ALWAYS_INLINE void SetTotalVisitedCounts(int cnt) { totalVisitedCounts += cnt; }
 
-    ALWAYS_INLINE BaseVector ***GetColumns(int32_t partitionIndex) const
-    {
-        return columns[partitionIndex];
-    }
+    ALWAYS_INLINE BaseVector ***GetColumns(int32_t partitionIndex) const { return columns[partitionIndex]; }
 
-    ALWAYS_INLINE JoinType GetJoinType() const
-    {
-        return joinType;
-    }
+    ALWAYS_INLINE JoinType GetJoinType() const { return joinType; }
 
-    ALWAYS_INLINE BuildSide GetBuildSide() const
-    {
-        return buildSide;
-    }
+    ALWAYS_INLINE BuildSide GetBuildSide() const { return buildSide; }
 
-    ALWAYS_INLINE void SetStatus(OmniStatus newStatus)
-    {
-        status = newStatus;
-    }
+    ALWAYS_INLINE void SetStatus(OmniStatus newStatus) { status = newStatus; }
 
-    ALWAYS_INLINE OmniStatus GetStatus() const
-    {
-        return status;
-    }
+    ALWAYS_INLINE OmniStatus GetStatus() const { return status; }
 
     void BuildHashTable(int32_t partitionIndex);
 
     void Prepare(int32_t partitionIndex);
 
     void InitBuildFilterCols(std::vector<int32_t> &buildFilterCols, int32_t originalProbeColsCount,
-        std::vector<std::vector<BaseVector **>> &tableBuildFilterColPtrs);
+                             std::vector<std::vector<BaseVector **>> &tableBuildFilterColPtrs);
     KeyType keyType;
     RowRefListType valueType;
+
 private:
     template <typename T>
     bool TryToBuildArrayTable(uint32_t colIndex, T &min, T &max, int64_t rangeUpperBound, int32_t partitionIndex);
@@ -204,57 +173,64 @@ private:
 
     template <typename HashTableType>
     void EmplaceFixedKey(HashTableType &hashTable, int32_t partitionIndex, VectorBatch *vecBatch, int32_t vecBatchIdx,
-        BaseVector **buildVectors, int32_t buildColNum);
+                         BaseVector **buildVectors, int32_t buildColNum);
 
     template <typename HashTableType>
     void EmplaceFixedNotNullKeyToNormalHashTable(HashTableType &hashTable, int32_t partitionIndex,
-        VectorBatch *vecBatch, int32_t vecBatchIdx, BaseVector **buildVectors, int32_t buildColNum);
+                                                 VectorBatch *vecBatch, int32_t vecBatchIdx, BaseVector **buildVectors,
+                                                 int32_t buildColNum);
 
     template <typename HashTableType>
     void EmplaceFixedNotNullKeyToNormalHashTableSimd(HashTableType &hashTable, int32_t partitionIndex,
-        VectorBatch *vecBatch, int32_t vecBatchIdx, BaseVector **buildVectors, int32_t buildColNum);
+                                                     VectorBatch *vecBatch, int32_t vecBatchIdx,
+                                                     BaseVector **buildVectors, int32_t buildColNum);
 
     template <typename HashTableType>
     void EmplaceFixedKeyToNormalHashTable(HashTableType &hashTable, int32_t partitionIndex, VectorBatch *vecBatch,
-        int32_t vecBatchIdx, BaseVector **buildVectors, int32_t buildColNum);
+                                          int32_t vecBatchIdx, BaseVector **buildVectors, int32_t buildColNum);
 
     template <typename HashTableType>
     void EmplaceSingleKey(HashTableType &hashTable, int32_t partitionIndex, VectorBatch *vecBatch, int32_t vecBatchIdx,
-        BaseVector **buildVectors);
+                          BaseVector **buildVectors);
 
     template <bool isDic, typename HashTableType>
     void EmplaceSingleNotNullKeyToNormalHashTable(HashTableType &hashTable, int32_t partitionIndex,
-        VectorBatch *vecBatch, int32_t vecBatchIdx, BaseVector **buildVectors);
+                                                  VectorBatch *vecBatch, int32_t vecBatchIdx,
+                                                  BaseVector **buildVectors);
 
     template <bool isDic, typename HashTableType>
     void EmplaceSingleKeyToNormalHashTable(HashTableType &hashTable, int32_t partitionIndex, VectorBatch *vecBatch,
-        int32_t vecBatchIdx, BaseVector **buildVectors);
+                                           int32_t vecBatchIdx, BaseVector **buildVectors);
 
     template <typename HashTableType>
     void EmplaceMultiKey(HashTableType &hashTable, int32_t partitionIndex, VectorBatch *vecBatch, int32_t vecBatchIdx,
-        BaseVector **buildVectors);
+                         BaseVector **buildVectors);
 
     template <typename HashTableType>
     void EmplaceMultiNotNullKeyToNormalHashTable(HashTableType &hashTable, int32_t partitionIndex,
-         VectorBatch *vecBatch, int32_t vecBatchIdx, BaseVector **buildVectors);
+                                                 VectorBatch *vecBatch, int32_t vecBatchIdx, BaseVector **buildVectors);
 
     template <typename HashTableType>
     void EmplaceMultiKeyToNormalHashTable(HashTableType &hashTable, int32_t partitionIndex, VectorBatch *vecBatch,
-         int32_t vecBatchIdx, BaseVector **buildVectors);
+                                          int32_t vecBatchIdx, BaseVector **buildVectors);
 
     template <typename HashTableType>
     void EmplaceVariableKey(HashTableType &hashTable, int32_t partitionIndex, VectorBatch *vecBatch,
-        int32_t vecBatchIdx, BaseVector **buildVectors, int32_t buildColNum, std::vector<int8_t> &isNotNullKeys,
-        std::vector<size_t> &hashes, std::vector<KeyType> &tryRes);
+                            int32_t vecBatchIdx, BaseVector **buildVectors, int32_t buildColNum,
+                            std::vector<int8_t> &isNotNullKeys, std::vector<size_t> &hashes,
+                            std::vector<KeyType> &tryRes);
 
     template <typename HashTableType>
     void EmplaceVariableNotNullKeyToNormalHashTable(HashTableType &hashTable, int32_t partitionIndex,
-        VectorBatch *vecBatch, int32_t vecBatchIdx, BaseVector **buildVectors, int32_t buildColNum,
-        std::vector<int8_t> &isNotNullKeys, std::vector<size_t> &hashes, std::vector<KeyType> &tryRes);
+                                                    VectorBatch *vecBatch, int32_t vecBatchIdx,
+                                                    BaseVector **buildVectors, int32_t buildColNum,
+                                                    std::vector<int8_t> &isNotNullKeys, std::vector<size_t> &hashes,
+                                                    std::vector<KeyType> &tryRes);
     template <typename HashTableType>
     void EmplaceVariableKeyToNormalHashTable(HashTableType &hashTable, int32_t partitionIndex, VectorBatch *vecBatch,
-        int32_t vecBatchIdx, BaseVector **buildVectors, int32_t buildColNum, std::vector<int8_t> &isNotNullKeys,
-        std::vector<size_t> &hashes, std::vector<KeyType> &tryRes);
+                                             int32_t vecBatchIdx, BaseVector **buildVectors, int32_t buildColNum,
+                                             std::vector<int8_t> &isNotNullKeys, std::vector<size_t> &hashes,
+                                             std::vector<KeyType> &tryRes);
 
     uint32_t hashTableCount;            // the number of hashTables will be built
     std::atomic_uint32_t hashTableSize; // the number of hashTables having been built already
@@ -281,14 +257,14 @@ private:
     OmniStatus status = OmniStatus::OMNI_STATUS_NORMAL;
 };
 
-using HashTableVariants =
-    std::variant<JoinHashTableVariants<int8_t, RowRefList>, JoinHashTableVariants<int16_t, RowRefList>,
+using HashTableVariants = std::variant<
+    JoinHashTableVariants<int8_t, RowRefList>, JoinHashTableVariants<int16_t, RowRefList>,
     JoinHashTableVariants<int32_t, RowRefList>, JoinHashTableVariants<int64_t, RowRefList>,
     JoinHashTableVariants<Decimal128, RowRefList>, JoinHashTableVariants<StringRef, RowRefList>,
     JoinHashTableVariants<int128_t, RowRefList>, JoinHashTableVariants<int128_t, RowRefListWithFlags>,
     JoinHashTableVariants<int8_t, RowRefListWithFlags>, JoinHashTableVariants<int16_t, RowRefListWithFlags>,
     JoinHashTableVariants<int32_t, RowRefListWithFlags>, JoinHashTableVariants<int64_t, RowRefListWithFlags>,
     JoinHashTableVariants<Decimal128, RowRefListWithFlags>, JoinHashTableVariants<StringRef, RowRefListWithFlags>>;
-}
-}
+} // namespace op
+} // namespace omniruntime
 #endif // OMNI_RUNTIME_JOIN_HASH_TABLE_VARIANTS_H

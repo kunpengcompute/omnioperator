@@ -1,23 +1,38 @@
 /*
- * @Copyright: Copyright (c) Huawei Technologies Co., Ltd. 2023-2023. All rights reserved.
+ * Copyright (c) 2023 Huawei Technologies Co., Ltd. All rights reserved.
+ * The OmniOperator contributions to this file are licensed under Mulan PSL v2.
+ * You can use these contributions according to the terms and conditions of the
+ * Mulan PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ *
  * @Description: RowRef implementation, borrowed from Doris.
+ *
+ * This file has been modified for OmniOperator.
+ * The following third-party notices and license terms apply to the
+ * corresponding third-party portions.
+ *
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements.  See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership.  The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License.  You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied.  See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
  */
- // Licensed to the Apache Software Foundation (ASF) under one
- // or more contributor license agreements.  See the NOTICE file
- // distributed with this work for additional information
- // regarding copyright ownership.  The ASF licenses this file
- // to you under the Apache License, Version 2.0 (the
- // "License"); you may not use this file except in compliance
- // with the License.  You may obtain a copy of the License at
- //
- //   http://www.apache.org/licenses/LICENSE-2.0
- //
- // Unless required by applicable law or agreed to in writing,
- // software distributed under the License is distributed on an
- // "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
- // KIND, either express or implied.  See the License for the
- // specific language governing permissions and limitations
- // under the License.
 
 #ifndef __ROWREF_H__
 #define __ROWREF_H__
@@ -35,10 +50,7 @@ struct RowRef {
 template <typename RowRefType> struct Batch {
     explicit Batch(Batch<RowRefType> *parent) : next(parent), size(0) {}
 
-    bool IsFull() const
-    {
-        return size == MAX_SIZE;
-    }
+    bool IsFull() const { return size == MAX_SIZE; }
 
     Batch<RowRefType> *Insert(RowRefType &&rowRef, omniruntime::mem::SimpleArenaAllocator &pool)
     {
@@ -75,12 +87,9 @@ public:
         return rowBatch->rowRefs[posInBatch];
     }
 
-    RowRefType *operator->()
-    {
-        return &(**this);
-    }
+    RowRefType *operator->() { return &(**this); }
 
-    bool operator == (const ForwardIterator<RowRefListType> &rhs) const
+    bool operator==(const ForwardIterator<RowRefListType> &rhs) const
     {
         if (IsOk() != rhs.IsOk()) {
             return false;
@@ -91,12 +100,9 @@ public:
         return rowBatch == rhs.rowBatch && posInBatch == rhs.posInBatch;
     }
 
-    bool operator != (const ForwardIterator<RowRefListType> &rhs) const
-    {
-        return !(*this == rhs);
-    }
+    bool operator!=(const ForwardIterator<RowRefListType> &rhs) const { return !(*this == rhs); }
 
-    void operator ++ ()
+    void operator++()
     {
         if (isHead) {
             isHead = false;
@@ -112,15 +118,9 @@ public:
         }
     }
 
-    bool IsOk() const
-    {
-        return isHead || rowBatch;
-    }
+    bool IsOk() const { return isHead || rowBatch; }
 
-    static ForwardIterator<RowRefListType> End()
-    {
-        return ForwardIterator();
-    }
+    static ForwardIterator<RowRefListType> End() { return ForwardIterator(); }
 
 private:
     RowRefListType *root;
@@ -135,15 +135,9 @@ struct RowRefList : RowRef {
     RowRefList() = default;
     RowRefList(uint32_t rowIdx, uint32_t vecBatchIdx) : RowRef(rowIdx, vecBatchIdx) {}
 
-    ForwardIterator<RowRefList> Begin()
-    {
-        return ForwardIterator<RowRefList>(this);
-    }
+    ForwardIterator<RowRefList> Begin() { return ForwardIterator<RowRefList>(this); }
 
-    static ForwardIterator<RowRefList> End()
-    {
-        return ForwardIterator<RowRefList>::End();
-    }
+    static ForwardIterator<RowRefList> End() { return ForwardIterator<RowRefList>::End(); }
 
     void Insert(RowRef &&rowRef, omniruntime::mem::SimpleArenaAllocator &pool)
     {
@@ -156,10 +150,7 @@ struct RowRefList : RowRef {
         next = next->Insert(std::move(rowRef), pool);
     }
 
-    uint32_t GetRowCount()
-    {
-        return rowCnt;
-    }
+    uint32_t GetRowCount() { return rowCnt; }
 
 private:
     friend class ForwardIterator<RowRefList>;
@@ -174,7 +165,8 @@ struct RowRefWithFlag : public RowRef {
     RowRefWithFlag() = default;
     RowRefWithFlag(uint32_t rowIdx, uint32_t vecBatchIdx, bool isVisited = false)
         : RowRef(rowIdx, vecBatchIdx), visited(isVisited)
-    {}
+    {
+    }
 };
 
 struct RowRefListWithFlags : RowRefWithFlag {
@@ -183,15 +175,9 @@ struct RowRefListWithFlags : RowRefWithFlag {
     RowRefListWithFlags() = default;
     RowRefListWithFlags(uint32_t rowIdx, uint32_t vecBatchIdx) : RowRefWithFlag(rowIdx, vecBatchIdx) {}
 
-    ForwardIterator<RowRefListWithFlags> Begin()
-    {
-        return ForwardIterator<RowRefListWithFlags>(this);
-    }
+    ForwardIterator<RowRefListWithFlags> Begin() { return ForwardIterator<RowRefListWithFlags>(this); }
 
-    static ForwardIterator<RowRefListWithFlags> End()
-    {
-        return ForwardIterator<RowRefListWithFlags>::End();
-    }
+    static ForwardIterator<RowRefListWithFlags> End() { return ForwardIterator<RowRefListWithFlags>::End(); }
 
     void Insert(RowRefWithFlag &&rowRef, omniruntime::mem::SimpleArenaAllocator &pool)
     {
@@ -204,10 +190,7 @@ struct RowRefListWithFlags : RowRefWithFlag {
         next = next->Insert(std::move(rowRef), pool);
     }
 
-    uint32_t GetRowCount()
-    {
-        return rowCnt;
-    }
+    uint32_t GetRowCount() { return rowCnt; }
 
 private:
     friend class ForwardIterator<RowRefListWithFlags>;

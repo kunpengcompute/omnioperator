@@ -1,5 +1,19 @@
 /*
- * @Copyright: Copyright (c) Huawei Technologies Co., Ltd. 2021-2024. All rights reserved.
+ * Copyright (c) 2021-2024 Huawei Technologies Co., Ltd. All rights reserved.
+ * The OmniOperator contributions to this file are licensed under Mulan PSL v2.
+ * You can use these contributions according to the terms and conditions of the
+ * Mulan PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ *
+ * This file has been modified for OmniOperator.
+ * The following third-party notices and license terms apply to the
+ * corresponding third-party portions.
+ *
  * Copyright (c) Facebook, Inc. and its affiliates.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -14,14 +28,15 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+
 #ifndef __DRIVER_H__
 #define __DRIVER_H__
- 
+
 #include <memory>
 #include <vector>
 #include <thread>
 #include <atomic>
- 
+
 #include "operator/operator.h"
 #include "operator/operator_factory.h"
 #include "vector/vector_batch.h"
@@ -33,20 +48,19 @@ namespace omniruntime {
 
 namespace compute {
 
-using OperatorSupplier = std::function<
-    std::unique_ptr<omniruntime::op::Operator>(const OperatorConfig& operatorConfig)>;
+using OperatorSupplier =
+    std::function<std::unique_ptr<omniruntime::op::Operator>(const OperatorConfig &operatorConfig)>;
 
 class BlockingState;
 class OmniTask;
 
-constexpr const char* kOpMethodNone = "";
-constexpr const char* kOpMethodIsBlocked = "isBlocked";
-constexpr const char* kOpMethodNeedsInput = "needsInput";
-constexpr const char* kOpMethodGetOutput = "getOutput";
-constexpr const char* kOpMethodAddInput = "addInput";
-constexpr const char* kOpMethodNoMoreInput = "noMoreInput";
-constexpr const char* kOpMethodIsFinished = "isFinished";
-
+constexpr const char *kOpMethodNone = "";
+constexpr const char *kOpMethodIsBlocked = "isBlocked";
+constexpr const char *kOpMethodNeedsInput = "needsInput";
+constexpr const char *kOpMethodGetOutput = "getOutput";
+constexpr const char *kOpMethodAddInput = "addInput";
+constexpr const char *kOpMethodNoMoreInput = "noMoreInput";
+constexpr const char *kOpMethodIsFinished = "isFinished";
 
 /// Same as the structure below, but does not have atomic members.
 /// Used to return the status from the struct with atomics.
@@ -59,48 +73,40 @@ struct OpCallStatusRaw {
     /// the vector of Driver's operators.
     int32_t opId{0};
     /// Method of the operator, which is currently running.
-    const char* method{kOpMethodNone};
+    const char *method{kOpMethodNone};
 };
 
 /// Structure holds the information about the current operator call the driver
 /// is in. Can be used to detect deadlocks and otherwise blocked calls.
 /// If timeStartMs is zero, then we aren't in an operator call.
 struct OpCallStatus {
-    OpCallStatus()
-    {
-    }
+    OpCallStatus() {}
 
     /// The status accessor.
-    OpCallStatusRaw operator()() const
-    {
-        return OpCallStatusRaw{cpuTimeStartNs, timeStartMs, opId, method};
-    }
+    OpCallStatusRaw operator()() const { return OpCallStatusRaw{cpuTimeStartNs, timeStartMs, opId, method}; }
 
-    void Start(int32_t operatorId, const char* operatorMethod);
+    void Start(int32_t operatorId, const char *operatorMethod);
     void Stop();
-    void TimeSegmentStatistic(op::Operator* op, const char* operatorMethod) const;
+    void TimeSegmentStatistic(op::Operator *op, const char *operatorMethod) const;
 
 private:
     /// cpu time (ns) when the operator call started.
     int64_t cpuTimeStartNs{0};
     /// wall Time (ms) when the operator call started.
-    size_t  timeStartMs{0};
+    size_t timeStartMs{0};
     /// Id of the operator, method of which is currently running. It is index into
     /// the vector of Driver's operators.
     std::atomic_int32_t opId{0};
     /// Method of the operator, which is currently running.
-    std::atomic<const char*> method{kOpMethodNone};
+    std::atomic<const char *> method{kOpMethodNone};
 };
 
 class OmniDriver : public std::enable_shared_from_this<OmniDriver> {
 public:
-    OmniDriver()
-        : curOperatorId_(0),
-          blockingReason_(BlockingReason::kNotBlocked),
-          blockedOperatorId_(0) {}
- 
+    OmniDriver() : curOperatorId_(0), blockingReason_(BlockingReason::kNotBlocked), blockedOperatorId_(0) {}
+
     // Run this pipeline until it produces a batch of data or get blocked.
-    vec::VectorBatch* Next(ContinueFuture* future, StopReason* stopReason);
+    vec::VectorBatch *Next(ContinueFuture *future, StopReason *stopReason);
 
     void addOperator(std::unique_ptr<omniruntime::op::Operator> operatorPtr)
     {
@@ -109,15 +115,9 @@ public:
 
     void close();
 
-    std::vector<std::shared_ptr<omniruntime::op::Operator>>* operators()
-    {
-        return &operators_;
-    }
+    std::vector<std::shared_ptr<omniruntime::op::Operator>> *operators() { return &operators_; }
 
-    ALWAYS_INLINE bool isFinished() const
-    {
-        return finished_;
-    }
+    ALWAYS_INLINE bool isFinished() const { return finished_; }
 
 public:
     bool inputDriver{false};
@@ -126,32 +126,26 @@ public:
     bool shouldStop{false};
 
 private:
- 
-    StopReason RunInternal(
-        std::shared_ptr<OmniDriver>& self,
-        std::shared_ptr<BlockingState>& blockingState,
-        vec::VectorBatch** result);
+    StopReason RunInternal(std::shared_ptr<OmniDriver> &self, std::shared_ptr<BlockingState> &blockingState,
+                           vec::VectorBatch **result);
 
-    ALWAYS_INLINE StopReason BlockDriver(
-        const std::shared_ptr<OmniDriver>& self,
-        size_t blockedOperatorId,
-        ContinueFuture&& future,
-        std::shared_ptr<BlockingState>& blockingState);
+    ALWAYS_INLINE StopReason BlockDriver(const std::shared_ptr<OmniDriver> &self, size_t blockedOperatorId,
+                                         ContinueFuture &&future, std::shared_ptr<BlockingState> &blockingState);
 
     // Index of the current operator to run (or the 1st one if we haven't stated yet).
     size_t curOperatorId_;
- 
+
     std::vector<std::shared_ptr<omniruntime::op::Operator>> operators_;
- 
+
     BlockingReason blockingReason_;
     size_t blockedOperatorId_;
     bool trackOperatorCpuUsage_ = true;
 
     OpCallStatus opCallStatus_;
-    CpuWallTiming processLazyIoStats(omniruntime::op::Operator& op, const CpuWallTiming& timing);
+    CpuWallTiming processLazyIoStats(omniruntime::op::Operator &op, const CpuWallTiming &timing);
     using TimingMemberPtr = CpuWallTiming OperatorStats::*;
     template <typename Func>
-    void withDeltaCpuWallTimer(omniruntime::op::Operator* op, TimingMemberPtr opTimingMember, Func&& opFunction);
+    void withDeltaCpuWallTimer(omniruntime::op::Operator *op, TimingMemberPtr opTimingMember, Func &&opFunction);
 
     bool closed_{false};
     bool finished_{false};
@@ -159,31 +153,22 @@ private:
 
 class BlockingState {
 public:
-    BlockingState(
-        std::shared_ptr<OmniDriver> driver,
-        ContinueFuture&& future,
-        omniruntime::op::Operator* op,
-        BlockingReason reason);
+    BlockingState(std::shared_ptr<OmniDriver> driver, ContinueFuture &&future, omniruntime::op::Operator *op,
+                  BlockingReason reason);
 
-    ~BlockingState()
-    {
-        numBlockdDrivers_--;
-    }
+    ~BlockingState() { numBlockdDrivers_--; }
 
-    ContinueFuture Future()
-    {
-        return std::move(future_);
-    }
+    ContinueFuture Future() { return std::move(future_); }
 
 private:
     std::shared_ptr<OmniDriver> driver_;
     ContinueFuture future_;
-    omniruntime::op::Operator* operator_;
+    omniruntime::op::Operator *operator_;
     BlockingReason reason_;
 
     static std::atomic_uint64_t numBlockdDrivers_;
 };
 
-} // end of compute
-} // end of omniruntime
+} // namespace compute
+} // namespace omniruntime
 #endif

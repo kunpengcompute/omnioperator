@@ -1,4 +1,19 @@
 /*
+ * Copyright (c) 2025 Huawei Technologies Co., Ltd. All rights reserved.
+ * The OmniOperator contributions to this file are licensed under Mulan PSL v2.
+ * You can use these contributions according to the terms and conditions of the
+ * Mulan PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ *
+ * This file has been modified for OmniOperator.
+ * The following third-party notices and license terms apply to the
+ * corresponding third-party portions.
+ *
  * Licensed to the Apache Software Foundation (ASF) under one or more
  * contributor license agreements.  See the NOTICE file distributed with
  * this work for additional information regarding copyright ownership.
@@ -24,8 +39,7 @@ namespace omniruntime {
 
 class ResultIterator {
 public:
-    explicit ResultIterator(std::unique_ptr<ColumnarBatchIterator> iter)
-        : iter_(std::move(iter)), next_(nullptr) {}
+    explicit ResultIterator(std::unique_ptr<ColumnarBatchIterator> iter) : iter_(std::move(iter)), next_(nullptr) {}
 
     // copy constructor and copy assignment (deleted)
     ResultIterator(const ResultIterator &in) = delete;
@@ -54,22 +68,13 @@ public:
     }
 
     // For testing and benchmarking.
-    ColumnarBatchIterator *GetInputIter()
-    {
-        return iter_.get();
-    }
+    ColumnarBatchIterator *GetInputIter() { return iter_.get(); }
 
-    void SetExportNanos(int64_t exportNanos)
-    {
-        exportNanos_ = exportNanos;
-    }
+    void SetExportNanos(int64_t exportNanos) { exportNanos_ = exportNanos; }
 
-    int64_t GetExportNanos() const
-    {
-        return exportNanos_;
-    }
+    int64_t GetExportNanos() const { return exportNanos_; }
 
-    OmniMetrics* getMetrics();
+    OmniMetrics *getMetrics();
 
 private:
     void CheckValid() const
@@ -90,4 +95,4 @@ private:
     vec::VectorBatch *next_;
     int64_t exportNanos_{0};
 };
-}
+} // namespace omniruntime

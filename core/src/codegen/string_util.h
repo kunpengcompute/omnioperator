@@ -1,5 +1,17 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2022-2022. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ */
+
+/*
  * Description: string some common operators
  */
 
@@ -34,12 +46,12 @@ static uint8_t BytesOfCodePointInUTF8[] = {
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // 0x90..9F
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // 0xA0..AF
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, // 0xB0..BF
-    0, 0, // 0xC0..C1 - disallowed in UTF-8
-    2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, // 0xC2..CF
+    0, 0,                                           // 0xC0..C1 - disallowed in UTF-8
+    2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2,       // 0xC2..CF
     2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, // 0xD0..DF
     3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, // 0xE0..EF
-    4, 4, 4, 4, 4, // 0xF0..F4
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 // 0xF5..FF - disallowed in UTF-8
+    4, 4, 4, 4, 4,                                  // 0xF0..F4
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0                 // 0xF5..FF - disallowed in UTF-8
 };
 
 class StringUtil {
@@ -51,7 +63,7 @@ public:
     }
 
     static inline const char *CastStrStr(bool *hasErr, const char *str, int32_t srcWidth, int32_t strLen,
-        int32_t *outLen, int32_t dstWidth)
+                                         int32_t *outLen, int32_t dstWidth)
     {
         int32_t chCount = std::min(srcWidth, dstWidth);
         int32_t dstLen = 0;
@@ -71,7 +83,7 @@ public:
     }
 
     static inline const char *ConcatCharDiffWidths(int64_t contextPtr, const char *ap, int32_t aWidth, int32_t apLen,
-        const char *bp, int32_t bpLen, bool *hasErr, int32_t *outLen)
+                                                   const char *bp, int32_t bpLen, bool *hasErr, int32_t *outLen)
     {
         int32_t aPaddingCount = bpLen > 0 ? aWidth - omniruntime::Utf8Util::CountCodePoints(ap, apLen) : 0;
         *outLen = apLen + aPaddingCount + bpLen;
@@ -95,7 +107,7 @@ public:
     }
 
     static inline const char *ConcatStrDiffWidths(int64_t contextPtr, const char *ap, int32_t apLen, const char *bp,
-        int32_t bpLen, bool *hasErr, int32_t *outLen)
+                                                  int32_t bpLen, bool *hasErr, int32_t *outLen)
     {
         *outLen = apLen + bpLen;
         if (*outLen <= 0) {
@@ -116,7 +128,8 @@ public:
     }
 
     static inline const char *ConcatWsStrDiffWidths(int64_t contextPtr, const char *separator, int32_t separatorLen,
-        const char *ap, int32_t apLen, const char *bp, int32_t bpLen, bool *hasErr, int32_t *outLen)
+                                                    const char *ap, int32_t apLen, const char *bp, int32_t bpLen,
+                                                    bool *hasErr, int32_t *outLen)
     {
         *outLen = apLen + separatorLen + bpLen;
         if (*outLen <= 0) {
@@ -135,8 +148,9 @@ public:
         return ret;
     }
 
-    static inline bool ConcatWsAppend(int64_t contextPtr, const char *separator, int32_t separatorLen,
-        const char *&tmp, int32_t &tmpLen, bool &tmpSet, const char *s, int32_t sLen, bool *hasErr, int32_t *outLen)
+    static inline bool ConcatWsAppend(int64_t contextPtr, const char *separator, int32_t separatorLen, const char *&tmp,
+                                      int32_t &tmpLen, bool &tmpSet, const char *s, int32_t sLen, bool *hasErr,
+                                      int32_t *outLen)
     {
         if (!tmpSet) {
             tmp = s;
@@ -145,7 +159,8 @@ public:
             *outLen = tmpLen;
             return true;
         }
-        const char *next = ConcatWsStrDiffWidths(contextPtr, separator, separatorLen, tmp, tmpLen, s, sLen, hasErr, outLen);
+        const char *next =
+            ConcatWsStrDiffWidths(contextPtr, separator, separatorLen, tmp, tmpLen, s, sLen, hasErr, outLen);
         if (*hasErr) {
             return false;
         }
@@ -155,8 +170,9 @@ public:
     }
 
     static inline const char *ReplaceWithSearchNotEmpty(int64_t contextPtr, const char *str, int32_t strLen,
-        const char *searchStr, int32_t searchLen, const char *replaceStr, int32_t replaceLen, bool *hasErr,
-        int32_t *outLen)
+                                                        const char *searchStr, int32_t searchLen,
+                                                        const char *replaceStr, int32_t replaceLen, bool *hasErr,
+                                                        int32_t *outLen)
     {
         if (strLen == 0) {
             *outLen = 0;
@@ -189,7 +205,8 @@ public:
     }
 
     static inline const char *ReplaceWithSearchEmpty(int64_t contextPtr, const char *str, int32_t strLen,
-        const char *replaceStr, int32_t replaceLen, bool *hasErr, int32_t *outLen)
+                                                     const char *replaceStr, int32_t replaceLen, bool *hasErr,
+                                                     int32_t *outLen)
     {
         int32_t strCodePoints = omniruntime::Utf8Util::CountCodePoints(str, strLen);
         *outLen = strLen + (strCodePoints + 1) * replaceLen;
@@ -231,7 +248,7 @@ public:
 
     static inline bool StrContainsStr(const char *srcStr, int32_t srcLen, const char *matchStr, int32_t matchLen)
     {
-        std::unique_ptr<int[]>next = std::make_unique<int[]>(matchLen);
+        std::unique_ptr<int[]> next = std::make_unique<int[]>(matchLen);
         next[0] = -1;
         int i = 0;
         int j = -1;
@@ -273,6 +290,6 @@ public:
         return len;
     }
 }; // class stringUtils
-} // namespace codegen function
+} // namespace omniruntime::codegen::function
 
 #endif // OMNI_RUNTIME_STRING_UTIL_H

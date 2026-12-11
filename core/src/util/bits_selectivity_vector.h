@@ -1,4 +1,19 @@
 /*
+ * Copyright (c) 2025 Huawei Technologies Co., Ltd. All rights reserved.
+ * The OmniOperator contributions to this file are licensed under Mulan PSL v2.
+ * You can use these contributions according to the terms and conditions of the
+ * Mulan PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ *
+ * This file has been modified for OmniOperator.
+ * The following third-party notices and license terms apply to the
+ * corresponding third-party portions.
+ *
  * Copyright (c) Facebook, Inc. and its affiliates.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -13,6 +28,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+
 #ifndef BITS_SELECTIVITY_VECTOR_H
 #define BITS_SELECTIVITY_VECTOR_H
 #include <algorithm>
@@ -26,14 +42,9 @@ constexpr uint8_t NUMBER_OF_BITS = 64;
 constexpr uint8_t BITS_OFFSET = 63;
 constexpr uint8_t NUMBER_OF_BYTES = 8;
 static constexpr uint8_t kZeroBitmasks[] = {
-    static_cast<uint8_t>(~(1 << 0)),
-    static_cast<uint8_t>(~(1 << 1)),
-    static_cast<uint8_t>(~(1 << 2)),
-    static_cast<uint8_t>(~(1 << 3)),
-    static_cast<uint8_t>(~(1 << 4)),
-    static_cast<uint8_t>(~(1 << 5)),
-    static_cast<uint8_t>(~(1 << 6)),
-    static_cast<uint8_t>(~(1 << 7)),
+    static_cast<uint8_t>(~(1 << 0)), static_cast<uint8_t>(~(1 << 1)), static_cast<uint8_t>(~(1 << 2)),
+    static_cast<uint8_t>(~(1 << 3)), static_cast<uint8_t>(~(1 << 4)), static_cast<uint8_t>(~(1 << 5)),
+    static_cast<uint8_t>(~(1 << 6)), static_cast<uint8_t>(~(1 << 7)),
 };
 
 template <typename T, typename U> constexpr inline T RoundUp(T value, U factor)
@@ -41,21 +52,15 @@ template <typename T, typename U> constexpr inline T RoundUp(T value, U factor)
     return (value + (factor - 1)) / factor * factor;
 }
 
-constexpr inline uint64_t Nwords(int32_t bits)
-{
-    return RoundUp(bits, NUMBER_OF_BITS) / NUMBER_OF_BITS;
-}
+constexpr inline uint64_t Nwords(int32_t bits) { return RoundUp(bits, NUMBER_OF_BITS) / NUMBER_OF_BITS; }
 
 template <typename T> inline bool IsBitSet(const T *bits, int32_t idx)
 {
     return bits[idx / (sizeof(bits[0]) * NUMBER_OF_BYTES)] &
-        (static_cast<T>(1) << (idx & ((sizeof(bits[0]) * NUMBER_OF_BYTES) - 1)));
+           (static_cast<T>(1) << (idx & ((sizeof(bits[0]) * NUMBER_OF_BYTES) - 1)));
 }
 
-constexpr inline uint64_t LowMask(int32_t bits)
-{
-    return (1UL << bits) - 1;
-}
+constexpr inline uint64_t LowMask(int32_t bits) { return (1UL << bits) - 1; }
 
 template <bool negate>
 inline void OrRange(uint64_t *target, const uint64_t *left, const uint64_t *right, int32_t begin, int32_t end)
@@ -76,10 +81,7 @@ inline void OrBits(uint64_t *target, const uint64_t *right, int32_t begin, int32
 {
     OrRange<false>(target, target, right, begin, end);
 }
-constexpr inline uint64_t HighMask(int32_t bits)
-{
-    return LowMask(bits) << (NUMBER_OF_BITS - bits);
-}
+constexpr inline uint64_t HighMask(int32_t bits) { return LowMask(bits) << (NUMBER_OF_BITS - bits); }
 
 template <typename PartialWordFunc, typename FullWordFunc>
 inline bool TestWords(int32_t begin, int32_t end, PartialWordFunc partialWordFunc, FullWordFunc fullWordFunc)
@@ -292,7 +294,6 @@ inline void FillBits(uint64_t *bits, int32_t begin, int32_t end, bool value)
         },
         [bits, value](int32_t idx) { bits[idx] = value ? -1 : 0; });
 }
-}
-
+} // namespace omniruntime
 
 #endif // BITS_SELECTIVITY_VECTOR_H

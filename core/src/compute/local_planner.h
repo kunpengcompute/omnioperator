@@ -1,5 +1,14 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2025-2025. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
  */
 
 #ifndef __LOCAL_PLANNER_H__
@@ -11,24 +20,21 @@
 #include "plannode/planFragment.h"
 #include "plannode/planNode.h"
 
-
 namespace omniruntime {
 namespace compute {
 
-std::shared_ptr<omniruntime::op::Operator> createOperator(OperatorFactory* factory);
-OperatorFactory* createOperatorFactory(
-    const std::shared_ptr<const PlanNode>& planNode,
-    const config::QueryConfig& queryConfig);
+std::shared_ptr<omniruntime::op::Operator> createOperator(OperatorFactory *factory);
+OperatorFactory *createOperatorFactory(const std::shared_ptr<const PlanNode> &planNode,
+                                       const config::QueryConfig &queryConfig);
 
 class LocalPlanner {
 public:
-    static void buildOperatorStats(std::vector<std::shared_ptr<OmniDriver>>* drivers);
-    static void plan(
-        const omniruntime::PlanFragment& fragment,
-        std::vector<std::shared_ptr<omniruntime::compute::OmniDriver>>* drivers,
-        std::vector<omniruntime::op::OperatorFactory*>* factories,
-        const config::QueryConfig& queryConfig);
+    static void buildOperatorStats(std::vector<std::shared_ptr<OmniDriver>> *drivers);
+    static void plan(const omniruntime::PlanFragment &fragment,
+                     std::vector<std::shared_ptr<omniruntime::compute::OmniDriver>> *drivers,
+                     std::vector<omniruntime::op::OperatorFactory *> *factories,
+                     const config::QueryConfig &queryConfig);
 };
-}  // namespace compute
-}  // namespace omniruntime
-#endif  // __LOCAL_PLANNER_H__
+} // namespace compute
+} // namespace omniruntime
+#endif // __LOCAL_PLANNER_H__

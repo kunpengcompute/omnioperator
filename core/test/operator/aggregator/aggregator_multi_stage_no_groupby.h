@@ -1,6 +1,16 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2020-2024. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
  */
+
 #pragma once
 #include <set>
 
@@ -19,68 +29,62 @@ using namespace omniruntime::type;
 constexpr int32_t MAX_VARCHAR_LENGTH = 128;
 constexpr int32_t VEC_BATCH_NUM = 10;
 constexpr int32_t ROW_SIZE = 2000;
-inline static std::map<std::string, FunctionType> aggFuncs = { { "sum", OMNI_AGGREGATION_TYPE_SUM },
-                                                               { "avg", OMNI_AGGREGATION_TYPE_AVG },
-                                                               { "min", OMNI_AGGREGATION_TYPE_MIN },
-                                                               { "max", OMNI_AGGREGATION_TYPE_MAX } };
+inline static std::map<std::string, FunctionType> aggFuncs = {{"sum", OMNI_AGGREGATION_TYPE_SUM},
+                                                              {"avg", OMNI_AGGREGATION_TYPE_AVG},
+                                                              {"min", OMNI_AGGREGATION_TYPE_MIN},
+                                                              {"max", OMNI_AGGREGATION_TYPE_MAX}};
 
-inline static std::map<DataTypeId, std::vector<DataTypeId>> unsupportedForSum{ { OMNI_BOOLEAN, {} },
-    { OMNI_SHORT, { OMNI_BOOLEAN, OMNI_CHAR, OMNI_VARCHAR } },
-    { OMNI_INT, { OMNI_BOOLEAN, OMNI_CHAR, OMNI_VARCHAR } },
-    { OMNI_DATE32, { OMNI_BOOLEAN, OMNI_CHAR, OMNI_VARCHAR } },
-    { OMNI_LONG, { OMNI_BOOLEAN, OMNI_CHAR, OMNI_VARCHAR } },
-    { OMNI_DOUBLE, { OMNI_BOOLEAN, OMNI_CHAR, OMNI_VARCHAR } },
-    { OMNI_DECIMAL64, { OMNI_BOOLEAN, OMNI_CHAR, OMNI_VARCHAR } },
-    { OMNI_DECIMAL128, { OMNI_BOOLEAN, OMNI_CHAR, OMNI_VARCHAR } },
-    { OMNI_CHAR, {} },
-    { OMNI_VARCHAR, {} } };
+inline static std::map<DataTypeId, std::vector<DataTypeId>> unsupportedForSum{
+    {OMNI_BOOLEAN, {}},
+    {OMNI_SHORT, {OMNI_BOOLEAN, OMNI_CHAR, OMNI_VARCHAR}},
+    {OMNI_INT, {OMNI_BOOLEAN, OMNI_CHAR, OMNI_VARCHAR}},
+    {OMNI_DATE32, {OMNI_BOOLEAN, OMNI_CHAR, OMNI_VARCHAR}},
+    {OMNI_LONG, {OMNI_BOOLEAN, OMNI_CHAR, OMNI_VARCHAR}},
+    {OMNI_DOUBLE, {OMNI_BOOLEAN, OMNI_CHAR, OMNI_VARCHAR}},
+    {OMNI_DECIMAL64, {OMNI_BOOLEAN, OMNI_CHAR, OMNI_VARCHAR}},
+    {OMNI_DECIMAL128, {OMNI_BOOLEAN, OMNI_CHAR, OMNI_VARCHAR}},
+    {OMNI_CHAR, {}},
+    {OMNI_VARCHAR, {}}};
 
-inline static std::map<DataTypeId, std::vector<DataTypeId>> unsupportedForAvg{ { OMNI_BOOLEAN, {} },
-    { OMNI_SHORT, { OMNI_BOOLEAN, OMNI_SHORT, OMNI_INT, OMNI_DATE32, OMNI_LONG, OMNI_CHAR,
-           OMNI_VARCHAR } },
-    { OMNI_INT, { OMNI_BOOLEAN, OMNI_SHORT, OMNI_INT, OMNI_DATE32, OMNI_LONG, OMNI_CHAR,
-           OMNI_VARCHAR } },
-    { OMNI_DATE32, { OMNI_BOOLEAN, OMNI_SHORT, OMNI_INT, OMNI_DATE32, OMNI_LONG, OMNI_CHAR,
-           OMNI_VARCHAR } },
-    { OMNI_LONG, { OMNI_BOOLEAN, OMNI_SHORT, OMNI_INT, OMNI_DATE32, OMNI_LONG, OMNI_CHAR,
-           OMNI_VARCHAR } },
-    { OMNI_DOUBLE, { OMNI_BOOLEAN, OMNI_SHORT, OMNI_INT, OMNI_DATE32, OMNI_LONG, OMNI_CHAR,
-           OMNI_VARCHAR } },
-    { OMNI_DECIMAL64, { OMNI_BOOLEAN, OMNI_SHORT, OMNI_INT, OMNI_DATE32, OMNI_LONG, OMNI_CHAR,
-           OMNI_VARCHAR } },
-    { OMNI_DECIMAL128, { OMNI_BOOLEAN, OMNI_SHORT, OMNI_INT, OMNI_DATE32, OMNI_LONG, OMNI_CHAR,
-           OMNI_VARCHAR } },
-    { OMNI_CHAR, {} },
-    { OMNI_VARCHAR, {} } };
+inline static std::map<DataTypeId, std::vector<DataTypeId>> unsupportedForAvg{
+    {OMNI_BOOLEAN, {}},
+    {OMNI_SHORT, {OMNI_BOOLEAN, OMNI_SHORT, OMNI_INT, OMNI_DATE32, OMNI_LONG, OMNI_CHAR, OMNI_VARCHAR}},
+    {OMNI_INT, {OMNI_BOOLEAN, OMNI_SHORT, OMNI_INT, OMNI_DATE32, OMNI_LONG, OMNI_CHAR, OMNI_VARCHAR}},
+    {OMNI_DATE32, {OMNI_BOOLEAN, OMNI_SHORT, OMNI_INT, OMNI_DATE32, OMNI_LONG, OMNI_CHAR, OMNI_VARCHAR}},
+    {OMNI_LONG, {OMNI_BOOLEAN, OMNI_SHORT, OMNI_INT, OMNI_DATE32, OMNI_LONG, OMNI_CHAR, OMNI_VARCHAR}},
+    {OMNI_DOUBLE, {OMNI_BOOLEAN, OMNI_SHORT, OMNI_INT, OMNI_DATE32, OMNI_LONG, OMNI_CHAR, OMNI_VARCHAR}},
+    {OMNI_DECIMAL64, {OMNI_BOOLEAN, OMNI_SHORT, OMNI_INT, OMNI_DATE32, OMNI_LONG, OMNI_CHAR, OMNI_VARCHAR}},
+    {OMNI_DECIMAL128, {OMNI_BOOLEAN, OMNI_SHORT, OMNI_INT, OMNI_DATE32, OMNI_LONG, OMNI_CHAR, OMNI_VARCHAR}},
+    {OMNI_CHAR, {}},
+    {OMNI_VARCHAR, {}}};
 
-inline static std::map<DataTypeId, std::vector<DataTypeId>> unsupportedForMin{ { OMNI_BOOLEAN,
-    { OMNI_CHAR, OMNI_VARCHAR } },
-    { OMNI_SHORT, { OMNI_CHAR, OMNI_VARCHAR } },
-    { OMNI_INT, { OMNI_CHAR, OMNI_VARCHAR } },
-    { OMNI_DATE32, { OMNI_CHAR, OMNI_VARCHAR } },
-    { OMNI_LONG, { OMNI_CHAR, OMNI_VARCHAR } },
-    { OMNI_DOUBLE, { OMNI_CHAR, OMNI_VARCHAR } },
-    { OMNI_DECIMAL64, { OMNI_CHAR, OMNI_VARCHAR } },
-    { OMNI_DECIMAL128, { OMNI_CHAR, OMNI_VARCHAR } },
-    { OMNI_CHAR, { OMNI_BOOLEAN, OMNI_SHORT, OMNI_INT, OMNI_DATE32, OMNI_LONG, OMNI_DOUBLE,
-          OMNI_DECIMAL64, OMNI_DECIMAL128, OMNI_VARCHAR } },
-    { OMNI_VARCHAR, { OMNI_BOOLEAN, OMNI_SHORT, OMNI_INT, OMNI_DATE32, OMNI_LONG, OMNI_DOUBLE,
-          OMNI_DECIMAL64, OMNI_DECIMAL128, OMNI_CHAR } } };
+inline static std::map<DataTypeId, std::vector<DataTypeId>> unsupportedForMin{
+    {OMNI_BOOLEAN, {OMNI_CHAR, OMNI_VARCHAR}},
+    {OMNI_SHORT, {OMNI_CHAR, OMNI_VARCHAR}},
+    {OMNI_INT, {OMNI_CHAR, OMNI_VARCHAR}},
+    {OMNI_DATE32, {OMNI_CHAR, OMNI_VARCHAR}},
+    {OMNI_LONG, {OMNI_CHAR, OMNI_VARCHAR}},
+    {OMNI_DOUBLE, {OMNI_CHAR, OMNI_VARCHAR}},
+    {OMNI_DECIMAL64, {OMNI_CHAR, OMNI_VARCHAR}},
+    {OMNI_DECIMAL128, {OMNI_CHAR, OMNI_VARCHAR}},
+    {OMNI_CHAR,
+     {OMNI_BOOLEAN, OMNI_SHORT, OMNI_INT, OMNI_DATE32, OMNI_LONG, OMNI_DOUBLE, OMNI_DECIMAL64, OMNI_DECIMAL128,
+      OMNI_VARCHAR}},
+    {OMNI_VARCHAR,
+     {OMNI_BOOLEAN, OMNI_SHORT, OMNI_INT, OMNI_DATE32, OMNI_LONG, OMNI_DOUBLE, OMNI_DECIMAL64, OMNI_DECIMAL128,
+      OMNI_CHAR}}};
 
-inline static std::map<std::string, std::map<DataTypeId, std::vector<DataTypeId>>> unsupported{ { "sum",
-    unsupportedForSum },
-    { "avg", unsupportedForAvg },
-    { "min", unsupportedForMin },
-    { "max", unsupportedForMin } };
+inline static std::map<std::string, std::map<DataTypeId, std::vector<DataTypeId>>> unsupported{
+    {"sum", unsupportedForSum}, {"avg", unsupportedForAvg}, {"min", unsupportedForMin}, {"max", unsupportedForMin}};
 
-inline static std::vector<std::string> aggFuncName__{ "sum", "min", "max", "avg" };
-inline static std::vector<DataTypeId> dataTypes__{ OMNI_BOOLEAN,   OMNI_SHORT,      OMNI_INT,  OMNI_LONG,   OMNI_DOUBLE,
-    OMNI_DECIMAL64, OMNI_DECIMAL128, OMNI_CHAR, OMNI_VARCHAR };
-inline static std::vector<int32_t> nullPercent__{ 0, 25, 100 };
-inline static std::vector<bool> isDict__{ false, true };
-inline static std::vector<bool> hasMask__{ false, true };
-inline static std::vector<bool> nullWhenOverflow__{ false, true };
-inline static std::vector<bool> groupby__{ false, true };
+inline static std::vector<std::string> aggFuncName__{"sum", "min", "max", "avg"};
+inline static std::vector<DataTypeId> dataTypes__{OMNI_BOOLEAN,   OMNI_SHORT,      OMNI_INT,  OMNI_LONG,   OMNI_DOUBLE,
+                                                  OMNI_DECIMAL64, OMNI_DECIMAL128, OMNI_CHAR, OMNI_VARCHAR};
+inline static std::vector<int32_t> nullPercent__{0, 25, 100};
+inline static std::vector<bool> isDict__{false, true};
+inline static std::vector<bool> hasMask__{false, true};
+inline static std::vector<bool> nullWhenOverflow__{false, true};
+inline static std::vector<bool> groupby__{false, true};
 
 inline bool CheckSupported(const std::string &aggFuncName, const DataTypeId inId, const DataTypeId outId)
 {
@@ -93,7 +97,7 @@ inline bool CheckSupported(const std::string &aggFuncName, const DataTypeId inId
 
 template <DataTypeId TYPE_ID>
 BaseVector *CreateFixedSizeVector(const int32_t nRows, const int32_t nullPercent, const int32_t range,
-    const bool isDict)
+                                  const bool isDict)
 {
     using V = typename NativeAndVectorType<TYPE_ID>::vector;
     using T = typename NativeAndVectorType<TYPE_ID>::type;
@@ -160,7 +164,7 @@ BaseVector *CreateFixedSizeVector(const int32_t nRows, const int32_t nullPercent
 }
 
 inline BaseVector *CreateVarcharVector(const int32_t nRows, const int32_t nullPercent, const int32_t range,
-    const bool isDict)
+                                       const bool isDict)
 {
     uint8_t charBuffer[MAX_VARCHAR_LENGTH];
     if (isDict) {
@@ -346,7 +350,7 @@ inline uint8_t *MaxCharFunc(uint8_t *res, int32_t &len, uint8_t *curVal, const i
 }
 
 inline bool ValidateOverflow(const std::string &stageName, const int32_t valueColIdx, VectorBatch *expectedResult,
-    VectorBatch *actualResult)
+                             VectorBatch *actualResult)
 {
     std::set<int32_t> matchRows;
     for (int32_t i = 0; i < expectedResult->GetRowCount(); ++i) {
@@ -386,40 +390,23 @@ inline void PrintVectorBatches(std::vector<VectorBatch *> &vvb, const std::strin
 inline DataTypePtr GetType(DataTypeId typeId)
 {
     switch (typeId) {
-        case OMNI_NONE:
-            return NoneType();
-        case OMNI_BYTE:
-            return ByteType();
-        case OMNI_BOOLEAN:
-            return BooleanType();
-        case OMNI_SHORT:
-            return ShortType();
-        case OMNI_INT:
-            return IntType();
-        case OMNI_DATE32:
-            return Date32Type();
-        case OMNI_TIME32:
-            return Time32Type();
-        case OMNI_LONG:
-            return LongType();
-        case OMNI_DATE64:
-            return Date64Type();
-        case OMNI_TIME64:
-            return Time64Type();
-        case OMNI_TIMESTAMP:
-            return TimestampType();
-        case OMNI_DOUBLE:
-            return DoubleType();
-        case OMNI_DECIMAL64:
-            return Decimal64Type();
-        case OMNI_DECIMAL128:
-            return Decimal128Type();
-        case OMNI_VARCHAR:
-            return VarcharType(MAX_VARCHAR_LENGTH);
-        case OMNI_CHAR:
-            return CharType(MAX_VARCHAR_LENGTH);
-        default:
-            throw OmniException("Invalid Argument", "Invalid type " + TypeUtil::TypeToStringLog(typeId));
+        case OMNI_NONE: return NoneType();
+        case OMNI_BYTE: return ByteType();
+        case OMNI_BOOLEAN: return BooleanType();
+        case OMNI_SHORT: return ShortType();
+        case OMNI_INT: return IntType();
+        case OMNI_DATE32: return Date32Type();
+        case OMNI_TIME32: return Time32Type();
+        case OMNI_LONG: return LongType();
+        case OMNI_DATE64: return Date64Type();
+        case OMNI_TIME64: return Time64Type();
+        case OMNI_TIMESTAMP: return TimestampType();
+        case OMNI_DOUBLE: return DoubleType();
+        case OMNI_DECIMAL64: return Decimal64Type();
+        case OMNI_DECIMAL128: return Decimal128Type();
+        case OMNI_VARCHAR: return VarcharType(MAX_VARCHAR_LENGTH);
+        case OMNI_CHAR: return CharType(MAX_VARCHAR_LENGTH);
+        default: throw OmniException("Invalid Argument", "Invalid type " + TypeUtil::TypeToStringLog(typeId));
     }
 }
 
@@ -464,10 +451,10 @@ public:
 };
 
 template <bool(FilterFunc)(const int32_t *, VectorBatch *, const int32_t, const int32_t),
-    uint8_t *(UpdateFunc)(uint8_t *, int32_t &, uint8_t *, const int32_t)>
+          uint8_t *(UpdateFunc)(uint8_t *, int32_t &, uint8_t *, const int32_t)>
 uint8_t *GenerateExpectedResultVarchar(std::vector<VectorBatch *> &vvb, const int32_t valueIndex,
-    const int32_t maskIndex, int64_t &count, int32_t &resultLen, const int32_t *filterValue = nullptr,
-    const int32_t groupbyColIdx = -1)
+                                       const int32_t maskIndex, int64_t &count, int32_t &resultLen,
+                                       const int32_t *filterValue = nullptr, const int32_t groupbyColIdx = -1)
 {
     count = 0;
     uint8_t *result = nullptr;
@@ -516,10 +503,10 @@ uint8_t *GenerateExpectedResultVarchar(std::vector<VectorBatch *> &vvb, const in
 }
 
 template <bool(FilterFunc)(const int32_t *, VectorBatch *, const int32_t, const int32_t), DataTypeId IN, typename T_OUT,
-    typename ResultType, typename UpdateFunc>
+          typename ResultType, typename UpdateFunc>
 bool GenerateExpectedResultNumeric(std::vector<VectorBatch *> &vvb, const int32_t valueIndex, const int32_t maskIndex,
-    UpdateFunc updateFunc, int64_t &count, T_OUT &result, const int32_t *filterValue = nullptr,
-    const int32_t groupbyColIdx = -1)
+                                   UpdateFunc updateFunc, int64_t &count, T_OUT &result,
+                                   const int32_t *filterValue = nullptr, const int32_t groupbyColIdx = -1)
 {
     using V_IN = typename NativeAndVectorType<IN>::vector;
     using D_IN = typename NativeAndVectorType<IN>::dictVector;
@@ -573,20 +560,15 @@ bool GenerateExpectedResultNumeric(std::vector<VectorBatch *> &vvb, const int32_
 template <DataTypeId IN_ID, DataTypeId OUT_ID> class AggregatorTesterTemplate : public AggregatorTester {
 public:
     AggregatorTesterTemplate(const std::string aggFuncName, const int32_t nullPercent, const bool isDict,
-        const bool hasMask, const bool nullWhenOverflow)
-        : aggFunc(aggFuncs[aggFuncName]),
-          nullPercent(nullPercent),
-          isDict(isDict),
-          hasMask(hasMask),
+                             const bool hasMask, const bool nullWhenOverflow)
+        : aggFunc(aggFuncs[aggFuncName]), nullPercent(nullPercent), isDict(isDict), hasMask(hasMask),
           nullWhenOverflow(nullWhenOverflow)
-    {}
+    {
+    }
 
     ~AggregatorTesterTemplate() override {}
 
-    virtual int32_t GetValueColumnIndex()
-    {
-        return 0;
-    }
+    virtual int32_t GetValueColumnIndex() { return 0; }
 
     // functions to build input data and generate expected results
     std::vector<VectorBatch *> BuildAggInput(const int32_t vecBatchNum, const int32_t rowPerVecBatch) override
@@ -608,7 +590,7 @@ public:
                 case OMNI_INT:
                 case OMNI_DATE32:
                     vector = CreateFixedSizeVector<OMNI_INT>(rowPerVecBatch, this->nullPercent, 256 * 256 * 256,
-                        this->isDict);
+                                                             this->isDict);
                     break;
                 case OMNI_DECIMAL64:
                 case OMNI_TIMESTAMP:
@@ -616,23 +598,23 @@ public:
                 case OMNI_TIME64:
                 case OMNI_LONG:
                     vector = CreateFixedSizeVector<OMNI_LONG>(rowPerVecBatch, this->nullPercent, 256 * 256 * 256,
-                        this->isDict);
+                                                              this->isDict);
                     break;
                 case OMNI_DOUBLE:
                     vector = CreateFixedSizeVector<OMNI_DOUBLE>(rowPerVecBatch, this->nullPercent, 256 * 256 * 256,
-                        this->isDict);
+                                                                this->isDict);
                     break;
                 case OMNI_DECIMAL128:
                     vector = CreateFixedSizeVector<OMNI_DECIMAL128>(rowPerVecBatch, this->nullPercent, 256 * 256 * 256,
-                        this->isDict);
+                                                                    this->isDict);
                     break;
                 case OMNI_VARCHAR:
                 case OMNI_CHAR:
                     vector = CreateVarcharVector(rowPerVecBatch, this->nullPercent, 256, this->isDict);
                     break;
                 default:
-                    throw OmniException("Invalid Arguement",
-                        "Unexpected input type " + TypeUtil::TypeToStringLog(IN_ID));
+                    throw OmniException("Invalid Arguement", // codespell:ignore arguement
+                                        "Unexpected input type " + TypeUtil::TypeToStringLog(IN_ID));
             }
             vecBatch->Append(vector);
 
@@ -656,8 +638,9 @@ public:
             this->GenerateVarcharResult(vvb, *expectedResult, true);
             return false;
         } else if constexpr (OUT_ID == OMNI_VARCHAR || OUT_ID == OMNI_CHAR) {
-            throw OmniException("Invalid Arguement",
-                "Invalid aggregation type " + std::to_string(as_integer(this->aggFunc)) + " for Varchar input");
+            throw OmniException("Invalid Arguement", // codespell:ignore arguement
+                                "Invalid aggregation type " + std::to_string(as_integer(this->aggFunc)) +
+                                    " for Varchar input");
         } else {
             using T_IN = typename NativeAndVectorType<IN_ID>::type;
             bool overflow;
@@ -668,8 +651,8 @@ public:
             if (TypeUtil::IsDecimalType(IN_ID) &&
                 (this->aggFunc == OMNI_AGGREGATION_TYPE_SUM || this->aggFunc == OMNI_AGGREGATION_TYPE_AVG)) {
                 Decimal128 result{};
-                overflow = GenerateExpectedResultNumeric<AllMatchFilter, IN_ID, Decimal128, Decimal128>(vvb, valueIndex,
-                    maskIndex, SumFunc<T_IN, Decimal128>, count, result);
+                overflow = GenerateExpectedResultNumeric<AllMatchFilter, IN_ID, Decimal128, Decimal128>(
+                    vvb, valueIndex, maskIndex, SumFunc<T_IN, Decimal128>, count, result);
 
                 static_cast<Vector<int64_t> *>((*expectedResult)->Get(1))->SetValue(0, count);
                 if (overflow || count == 0) {
@@ -681,8 +664,8 @@ public:
                 return overflow;
             } else if (this->aggFunc == OMNI_AGGREGATION_TYPE_AVG) {
                 double result{};
-                overflow = GenerateExpectedResultNumeric<AllMatchFilter, IN_ID, double, double>(vvb, valueIndex,
-                    maskIndex, SumFunc<T_IN, double>, count, result);
+                overflow = GenerateExpectedResultNumeric<AllMatchFilter, IN_ID, double, double>(
+                    vvb, valueIndex, maskIndex, SumFunc<T_IN, double>, count, result);
 
                 static_cast<Vector<int64_t> *>((*expectedResult)->Get(1))->SetValue(0, count);
                 if (overflow || count == 0) {
@@ -699,17 +682,17 @@ public:
 
                 if (this->aggFunc == OMNI_AGGREGATION_TYPE_SUM) {
                     using T_MID = std::conditional_t<std::is_floating_point_v<T_IN>, double, int64_t>;
-                    overflow = GenerateExpectedResultNumeric<AllMatchFilter, IN_ID, T_OUT, T_MID>(vvb, valueIndex,
-                        maskIndex, SumFunc<T_IN, T_MID>, count, result);
+                    overflow = GenerateExpectedResultNumeric<AllMatchFilter, IN_ID, T_OUT, T_MID>(
+                        vvb, valueIndex, maskIndex, SumFunc<T_IN, T_MID>, count, result);
                 } else if (this->aggFunc == OMNI_AGGREGATION_TYPE_MIN) {
-                    overflow = GenerateExpectedResultNumeric<AllMatchFilter, IN_ID, T_OUT, T_IN>(vvb, valueIndex,
-                        maskIndex, MinFunc<T_IN, T_IN>, count, result);
+                    overflow = GenerateExpectedResultNumeric<AllMatchFilter, IN_ID, T_OUT, T_IN>(
+                        vvb, valueIndex, maskIndex, MinFunc<T_IN, T_IN>, count, result);
                 } else if (this->aggFunc == OMNI_AGGREGATION_TYPE_MAX) {
-                    overflow = GenerateExpectedResultNumeric<AllMatchFilter, IN_ID, T_OUT, T_IN>(vvb, valueIndex,
-                        maskIndex, MaxFunc<T_IN, T_IN>, count, result);
+                    overflow = GenerateExpectedResultNumeric<AllMatchFilter, IN_ID, T_OUT, T_IN>(
+                        vvb, valueIndex, maskIndex, MaxFunc<T_IN, T_IN>, count, result);
                 } else {
-                    throw OmniException("Invalid Arguement",
-                        "Invalid aggregation type " + std::to_string(as_integer(this->aggFunc)));
+                    throw OmniException("Invalid Arguement", // codespell:ignore arguement
+                                        "Invalid aggregation type " + std::to_string(as_integer(this->aggFunc)));
                 }
 
                 static_cast<Vector<int64_t> *>((*expectedResult)->Get(1))->SetValue(0, count);
@@ -745,8 +728,9 @@ public:
             return false;
         } else if constexpr (OUT_ID == OMNI_VARCHAR || OUT_ID == OMNI_CHAR) {
             VectorHelper::FreeVecBatches(vvb);
-            throw OmniException("Invalid Arguement",
-                "Invalid aggregation type " + std::to_string(as_integer(this->aggFunc)) + " for Varchar input");
+            throw OmniException("Invalid Arguement", // codespell:ignore arguement
+                                "Invalid aggregation type " + std::to_string(as_integer(this->aggFunc)) +
+                                    " for Varchar input");
         } else {
             using T_OUT = typename NativeAndVectorType<OUT_ID>::type;
             using V_OUT = typename NativeAndVectorType<OUT_ID>::vector;
@@ -760,8 +744,8 @@ public:
             if (TypeUtil::IsDecimalType(IN_ID) &&
                 (this->aggFunc == OMNI_AGGREGATION_TYPE_SUM || this->aggFunc == OMNI_AGGREGATION_TYPE_AVG)) {
                 if (this->aggFunc == OMNI_AGGREGATION_TYPE_SUM) {
-                    overflow = GenerateExpectedResultNumeric<AllMatchFilter, OMNI_DECIMAL128, T_OUT, Decimal128>(vvb,
-                        valueIndex, maskIndex, SumFunc<Decimal128, Decimal128>, validCount, result);
+                    overflow = GenerateExpectedResultNumeric<AllMatchFilter, OMNI_DECIMAL128, T_OUT, Decimal128>(
+                        vvb, valueIndex, maskIndex, SumFunc<Decimal128, Decimal128>, validCount, result);
                 } else {
                     Decimal128 result128{};
                     overflow = GenerateExpectedResultNumeric<AllMatchFilter, OMNI_DECIMAL128, Decimal128, Decimal128>(
@@ -774,25 +758,25 @@ public:
                 }
             } else if (this->aggFunc == OMNI_AGGREGATION_TYPE_SUM) {
                 using T_MID = std::conditional_t<std::is_floating_point_v<T_OUT>, double, int64_t>;
-                overflow = GenerateExpectedResultNumeric<AllMatchFilter, OUT_ID, T_OUT, T_MID>(vvb, valueIndex,
-                    maskIndex, SumFunc<T_OUT, T_MID>, validCount, result);
+                overflow = GenerateExpectedResultNumeric<AllMatchFilter, OUT_ID, T_OUT, T_MID>(
+                    vvb, valueIndex, maskIndex, SumFunc<T_OUT, T_MID>, validCount, result);
             } else if (this->aggFunc == OMNI_AGGREGATION_TYPE_AVG) {
                 double resultDouble{};
-                overflow = GenerateExpectedResultNumeric<AllMatchFilter, OMNI_DOUBLE, double, double>(vvb, valueIndex,
-                    maskIndex, SumFunc<double, double>, validCount, resultDouble);
+                overflow = GenerateExpectedResultNumeric<AllMatchFilter, OMNI_DOUBLE, double, double>(
+                    vvb, valueIndex, maskIndex, SumFunc<double, double>, validCount, resultDouble);
                 if (!overflow && validCount > 0) {
                     overflow = !DoCast<double, T_OUT>(result, resultDouble /= count);
                 }
             } else if (this->aggFunc == OMNI_AGGREGATION_TYPE_MIN) {
-                overflow = GenerateExpectedResultNumeric<AllMatchFilter, OUT_ID, T_OUT, T_OUT>(vvb, valueIndex,
-                    maskIndex, MinFunc<T_OUT, T_OUT>, validCount, result);
+                overflow = GenerateExpectedResultNumeric<AllMatchFilter, OUT_ID, T_OUT, T_OUT>(
+                    vvb, valueIndex, maskIndex, MinFunc<T_OUT, T_OUT>, validCount, result);
             } else if (this->aggFunc == OMNI_AGGREGATION_TYPE_MAX) {
-                overflow = GenerateExpectedResultNumeric<AllMatchFilter, OUT_ID, T_OUT, T_OUT>(vvb, valueIndex,
-                    maskIndex, MaxFunc<T_OUT, T_OUT>, validCount, result);
+                overflow = GenerateExpectedResultNumeric<AllMatchFilter, OUT_ID, T_OUT, T_OUT>(
+                    vvb, valueIndex, maskIndex, MaxFunc<T_OUT, T_OUT>, validCount, result);
             } else {
                 VectorHelper::FreeVecBatches(vvb);
-                throw OmniException("Invalid Arguement",
-                    "Invalid aggregation type " + std::to_string(as_integer(this->aggFunc)));
+                throw OmniException("Invalid Arguement", // codespell:ignore arguement
+                                    "Invalid aggregation type " + std::to_string(as_integer(this->aggFunc)));
             }
 
             static_cast<Vector<int64_t> *>((*expectedResult)->Get(1))->SetValue(0, count);
@@ -835,26 +819,17 @@ public:
         }
     }
 
-    std::string GetExpectedExceptionMessage() override
-    {
-        return nullWhenOverflow ? "" : "overflow";
-    }
+    std::string GetExpectedExceptionMessage() override { return nullWhenOverflow ? "" : "overflow"; }
 
 protected:
-    virtual int32_t GetMaskColumnIndex()
-    {
-        return this->hasMask ? 1 : -1;
-    }
+    virtual int32_t GetMaskColumnIndex() { return this->hasMask ? 1 : -1; }
 
-    virtual int32_t GetNumberOfInputColumns()
-    {
-        return this->hasMask ? 2 : 1;
-    }
+    virtual int32_t GetNumberOfInputColumns() { return this->hasMask ? 2 : 1; }
 
-    virtual std::unique_ptr<OperatorFactory> CreateFactory(std::vector<uint32_t> &aggFuncVec,
-        std::vector<DataTypePtr> &inputTypeVec, std::vector<DataTypePtr> &outputTypeVec,
-        std::vector<uint32_t> &aggColIdxVec, std::vector<uint32_t> &aggMaskVec, const bool inputRaw,
-        const bool outputPartial)
+    virtual std::unique_ptr<OperatorFactory>
+    CreateFactory(std::vector<uint32_t> &aggFuncVec, std::vector<DataTypePtr> &inputTypeVec,
+                  std::vector<DataTypePtr> &outputTypeVec, std::vector<uint32_t> &aggColIdxVec,
+                  std::vector<uint32_t> &aggMaskVec, const bool inputRaw, const bool outputPartial)
     {
         DataTypes inputTypes(inputTypeVec);
         auto aggInputColsWrap = AggregatorUtil::WrapWithVector(aggColIdxVec);
@@ -862,7 +837,8 @@ protected:
         auto inputRawWrap = std::vector<bool>(2, inputRaw);
         auto outputPartialWrap = std::vector<bool>(2, outputPartial);
         auto factory = std::make_unique<AggregationOperatorFactory>(inputTypes, aggFuncVec, aggInputColsWrap,
-            aggMaskVec, aggOutputTypesWrap, inputRawWrap, outputPartialWrap, this->nullWhenOverflow);
+                                                                    aggMaskVec, aggOutputTypesWrap, inputRawWrap,
+                                                                    outputPartialWrap, this->nullWhenOverflow);
 
         if (factory == nullptr) {
             return nullptr;
@@ -873,8 +849,9 @@ protected:
     }
 
     void SetPartialAggregateFactoryParams(std::vector<uint32_t> &aggFuncVector,
-        std::vector<DataTypePtr> &inputTypeVector, std::vector<DataTypePtr> &outputTypeVector,
-        std::vector<uint32_t> &aggColIdxVector, std::vector<uint32_t> &aggMask)
+                                          std::vector<DataTypePtr> &inputTypeVector,
+                                          std::vector<DataTypePtr> &outputTypeVector,
+                                          std::vector<uint32_t> &aggColIdxVector, std::vector<uint32_t> &aggMask)
     {
         aggFuncVector.resize(2);
         aggFuncVector[0] = static_cast<uint32_t>(this->aggFunc);
@@ -909,24 +886,22 @@ protected:
                 if (TypeUtil::IsDecimalType(IN_ID)) {
                     outputTypeVector[0] = VarcharType(sizeof(DecimalPartialResult));
                 } else {
-                    std::vector<DataTypePtr> fieldTypes{ DoubleType(), LongType() };
+                    std::vector<DataTypePtr> fieldTypes{DoubleType(), LongType()};
                     outputTypeVector[0] = ContainerType(fieldTypes);
                 }
                 break;
             case OMNI_AGGREGATION_TYPE_MIN:
-            case OMNI_AGGREGATION_TYPE_MAX:
-                outputTypeVector[0] = GetType(OUT_ID);
-                break;
+            case OMNI_AGGREGATION_TYPE_MAX: outputTypeVector[0] = GetType(OUT_ID); break;
             default:
-                throw OmniException("Invalid Arguement",
-                    "Invalid aggregation type " + std::to_string(as_integer(this->aggFunc)));
+                throw OmniException("Invalid Arguement", // codespell:ignore arguement
+                                    "Invalid aggregation type " + std::to_string(as_integer(this->aggFunc)));
                 break;
         }
     }
 
     bool SetFinalAggregateFactoryParams(std::vector<uint32_t> &aggFuncVector, std::vector<DataTypePtr> &inputTypeVector,
-        std::vector<DataTypePtr> &outputTypeVector, std::vector<uint32_t> &aggColIdxVector,
-        std::vector<uint32_t> &aggMask)
+                                        std::vector<DataTypePtr> &outputTypeVector,
+                                        std::vector<uint32_t> &aggColIdxVector, std::vector<uint32_t> &aggMask)
     {
         aggFuncVector.resize(2);
         aggFuncVector[0] = static_cast<uint32_t>(this->aggFunc);
@@ -956,17 +931,15 @@ protected:
                 if (TypeUtil::IsDecimalType(IN_ID)) {
                     inputTypeVector[0] = VarcharType(sizeof(DecimalPartialResult));
                 } else {
-                    std::vector<DataTypePtr> fieldTypes{ DoubleType(), LongType() };
+                    std::vector<DataTypePtr> fieldTypes{DoubleType(), LongType()};
                     inputTypeVector[0] = ContainerType(fieldTypes);
                 }
                 break;
             case OMNI_AGGREGATION_TYPE_MIN:
-            case OMNI_AGGREGATION_TYPE_MAX:
-                inputTypeVector[0] = GetType(OUT_ID);
-                break;
+            case OMNI_AGGREGATION_TYPE_MAX: inputTypeVector[0] = GetType(OUT_ID); break;
             default:
-                throw OmniException("Invalid Arguement",
-                    "Invalid aggregation type " + std::to_string(as_integer(this->aggFunc)));
+                throw OmniException("Invalid Arguement", // codespell:ignore arguement
+                                    "Invalid aggregation type " + std::to_string(as_integer(this->aggFunc)));
         }
 
         return true;
@@ -982,13 +955,14 @@ protected:
 
         if (this->aggFunc == OMNI_AGGREGATION_TYPE_MIN) {
             result = GenerateExpectedResultVarchar<AllMatchFilter, MinCharFunc>(vvb, valueIndex, maskIndex, count,
-                resultLen);
+                                                                                resultLen);
         } else if (this->aggFunc == OMNI_AGGREGATION_TYPE_MAX) {
             result = GenerateExpectedResultVarchar<AllMatchFilter, MaxCharFunc>(vvb, valueIndex, maskIndex, count,
-                resultLen);
+                                                                                resultLen);
         } else {
-            throw OmniException("Invalid Arguement",
-                "Invalid aggregation type " + std::to_string(as_integer(this->aggFunc)) + " for Varchar input");
+            throw OmniException("Invalid Arguement", // codespell:ignore arguement
+                                "Invalid aggregation type " + std::to_string(as_integer(this->aggFunc)) +
+                                    " for Varchar input");
         }
 
         static_cast<Vector<int64_t> *>(expectedResult->Get(1))->SetValue(0, count);
@@ -1029,4 +1003,4 @@ private:
         return expectedResult;
     }
 };
-}
+} // namespace omniruntime

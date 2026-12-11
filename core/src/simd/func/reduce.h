@@ -1,6 +1,16 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2024-2024. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
  */
+
 #ifndef OMNI_SIMD_REDUCE_FUNC_H
 #define OMNI_SIMD_REDUCE_FUNC_H
 
@@ -42,30 +52,29 @@ OMNI_INLINE VFromD<D> LoadFromDic(D d, const IN *OMNI_RESTRICT inPtr, const int3
     return LoadU(d, outPtr);
 }
 
-#define INIT(Rf)                                              \
-    auto Init = [&]() {                                             \
-        if constexpr (Rf == ReduceFunc::Sum) {                      \
-            limitValue = 0;                                         \
-            reduceVec = Set(d, limitValue);                         \
-        } else if constexpr (Rf == ReduceFunc::Max) {               \
-            if constexpr (std::is_same_v<double, OUT>) {            \
-                limitValue = std::numeric_limits<double>::lowest(); \
-            } else {                                                \
-                limitValue = std::numeric_limits<OUT>::min();       \
-            }                                                       \
-            reduceVec = Set(d, limitValue);                         \
-            func = Max;                                             \
-            reduce = ReduceMax;                                     \
-        } else if constexpr (Rf == ReduceFunc::Min) {               \
-            limitValue = std::numeric_limits<OUT>::max();           \
-            reduceVec = Set(d, limitValue);                         \
-            func = Min;                                             \
-            reduce = ReduceMin;                                     \
-        } else {                                                    \
-            throw std::runtime_error("Do not support reduce func"); \
-        }                                                           \
+#define INIT(Rf)                                                                                                       \
+    auto Init = [&]() {                                                                                                \
+        if constexpr (Rf == ReduceFunc::Sum) {                                                                         \
+            limitValue = 0;                                                                                            \
+            reduceVec = Set(d, limitValue);                                                                            \
+        } else if constexpr (Rf == ReduceFunc::Max) {                                                                  \
+            if constexpr (std::is_same_v<double, OUT>) {                                                               \
+                limitValue = std::numeric_limits<double>::lowest();                                                    \
+            } else {                                                                                                   \
+                limitValue = std::numeric_limits<OUT>::min();                                                          \
+            }                                                                                                          \
+            reduceVec = Set(d, limitValue);                                                                            \
+            func = Max;                                                                                                \
+            reduce = ReduceMax;                                                                                        \
+        } else if constexpr (Rf == ReduceFunc::Min) {                                                                  \
+            limitValue = std::numeric_limits<OUT>::max();                                                              \
+            reduceVec = Set(d, limitValue);                                                                            \
+            func = Min;                                                                                                \
+            reduce = ReduceMin;                                                                                        \
+        } else {                                                                                                       \
+            throw std::runtime_error("Do not support reduce func");                                                    \
+        }                                                                                                              \
     }
-
 
 template <typename IN, typename OUT, ReduceFunc reduceFunc> OUT Reduce(const IN *OMNI_RESTRICT array, size_t size)
 {
@@ -195,7 +204,7 @@ OUT ReduceWithDic(const IN *OMNI_RESTRICT array, const int32_t *OMNI_RESTRICT in
 
 template <typename IN, typename OUT, ReduceFunc reduceFunc>
 OUT ReduceWithDicAndNulls(const IN *OMNI_RESTRICT array, const int32_t *OMNI_RESTRICT indexMap,
-    const uint8_t *OMNI_RESTRICT nulls, size_t size)
+                          const uint8_t *OMNI_RESTRICT nulls, size_t size)
 {
     using D = ScalableTag<OUT>;
     D d;
@@ -252,7 +261,7 @@ void ReduceExternal(OUT *res_, FLAG &flag_, const IN *__restrict ptr, const size
 
 template <typename IN, typename OUT, typename FLAG, typename FLAG_HANDLER, ReduceFunc op>
 inline void ReduceWithNullsExternal(OUT *res_, FLAG &flag_, const IN *__restrict ptr, const size_t rowCount,
-    const uint8_t *__restrict condition)
+                                    const uint8_t *__restrict condition)
 {
     if constexpr (op == ReduceFunc::Sum) {
         *res_ += ReduceWithNulls<IN, OUT, ReduceFunc::Sum>(ptr, condition, rowCount);
@@ -262,7 +271,7 @@ inline void ReduceWithNullsExternal(OUT *res_, FLAG &flag_, const IN *__restrict
         *res_ = std::min(ReduceWithNulls<IN, OUT, ReduceFunc::Min>(ptr, condition, rowCount), *res_);
     }
     for (int64_t i = 0; i < rowCount; ++i) {
-        if (not*condition)
+        if (not *condition)
             FLAG_HANDLER::Update(flag_, 1ULL);
         ++condition;
     }
@@ -270,7 +279,7 @@ inline void ReduceWithNullsExternal(OUT *res_, FLAG &flag_, const IN *__restrict
 
 template <typename IN, typename OUT, typename FLAG, typename FLAG_HANDLER, ReduceFunc op>
 void ReduceWithDicExternal(OUT *res_, FLAG &flag_, const IN *__restrict ptr, const size_t rowCount,
-    const int32_t *__restrict indexMap)
+                           const int32_t *__restrict indexMap)
 {
     if constexpr (op == ReduceFunc::Sum) {
         *res_ += ReduceWithDic<IN, OUT, ReduceFunc::Sum>(ptr, indexMap, rowCount);
@@ -284,7 +293,7 @@ void ReduceWithDicExternal(OUT *res_, FLAG &flag_, const IN *__restrict ptr, con
 
 template <typename IN, typename OUT, typename FLAG, typename FLAG_HANDLER, ReduceFunc op>
 void ReduceWithDicAndNullsExternal(OUT *res_, FLAG &flag_, const IN *__restrict ptr, const size_t rowCount,
-    const uint8_t *__restrict condition, const int32_t *__restrict indexMap)
+                                   const uint8_t *__restrict condition, const int32_t *__restrict indexMap)
 {
     if constexpr (op == ReduceFunc::Sum) {
         *res_ += ReduceWithDicAndNulls<IN, OUT, ReduceFunc::Sum>(ptr, indexMap, condition, rowCount);
@@ -294,11 +303,11 @@ void ReduceWithDicAndNullsExternal(OUT *res_, FLAG &flag_, const IN *__restrict 
         *res_ = std::min(ReduceWithDicAndNulls<IN, OUT, ReduceFunc::Min>(ptr, indexMap, condition, rowCount), *res_);
     }
     for (int64_t i = 0; i < rowCount; ++i) {
-        if (not*condition)
+        if (not *condition)
             FLAG_HANDLER::Update(flag_, 1);
         ++condition;
     }
 }
-}
+} // namespace simd
 
 #endif // OMNI_SIMD_REDUCE_FUNC_H

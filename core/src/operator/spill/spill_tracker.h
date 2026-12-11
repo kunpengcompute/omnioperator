@@ -1,5 +1,17 @@
 /*
- * @Copyright: Copyright (c) Huawei Technologies Co., Ltd. 2022-2024. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ */
+
+/*
  * @Description: spill tracker implementation
  */
 
@@ -25,16 +37,14 @@ class ChildSpillTracker : public SpillTracker {
 public:
     explicit ChildSpillTracker(SpillTracker *parentSpillTracker, uint64_t maxSpillBytes)
         : parentSpillTracker(parentSpillTracker), spilledBytes(0), maxSpillBytes(maxSpillBytes)
-    {}
+    {
+    }
 
     ~ChildSpillTracker() override = default;
 
     bool CheckIfExceedAndReserve(uint64_t bytes) override;
 
-    uint64_t GetSpilledBytes() override
-    {
-        return spilledBytes;
-    }
+    uint64_t GetSpilledBytes() override { return spilledBytes; }
 
 private:
     SpillTracker *parentSpillTracker;
@@ -48,22 +58,13 @@ public:
 
     ~RootSpillTracker() override;
 
-    void SetMaxBytes(uint64_t maxSize)
-    {
-        maxBytes = maxSize;
-    }
+    void SetMaxBytes(uint64_t maxSize) { maxBytes = maxSize; }
 
-    uint64_t GetSpilledBytes() override
-    {
-        return totalSpilledBytes;
-    }
+    uint64_t GetSpilledBytes() override { return totalSpilledBytes; }
 
     bool CheckIfExceedAndReserve(uint64_t bytes) override;
 
-    SpillTracker *CreateSpillTracker(uint64_t maxSpillBytes)
-    {
-        return new ChildSpillTracker(this, maxSpillBytes);
-    }
+    SpillTracker *CreateSpillTracker(uint64_t maxSpillBytes) { return new ChildSpillTracker(this, maxSpillBytes); }
 
 private:
     uint64_t maxBytes;
@@ -73,7 +74,7 @@ private:
 
 void InitRootSpillTracker(uint64_t maxSize);
 RootSpillTracker &GetRootSpillTracker();
-}
-}
+} // namespace op
+} // namespace omniruntime
 
 #endif // OMNI_RUNTIME_SPILL_TRACKER_H

@@ -1,5 +1,17 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2025-2025. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ */
+
+/*
  * Description: MapVector  implementation
  */
 
@@ -15,9 +27,7 @@ namespace omniruntime::vec {
 class MapVector : public BaseVector {
 public:
     MapVector(int64_t size, std::shared_ptr<BaseVector> keyVector, std::shared_ptr<BaseVector> valueVector)
-        : BaseVector(size, OMNI_ENCODING_MAP, OMNI_MAP),
-          keys(std::move(keyVector)),
-          values(std::move(valueVector))
+        : BaseVector(size, OMNI_ENCODING_MAP, OMNI_MAP), keys(std::move(keyVector)), values(std::move(valueVector))
     {
         offsetsBuffer = std::make_shared<AlignedBuffer<int64_t>>(size + 1);
         offsets = offsetsBuffer->GetBuffer();
@@ -31,70 +41,34 @@ public:
         offsets[0] = 0;
     }
 
-    const std::shared_ptr<AlignedBuffer<int64_t>>& GetOffsetsBuffer() const
-    {
-        return offsetsBuffer;
-    }
+    const std::shared_ptr<AlignedBuffer<int64_t>> &GetOffsetsBuffer() const { return offsetsBuffer; }
 
-    int64_t* GetOffsets()
-    {
-        return offsets;
-    }
+    int64_t *GetOffsets() { return offsets; }
 
-    int64_t GetOffset(int64_t index)
-    {
-        return offsets[index];
-    }
+    int64_t GetOffset(int64_t index) { return offsets[index]; }
 
-    int64_t GetSize(int64_t index)
-    {
-        return offsets[index + 1] - offsets[index];
-    }
+    int64_t GetSize(int64_t index) { return offsets[index + 1] - offsets[index]; }
 
-    const std::shared_ptr<BaseVector> GetKeyVector() const
-    {
-        return keys;
-    }
+    const std::shared_ptr<BaseVector> GetKeyVector() const { return keys; }
 
-    const std::shared_ptr<BaseVector> GetValueVector() const
-    {
-        return values;
-    }
+    const std::shared_ptr<BaseVector> GetValueVector() const { return values; }
 
     std::vector<DataTypeId> ALWAYS_INLINE GetTypeIds() const override
     {
         return {keys->GetTypeId(), values->GetTypeId()};
     }
 
-    void SetKeyVector(std::shared_ptr<BaseVector> keyVector)
-    {
-        keys = std::move(keyVector);
-    }
-    
-    void SetValueVector(std::shared_ptr<BaseVector> valueVector)
-    {
-        values = std::move(valueVector);
-    }
+    void SetKeyVector(std::shared_ptr<BaseVector> keyVector) { keys = std::move(keyVector); }
 
-    void SetOffset(int32_t index, int32_t offset)
-    {
-        offsets[index] = offset;
-    }
+    void SetValueVector(std::shared_ptr<BaseVector> valueVector) { values = std::move(valueVector); }
 
-    void SetSize(int32_t index, int32_t size)
-    {
-        offsets[index + 1] = offsets[index] + size;
-    }
+    void SetOffset(int32_t index, int32_t offset) { offsets[index] = offset; }
 
-    void AddKeys(BaseVector* addedKeys)
-    {
-        keys = std::shared_ptr<BaseVector>(addedKeys);
-    }
+    void SetSize(int32_t index, int32_t size) { offsets[index + 1] = offsets[index] + size; }
 
-    void AddValues(BaseVector* addedValues)
-    {
-        values = std::shared_ptr<BaseVector>(addedValues);
-    }
+    void AddKeys(BaseVector *addedKeys) { keys = std::shared_ptr<BaseVector>(addedKeys); }
+
+    void AddValues(BaseVector *addedValues) { values = std::shared_ptr<BaseVector>(addedValues); }
 
     MapVector *Slice(int positionOffset, int length, bool isCopy = false) override
     {
@@ -127,7 +101,7 @@ public:
      * @param offset
      * @param length
      */
-    MapVector* CopyPositions(const int *positions, int positionOffset, int length) ;
+    MapVector *CopyPositions(const int *positions, int positionOffset, int length);
 
     static void UpdateKeyPositions(std::vector<int> &keyPositions, int index, int size)
     {
@@ -137,11 +111,11 @@ public:
     }
 
 protected:
-    int64_t* offsets;
+    int64_t *offsets;
     std::shared_ptr<AlignedBuffer<int64_t>> offsetsBuffer;
     std::shared_ptr<BaseVector> keys;
     std::shared_ptr<BaseVector> values;
 };
-}
+} // namespace omniruntime::vec
 
 #endif // OMNI_RUNTIME_MAP_VECTOR_H

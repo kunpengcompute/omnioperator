@@ -1,5 +1,14 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2024-2024. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
  */
 
 #ifndef OMNI_RUNTIME_DISTINCT_STATE_FUNC_H
@@ -21,7 +30,7 @@ struct ValueState {
 using HashFunc = void (*)(BaseVector *vector, const uint32_t r, const int32_t *ri, uint64_t *hashVal);
 using HashFuncVector = void (*)(BaseVector *vector, const uint32_t s, const uint32_t r, uint64_t *hashVal);
 using DuplicateKeyValue = void (*)(ValueState &state, BaseVector *vector, const uint32_t offset,
-    ExecutionContext *context);
+                                   ExecutionContext *context);
 using IsSameNodeFunc = void (*)(BaseVector *vector, const uint32_t offset, const ValueState &slot, bool &isSame);
 using SetVector = void (*)(VectorBatch *vecBatch, int32_t rowCount);
 using FillValue = void (*)(BaseVector *vector, int32_t rowIndex, ValueState &state);
@@ -68,7 +77,7 @@ void HashDecimalFunc(BaseVector *vector, const uint32_t rowCount, const int32_t 
         int32_t idx = rowIndexes[i];
         Decimal128 val = static_cast<V *>(vector)->GetValue(idx);
         auto hash = HashUtil::CombineHash(combinedHash[i],
-            !vector->IsNull(idx) * HashUtil::HashValue(val.LowBits(), val.HighBits()));
+                                          !vector->IsNull(idx) * HashUtil::HashValue(val.LowBits(), val.HighBits()));
         combinedHash[i] = static_cast<uint64_t>(hash);
     }
 }
@@ -104,7 +113,7 @@ void HashDecimalVectFunc(BaseVector *vector, const uint32_t start, const uint32_
         auto idx = i + start;
         Decimal128 val = static_cast<V *>(vector)->GetValue(idx);
         auto hash = HashUtil::CombineHash(static_cast<int64_t>(combinedHash[i]),
-            !vector->IsNull(idx) * HashUtil::HashValue(val.LowBits(), val.HighBits()));
+                                          !vector->IsNull(idx) * HashUtil::HashValue(val.LowBits(), val.HighBits()));
         combinedHash[i] = static_cast<uint64_t>(hash);
     }
 }
@@ -117,7 +126,7 @@ void HashFuncVectImplProxy(BaseVector *vector, uint32_t start, uint32_t rowCount
 
 template <typename V = Vector<LargeStringContainer<std::string_view>>>
 void HashVarcharVectFuncImplProxy(BaseVector *vector, const uint32_t start, const uint32_t rowCount,
-    uint64_t *combinedHash)
+                                  uint64_t *combinedHash)
 {
     HashVarcharVectFuncImpl<V>(vector, start, rowCount, combinedHash);
 }
@@ -160,7 +169,7 @@ void IsSameNodeFuncVarcharImpl(BaseVector *vector, const uint32_t offset, const 
         std::string_view str = static_cast<V *>(vector)->GetValue(offset);
         auto valLen = str.size();
         isSame = (static_cast<int64_t>(valLen) == slot.count) &&
-            (memcmp(str.data(), reinterpret_cast<void *>(slot.val), valLen) == 0);
+                 (memcmp(str.data(), reinterpret_cast<void *>(slot.val), valLen) == 0);
         return;
     }
     if (isInputNull != isIntermediateNull) {
@@ -206,10 +215,7 @@ void DuplicateVarcharKeyValue(ValueState &state, BaseVector *vector, const uint3
     state.count = valLen;
 }
 
-template <typename V> void SetVectorImpl(VectorBatch *vecBatch, int32_t rowCount)
-{
-    vecBatch->Append(new V(rowCount));
-}
+template <typename V> void SetVectorImpl(VectorBatch *vecBatch, int32_t rowCount) { vecBatch->Append(new V(rowCount)); }
 
 void SetVarcharVector(VectorBatch *vecBatch, int32_t rowCount);
 void SetContainerVector(VectorBatch *vecBatch, int32_t rowCount);
@@ -226,6 +232,6 @@ template <typename V, typename D> void FillValueImpl(BaseVector *v, int32_t rowI
         }
     }
 }
-}
-}
+} // namespace op
+} // namespace omniruntime
 #endif // OMNI_RUNTIME_DISTINCT_STATE_FUNC_H

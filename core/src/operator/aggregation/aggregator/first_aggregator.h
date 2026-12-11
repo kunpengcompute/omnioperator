@@ -1,5 +1,17 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2022-2024. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ */
+
+/*
  * Description: Returns the first value of `child` for a group of rows.
  * Caution: The function is non-deterministic.
  * Returns the first value of `child` for a group of rows.
@@ -10,6 +22,7 @@
  *
  * If `isIgnoreNull` is true, returns only non-null values.
  */
+
 #ifndef OMNI_RUNTIME_FIRST_AGGREGATOR_H
 #define OMNI_RUNTIME_FIRST_AGGREGATOR_H
 
@@ -33,15 +46,15 @@ public:
         bool valueSet = false;
         bool valIsNull = true;
 
-        static const FirstAggregator<INPUT_RAW, OUT_PARTIAL, IGNORE_NULL, InputType>::FirstState *ConstCastState(
-            const AggregateState *state)
+        static const FirstAggregator<INPUT_RAW, OUT_PARTIAL, IGNORE_NULL, InputType>::FirstState *
+        ConstCastState(const AggregateState *state)
         {
             return reinterpret_cast<
                 const FirstAggregator<INPUT_RAW, OUT_PARTIAL, IGNORE_NULL, InputType>::FirstState *>(state);
         }
 
-        static FirstAggregator<INPUT_RAW, OUT_PARTIAL, IGNORE_NULL, InputType>::FirstState *CastState(
-            AggregateState *state)
+        static FirstAggregator<INPUT_RAW, OUT_PARTIAL, IGNORE_NULL, InputType>::FirstState *
+        CastState(AggregateState *state)
         {
             return reinterpret_cast<FirstAggregator<INPUT_RAW, OUT_PARTIAL, IGNORE_NULL, InputType>::FirstState *>(
                 state);
@@ -50,14 +63,16 @@ public:
 #pragma pack(pop)
 
     FirstAggregator(FunctionType aggregateType, const DataTypes &in, const DataTypes &out,
-        std::vector<int32_t> &channels)
+                    std::vector<int32_t> &channels)
         : Aggregator(aggregateType, in, out, channels)
-    {}
+    {
+    }
 
     FirstAggregator(FunctionType aggregateType, const DataTypes &in, const DataTypes &out,
-        std::vector<int32_t> &channels, bool inputRaw, bool outputPartial, bool isOverflowAsNull)
+                    std::vector<int32_t> &channels, bool inputRaw, bool outputPartial, bool isOverflowAsNull)
         : Aggregator(aggregateType, in, out, channels, inputRaw, outputPartial, isOverflowAsNull)
-    {}
+    {
+    }
 
     ~FirstAggregator() override = default;
 
@@ -347,7 +362,7 @@ public:
     }
 
     void ExtractValuesBatch(std::vector<AggregateState *> &groupStates, std::vector<BaseVector *> &vectors,
-        int32_t rowOffset, int32_t rowCount) override
+                            int32_t rowOffset, int32_t rowCount) override
     {
         if constexpr (std::is_same_v<InputType, std::string_view>) {
             auto firstVarcharVector = static_cast<Vector<LargeStringContainer<std::string_view>> *>(vectors[0]);
@@ -414,10 +429,7 @@ public:
         }
     }
 
-    size_t GetStateSize() override
-    {
-        return sizeof(FirstState);
-    }
+    size_t GetStateSize() override { return sizeof(FirstState); }
 
     void AlignAggSchemaWithFilter(VectorBatch *result, VectorBatch *inputVecBatch, const int32_t filterIndex) override
     {
@@ -431,6 +443,6 @@ public:
         throw omniruntime::exception::OmniException("OPERATOR_RUNTIME_ERROR", message);
     }
 };
-}
-}
+} // namespace op
+} // namespace omniruntime
 #endif // OMNI_RUNTIME_FIRST_AGGREGATOR_H

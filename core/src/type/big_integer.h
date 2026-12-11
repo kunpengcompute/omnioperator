@@ -1,39 +1,53 @@
 /*
- * @Copyright: Copyright (c) Huawei Technologies Co., Ltd. 2024-2024. All rights reserved.
+ * Copyright (c) 2024 Huawei Technologies Co., Ltd. All rights reserved.
+ * The OmniOperator contributions to this file are licensed under Mulan PSL v2.
+ * You can use these contributions according to the terms and conditions of the
+ * Mulan PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ *
  * @Description: big integer implementations
+ *
+ * This file has been modified for OmniOperator.
+ * The following third-party notices and license terms apply to the
+ * corresponding third-party portions.
+ *
+ * Â© 2018 and later: Unicode, Inc. and others.
+ * License & terms of use: http://www.unicode.org/copyright.html
+ *
+ * From the double-conversion library. Original license:
+ *
+ * Copyright 2010 the V8 project authors. All rights reserved.
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions are
+ * met:
+ *
+ *     * Redistributions of source code must retain the above copyright
+ *       notice, this list of conditions and the following disclaimer.
+ *     * Redistributions in binary form must reproduce the above
+ *       copyright notice, this list of conditions and the following
+ *       disclaimer in the documentation and/or other materials provided
+ *       with the distribution.
+ *     * Neither the name of Google Inc. nor the names of its
+ *       contributors may be used to endorse or promote products derived
+ *       from this software without specific prior written permission.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+ * "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+ * LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+ * A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+ * OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+ * SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+ * LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+ * DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+ * THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+ * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+ * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
- // Â© 2018 and later: Unicode, Inc. and others.
- // License & terms of use: http://www.unicode.org/copyright.html
- //
- // From the double-conversion library. Original license:
- //
- // Copyright 2010 the V8 project authors. All rights reserved.
- // Redistribution and use in source and binary forms, with or without
- // modification, are permitted provided that the following conditions are
- // met:
- //
- //     * Redistributions of source code must retain the above copyright
- //       notice, this list of conditions and the following disclaimer.
- //     * Redistributions in binary form must reproduce the above
- //       copyright notice, this list of conditions and the following
- //       disclaimer in the documentation and/or other materials provided
- //       with the distribution.
- //     * Neither the name of Google Inc. nor the names of its
- //       contributors may be used to endorse or promote products derived
- //       from this software without specific prior written permission.
- //
- // THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
- // "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
- // LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
- // A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
- // OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
- // SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
- // LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
- // DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
- // THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
- // (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
- // OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-
 
 #ifndef OMNI_RUNTIME_BIG_INTEGER_H
 #define OMNI_RUNTIME_BIG_INTEGER_H
@@ -55,8 +69,7 @@ public:
     // exponent.
     static constexpr int MAX_SIGNIFICANT_BITS = 3584;
 
-    BigInteger() : usedData_(0), exponent_(0)
-    {}
+    BigInteger() : usedData_(0), exponent_(0) {}
 
     explicit BigInteger(uint16_t value) : usedData_(0), exponent_(0)
     {
@@ -109,10 +122,7 @@ public:
 
     void MultiplyByPowerOfTen(const int exponent);
 
-    void Times10()
-    {
-        return MultiplyByUInt32(10);
-    }
+    void Times10() { return MultiplyByUInt32(10); }
 
     // In the worst case this function is in O(this/other).
     uint16_t DivideModuloIntBigInteger(const BigInteger &other);
@@ -125,20 +135,11 @@ public:
     //  +1 if a > b.
     static int Compare(const BigInteger &a, const BigInteger &b);
 
-    static bool Equal(const BigInteger &a, const BigInteger &b)
-    {
-        return Compare(a, b) == 0;
-    }
+    static bool Equal(const BigInteger &a, const BigInteger &b) { return Compare(a, b) == 0; }
 
-    static bool LessEqual(const BigInteger &a, const BigInteger &b)
-    {
-        return Compare(a, b) <= 0;
-    }
+    static bool LessEqual(const BigInteger &a, const BigInteger &b) { return Compare(a, b) <= 0; }
 
-    static bool Less(const BigInteger &a, const BigInteger &b)
-    {
-        return Compare(a, b) < 0;
-    }
+    static bool Less(const BigInteger &a, const BigInteger &b) { return Compare(a, b) < 0; }
 
     // Returns Compare(a + b, c).
     static int PlusCompare(const BigInteger &a, const BigInteger &b, const BigInteger &c);
@@ -166,10 +167,7 @@ private:
 
     void Clamp();
 
-    bool IsClamped() const
-    {
-        return usedData_ == 0 || RawBigit(usedData_ - 1) != 0;
-    }
+    bool IsClamped() const { return usedData_ == 0 || RawBigit(usedData_ - 1) != 0; }
 
     void Zero()
     {
@@ -183,10 +181,7 @@ private:
     void BigitsShiftLeft(const int shiftAmount);
 
     // BigitLength includes the "hidden" bigits encoded in the exponent.
-    int BigIntegerLength() const
-    {
-        return usedData_ + exponent_;
-    }
+    int BigIntegerLength() const { return usedData_ + exponent_; }
 
     LimbType &RawBigit(const int index);
 
@@ -204,6 +199,6 @@ private:
     int16_t exponent_ = 0;
     LimbType dataBuffer_[DATA_CAPACITY] = {0};
 };
-}
+} // namespace omniruntime::type
 
 #endif // OMNI_RUNTIME_BIG_INTEGER_H

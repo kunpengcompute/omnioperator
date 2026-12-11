@@ -1,4 +1,19 @@
 /*
+ * Copyright (c) 2025 Huawei Technologies Co., Ltd. All rights reserved.
+ * The OmniOperator contributions to this file are licensed under Mulan PSL v2.
+ * You can use these contributions according to the terms and conditions of the
+ * Mulan PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ *
+ * This file has been modified for OmniOperator.
+ * The following third-party notices and license terms apply to the
+ * corresponding third-party portions.
+ *
  * Copyright (c) Facebook, Inc. and its affiliates.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
@@ -24,14 +39,9 @@ namespace omniruntime {
 class BitUtil {
 public:
     constexpr static uint8_t kZeroBitmasks[] = {
-        static_cast<uint8_t>(~(1 << 0)),
-        static_cast<uint8_t>(~(1 << 1)),
-        static_cast<uint8_t>(~(1 << 2)),
-        static_cast<uint8_t>(~(1 << 3)),
-        static_cast<uint8_t>(~(1 << 4)),
-        static_cast<uint8_t>(~(1 << 5)),
-        static_cast<uint8_t>(~(1 << 6)),
-        static_cast<uint8_t>(~(1 << 7)),
+        static_cast<uint8_t>(~(1 << 0)), static_cast<uint8_t>(~(1 << 1)), static_cast<uint8_t>(~(1 << 2)),
+        static_cast<uint8_t>(~(1 << 3)), static_cast<uint8_t>(~(1 << 4)), static_cast<uint8_t>(~(1 << 5)),
+        static_cast<uint8_t>(~(1 << 6)), static_cast<uint8_t>(~(1 << 7)),
     };
 
     template <typename T, typename U> constexpr static inline T RoundUp(T value, U factor)
@@ -39,25 +49,13 @@ public:
         return (value + (factor - 1)) / factor * factor;
     }
 
-    constexpr static inline int32_t Nbytes(int32_t bits)
-    {
-        return RoundUp(bits, 8) / 8;
-    }
+    constexpr static inline int32_t Nbytes(int32_t bits) { return RoundUp(bits, 8) / 8; }
 
-    constexpr static inline uint64_t Nwords(int32_t bits)
-    {
-        return RoundUp(bits, 64) / 64;
-    }
+    constexpr static inline uint64_t Nwords(int32_t bits) { return RoundUp(bits, 64) / 64; }
 
-    constexpr static inline uint64_t LowMask(int32_t bits)
-    {
-        return (1UL << bits) - 1;
-    }
+    constexpr static inline uint64_t LowMask(int32_t bits) { return (1UL << bits) - 1; }
 
-    constexpr static inline uint64_t HighMask(int32_t bits)
-    {
-        return LowMask(bits) << (64 - bits);
-    }
+    constexpr static inline uint64_t HighMask(int32_t bits) { return LowMask(bits) << (64 - bits); }
 
     template <typename T> static inline bool IsBitSet(const T *bits, int32_t idx)
     {
@@ -83,7 +81,7 @@ public:
 
     template <typename PartialWordFunc, typename FullWordFunc>
     static inline void ForEachWord(int32_t begin, int32_t end, PartialWordFunc partialWordFunc,
-        FullWordFunc fullWordFunc)
+                                   FullWordFunc fullWordFunc)
     {
         if (begin >= end) {
             return;
@@ -203,7 +201,7 @@ public:
     }
 
     static inline void CopyBits(const uint64_t *source, uint64_t sourceOffset, uint64_t *target, uint64_t targetOffset,
-        uint64_t numBits)
+                                uint64_t numBits)
     {
         uint64_t i = 0;
         for (; i + 64 <= numBits; i += 64) {
@@ -227,6 +225,6 @@ public:
         }
     }
 };
-}
+} // namespace omniruntime
 
 #endif // OMNI_RUNTIME_BIT_UTIL_H

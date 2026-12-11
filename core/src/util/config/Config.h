@@ -1,5 +1,19 @@
-/**
-* Copyright (C) 2025-2025. Huawei Technologies Co., Ltd. All rights reserved.
+/*
+ * Copyright (c) 2025 Huawei Technologies Co., Ltd. All rights reserved.
+ * The OmniOperator contributions to this file are licensed under Mulan PSL v2.
+ * You can use these contributions according to the terms and conditions of the
+ * Mulan PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ *
+ * This file has been modified for OmniOperator.
+ * The following third-party notices and license terms apply to the
+ * corresponding third-party portions.
+ *
  * Copyright (c) Facebook, Inc. and its affiliates.
  * Licensed to the Apache Software Foundation (ASF) under one
  * or more contributor license agreements.  See the NOTICE file
@@ -28,8 +42,7 @@
 namespace omniruntime::config {
 class Config : public ConfigBase {
 public:
-    template <typename T>
-    using Entry = Entry<T>;
+    template <typename T> using Entry = Entry<T>;
 
     static Entry<int32_t> ZLIB_COMPRESSION_LEVEL;
     static Entry<int32_t> ZSTD_COMPRESSION_LEVEL;
@@ -55,8 +68,7 @@ public:
     static Entry<bool> MAP_FLAT_DISABLE_DICT_ENCODING_STRING;
     static Entry<bool> MAP_FLAT_DICT_SHARE;
     static Entry<const std::vector<uint32_t>> MAP_FLAT_COLS;
-    static Entry<const std::vector<std::vector<std::string>>>
-    MAP_FLAT_COLS_STRUCT_KEYS;
+    static Entry<const std::vector<std::vector<std::string>>> MAP_FLAT_COLS_STRUCT_KEYS;
     static Entry<uint32_t> MAP_FLAT_MAX_KEYS;
     static Entry<uint64_t> MAX_DICTIONARY_SIZE;
     static Entry<bool> INTEGER_DICTIONARY_ENCODING_ENABLED;
@@ -76,8 +88,7 @@ public:
     static Entry<uint64_t> RAW_DATA_SIZE_PER_BATCH;
     static Entry<bool> MAP_STATISTICS;
 
-    static std::shared_ptr<Config> FromMap(
-        const std::map<std::string, std::string> &map)
+    static std::shared_ptr<Config> FromMap(const std::map<std::string, std::string> &map)
     {
         auto config = std::make_shared<Config>();
         for (const auto &pair : map) {
@@ -93,4 +104,4 @@ public:
         return std::map<std::string, std::string>{configs_.cbegin(), configs_.cend()};
     }
 };
-} // namespace facebook::velox::dwrf
+} // namespace omniruntime::config

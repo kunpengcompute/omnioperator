@@ -1,7 +1,20 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2023-2024. All rights reserved.
+ * Copyright (c) 2026 Huawei Technologies Co., Ltd.
+ * OmniOperator is licensed under Mulan PSL v2.
+ * You can use this software according to the terms and conditions of the Mulan
+ * PSL v2.
+ * You may obtain a copy of Mulan PSL v2 at:
+ *         http://license.coscl.org.cn/MulanPSL2
+ * THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY
+ * KIND, EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+ * NON-INFRINGEMENT, MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
+ * See the Mulan PSL v2 for more details.
+ */
+
+/*
  * Description: vector  implementation
  */
+
 #ifndef OMNI_RUNTIME_VECTOR_H
 #define OMNI_RUNTIME_VECTOR_H
 #pragma once
@@ -26,7 +39,7 @@ class UnsafeBaseVector;
 class UnsafeVector;
 class UnsafeDictionaryVector;
 class UnsafeStringVector;
-}
+} // namespace omniruntime::vec::unsafe
 
 namespace omniruntime::vec {
 using namespace type;
@@ -53,7 +66,8 @@ public:
         this->nullsBuffer = std::make_shared<NullsBuffer>(size, nullsBufferPtr, sliceOffset);
     }
 
-    BaseVector(int32_t size, Encoding encoding, DataTypeId dataTypeId, NullsBuffer *nullsBufferPtr = nullptr, int32_t sliceOffset = 0)
+    BaseVector(int32_t size, Encoding encoding, DataTypeId dataTypeId, NullsBuffer *nullsBufferPtr = nullptr,
+               int32_t sliceOffset = 0)
         : size(size), encoding(encoding), dataTypeId(dataTypeId), offset(0), isSliced(false)
     {
         this->nullsBuffer = std::make_shared<NullsBuffer>(size, nullsBufferPtr, sliceOffset);
@@ -66,15 +80,9 @@ public:
      * Attention: String vector has its own SetNull, need call corresponding SetNull when string vector
      * @param index
      */
-    void ALWAYS_INLINE SetNull(int32_t index)
-    {
-        nullsBuffer->SetNull(index, true);
-    }
+    void ALWAYS_INLINE SetNull(int32_t index) { nullsBuffer->SetNull(index, true); }
 
-    void ALWAYS_INLINE SetNotNull(int32_t index)
-    {
-        nullsBuffer->SetNotNull(index);
-    }
+    void ALWAYS_INLINE SetNotNull(int32_t index) { nullsBuffer->SetNotNull(index); }
 
     void SetNulls(int startIndex, NullsBuffer *nullsPtr, int length)
     {
@@ -99,90 +107,42 @@ public:
      * @param index
      * @return true is null, otherwise non-null
      */
-    bool ALWAYS_INLINE IsNull(int32_t index)
-    {
-        return nullsBuffer->IsNull(index);
-    }
+    bool ALWAYS_INLINE IsNull(int32_t index) { return nullsBuffer->IsNull(index); }
 
-    Encoding ALWAYS_INLINE GetEncoding()
-    {
-        return encoding;
-    }
+    Encoding ALWAYS_INLINE GetEncoding() { return encoding; }
 
-    int ALWAYS_INLINE GetSize()
-    {
-        return size;
-    }
+    int ALWAYS_INLINE GetSize() { return size; }
 
-    void ALWAYS_INLINE SetNullFlag(bool newHasNull)
-    {
-        nullsBuffer->SetNullFlag(newHasNull);
-    }
+    void ALWAYS_INLINE SetNullFlag(bool newHasNull) { nullsBuffer->SetNullFlag(newHasNull); }
 
-    bool ALWAYS_INLINE HasNull()
-    {
-        return nullsBuffer->HasNull();
-    }
+    bool ALWAYS_INLINE HasNull() { return nullsBuffer->HasNull(); }
 
-    int32_t GetNullCount()
-    {
-        return nullsBuffer->GetNullCount();
-    }
+    int32_t GetNullCount() { return nullsBuffer->GetNullCount(); }
 
-    int32_t ALWAYS_INLINE GetOffset()
-    {
-        return offset;
-    }
+    int32_t ALWAYS_INLINE GetOffset() { return offset; }
 
-    virtual std::vector<DataTypeId> ALWAYS_INLINE GetTypeIds() const
-    {
-        OMNI_THROW("Vector Error:", "1");
-    }
+    virtual std::vector<DataTypeId> ALWAYS_INLINE GetTypeIds() const { OMNI_THROW("Vector Error:", "1"); }
 
-    DataTypeId ALWAYS_INLINE GetTypeId()
-    {
-        return dataTypeId;
-    }
+    DataTypeId ALWAYS_INLINE GetTypeId() { return dataTypeId; }
 
-    virtual BaseVector *CopyPositions(const int *positions, int positionOffset, int length)
-    {
-        return nullptr;
-    }
+    virtual BaseVector *CopyPositions(const int *positions, int positionOffset, int length) { return nullptr; }
 
-    virtual BaseVector *Slice(int positionOffset, int length, bool isCopy = false)
-    {
-        return nullptr;
-    }
+    virtual BaseVector *Slice(int positionOffset, int length, bool isCopy = false) { return nullptr; }
 
-    void SetOffset(int32_t offset)
-    {
-        this->offset = offset;
-    }
+    void SetOffset(int32_t offset) { this->offset = offset; }
 
-    void SetSliced(bool isSliced)
-    {
-        this->isSliced = isSliced;
-    }
+    void SetSliced(bool isSliced) { this->isSliced = isSliced; }
 
-    void SetIsField(const bool isField)
-    {
-        isField_ = isField;
-    }
+    void SetIsField(const bool isField) { isField_ = isField; }
 
-    bool GetIsField() const
-    {
-        return isField_;
-    }
+    bool GetIsField() const { return isField_; }
 
     virtual void Expand(int32_t needCapacity)
     {
         OMNI_THROW("Vector Error: ", "Expand method not implemented for this vector type");
     }
 
-    NullsBuffer* GetNullsBuffer() const
-    {
-        return nullsBuffer.get();
-    }
+    NullsBuffer *GetNullsBuffer() const { return nullsBuffer.get(); }
 
 protected:
     bool isField_ = false;
@@ -214,7 +174,7 @@ public:
         capacity = vSize;
         // vector class capacity, valuesBuffer class capacity and nullsBuffer class capacity
         int64_t vectorCapacity = sizeof(Vector<RAW_DATA_TYPE>) + sizeof(NullsBuffer) + sizeof(AlignedBuffer<uint8_t>) +
-            sizeof(AlignedBuffer<RAW_DATA_TYPE>);
+                                 sizeof(AlignedBuffer<RAW_DATA_TYPE>);
         omniruntime::mem::ThreadMemoryManager::ReportMemory(vectorCapacity);
         omniruntime::mem::MemoryTrace::AddVectorMemory(reinterpret_cast<uintptr_t>(this), vectorCapacity);
     }
@@ -241,8 +201,9 @@ public:
 
     // used for vector slice, sliced vector use same values as parent vector
     Vector(int vSize, Encoding encoding, NullsBuffer *nullsBufferPtr,
-        std::shared_ptr<AlignedBuffer<RAW_DATA_TYPE>> valuesBuffer, DataTypeId dataTypeId = TYPE_ID<RAW_DATA_TYPE>,
-        int32_t sliceOffset = 0) : BaseVector(vSize, encoding, nullsBufferPtr, sliceOffset)
+           std::shared_ptr<AlignedBuffer<RAW_DATA_TYPE>> valuesBuffer, DataTypeId dataTypeId = TYPE_ID<RAW_DATA_TYPE>,
+           int32_t sliceOffset = 0)
+        : BaseVector(vSize, encoding, nullsBufferPtr, sliceOffset)
     {
         this->dataTypeId = dataTypeId;
         this->valuesBuffer = valuesBuffer; // copy the data field shared_ptr
@@ -259,10 +220,7 @@ public:
      * @param index
      * @param value
      */
-    void ALWAYS_INLINE SetValue(int index, typename PARAM_TYPE<RAW_DATA_TYPE>::type value)
-    {
-        values[index] = value;
-    }
+    void ALWAYS_INLINE SetValue(int index, typename PARAM_TYPE<RAW_DATA_TYPE>::type value) { values[index] = value; }
 
     /* *
      * Set the values from start index
@@ -282,8 +240,8 @@ public:
             memcpy_s(startAddr + startIndex, length * sizeof(RAW_DATA_TYPE), values, length * sizeof(RAW_DATA_TYPE));
         if (UNLIKELY(ret != EOK)) {
             std::string message = "memory copy failed " + std::to_string(ret) + ",vec size " + std::to_string(size) +
-                ", length " + std::to_string(length) + ", startIndex " + std::to_string(startIndex) + ", startAddr " +
-                std::to_string(reinterpret_cast<std::uintptr_t>(startAddr));
+                                  ", length " + std::to_string(length) + ", startIndex " + std::to_string(startIndex) +
+                                  ", startAddr " + std::to_string(reinterpret_cast<std::uintptr_t>(startAddr));
             throw OmniException("OPERATOR_RUNTIME_ERROR", message);
         }
     }
@@ -293,10 +251,7 @@ public:
      * @param index
      * @return
      */
-    ALWAYS_INLINE typename PARAM_TYPE<RAW_DATA_TYPE>::type GetValue(int index)
-    {
-        return values[index + offset];
-    }
+    ALWAYS_INLINE typename PARAM_TYPE<RAW_DATA_TYPE>::type GetValue(int index) { return values[index + offset]; }
 
     /* *
      * append data to the current vector
@@ -309,7 +264,7 @@ public:
     {
         if (UNLIKELY(positionOffset + length > size)) {
             std::string message("append vector out of range(needed size:%d, real size:%d).", positionOffset + length,
-                size);
+                                size);
             throw OmniException("OPERATOR_RUNTIME_ERROR", message);
         }
 
@@ -333,7 +288,7 @@ public:
      * @param offset
      * @param length
      */
-    BaseVector* CopyPositions(const int *positions, int positionOffset, int length) override
+    BaseVector *CopyPositions(const int *positions, int positionOffset, int length) override
     {
         if (UNLIKELY((positions == nullptr) || (length < 0))) {
             std::string message("positions is null or the input length is incorrect: %d.", length);
@@ -366,27 +321,25 @@ public:
      * @param length
      * @param isCopy reserved parameters
      */
-    BaseVector* Slice(int positionOffset, int length, bool isCopy = false) override
+    BaseVector *Slice(int positionOffset, int length, bool isCopy = false) override
     {
         if (UNLIKELY(positionOffset + length > size)) {
             std::string message("slice vector out of range(needed size:%d, real size:%d).", positionOffset + length,
-                size);
+                                size);
             throw OmniException("OPERATOR_RUNTIME_ERROR", message);
         }
-        auto sliced = new Vector<RAW_DATA_TYPE>(length, encoding, nullsBuffer.get(), valuesBuffer, dataTypeId,
-            positionOffset);
+        auto sliced =
+            new Vector<RAW_DATA_TYPE>(length, encoding, nullsBuffer.get(), valuesBuffer, dataTypeId, positionOffset);
         sliced->offset = offset + positionOffset; // update offset
         sliced->isSliced = true;
         return sliced;
     }
 
-    RAW_DATA_TYPE * GetValuesBuffer() {
-        return values;
-    }
+    RAW_DATA_TYPE *GetValuesBuffer() { return values; }
 
     ALWAYS_INLINE void Expand(int32_t needCapacity)
     {
-        if(needCapacity <= size){
+        if (needCapacity <= size) {
             return;
         }
 
@@ -404,8 +357,8 @@ public:
         values = valuesBuffer->GetBuffer();
 
         if (oldValues != nullptr) {
-            error_t res = memcpy_s(values, newCapacity * sizeof(RAW_DATA_TYPE),
-                                   oldValues, oldSize * sizeof(RAW_DATA_TYPE));
+            error_t res =
+                memcpy_s(values, newCapacity * sizeof(RAW_DATA_TYPE), oldValues, oldSize * sizeof(RAW_DATA_TYPE));
             if (res != EOK) {
                 throw OmniException("ERROR : Vector Expand memcpy_s failed ", std::to_string(res));
             }
@@ -435,21 +388,21 @@ template <typename RAW_DATA_TYPE, template <typename> typename CONTAINER>
 class Vector<DictionaryContainer<RAW_DATA_TYPE, CONTAINER>> final : public Vector<RAW_DATA_TYPE> {
 public:
     Vector(int size, std::shared_ptr<DictionaryContainer<RAW_DATA_TYPE, CONTAINER>> container,
-        NullsBuffer *nullsBufferPtr, DataTypeId dataTypeId = TYPE_ID<RAW_DATA_TYPE>, int32_t sliceOffset = 0)
+           NullsBuffer *nullsBufferPtr, DataTypeId dataTypeId = TYPE_ID<RAW_DATA_TYPE>, int32_t sliceOffset = 0)
         : Vector<RAW_DATA_TYPE>(size, OMNI_DICTIONARY, nullsBufferPtr, sliceOffset), container(container)
     {
         this->dataTypeId = dataTypeId;
         // vector class capacity, nullsBuffer class capacity and container total capacity.
         int64_t vectorCapacity = sizeof(Vector<DictionaryContainer<RAW_DATA_TYPE, CONTAINER>>) + sizeof(NullsBuffer) +
-            sizeof(AlignedBuffer<uint8_t>) + container->GetContainerCapacity();
+                                 sizeof(AlignedBuffer<uint8_t>) + container->GetContainerCapacity();
         omniruntime::mem::ThreadMemoryManager::ReportMemory(vectorCapacity);
         omniruntime::mem::MemoryTrace::AddVectorMemory(reinterpret_cast<uintptr_t>(this), vectorCapacity);
     }
 
     // used for vector slice, sliced vector use same container as parent vector
     Vector(int size, std::shared_ptr<DictionaryContainer<RAW_DATA_TYPE, CONTAINER>> container,
-        NullsBuffer *nullsBufferPtr, bool isSliced, DataTypeId dataTypeId = TYPE_ID<RAW_DATA_TYPE>,
-        int32_t sliceOffset = 0)
+           NullsBuffer *nullsBufferPtr, bool isSliced, DataTypeId dataTypeId = TYPE_ID<RAW_DATA_TYPE>,
+           int32_t sliceOffset = 0)
         : Vector<RAW_DATA_TYPE>(size, OMNI_DICTIONARY, nullsBufferPtr, sliceOffset), container(container)
     {
         this->dataTypeId = dataTypeId;
@@ -497,7 +450,7 @@ public:
      * @param length
      */
     Vector<DictionaryContainer<RAW_DATA_TYPE, CONTAINER>> *CopyPositions(const int *positions, int positionOffset,
-        int length)
+                                                                         int length)
     {
         if (UNLIKELY((positions == nullptr) || (length < 0))) {
             std::string message("positions is null or the input length is incorrect: %d.", length);
@@ -536,12 +489,12 @@ public:
     {
         if (UNLIKELY(positionOffset + length > this->size)) {
             std::string message("slice vector out of range(needed size:%d, real size:%d).", positionOffset + length,
-                this->size);
+                                this->size);
             throw OmniException("OPERATOR_RUNTIME_ERROR", message);
         }
         // copy the data field shared_ptr
-        auto sliced = new Vector<DictionaryContainer<RAW_DATA_TYPE, CONTAINER>>(length, this->container,
-            this->nullsBuffer.get(), true, this->dataTypeId, positionOffset);
+        auto sliced = new Vector<DictionaryContainer<RAW_DATA_TYPE, CONTAINER>>(
+            length, this->container, this->nullsBuffer.get(), true, this->dataTypeId, positionOffset);
         sliced->offset = this->offset + positionOffset; // update offset
         sliced->isSliced = true;
         return sliced;
@@ -559,22 +512,21 @@ private:
 template <typename RAW_DATA_TYPE>
 class Vector<LargeStringContainer<RAW_DATA_TYPE>> final : public Vector<RAW_DATA_TYPE> {
 public:
-    explicit Vector(int size, int capacityInBytes = INITIAL_STRING_SIZE)
-        : Vector<RAW_DATA_TYPE>(size, OMNI_FLAT)
+    explicit Vector(int size, int capacityInBytes = INITIAL_STRING_SIZE) : Vector<RAW_DATA_TYPE>(size, OMNI_FLAT)
     {
         this->dataTypeId = OMNI_CHAR;
         // default string_view vector use large string encoding
         this->container = std::make_shared<LargeStringContainer<std::string_view>>(size, capacityInBytes);
         // vector class capacity, nullsBuffer class capacity and values total capacity
         int64_t vectorCapacity = sizeof(Vector<LargeStringContainer<RAW_DATA_TYPE>>) + sizeof(NullsBuffer) +
-            sizeof(AlignedBuffer<uint8_t>) + container->GetContainerCapacity();
+                                 sizeof(AlignedBuffer<uint8_t>) + container->GetContainerCapacity();
         omniruntime::mem::ThreadMemoryManager::ReportMemory(vectorCapacity);
         omniruntime::mem::MemoryTrace::AddVectorMemory(reinterpret_cast<uintptr_t>(this), vectorCapacity);
     }
 
     // used for vector slice, sliced vector use same container as parent vector
     explicit Vector(int size, std::shared_ptr<LargeStringContainer<std::string_view>> container,
-        NullsBuffer *nullsBufferPtr, DataTypeId dataTypeId = OMNI_CHAR, int32_t sliceOffset = 0)
+                    NullsBuffer *nullsBufferPtr, DataTypeId dataTypeId = OMNI_CHAR, int32_t sliceOffset = 0)
         : Vector<RAW_DATA_TYPE>(size, OMNI_FLAT, nullsBufferPtr, sliceOffset), container(container)
     {
         this->dataTypeId = dataTypeId;
@@ -610,20 +562,14 @@ public:
      * @param index
      * @param value
      */
-    void ALWAYS_INLINE SetValue(int index, std::string_view &value)
-    {
-        container->SetValue(index, value);
-    }
+    void ALWAYS_INLINE SetValue(int index, std::string_view &value) { container->SetValue(index, value); }
 
     /* *
      * Gets the value of the vector at the indicated index
      * @param index
      * @return
      */
-    ALWAYS_INLINE std::string_view GetValue(int index)
-    {
-        return container->GetValue(index + this->offset);
-    }
+    ALWAYS_INLINE std::string_view GetValue(int index) { return container->GetValue(index + this->offset); }
 
     /* *
      * append data to the current vector
@@ -636,7 +582,7 @@ public:
     {
         if (UNLIKELY(positionOffset + length > this->size)) {
             std::string message("append vector out of range(needed size:%d, real size:%d).", positionOffset + length,
-                this->size);
+                                this->size);
             throw OmniException("OPERATOR_RUNTIME_ERROR", message);
         }
 
@@ -673,7 +619,7 @@ public:
      * @param offset
      * @param length
      */
-    BaseVector* CopyPositions(const int *positions, int offset, int length) override
+    BaseVector *CopyPositions(const int *positions, int offset, int length) override
     {
         if (UNLIKELY((positions == nullptr) || (length < 0))) {
             std::string message("positions is null or the input length is incorrect: %d.", length);
@@ -702,16 +648,16 @@ public:
      * @param positionOffset
      * @param length
      */
-    BaseVector* Slice(int positionOffset, int length, bool isCopy = false) override
+    BaseVector *Slice(int positionOffset, int length, bool isCopy = false) override
     {
         if (UNLIKELY(positionOffset + length > this->size)) {
             std::string message("slice vector out of range(needed size:%d, real size:%d).", positionOffset + length,
-                this->size);
+                                this->size);
             throw OmniException("OPERATOR_RUNTIME_ERROR", message);
         }
         // copy the data field shared_ptr
         auto sliced = new Vector<LargeStringContainer<std::string_view>>(length, container, this->nullsBuffer.get(),
-            this->dataTypeId, positionOffset);
+                                                                         this->dataTypeId, positionOffset);
         sliced->SetOffset(this->offset + positionOffset); // update offset
         sliced->SetSliced(true);
         return std::move(sliced);
@@ -719,7 +665,7 @@ public:
 
     ALWAYS_INLINE void Expand(int32_t needCapacity)
     {
-        if(needCapacity <= this->size){
+        if (needCapacity <= this->size) {
             return;
         }
 
@@ -746,6 +692,6 @@ private:
     friend class unsafe::UnsafeStringVector;
     std::shared_ptr<LargeStringContainer<std::string_view>> container;
 };
-}
+} // namespace omniruntime::vec
 
 #endif // OMNI_RUNTIME_VECTOR_H
