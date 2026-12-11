@@ -207,6 +207,7 @@ inline const std::unordered_map<std::string, UnaryDoubleMathOp> &DecimalMathFunc
         {"degrees", [](double x) { return x * 180.0 / M_PI; }},
         {"flink_degrees", FlinkDegrees},
         {"radians", [](double x) { return x * (M_PI / 180.0); }},
+        {"exp",     [](double x) { return std::exp(x); }},
     };
     return table;
 }

@@ -200,6 +200,7 @@ const auto kCot  = [](double x) { return 1.0 / std::tan(x); };
 // degrees/radians mirror Degrees/RadiansFunction (x*180/π / x*(π/180)).
 const auto kDegrees = [](double x) { return x * 180.0 / M_PI; };
 const auto kRadians = [](double x) { return x * (M_PI / 180.0); };
+const auto kExp = [](double x) { return std::exp(x); };
 
 /// Run the binary atan2(y, x) on two DECIMAL64 columns with (possibly different) scales.
 /// yUnscaled/xUnscaled hold raw int64_t values; descaled operands are unscaled[i] / 10^scale.
@@ -707,4 +708,87 @@ TEST(MathDecimalFunctionTest, SignDecimal128) {
 
 TEST(MathDecimalFunctionTest, SignDecimal128Scale0) {
     TestSignDecimal128(0, {Decimal128("42"), Decimal128("-17"), Decimal128("0")});
+}
+
+// ============================================================================
+// EXP (e^x on the descaled decimal; matches Flink's DECIMAL doubleValue overload)
+// ============================================================================
+
+TEST(MathDecimalFunctionTest, ExpDecimal64) {
+    // scale=2: 0.00, 1.00, -1.00, -62497.50, -0.50
+    TestDecimal64MathOp("exp", 2,
+        {0LL, 100LL, -100LL, -6249750LL, -50LL},
+        kExp);
+}
+
+TEST(MathDecimalFunctionTest, ExpDecimal64Scale0) {
+    TestDecimal64MathOp("exp", 0, {0LL, 1LL, -1LL, 2LL}, kExp);
+}
+
+TEST(MathDecimalFunctionTest, ExpDecimal64Null) {
+    TestDecimal64MathOp("exp", 2, {100LL, 0LL, -100LL}, kExp, {false, true, false});
+}
+
+TEST(MathDecimalFunctionTest, ExpDecimal128) {
+    // scale=10: 0, 1, -1, -1000, large negative
+    TestDecimal128MathOp("exp", 10,
+        {Decimal128("0"), Decimal128("10000000000"), Decimal128("-10000000000"),
+         Decimal128("-10000000000000"), Decimal128("-9999999999999999999999999999")},
+        kExp);
+}
+
+TEST(MathDecimalFunctionTest, ExpNegAbsDecimal64) {
+    // Covers the crash expression EXP(-ABS(c_decimal64_a)) end to end through ExprEval:
+    // FuncExpr(exp) -> UnaryExpr(NEG) -> FuncExpr(abs) -> FieldExpr(DECIMAL64).
+    const int32_t scale = 2;
+    auto decType = std::make_shared<Decimal64DataType>(18, scale);
+    auto doubleType = std::make_shared<DataType>(OMNI_DOUBLE);
+
+    const std::vector<int64_t> unscaled = {100LL, -6249875LL, -6249750LL, 0LL, 100LL};
+    const std::vector<bool> nullRows = {false, false, false, false, true};
+    const int32_t rowSize = static_cast<int32_t>(unscaled.size());
+
+    BaseVector *col = VectorHelper::CreateFlatVector(OMNI_DECIMAL64, rowSize);
+    auto *vec = static_cast<Vector<int64_t> *>(col);
+    for (int32_t i = 0; i < rowSize; ++i) {
+        if (nullRows[i]) {
+            col->SetNull(i);
+        } else {
+            vec->SetValue(i, unscaled[i]);
+            col->SetNotNull(i);
+        }
+    }
+    auto *batch = new VectorBatch(rowSize);
+    batch->Append(col);
+
+    std::vector<Expr *> absArgs = {new FieldExpr(0, decType)};
+    Expr *absExpr = new FuncExpr("abs", absArgs, decType);
+    Expr *negExpr = new UnaryExpr(omniruntime::expressions::Operator::NEG, absExpr, decType);
+    std::vector<Expr *> expArgs = {negExpr};
+    auto *expExpr = new FuncExpr("exp", expArgs, doubleType);
+
+    auto *context = new ExecutionContext();
+    context->SetResultRowSize(rowSize);
+    ExprEval e(batch, context);
+    e.Visit(*expExpr);
+    auto *result = e.GetResult();
+    ASSERT_NE(result, nullptr);
+    auto *resultVec = dynamic_cast<Vector<double> *>(result);
+    ASSERT_NE(resultVec, nullptr);
+
+    double factor = std::pow(10.0, static_cast<double>(scale));
+    for (int32_t i = 0; i < rowSize; ++i) {
+        if (nullRows[i]) {
+            EXPECT_TRUE(result->IsNull(i)) << "Expected NULL at row " << i;
+            continue;
+        }
+        ASSERT_FALSE(result->IsNull(i)) << "Unexpected NULL at row " << i;
+        double descaled = static_cast<double>(unscaled[i]) / factor;
+        ExpectDoubleEq("exp(-abs(decimal64))", i, resultVec->GetValue(i), std::exp(-std::abs(descaled)));
+    }
+
+    delete result;
+    delete batch;
+    delete expExpr;
+    delete context;
 }

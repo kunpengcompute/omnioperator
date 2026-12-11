@@ -511,8 +511,15 @@ void ExprEval::Visit(const UnaryExpr &e)
     if (e.vectorFunction == nullptr) {
         OMNI_THROW("Vectorization Error:", "Vector function not found for unary expression");
     }
-    auto result = VectorHelper::CreateFlatVector(e.dataType->GetId(), rowSize);
+    // Preallocate for in-place unary functions. Some implementations (SimpleFunction)
+    // ignore it and allocate their own result, overwriting this pointer; release the
+    // unused preallocation in that case, otherwise it leaks on every call.
+    BaseVector *preAllocated = VectorHelper::CreateFlatVector(e.dataType->GetId(), rowSize);
+    BaseVector *result = preAllocated;
     e.vectorFunction->Apply(inputValues_, e.dataType, result, context);
+    if (result != preAllocated) {
+        delete preAllocated;
+    }
     inputValues_.push(result);
 }
 
