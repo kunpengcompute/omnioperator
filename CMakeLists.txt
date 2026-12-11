@@ -112,6 +112,13 @@ if (TAPER)
     add_definitions(-DOMNI_USE_TAPER_JOIN)
 endif ()
 
+# OmniSubOperator micro-operator library integration (optional, off by default).
+option(OMNI_SUBOP_ENABLED "Enable OmniSubOperator micro-operators" OFF)
+message(STATUS "Option Enable OMNI_SUBOP: ${OMNI_SUBOP_ENABLED}")
+if (OMNI_SUBOP_ENABLED)
+    add_definitions(-DOMNI_SUBOP_ENABLED)
+endif ()
+
 #-ffast-math
 #-fopt-info-vec-optimized
 set(CMAKE_CXX_FLAGS_DEBUG "${DEBUG_COMPILE_LEVEL} ${SIMD_COMPILE_LEVEL} -fno-var-tracking-assignments -pipe -g -Wall -fPIC -fno-omit-frame-pointer -fno-common -fno-stack-protector -ftest-coverage -fprofile-arcs")

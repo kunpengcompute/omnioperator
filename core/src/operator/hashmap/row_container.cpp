@@ -13,6 +13,10 @@
 #include "util/debug.h"
 #include "operator/hashmap/vector_marshaller.h"
 
+#ifdef OMNI_SUBOP_ENABLED
+#include "adapters/omniruntime/ExtractStringsBatch.h"
+#endif
+
 #ifdef __ARM_FEATURE_SVE
 #include <arm_sve.h>
 #endif
@@ -345,6 +349,38 @@ void RowContainer::ExtractColumn(char** rows, int32_t totalRows, int32_t colIdx,
         case type::OMNI_CHAR:
         case type::OMNI_VARBINARY: {
             auto* vec = static_cast<Vector<LargeStringContainer<std::string_view>>*>(outputVector);
+#ifdef OMNI_SUBOP_ENABLED
+            // Batched extraction shared with velox through OmniSubOperator:
+            // the core pre-scans all rows, reserves the container string
+            // buffer once via GetBufferWithSpace and writes the offsets chain
+            // in order. Strings are resolved either from the row's
+            // StringViewStorage or through the TAPER VarcharResolver.
+            const int32_t subOpRc = omni::subop::omniruntime::ExtractStringsBatch(
+                reinterpret_cast<const char* const*>(rows),
+                totalRows,
+                colIdx,
+                offset,
+                nullByte,
+                static_cast<uint8_t>(nullMask),
+                vec,
+                varcharResolver,
+                0);
+            if (subOpRc == OMNI_SUBOP_OK) {
+                break;
+            }
+            // Runtime fallback to the built-in per-row path below. A failed
+            // micro-operator may have written part of the batch, including
+            // null bits. SetValue() does not clear a previously set null bit,
+            // so clear the batch's null state before rebuilding it; the loop
+            // below then rewrites every value slot / offsets chain and sets
+            // nulls for exactly the rows that are null in the row container.
+            // SetNullFlag(false) makes HasNull() recompute the cached flag
+            // from the rebuilt bitmap (it stays true if real nulls remain).
+            vec->SetNullFlag(false);
+            vec->SetNulls(0, false, totalRows);
+            LogWarn("OmniSubOperator strings_batch failed (rc=%d), fall back to built-in extraction",
+                subOpRc);
+#endif // OMNI_SUBOP_ENABLED
             for (int32_t i = 0; i < totalRows; ++i) {
                 if (LIKELY(i + PrefetchHelper::kPrefetchDistance < totalRows &&
                            rows[i + PrefetchHelper::kPrefetchDistance] != nullptr)) {

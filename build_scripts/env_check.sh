@@ -33,6 +33,7 @@ print_help() {
     --exclude-test                     = Exclude Test Source
     --enable-sveht                     = Enable SVE vectorized hash tables
     --enable-taper                     = Enable taper hash table
+    --enable-subop                     = Enable omni subop
   "
 }
 

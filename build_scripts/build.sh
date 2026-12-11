@@ -89,6 +89,9 @@ else
       elif [ "$i" == '--enable-taper' ]; then
           echo "-- ENABLE TAPER"
           OPTIONS+=" -DTAPER=ON"
+      elif [ "$i" == '--enable-subop' ]; then
+          echo "-- ENABLE OMNI_SUBOP"
+          OPTIONS+=" -DOMNI_SUBOP_ENABLED=ON"
       else
           exit_with_message_and_print_help "ERROR: Invalid option: $i"
       fi

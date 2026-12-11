@@ -45,6 +45,15 @@ public:
     /** Reset internal offsets so that the next SetValue(0, ...) starts from offset 0. Used when reusing vector for spill. */
     void ResetForReuse(int32_t rowCount);
 
+    /**
+     * Set the last written offset slot.
+     * Batch writers that update `offsets` directly (e.g. the OmniSubOperator
+     * strings-batch micro-operator adapter) must call this with their last
+     * result index so later FillSlots() calls from SetValue/SetNull see a
+     * consistent cursor and do not overwrite the written offsets chain.
+     */
+    void SetLastOffsetPosition(int32_t index) { lastOffsetPosition = index; }
+
 private:
     char *GetBufferWithSpace(uint32_t needCapacityInBytes);
 

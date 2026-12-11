@@ -30,6 +30,10 @@ file(GLOB HASH_LIMIT_SRC ${CMAKE_CURRENT_LIST_DIR}/hashmap/*.cpp
                          ${CMAKE_CURRENT_LIST_DIR}/limit/*.cpp)
 add_library(op_hashlimit_obj OBJECT ${HASH_LIMIT_SRC})
 
+if (OMNI_SUBOP_ENABLED)
+    target_link_libraries(op_hashlimit_obj PRIVATE omni_subop)
+endif ()
+
 # misc: operator root + remaining sub-modules
 file(GLOB MISC_SRC ${CMAKE_CURRENT_LIST_DIR}/*.cpp
                    ${CMAKE_CURRENT_LIST_DIR}/config/*.cpp
