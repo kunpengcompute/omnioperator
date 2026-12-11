@@ -15,6 +15,8 @@
 #include "operator/omni_id_type_vector_traits.h"
 #include "operator/execution_context.h"
 #include "operator/filter/filter_and_project.h"
+#include "util/spark_floating_point.h"
+#include "vector/vector_helper.h"
 
 namespace omniruntime {
 namespace op {
@@ -181,12 +183,14 @@ public:
                 return CompareValue<bool, true, true, true>(leftVec, pos, rightVec, pos);
             case OMNI_INT:
             case OMNI_DATE32:
+            case OMNI_INTERVAL_MONTHS:
                 return CompareValue<int32_t, true, true, true>(leftVec, pos, rightVec, pos);
             case OMNI_SHORT:
                 return CompareValue<int16_t, true, true, true>(leftVec, pos, rightVec, pos);
             case OMNI_LONG:
             case OMNI_TIMESTAMP:
             case OMNI_DECIMAL64:
+            case OMNI_INTERVAL_DAY_TIME:
                 return CompareValue<int64_t, true, true, true>(leftVec, pos, rightVec, pos);
             case OMNI_DOUBLE:
                 return CompareValue<double, true, true, true>(leftVec, pos, rightVec, pos);
@@ -221,12 +225,14 @@ public:
                 return CompareValue<bool, true, true, true>(leftVec, leftPos, rightVec, rightPos);
             case OMNI_INT:
             case OMNI_DATE32:
+            case OMNI_INTERVAL_MONTHS:
                 return CompareValue<int32_t, true, true, true>(leftVec, leftPos, rightVec, rightPos);
             case OMNI_SHORT:
                 return CompareValue<int16_t, true, true, true>(leftVec, leftPos, rightVec, rightPos);
             case OMNI_LONG:
             case OMNI_TIMESTAMP:
             case OMNI_DECIMAL64:
+            case OMNI_INTERVAL_DAY_TIME:
                 return CompareValue<int64_t, true, true, true>(leftVec, leftPos, rightVec, rightPos);
             case OMNI_DOUBLE:
                 return CompareValue<double, true, true, true>(leftVec, leftPos, rightVec, rightPos);
@@ -431,6 +437,10 @@ public:
                     result = COMPARE_STATUS_LESS_THAN;
                 }
             }
+        } else if constexpr (std::is_floating_point_v<T>) {
+            constexpr auto typeId = std::is_same_v<T, float> ? type::OMNI_FLOAT : type::OMNI_DOUBLE;
+            result = CompareSparkFloatingPoint(vec::VectorHelper::GetFlatValue<typeId>(leftVector, leftPosition),
+                vec::VectorHelper::GetFlatValue<typeId>(rightVector, rightPosition));
         } else {
             T left;
             T right;
@@ -540,14 +550,18 @@ public:
         if constexpr (NeedCompareNull) {
             bool isNullLeft = leftVector->IsNull(leftPosition);
             bool isNullRight = rightVector->IsNull(rightPosition);
-            auto nullResult = CompareNull<IsAscending, IsNullsFirst>(isNullLeft, isNullRight);
+            auto nullResult = CompareNull<true, IsNullsFirst>(isNullLeft, isNullRight);
             if (nullResult != COMPARE_STATUS_OTHER) {
                 return nullResult;
             }
         }
 
         int32_t result = 0;
-        if constexpr (std::is_same_v<T, std::string_view>) {
+        if constexpr (std::is_same_v<T, type::ArrayType>) {
+            result = CompareArrayValue(leftVector, leftPosition, rightVector, rightPosition);
+        } else if constexpr (std::is_same_v<T, type::RowType>) {
+            result = CompareStructValue(leftVector, leftPosition, rightVector, rightPosition);
+        } else if constexpr (std::is_same_v<T, std::string_view>) {
             std::string_view leftValue = reinterpret_cast<VarcharVector *>(leftVector)->GetValue(leftPosition);
             std::string_view rightValue = reinterpret_cast<VarcharVector *>(rightVector)->GetValue(rightPosition);
             auto leftLength = leftValue.length();
@@ -563,8 +577,12 @@ public:
         } else {
             T left = static_cast<omniruntime::vec::Vector<T> *>(leftVector)->GetValue(leftPosition);
             T right = static_cast<omniruntime::vec::Vector<T> *>(rightVector)->GetValue(rightPosition);
-            result = left > right ? COMPARE_STATUS_GREATER_THAN :
-                (left < right ? COMPARE_STATUS_LESS_THAN : COMPARE_STATUS_EQUAL);
+            if constexpr (std::is_floating_point_v<T>) {
+                result = CompareSparkFloatingPoint(left, right);
+            } else {
+                result = left > right ? COMPARE_STATUS_GREATER_THAN :
+                    (left < right ? COMPARE_STATUS_LESS_THAN : COMPARE_STATUS_EQUAL);
+            }
         }
         if constexpr (IsAscending) {
             return result;

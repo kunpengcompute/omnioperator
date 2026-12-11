@@ -112,12 +112,7 @@ ErrorCode Spiller::Spill(PagesIndex *pagesIndex, bool canInplaceSort, bool canRa
         auto spillVecBatchPtr = spillVecBatch.get();
         pagesIndex->SetSpillVecBatch(spillVecBatchPtr, outputCols, totalRowOffset, canInplaceSort, canRadixSort);
         auto vecBatchSize = CollectVecBatchSize(spillVecBatchPtr);
-        if (isSpillCompressEnabled) {
-            if (writer->getTotalCompressBytes() + vecBatchSize> UINT64_MAX) {
-                spillFiles.emplace_back(writer->GetSpillFileInfo());
-                return ErrorCode::EXCEED_SPILL_THRESHOLD;
-            }
-        } else if (spillTracker->CheckIfExceedAndReserve(vecBatchSize)) {
+        if (spillTracker->CheckIfExceedAndReserve(vecBatchSize)) {
             spillFiles.emplace_back(writer->GetSpillFileInfo());
             return ErrorCode::EXCEED_SPILL_THRESHOLD;
         }
@@ -168,12 +163,14 @@ uint64_t Spiller::CollectComplexVectorSize(const DataTypePtr& dataType, vec::Bas
         return CollectVectorSize<bool>(vector);
     case OMNI_INT:
     case OMNI_DATE32:
+    case OMNI_INTERVAL_MONTHS:
         return CollectVectorSize<int32_t>(vector);
     case OMNI_SHORT:
         return CollectVectorSize<int16_t>(vector);
     case OMNI_LONG:
     case OMNI_DECIMAL64:
     case OMNI_TIMESTAMP:
+    case OMNI_INTERVAL_DAY_TIME:
         return CollectVectorSize<int64_t>(vector);
     case OMNI_DOUBLE:
         return CollectVectorSize<double>(vector);
@@ -524,6 +521,7 @@ ErrorCode SpillWriter::WriteComplexVectorToBuffer(const DataTypePtr &dataType, v
             break;
         case OMNI_INT:
         case OMNI_DATE32:
+        case OMNI_INTERVAL_MONTHS:
             result = WriteVectorToBuffer<int32_t>(vector, rowCount, writeOffset);
             break;
         case OMNI_SHORT:
@@ -532,6 +530,7 @@ ErrorCode SpillWriter::WriteComplexVectorToBuffer(const DataTypePtr &dataType, v
         case OMNI_LONG:
         case OMNI_DECIMAL64:
         case OMNI_TIMESTAMP:
+        case OMNI_INTERVAL_DAY_TIME:
             result = WriteVectorToBuffer<int64_t>(vector, rowCount, writeOffset);
             break;
         case OMNI_DOUBLE:
@@ -798,6 +797,7 @@ ErrorCode SpillWriter::WriteComplexVector(const DataTypePtr &dataType, omnirunti
         break;
     case OMNI_INT:
     case OMNI_DATE32:
+    case OMNI_INTERVAL_MONTHS:
         result = WriteVector<int32_t>(vector, rowCount);
         break;
     case OMNI_SHORT:
@@ -806,6 +806,7 @@ ErrorCode SpillWriter::WriteComplexVector(const DataTypePtr &dataType, omnirunti
     case OMNI_LONG:
     case OMNI_DECIMAL64:
     case OMNI_TIMESTAMP:
+    case OMNI_INTERVAL_DAY_TIME:
         result = WriteVector<int64_t>(vector, rowCount);
         break;
     case OMNI_DOUBLE:

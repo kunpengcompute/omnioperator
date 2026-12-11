@@ -41,6 +41,8 @@ using VectorComparator = const bool (*)(BaseVector &baseVector, int32_t rowIdx, 
 
 template <type::DataTypeId id> char *DeserializeFromPointer(BaseVector *baseVector, int32_t rowIdx, const char *&begin);
 
+VectorSerializer GetSparkPartitionKeySerializer(DataTypeId typeId);
+
 extern std::vector<VectorSerializer> vectorSerializerCenter;
 extern std::vector<VectorSerializer> dicVectorSerializerCenter;
 extern std::vector<VectorComparator> dicVectorComparatorCenter;

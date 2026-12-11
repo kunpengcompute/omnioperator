@@ -260,13 +260,7 @@ private:
 template <typename RAW_DATA_TYPE>
 class ConstVector final : public BaseVector {
 public:
-    ConstVector(RAW_DATA_TYPE value, DataTypeId dataTypeId): value(value)
-    {
-        this->dataTypeId = dataTypeId;
-        this->encoding = OMNI_ENCODING_CONST;
-        this->nullsBuffer = std::make_shared<NullsBuffer>(1, nullptr, 0);
-        MakeOwnedCopy();
-    }
+    ConstVector(RAW_DATA_TYPE value, DataTypeId dataTypeId) : ConstVector(value, dataTypeId, 1) {}
 
     ConstVector(RAW_DATA_TYPE value, DataTypeId dataTypeId, int32_t size)
         : BaseVector(size, OMNI_ENCODING_CONST, dataTypeId), value(value)

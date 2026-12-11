@@ -914,7 +914,15 @@ BaseVector *VectorHelper::SliceVector(BaseVector *vector, int positionOffset, in
         return SliceDictionaryVector(vector, positionOffset, length);
     }
     if (encoding == OMNI_ENCODING_CONST) {
-        return SliceConstVector(vector, length);
+        auto *slice = SliceConstVector(vector, length);
+        // A sized constant shares the value, but not necessarily the null flag.
+        if (vector->GetSize() > 1 && vector->HasNull() && positionOffset >= 0 &&
+            length > 0 && length <= vector->GetSize() - positionOffset) {
+            auto *nulls = slice->GetNullsBuffer()->GetNulls();
+            BitUtil::CopyBits(vector->GetNullsBuffer()->GetNulls(), positionOffset, nulls, 0, length);
+            slice->SetNullFlag(BitUtil::HasBitSet(nulls, 0, length));
+        }
+        return slice;
     }
     if (encoding == OMNI_ENCODING_CONTAINER) {
         auto containerVector = reinterpret_cast<ContainerVector *>(vector);

@@ -145,12 +145,12 @@ void CheckHasEnoughDiskSpace(const char *spillPathChars, SpillConfig &spillConfi
 
     auto availableDiskSize =
         static_cast<uint64_t>(static_cast<double>(diskInfo.f_bavail * diskInfo.f_bsize) * DEFAULT_AVAILABLE_THRESHOLD);
-    auto maxSpillBytes = spillConfig.GetMaxSpillBytes();
-    if (availableDiskSize < maxSpillBytes) {
+    auto diskReserveBytes = spillConfig.GetDiskReserveBytes();
+    if (availableDiskSize < diskReserveBytes) {
         std::string message = GetErrorMessage(ErrorCode::DISK_SPACE_NOT_ENOUGH) +
             "The available size of the disk where the spill directory " + spillPathChars +
             " located:" + std::to_string(availableDiskSize / GB_UNIT) +
-            "GB and the max spill size:" + std::to_string(maxSpillBytes / GB_UNIT) + "GB.";
+            "GB and the required disk reserve:" + std::to_string(diskReserveBytes / GB_UNIT) + "GB.";
         throw exception::OmniException(GetErrorCode(ErrorCode::DISK_SPACE_NOT_ENOUGH), message);
     }
 }

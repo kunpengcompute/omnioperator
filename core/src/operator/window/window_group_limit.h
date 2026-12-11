@@ -22,6 +22,11 @@ using SetValueFunc = void (*)(vec::BaseVector *inputVec, int32_t inputPos, vec::
     int32_t outputPos);
 using VarcharVector = Vector<LargeStringContainer<std::string_view>>;
 
+struct WindowGroupLimitRow {
+    vec::VectorBatch *batch;
+    int32_t index;
+};
+
 class LimitPartitionValue {
 public:
     explicit LimitPartitionValue(int32_t vecBatchCount) : nextIndex(0), maxCapacity(2L * vecBatchCount)
@@ -38,10 +43,18 @@ public:
         }
     }
     ~LimitPartitionValue() = default;
+
+    int64_t RowCount(bool denseRank) const
+    {
+        return denseRank ? denseRankRowCount : nextIndex;
+    }
+
     int32_t nextIndex;
     int32_t maxCapacity;
     std::vector<VectorBatch *> vecBatches;
     std::vector<int32_t> rowIndexes;
+    std::vector<std::vector<WindowGroupLimitRow>> denseRankGroups;
+    int64_t denseRankRowCount = 0;
 };
 
 class WindowGroupLimitPartitionHash {
@@ -76,6 +89,9 @@ private:
     void InsertNewPartition(StringRef &key, vec::VectorBatch *inputVecBatch, int32_t inputRowIdx);
 
     void InsertNewValue(LimitPartitionValue &value, vec::VectorBatch *inputVecBatch,
+        vec::BaseVector **sortVectors, int32_t inputRowIdx);
+
+    void UpdatePartitionValueDenseRank(LimitPartitionValue &value, vec::VectorBatch *inputVecBatch,
         vec::BaseVector **sortVectors, int32_t inputRowIdx);
 
     void UpdatePartitionValueOptimizeRank(LimitPartitionValue &value, vec::VectorBatch *inputVecBatch,
@@ -192,8 +208,12 @@ private:
     std::vector<CreateVectorFunc> createVectorFuncs;
     std::vector<SetValueFunc> setOutputValueFuncs; // this is for construct output from partitionMap
     int32_t maxRowCount = 0;
-    std::unordered_map<type::StringRef, LimitPartitionValue *, WindowGroupLimitPartitionHash>::iterator
-        currentIter;
+    // Preserve the partition order of sorted input when writing output batches.
+    std::vector<LimitPartitionValue *> partitionOrder;
+    size_t currentPartition = 0;
+    int64_t currentRow = 0;
+    size_t currentDenseRankGroup = 0;
+    size_t currentDenseRankGroupRow = 0;
     std::vector<vec::VectorBatch *> inputs;
     bool useOptimizedPath = false; 
 };
