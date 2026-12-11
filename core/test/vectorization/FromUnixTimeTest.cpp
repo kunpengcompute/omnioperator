@@ -171,6 +171,32 @@ TEST(FromUnixTimeTest, BasicWithDefaultFormat) {
     delete resultVec;
 }
 
+TEST(FromUnixTimeTest, PreservesTheEnclosingExpressionsOperand)
+{
+    auto signature = std::make_shared<FunctionSignature>("flink_from_unixtime",
+        std::vector<DataTypeId>{OMNI_LONG, OMNI_VARCHAR, OMNI_VARCHAR}, OMNI_VARCHAR);
+    auto function = VectorFunction::Find(signature);
+    ASSERT_NE(function, nullptr);
+
+    auto *sibling = new ConstVector<bool>(true, OMNI_BOOLEAN, 1);
+    std::stack<BaseVector *> args;
+    args.push(sibling);
+    args.push(new ConstVector<int64_t>(0, OMNI_LONG, 1));
+    args.push(new ConstVector<std::string_view>("yyyy-MM-dd HH:mm:ss", OMNI_VARCHAR, 1));
+    args.push(new ConstVector<std::string_view>("Asia/Shanghai", OMNI_VARCHAR, 1));
+
+    ExecutionContext context;
+    context.SetResultRowSize(1);
+    BaseVector *result = nullptr;
+    function->Apply(args, std::make_shared<DataType>(OMNI_VARCHAR), result, &context);
+
+    ASSERT_EQ(args.size(), 1);
+    EXPECT_EQ(args.top(), sibling);
+    FromUnixTimeTestHelper::ValidateResult(result, {"1970-01-01 08:00:00"}, {false}, 1);
+    delete args.top();
+    delete result;
+}
+
 // Test: from_unixtime with date-only format
 TEST(FromUnixTimeTest, DateOnlyFormat) {
     std::vector<int64_t> unixSeconds = {0, 100};

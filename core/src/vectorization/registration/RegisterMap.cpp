@@ -40,6 +40,8 @@ void RegisterMapFunctions(const std::string &prefix)
         std::make_shared<MapEntriesFunction>());
     VectorFunction::RegisterVectorFunction("str_to_map", {OMNI_VARCHAR, OMNI_VARCHAR, OMNI_VARCHAR}, OMNI_MAP,
         std::make_shared<StrToMapFunction>());
+    VectorFunction::RegisterVectorFunction(prefix + "flink_str_to_map",
+        {OMNI_VARCHAR, OMNI_VARCHAR, OMNI_VARCHAR}, OMNI_MAP, std::make_shared<FlinkStrToMapFunction>());
 
     auto mapFactory = [](const std::string&, const std::vector<DataTypeId>&,
                          const config::QueryConfig&) -> std::shared_ptr<VectorFunction> {

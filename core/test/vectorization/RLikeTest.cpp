@@ -67,8 +67,9 @@ public:
         return vec;
     }
 
-    static void ExecuteRLike(BaseVector* strVec, BaseVector* patternVec, BaseVector*& result) {
-        auto signature = std::make_shared<FunctionSignature>("RLike",
+    static void ExecuteRLike(BaseVector* strVec, BaseVector* patternVec, BaseVector*& result,
+                             const std::string &name = "RLike") {
+        auto signature = std::make_shared<FunctionSignature>(name,
             std::vector<DataTypeId>{OMNI_VARCHAR, OMNI_VARCHAR}, OMNI_BOOLEAN);
         auto function = VectorFunction::Find(signature);
         ASSERT_NE(function, nullptr) << "RLike function not found for signature";
@@ -296,4 +297,24 @@ TEST(RLikeTest, RLikeQuantifierPattern) {
     RLikeFunctionTestHelper::ValidateBooleanResult(resultVec, expected, strValues.size());
 
     delete resultVec;
+}
+TEST(RLikeTest, FlinkRegexpReturnsFalseForEmptyOrInvalidPatterns)
+{
+    auto *strings = RLikeFunctionTestHelper::CreateStringVector({"ab", "ab", "ab", "ab", "ab", "{}", "{}", "aa"});
+    auto *patterns = RLikeFunctionTestHelper::CreateStringVector(
+        {"[", "[", "", "(?<=a)b", "b", "{}", R"(\{\})", "a{2}"});
+    patterns->SetNull(4);
+    BaseVector *result = nullptr;
+    RLikeFunctionTestHelper::ExecuteRLike(strings, patterns, result, "flink_regexp");
+    std::unique_ptr<BaseVector> owner(result);
+    ASSERT_NE(result, nullptr);
+    auto *values = static_cast<Vector<bool> *>(result);
+    for (int row = 0; row < 8; ++row) {
+        if (row == 4) {
+            EXPECT_TRUE(values->IsNull(row));
+        } else {
+            EXPECT_FALSE(values->IsNull(row));
+            EXPECT_EQ(values->GetValue(row), row == 3 || row >= 6);
+        }
+    }
 }

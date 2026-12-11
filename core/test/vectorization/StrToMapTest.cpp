@@ -26,7 +26,8 @@ public:
         const std::vector<std::string> &inputStrs,
         const std::string &entryDelimiter,
         const std::string &kvDelimiter,
-        const std::vector<std::vector<std::pair<std::string, std::optional<std::string>>>> &expected)
+        const std::vector<std::vector<std::pair<std::string, std::optional<std::string>>>> &expected,
+        const std::string &name = "str_to_map")
     {
         int32_t rowSize = static_cast<int32_t>(inputStrs.size());
 
@@ -43,7 +44,7 @@ public:
         std::unique_ptr<ConstVector<std::string_view>> kvDelimVec(
             new ConstVector<std::string_view>(std::string_view(kvDelimiter), OMNI_VARCHAR, rowSize));
 
-        auto signature = std::make_shared<codegen::FunctionSignature>("str_to_map",
+        auto signature = std::make_shared<codegen::FunctionSignature>(name,
             std::vector<DataTypeId>{OMNI_VARCHAR, OMNI_VARCHAR, OMNI_VARCHAR},
             OMNI_MAP);
         auto function = VectorFunction::Find(signature);
@@ -217,4 +218,12 @@ TEST(StrToMapTest, LongKvDelimiterThrows)
             ",", "::",
             {{{"a", "1"}, {"b", "2"}}}),
         omniruntime::exception::OmniException);
+}
+
+TEST(StrToMapTest, FlinkStrToMapKeepsTheLastValue)
+{
+    StrToMapTestHelper::ExecuteAndValidate(
+        {"k=1,k=2,,s=3,", "k=1,k", "k,k=", "", ",,"}, ",", "=",
+        {{{"k", "2"}, {"", std::nullopt}, {"s", "3"}}, {{"k", std::nullopt}}, {{"k", ""}}, {}, {}},
+        "flink_str_to_map");
 }

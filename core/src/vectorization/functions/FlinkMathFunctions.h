@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <string>
 
+#include "type/decimal_operations.h"
 #include "util/compiler_util.h"
 #include "util/omni_exception.h"
 #include "vectorization/Status.h"
@@ -46,6 +47,21 @@ struct FlinkDegreesFunction {
     {
         result = FlinkDegrees(radians);
         return Status::OK();
+    }
+};
+
+template <typename T>
+struct FlinkDecimalToDoubleFunction {
+    void call(double &result, int64_t value, int32_t scale)
+    {
+        // Flink DecimalDataUtils.doubleValue divides the compact unscaled value after conversion.
+        result = static_cast<double>(value) / std::pow(10.0, scale);
+    }
+
+    void call(double &result, const type::Decimal128 &value, int32_t scale)
+    {
+        // The non-compact path converts the scaled decimal directly, avoiding double rounding.
+        result = static_cast<double>(type::Decimal128Wrapper<>(value).SetScale(scale));
     }
 };
 
