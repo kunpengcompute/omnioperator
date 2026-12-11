@@ -18,10 +18,13 @@
 
 #include <vector>
 #include "gtest/gtest.h"
+#include "reader/orc/OrcRowGroupRange.h"
 #include "reader/orc/RegionCoalescer.h"
 
 using omniruntime::reader::IoRegion;
 using omniruntime::reader::coalesceRegions;
+using omniruntime::reader::appendRowGroupRegions;
+using omniruntime::reader::rowGroupEndPadding;
 
 namespace {
 constexpr uint64_t KB = 1024;
@@ -126,6 +129,30 @@ TEST(RegionCoalescer, ChainThenBreak)
 {
     auto merged = coalesceRegions({{0, 100}, {150, 100}, {300, 100}, {100000, 100}}, 512, 128 * MB);
     ExpectRegions(merged, {{0, 400}, {100000, 100}});
+}
+
+TEST(OrcRowGroupRange, SkipsUnselectedPrefixAndGap)
+{
+    const std::vector<uint64_t> offsets{0, 100, 200, 300, 400};
+    std::vector<IoRegion> regions;
+    appendRowGroupRegions(regions, {1000, 500}, {{1, 2}, {4, 5}}, 5, 10,
+                          [&](int group) { return offsets.at(group); });
+    ExpectRegions(regions, {{1100, 110}, {1400, 100}});
+}
+
+TEST(OrcRowGroupRange, ReadsSharedCompressionBlocksOnce)
+{
+    const std::vector<uint64_t> offsets{0, 0, 64 * KB, 64 * KB, 192 * KB};
+    std::vector<IoRegion> regions;
+    appendRowGroupRegions(regions, {0, 256 * KB}, {{0, 1}, {2, 3}, {4, 5}}, 5,
+                          rowGroupEndPadding(true, 64 * KB), [&](int group) { return offsets.at(group); });
+    ExpectRegions(regions, {{0, 128 * KB + 6}, {128 * KB + 6, 64 * KB}, {192 * KB + 6, 64 * KB - 6}});
+}
+
+TEST(OrcRowGroupRange, MissingCompressionBlockSize)
+{
+    EXPECT_EQ(rowGroupEndPadding(true, 0), 0);
+    EXPECT_GT(rowGroupEndPadding(false, 0), 0);
 }
 
 // Reaching exactly maxBytes is allowed; one byte more starts a new block.

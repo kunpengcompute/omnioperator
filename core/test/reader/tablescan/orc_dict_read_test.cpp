@@ -77,7 +77,7 @@ protected:
     // Helper: write a single STRING/VARCHAR/CHAR column ORC file
     void WriteStringOrcFile(const std::vector<std::string>& data,
                             const std::vector<bool>& isNulls,
-                            std::unique_ptr<orc::Type> colType)
+                            std::unique_ptr<orc::Type> colType, double dictionaryThreshold = 1.0)
     {
         int numRows = static_cast<int>(data.size());
 
@@ -90,7 +90,7 @@ protected:
         options.setMemoryPool(orc::getDefaultPool());
         options.setStripeSize(67108864);
         options.setTimezoneName("GMT");
-        options.setDictionaryKeySizeThreshold(1.0);
+        options.setDictionaryKeySizeThreshold(dictionaryThreshold);
         std::unique_ptr<OmniWriter> writer = createOmniWriter(*schema, outStream.get(), options);
 
         auto valVec = std::make_unique<OmniStringVector>(numRows);
@@ -115,6 +115,27 @@ protected:
         writer->close();
     }
 };
+
+TEST_F(DictReadTest, ReadDirectStringsWithNullAndEmptyValues)
+{
+    const std::vector<std::string> expected = {std::string(256 * 1024, 'a'), "", "ignored",
+        std::string(256 * 1024, 'b'), "end"};
+    const std::vector<bool> isNull = {false, false, true, false, false};
+    WriteStringOrcFile(expected, isNull, orc::createPrimitiveType(orc::TypeKind::STRING), 0.0);
+
+    const int numRows = static_cast<int>(expected.size());
+    ScanFile(numRows, nullptr);
+    ASSERT_EQ(readBatch.size(), 1);
+    auto* vector = dynamic_cast<OmniStringVector*>(readBatch[0]);
+    ASSERT_NE(vector, nullptr);
+    ASSERT_EQ(vector->GetSize(), numRows);
+    for (int i = 0; i < numRows; ++i) {
+        ASSERT_EQ(vector->IsNull(i), isNull[i]);
+        if (!isNull[i]) {
+            ASSERT_EQ(vector->GetValue(i), std::string_view(expected[i]));
+        }
+    }
+}
 
 TEST_F(DictReadTest, ReadStringAsDictVector)
 {

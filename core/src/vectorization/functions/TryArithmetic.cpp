@@ -360,7 +360,8 @@ BinaryArithmeticFunction::BinaryArithmeticFunction(ArithmeticOp operation, Arith
 void BinaryArithmeticFunction::Apply(std::stack<BaseVector *> &args, const DataTypePtr &outputType,
     BaseVector *&result, ExecutionContext *context) const
 {
-    OMNI_CHECK(args.size() == 2, "Binary arithmetic requires exactly two arguments");
+    // Earlier arguments of the parent expression may still be on the stack.
+    OMNI_CHECK(args.size() >= 2, "Binary arithmetic requires two arguments");
     OMNI_CHECK(outputType != nullptr && *outputType == *resultType_,
         "Binary arithmetic output type does not match expression result type");
     std::unique_ptr<BaseVector> right(args.top());

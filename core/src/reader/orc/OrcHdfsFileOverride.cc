@@ -18,6 +18,7 @@
 
 #include "OrcFileOverride.hh"
 #include <sys/types.h>
+#include <algorithm>
 #include <cstring>
 #include <memory>
 #include <new>
@@ -102,6 +103,19 @@ class HdfsFileInputStreamOverride : public PrefetchableInputStream {
                 }
                 cache_.push_back(CacheSeg{r.offset, r.length, std::move(buffer)});
             }
+        }
+
+        uint64_t readSize(uint64_t offset, uint64_t length) const override {
+            for (const auto &segment : cache_) {
+                if (offset < segment.offset) {
+                    return std::min(length, segment.offset - offset);
+                }
+                const auto end = segment.offset + segment.length;
+                if (offset < end) {
+                    return std::min(length, end - offset);
+                }
+            }
+            return length;
         }
 
         /**

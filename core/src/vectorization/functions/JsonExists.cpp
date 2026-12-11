@@ -9,7 +9,9 @@
 
 #include <algorithm>
 #include <cctype>
-#include <charconv>
+#include <cerrno>
+#include <cstdlib>
+#include <limits>
 #include <cstring>
 #include <memory>
 
@@ -400,15 +402,13 @@ JsonPathResult JsonExistsFunction::PathExists(const rapidjson::Value &doc, const
                     return JsonPathResult::NOT_FOUND;
                 }
 
-                int index = 0;
-                auto fcRes = std::from_chars(indexStr.data(), indexStr.data() + indexStr.size(), index);
-                if (fcRes.ec != std::errc() || fcRes.ptr != indexStr.data() + indexStr.size()) {
+                errno = 0;
+                const long index = std::strtol(indexStr.c_str(), nullptr, 10);
+                if (errno == ERANGE || index < 0 || index > std::numeric_limits<int>::max() ||
+                    static_cast<size_t>(index) >= currentValue->Size()) {
                     return JsonPathResult::NOT_FOUND;
                 }
-                if (index < 0 || static_cast<size_t>(index) >= currentValue->Size()) {
-                    return JsonPathResult::NOT_FOUND;
-                }
-                currentValue = &(*currentValue)[index];
+                currentValue = &(*currentValue)[static_cast<int>(index)];
             } else {
                 if (!currentValue->IsObject()) {
                     return JsonPathResult::NOT_FOUND;

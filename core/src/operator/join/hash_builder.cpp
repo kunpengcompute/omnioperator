@@ -42,6 +42,7 @@ HashBuilderOperatorFactory::HashBuilderOperatorFactory(JoinType joinType, BuildS
     if (operatorCount <= 0 || operatorCount > 10000) {
         throw OmniException("OPERATOR_RUNTIME_ERROR", "operatorCount is not in the acceptable range [1, 10000].");
     }
+#ifdef __ARM_FEATURE_SVE
     if (enableSveJoin && joinType == OMNI_JOIN_TYPE_INNER && operatorCount == 1 && buildHashColsCount == 1 &&
         (buildTypes.GetIds()[buildHashCols[0]] == OMNI_INT ||
          buildTypes.GetIds()[buildHashCols[0]] == OMNI_DATE32)) {
@@ -49,6 +50,9 @@ HashBuilderOperatorFactory::HashBuilderOperatorFactory(JoinType joinType, BuildS
             false, true);
         return;
     }
+#else
+    (void)enableSveJoin;
+#endif
     if (joinType == OMNI_JOIN_TYPE_FULL || (joinType == OMNI_JOIN_TYPE_LEFT && buildSide == OMNI_BUILD_LEFT)
         || (joinType == OMNI_JOIN_TYPE_RIGHT && buildSide == OMNI_BUILD_RIGHT)) {
         if (enableTaper) {

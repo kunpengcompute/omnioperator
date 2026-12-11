@@ -9,7 +9,9 @@
 #include "vector/vector_helper.h"
 #include "simd/simd.h"
 #include <cstdio>
+#ifdef __ARM_FEATURE_SVE
 #include "simd/sve.h"
+#endif
 #include "vector/unsafe_vector.h"
 #include "type/string_ref.h"
 #include "hash_builder.h"
@@ -1432,6 +1434,7 @@ template <bool hasJoinFilter, bool singleHT> void LookupJoinOperator::ProbeBatch
             using KeyType = decltype(arg.keyType);
             KeyType cacheKeyValue;
             if constexpr (singleHT && std::remove_reference<decltype(arg)>::type::IS_SIMPLE_KEY) {
+#ifdef __ARM_FEATURE_SVE
                 if constexpr (std::is_same_v<KeyType, int32_t> || std::is_same_v<KeyType, uint32_t>) {
                     if (arg.IsSve32HashTable(partition)) {
                         const int32_t numProbeRows = inputRowCount - curProbePosition;
@@ -1595,6 +1598,7 @@ template <bool hasJoinFilter, bool singleHT> void LookupJoinOperator::ProbeBatch
                         return;
                     }
                 }
+#endif
                 if (probeSimd) {
                     if (probeHashColumns[0]->HasNull()) {
                         ArrayJoinProbeSIMDNeon<decltype(arg), hasJoinFilter, OMNI_JOIN_TYPE_INNER, true>(

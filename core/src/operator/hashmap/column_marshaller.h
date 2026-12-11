@@ -2856,7 +2856,7 @@ public:
                         uint8_t rowLenSize = *varcharSrc;
                         int32_t len = 0;
                         memcpy(&len, varcharSrc + 1, rowLenSize);
-                        std::string_view segVal(varcharSrc + 1 + rowLenSize, len);
+                        std::string_view segVal(reinterpret_cast<const char *>(varcharSrc + 1 + rowLenSize), len);
 
                         const uint8_t* rowData = reinterpret_cast<const uint8_t*>(
                                 *reinterpret_cast<char**>(rowContainerRow + slotOff));
@@ -2888,7 +2888,7 @@ public:
                     uint8_t rowLenSize = *current;
                     int32_t len = 0;
                     memcpy(&len, current + 1, rowLenSize);
-                    std::string_view segVal(current + 1 + rowLenSize, len);
+                    std::string_view segVal(reinterpret_cast<const char *>(current + 1 + rowLenSize), len);
 
                     const uint8_t* rowData;
                     rowData = reinterpret_cast<const uint8_t*>(

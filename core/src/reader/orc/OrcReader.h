@@ -20,6 +20,8 @@ using omniruntime::type::RowType;
 
 namespace omniruntime::reader {
 
+class PrefetchableInputStream;
+
 class OrcRowReader : public omniruntime::reader::RowReader, public ::orc::RowReaderImpl {
 public:
     OrcRowReader() = default;
@@ -50,8 +52,7 @@ public:
     void StartNextStripe();
 
 private:
-    // Prefetch the current stripe's selected streams as coalesced reads before loadStripeIndex().
-    void PrefetchSelectedStreams();
+    bool PrefetchSelectedStreams(PrefetchableInputStream &input);
 
     std::shared_ptr <FileContents> contents_;
     std::vector<BaseVector *> *batch;

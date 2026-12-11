@@ -38,6 +38,7 @@ namespace omniruntime::reader {
     public:
         // Best-effort: regions that fail to load are skipped.
         virtual void prefetchRegions(const std::vector<IoRegion> &regions) = 0;
+        virtual uint64_t readSize(uint64_t offset, uint64_t length) const = 0;
     };
 
     /**

@@ -9,7 +9,9 @@
 #include <stdexcept>
 #include <vector>
 
+#ifdef __ARM_FEATURE_SVE
 #include <arm_sve.h>
+#endif
 
 #include "operator/hashmap/base_hash_map.h"
 
@@ -44,9 +46,11 @@ public:
 
     static void ValidateLaneCount()
     {
+#ifdef __ARM_FEATURE_SVE
         if (unlikely(svcntw() != static_cast<uint64_t>(kLaneCount))) {
             throw std::runtime_error("SveAggAosHashTable32 requires fixed 256-bit SVE (8 lanes for u32)");
         }
+#endif
     }
 
     explicit SveAggAosHashTable32(uint8_t initDegree = defaultDegreeSize)
@@ -126,20 +130,24 @@ public:
         uint32_t *hitRows, uint32_t *hitHandles, uint32_t *missRows, uint32_t *missKeys,
         uint32_t *missSlots) const
     {
-        if (count < kGroupSize) {
-            return LookupBatchScalar(keys, rowIds, count, hitRows, hitHandles, missRows, missKeys, missSlots);
+#ifdef __ARM_FEATURE_SVE
+        if (count >= kGroupSize) {
+            return LookupBatchSVEImpl(keys, rowIds, count, hitRows, hitHandles, missRows, missKeys, missSlots);
         }
-        return LookupBatchSVEImpl(keys, rowIds, count, hitRows, hitHandles, missRows, missKeys, missSlots);
+#endif
+        return LookupBatchScalar(keys, rowIds, count, hitRows, hitHandles, missRows, missKeys, missSlots);
     }
 #endif
 
     BatchLookupCounts LookupBatchSVE(const uint32_t *keys, const uint32_t *rowIds, int32_t count, uint32_t *hitRows,
         uint32_t *hitHandles, uint32_t *missRows, uint32_t *missKeys) const
     {
-        if (count < kGroupSize) {
-            return LookupBatchScalar(keys, rowIds, count, hitRows, hitHandles, missRows, missKeys, nullptr);
+#ifdef __ARM_FEATURE_SVE
+        if (count >= kGroupSize) {
+            return LookupBatchSVEImpl(keys, rowIds, count, hitRows, hitHandles, missRows, missKeys, nullptr);
         }
-        return LookupBatchSVEImpl(keys, rowIds, count, hitRows, hitHandles, missRows, missKeys, nullptr);
+#endif
+        return LookupBatchScalar(keys, rowIds, count, hitRows, hitHandles, missRows, missKeys, nullptr);
     }
 
     size_t GetElementsSize() const
@@ -357,6 +365,7 @@ private:
         return counts;
     }
 
+#ifdef __ARM_FEATURE_SVE
     ALWAYS_INLINE void ComputeHashU32(const uint32_t *key, uint32_t *outHash) const
     {
         svbool_t pg32 = svptrue_b32();
@@ -531,6 +540,7 @@ private:
         }
         return total;
     }
+#endif
 };
 
 } // namespace hashmap
