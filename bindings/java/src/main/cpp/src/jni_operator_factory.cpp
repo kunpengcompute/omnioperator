@@ -3,8 +3,8 @@
  * Description: JNI Operator Factory Source File
  */
 
-#include <charconv>
 #include <stdexcept>
+#include <string>
 #include <type_traits>
 #include "jni_operator_factory.h"
 #include "operator/operator_factory.h"
@@ -86,9 +86,13 @@ static std::vector<int32_t> GetColumnsFromExpressions(JNIEnv *env, jobjectArray 
         if (reference.size() < 2 || reference.front() != '#') {
             throw std::invalid_argument("Expected column reference #<index>");
         }
-        const auto end = reference.data() + reference.size();
-        auto parsed = std::from_chars(reference.data() + 1, end, columns[i]);
-        if (parsed.ec != std::errc{} || parsed.ptr != end || columns[i] < 0) {
+        const char first = reference[1];
+        if (first != '-' && (first < '0' || first > '9')) {
+            throw std::invalid_argument("Invalid column reference");
+        }
+        size_t parsed = 0;
+        columns[i] = std::stoi(reference.substr(1), &parsed);
+        if (parsed != reference.size() - 1 || columns[i] < 0) {
             throw std::invalid_argument("Invalid column reference");
         }
     }

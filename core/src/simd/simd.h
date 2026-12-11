@@ -5,7 +5,7 @@
 #define OMNI_SIMD_H
 
 #include "base.h"
-#ifdef COVERAGE
+#if defined(COVERAGE) || !defined(__ARM_FEATURE_SVE)
 #include "instruction/arm_neon-inl.h"
 #else
 #include "instruction/arm_sve-inl.h"

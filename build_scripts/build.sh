@@ -4,6 +4,7 @@
 
 set -e
 
+source "$(dirname "${BASH_SOURCE[0]}")/linker_flags.sh"
 source $(cd $(dirname ${BASH_SOURCE[0]}) && pwd)/env_check.sh
 
 # if either help or --help is provided, the usage should be printed prior to exit
@@ -100,7 +101,7 @@ OPTIONS+=" -DEXCLUDE_BATCH_FUNCTIONS=ON"
 print_gcc_lib
 
 # need to delete the CMakeCache.txt to refresh the options
-rm -rf $CWD/build/CMakeCache.txt && cmake -S $(cd $(dirname ${BASH_SOURCE[0]})/.. && pwd)  -B $CWD/build $OPTIONS -G Ninja -DCMAKE_SHARED_LINKER_FLAGS="-fuse-ld=lld" -DCMAKE_EXE_LINKER_FLAGS="-fuse-ld=lld"
+rm -rf $CWD/build/CMakeCache.txt && cmake -S $(cd $(dirname ${BASH_SOURCE[0]})/.. && pwd)  -B $CWD/build $OPTIONS -G Ninja "${cmake_linker_flags[@]}"
 # use all available cpu cores to speed up build process
 cmake --build $CWD/build --clean-first $TARGETS -j $(test -z "${OMNI_COMPILER_THREAD_COUNT}" && echo $(nproc) || echo ${OMNI_COMPILER_THREAD_COUNT})
 # install requires root privilege

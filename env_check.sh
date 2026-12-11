@@ -88,6 +88,8 @@ install_rapidjson() {
 setup_dependencies() {
   local open_source_dir="open_source"
   local workspace=$(pwd)
+  source "${workspace}/build_scripts/linker_flags.sh"
+  source "${workspace}/build_scripts/install_folly.sh"
   mkdir -p ${workspace}/${open_source_dir}
 
   cp -r ${workspace}/../libboundscheck ${open_source_dir}
@@ -117,8 +119,7 @@ setup_dependencies() {
     -DFMT_DOC=OFF \
     -DFMT_INSTALL=ON \
     -DBUILD_SHARED_LIBS=ON \
-    -DCMAKE_SHARED_LINKER_FLAGS="-fuse-ld=lld" \
-    -DCMAKE_EXE_LINKER_FLAGS="-fuse-ld=lld" \
+    "${cmake_linker_flags[@]}" \
     -G Ninja
     cmake --build . --parallel $(nproc)
     sudo cmake --install .
@@ -127,31 +128,7 @@ setup_dependencies() {
     cd ${workspace}
   fi
 
-  echo "Start build folly"
-  local folly_tag="v2024.07.01.00"
-  local folly_repo="https://gitee.com/mirrors/folly.git"
-  local folly_source_dir="${workspace}/${open_source_dir}/folly"
-  local folly_default_home="/usr/local"
-
-  if [ -n "$FOLLY_HOME" ] && [ -d "$FOLLY_HOME" ]; then
-    echo "FOLLY_HOME=$FOLLY_HOME exists, skip folly build process."
-  else
-    echo "FOLLY_HOME not set, start to clone folly-${folly_tag} source code and build..."
-    rm -rf ${folly_source_dir} && mkdir -p ${folly_source_dir}
-    git clone --branch ${folly_tag} --depth=1 ${folly_repo} ${folly_source_dir}
-    cd ${folly_source_dir}
-    mkdir -p build && cd build
-    cmake .. -DBUILD_TESTS=OFF -DFOLLY_HAVE_INT128_T=ON \
-      -DBUILD_SHARED_LIBS=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
-      -DCMAKE_SHARED_LINKER_FLAGS="-fuse-ld=lld" \
-      -DCMAKE_EXE_LINKER_FLAGS="-fuse-ld=lld" \
-      -G Ninja
- 	  cmake --build . --parallel $(nproc)
- 	  sudo cmake --install .
-    export FOLLY_HOME=${folly_default_home}
-    echo "Set FOLLY_HOME=$FOLLY_HOME automatically after folly install."
-    cd ${workspace}
-  fi
+  install_folly "$workspace"
 
   install_rapidjson
 
@@ -163,12 +140,12 @@ setup_dependencies() {
   sudo cp -r libboundscheck/include/ $OMNI_HOME/lib
 
   mkdir ${workspace}/${open_source_dir}/json/build
-  cd ${workspace}/${open_source_dir}/json/build && sudo cmake ../ -DCMAKE_SHARED_LINKER_FLAGS="-fuse-ld=lld" -DCMAKE_EXE_LINKER_FLAGS="-fuse-ld=lld" -G Ninja && sudo cmake --build . --parallel $(nproc) && sudo cmake --install .
+  cd ${workspace}/${open_source_dir}/json/build && sudo cmake ../ "${cmake_linker_flags[@]}" -G Ninja && sudo cmake --build . --parallel $(nproc) && sudo cmake --install .
 
   if [ "$1" != "package" ] && [ "$1" != "release" ]; then
     cd ${workspace}/${open_source_dir}/benchmark
     cmake -E make_directory "build"
-    cmake -E chdir "build" cmake -DCMAKE_BUILD_TYPE=Release ../ -DCMAKE_SHARED_LINKER_FLAGS="-fuse-ld=lld" -DCMAKE_EXE_LINKER_FLAGS="-fuse-ld=lld" -G Ninja
+    cmake -E chdir "build" cmake -DCMAKE_BUILD_TYPE=Release ../ "${cmake_linker_flags[@]}" -G Ninja
     sudo cmake --build "build" --config Release --target install
   fi
 }
@@ -198,6 +175,6 @@ build() {
   local workspace=$(pwd)
   export OMNI_COMPILER_THREAD_COUNT=${OMNI_COMPILER_THREAD_COUNT:-16}
   echo "OMNI_COMPILER_THREAD_COUNT=${OMNI_COMPILER_THREAD_COUNT}"
-  sh $workspace/build_scripts/build.sh "$@"
+  bash "$workspace/build_scripts/build.sh" "$@"
   cd $workspace
 }

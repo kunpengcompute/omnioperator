@@ -9,7 +9,6 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
-#include <charconv>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -270,19 +269,30 @@ constexpr std::array<const char *, 7> kShortWeekdayNames = {
 constexpr std::array<const char *, 7> kFullWeekdayNames = {
     "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"};
 
+std::string_view DecimalDigits(int64_t value, std::array<char, 32> &buffer)
+{
+    char *const end = buffer.data() + buffer.size();
+    char *pos = end;
+    uint64_t magnitude = static_cast<uint64_t>(value);
+    if (value < 0) {
+        magnitude = uint64_t{0} - magnitude;
+    }
+    do {
+        *--pos = static_cast<char>('0' + magnitude % 10);
+        magnitude /= 10;
+    } while (magnitude);
+    if (value < 0) {
+        *--pos = '-';
+    }
+    return {pos, static_cast<size_t>(end - pos)};
+}
+
 std::string PadNumber(int64_t value, size_t width)
 {
-    std::array<char, 32> digits{};
-    auto [end, error] = std::to_chars(digits.data(), digits.data() + digits.size(), value);
-    if (error != std::errc{}) {
-        return {};
-    }
-    const size_t digitCount = static_cast<size_t>(end - digits.data());
-    if (digitCount >= width) {
-        return std::string(digits.data(), digitCount);
-    }
-    std::string result(width - digitCount, '0');
-    result.append(digits.data(), digitCount);
+    std::array<char, 32> buffer;
+    const auto digits = DecimalDigits(value, buffer);
+    std::string result(width > digits.size() ? width - digits.size() : 0, '0');
+    result.append(digits.data(), digits.size());
     return result;
 }
 
@@ -413,28 +423,18 @@ public:
 
     void AppendNumber(int64_t value)
     {
-        std::array<char, 32> buffer{};
-        auto [end, error] = std::to_chars(buffer.data(), buffer.data() + buffer.size(), value);
-        if (error != std::errc{}) {
-            overflow_ = true;
-            return;
-        }
-        Append(std::string_view(buffer.data(), static_cast<size_t>(end - buffer.data())));
+        std::array<char, 32> buffer;
+        Append(DecimalDigits(value, buffer));
     }
 
     void AppendPaddedNumber(int64_t value, size_t width)
     {
-        std::array<char, 32> buffer{};
-        auto [end, error] = std::to_chars(buffer.data(), buffer.data() + buffer.size(), value);
-        if (error != std::errc{}) {
-            overflow_ = true;
-            return;
+        std::array<char, 32> buffer;
+        const auto digits = DecimalDigits(value, buffer);
+        if (digits.size() < width) {
+            AppendRepeated('0', width - digits.size());
         }
-        const size_t length = static_cast<size_t>(end - buffer.data());
-        if (length < width) {
-            AppendRepeated('0', width - length);
-        }
-        Append(std::string_view(buffer.data(), length));
+        Append(digits);
     }
 
     void AppendFormattedNumber(int64_t value, size_t width)

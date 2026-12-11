@@ -60,8 +60,9 @@ add_library(${OP_TARGET} SHARED
 )
 
 # Spark sum(bigint) HashAgg SVE kernel: Linux aarch64 only, compile with +sve.
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND
+if(ENABLE_SVE AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND
    CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64.*|AARCH64.*|arm64.*)")
+  target_compile_definitions(op_agg_obj PRIVATE OMNI_BUILD_SUM_INT64_SVE)
   set(SUM_INT64_SVE_SRC
       ${CMAKE_CURRENT_LIST_DIR}/aggregation/aggregator/sum_int64_sve_hash_agg_sve.cpp)
   target_sources(${OP_TARGET} PRIVATE ${SUM_INT64_SVE_SRC})

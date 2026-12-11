@@ -6,7 +6,9 @@
 #include "operator/util/operator_util.h"
 #include "vector/unsafe_vector.h"
 #include <cstdio>
+#ifdef __ARM_FEATURE_SVE
 #include "simd/sve.h"
+#endif
 
 namespace omniruntime {
 namespace op {
@@ -815,6 +817,7 @@ void JoinHashTableVariants<KeyType, RowRefListType>::BuildHashTable(int32_t part
     }
 
     if (!shouldBuildArrayTable) {
+#ifdef __ARM_FEATURE_SVE
         if constexpr (std::is_same_v<KeyType, int32_t> || std::is_same_v<KeyType, uint32_t>) {
             if (forceSve32 && !isMultiCols && joinType == OMNI_JOIN_TYPE_INNER && hashTableCount == 1) {
                 auto sveInitDegree =
@@ -911,7 +914,7 @@ void JoinHashTableVariants<KeyType, RowRefListType>::BuildHashTable(int32_t part
                 return;
             }
         }
-
+#endif
         if (isFixedKeys) {
             BuildNormalHashTableWithFixedKey(partitionIndex, initDegree);
         } else {

@@ -46,8 +46,8 @@ struct StringRef {
         size_t i = 0;
 
         for (;i + simd_size <= leftSize;i += simd_size) {
-            uint8x16_t lhs_vec = vld1q_u8(leftData + i);
-            uint8x16_t rhs_vec = vld1q_u8(rightData + i);
+            uint8x16_t lhs_vec = vld1q_u8(reinterpret_cast<const uint8_t *>(leftData + i));
+            uint8x16_t rhs_vec = vld1q_u8(reinterpret_cast<const uint8_t *>(rightData + i));
 
             uint8x16_t cmp_result = vceqq_u8(lhs_vec, rhs_vec);
             uint64x2_t cmp_wide = vreinterpretq_u64_u8(cmp_result);

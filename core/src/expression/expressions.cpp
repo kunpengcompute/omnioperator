@@ -44,37 +44,37 @@ std::vector<BaseVector *> GetConstantInputs(const std::vector<Expr *> &arguments
             switch (typeId) {
                 case OMNI_INT:
                 case OMNI_DATE32:
-                    constantInputs.push_back(new ConstVector(literalExpr->intVal, typeId));
+                    constantInputs.push_back(new ConstVector<int32_t>(literalExpr->intVal, typeId));
                     break;
                 case OMNI_SHORT:
-                    constantInputs.push_back(new ConstVector(literalExpr->shortVal, typeId));
+                    constantInputs.push_back(new ConstVector<int16_t>(literalExpr->shortVal, typeId));
                     break;
                 case OMNI_BYTE:
-                    constantInputs.push_back(new ConstVector(literalExpr->byteVal, typeId));
+                    constantInputs.push_back(new ConstVector<int8_t>(literalExpr->byteVal, typeId));
                     break;
                 case OMNI_LONG:
                 case OMNI_TIMESTAMP:
                 case OMNI_DECIMAL64:
-                    constantInputs.push_back(new ConstVector(literalExpr->longVal, typeId));
+                    constantInputs.push_back(new ConstVector<int64_t>(literalExpr->longVal, typeId));
                     break;
                 case OMNI_DOUBLE:
-                    constantInputs.push_back(new ConstVector(literalExpr->doubleVal, typeId));
+                    constantInputs.push_back(new ConstVector<double>(literalExpr->doubleVal, typeId));
                     break;
                 case OMNI_FLOAT:
-                    constantInputs.push_back(new ConstVector(literalExpr->floatVal, typeId));
+                    constantInputs.push_back(new ConstVector<float>(literalExpr->floatVal, typeId));
                     break;
                 case OMNI_BOOLEAN:
-                    constantInputs.push_back(new ConstVector(literalExpr->boolVal, typeId));
+                    constantInputs.push_back(new ConstVector<bool>(literalExpr->boolVal, typeId));
                     break;
-                case OMNI_DECIMAL128: {
-                    Decimal128 decimal128(*literalExpr->stringVal);
-                    constantInputs.push_back(new ConstVector<Decimal128>(decimal128, typeId));
+                case OMNI_DECIMAL128:
+                    constantInputs.push_back(new ConstVector<Decimal128>(
+                        Decimal128(std::string_view(*literalExpr->stringVal)), typeId));
                     break;
-                }
                 case OMNI_VARCHAR:
                 case OMNI_CHAR:
                 case OMNI_VARBINARY:
-                    constantInputs.push_back(new ConstVector(std::string_view(*literalExpr->stringVal), typeId));
+                    constantInputs.push_back(
+                        new ConstVector<std::string_view>(std::string_view(*literalExpr->stringVal), typeId));
                     break;
                 default: LogError("Do not support such vector type %d", typeId);
             }
@@ -514,17 +514,21 @@ BinaryExpr::BinaryExpr(Operator bop, Expr *leftExpr, Expr *rightExpr, DataTypePt
 bool BinaryExpr::SupportsCheckedArithmeticVectorization() const
 {
     if (arithmeticOp == ArithmeticOp::INVALID || left == nullptr || right == nullptr ||
-        left->dataType == nullptr || right->dataType == nullptr || dataType == nullptr ||
-        evalMode == ArithmeticEvalMode::LEGACY) {
+        left->dataType == nullptr || right->dataType == nullptr || dataType == nullptr) {
+        return false;
+    }
+    if (left->dataType->isDecimal() && right->dataType->isDecimal() && dataType->isDecimal()) {
+        return true;
+    }
+    if (evalMode == ArithmeticEvalMode::LEGACY) {
         return false;
     }
     const auto leftType = left->dataType->GetId();
     const auto rightType = right->dataType->GetId();
     const auto resultType = dataType->GetId();
-    const bool allDecimal = left->dataType->isDecimal() && right->dataType->isDecimal() && dataType->isDecimal();
     const bool primitive = leftType == OMNI_BYTE || leftType == OMNI_SHORT || leftType == OMNI_INT ||
         leftType == OMNI_LONG || leftType == OMNI_FLOAT || leftType == OMNI_DOUBLE;
-    return allDecimal || (primitive && leftType == rightType && leftType == resultType);
+    return primitive && leftType == rightType && leftType == resultType;
 }
 
 BinaryExpr::~BinaryExpr()
@@ -1163,6 +1167,11 @@ inline std::vector<bool> JsonObjectValueRawFlags(const std::vector<Expr *> &args
 }  // namespace
 
 FuncExpr::FuncExpr(const std::string &fnName, const std::vector<Expr *> &args, DataTypePtr returnType)
+    : FuncExpr(fnName, args, std::move(returnType), config::QueryConfig())
+{}
+
+FuncExpr::FuncExpr(const std::string &fnName, const std::vector<Expr *> &args, DataTypePtr returnType,
+    const config::QueryConfig &queryConfig)
     : funcName(fnName), arguments(args), functionType(BUILTIN)
 {
     dataType = std::move(returnType);
@@ -1173,9 +1182,9 @@ FuncExpr::FuncExpr(const std::string &fnName, const std::vector<Expr *> &args, D
     auto signature = std::make_shared<FunctionSignature>(funcName, argTypes, dataType->GetId());
     this->function = FunctionRegistry::LookupFunction(signature.get());
     constantInputs = GetConstantInputs(arguments);
-    vectorFunction = VectorFunction::Find(signature, constantInputs);
+    vectorFunction = VectorFunction::Find(signature, constantInputs, queryConfig);
     if (vectorFunction == nullptr) {
-        vectorFunction = VectorFunction::Find(signature);
+        vectorFunction = VectorFunction::Find(signature, queryConfig);
     }
     if (funcName == "named_struct") {
         vectorFunction = std::make_shared<NamedStructFunction>(GetInputDataTypes());
