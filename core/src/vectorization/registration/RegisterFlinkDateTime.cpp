@@ -11,6 +11,7 @@
 
 #include <string>
 #include "../functions/FlinkDateTimeFunctions.h"
+#include "../functions/FromUnixTime.h"
 #include "../functions/FlinkYear.h"
 #include "../functions/FlinkQuarter.h"
 #include "../functions/FlinkMonth.h"
@@ -32,6 +33,11 @@ namespace omniruntime::vectorization {
 
 void RegisterFlinkDatetimeFunctions(const std::string &prefix)
 {
+    RegisterFlinkFromUnixTimeFunction(prefix + "flink_from_unixtime");
+    RegisterFunction<FlinkDateFormatFunction, std::string, int64_t, std::string_view>(
+        prefix + "flink_date_format", {OMNI_LONG, OMNI_VARCHAR}, OMNI_VARCHAR);
+    RegisterFunction<FlinkDateFormatFunction, std::string, int64_t, std::string_view, std::string_view>(
+        prefix + "flink_date_format", {OMNI_LONG, OMNI_VARCHAR, OMNI_VARCHAR}, OMNI_VARCHAR);
     RegisterFunction<FlinkDateToStringFunction, std::string, int32_t>(
         prefix + "flink_date_to_string", {OMNI_INT}, OMNI_VARCHAR);
     RegisterFunction<FlinkTimeToStringFunction, std::string, int64_t>(

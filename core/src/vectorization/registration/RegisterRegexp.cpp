@@ -5,6 +5,7 @@
 
 #include <string>
 #include "../functions/RLike.h"
+#include "../functions/FlinkRegexp.h"
 #include "../functions/Similar.h"
 #include "../functions/RegexpExtractAll.h"
 #include "../functions/RegexpReplaceFunction.h"
@@ -14,6 +15,8 @@ namespace omniruntime::vectorization {
 void RegisterRegexpFunctions(const std::string& prefix) {
     auto rlikeFunction = std::make_shared<RLikeFunction>();
     VectorFunction::RegisterVectorFunction("RLike", {OMNI_VARCHAR, OMNI_VARCHAR}, OMNI_BOOLEAN, rlikeFunction);
+    RegisterFunction<FlinkRegexpFunction, bool, std::string_view, std::string_view>(
+        prefix + "flink_regexp", {OMNI_VARCHAR, OMNI_VARCHAR}, OMNI_BOOLEAN);
     auto similarFunction = std::make_shared<SimilarFunction>(2);
     // Value column is VARCHAR while a pattern literal is CHAR; cover all VARCHAR/CHAR combos so the
     // signature lookup always hits. SimilarFunction reads both via string_view (same runtime container).

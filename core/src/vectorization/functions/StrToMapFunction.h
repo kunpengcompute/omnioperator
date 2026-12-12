@@ -9,7 +9,9 @@
 #include <vector>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <unordered_set>
+#include <type_traits>
 #include <memory>
 
 namespace omniruntime::vectorization {
@@ -17,9 +19,12 @@ using namespace omniruntime::type;
 using namespace omniruntime::vec;
 using namespace omniruntime::op;
 
-class StrToMapFunction final : public VectorFunction {
+template <bool KeepLastValue>
+class StrToMapFunctionImpl final : public VectorFunction {
+    using EntryLookup = std::conditional_t<KeepLastValue, std::unordered_map<std::string_view, size_t>,
+        std::unordered_set<std::string_view>>;
+
 public:
-    explicit StrToMapFunction() {}
 
     void Apply(std::stack<BaseVector *> &args, const DataTypePtr &outputType, BaseVector *&result,
         ExecutionContext *context) const override
@@ -59,19 +64,30 @@ public:
             rowNulls[row] = false;
 
             std::string_view inputStr = GetStringValue(inputArg, row);
-            std::unordered_set<std::string_view> keySet;
+            // String.split discards trailing empty entries but preserves empty entries in the middle.
+            if constexpr (KeepLastValue) {
+                while (!inputStr.empty() && inputStr.back() == entryDelimiter.front()) {
+                    inputStr.remove_suffix(1);
+                }
+                if (inputStr.empty()) {
+                    offsets.push_back(offsets.back());
+                    continue;
+                }
+            }
+
+            EntryLookup entries;
             size_t pos = 0;
             auto nextEntryPos = inputStr.find(entryDelimiter, pos);
 
             while (nextEntryPos != std::string_view::npos) {
                 ProcessEntry(std::string_view(inputStr.data() + pos, nextEntryPos - pos),
-                    kvDelimiter, keySet, allKeys, allValues, valueNulls);
+                    kvDelimiter, entries, allKeys, allValues, valueNulls);
                 pos = nextEntryPos + 1;
                 nextEntryPos = inputStr.find(entryDelimiter, pos);
             }
 
             ProcessEntry(std::string_view(inputStr.data() + pos, inputStr.size() - pos),
-                kvDelimiter, keySet, allKeys, allValues, valueNulls);
+                kvDelimiter, entries, allKeys, allValues, valueNulls);
 
             offsets.push_back(static_cast<int32_t>(allKeys.size()));
         }
@@ -129,33 +145,34 @@ private:
     }
 
     void ProcessEntry(std::string_view entry, std::string_view kvDelimiter,
-        std::unordered_set<std::string_view> &keySet,
+        EntryLookup &entries,
         std::vector<std::string_view> &allKeys,
         std::vector<std::string_view> &allValues,
         std::vector<bool> &valueNulls) const
     {
-        auto delimiterPos = entry.find(kvDelimiter, 0);
-        if (delimiterPos == std::string_view::npos) {
-            auto insertResult = keySet.insert(entry);
-            if (!insertResult.second) {
+        auto delimiterPos = entry.find(kvDelimiter);
+        auto key = entry.substr(0, delimiterPos);
+        const bool isNull = delimiterPos == std::string_view::npos;
+        const std::string_view value = isNull ? std::string_view{} : entry.substr(delimiterPos + kvDelimiter.size());
+        if constexpr (KeepLastValue) {
+            auto [position, inserted] = entries.try_emplace(key, allKeys.size());
+            if (!inserted) {
+                allValues[position->second] = value;
+                valueNulls[position->second] = isNull;
+                return;
+            }
+        } else {
+            if (!entries.insert(key).second) {
                 OMNI_THROW("StrToMap Error:", "Duplicate keys are not allowed.");
             }
-            allKeys.push_back(entry);
-            allValues.push_back(std::string_view());
-            valueNulls.push_back(true);
-            return;
         }
-
-        std::string_view key(entry.data(), delimiterPos);
-        auto insertResult = keySet.insert(key);
-        if (!insertResult.second) {
-            OMNI_THROW("StrToMap Error:", "Duplicate keys are not allowed.");
-        }
-
-        std::string_view value(entry.data() + delimiterPos + 1, entry.size() - delimiterPos - 1);
         allKeys.push_back(key);
         allValues.push_back(value);
-        valueNulls.push_back(false);
+        valueNulls.push_back(isNull);
     }
 };
-}
+
+using StrToMapFunction = StrToMapFunctionImpl<false>;
+using FlinkStrToMapFunction = StrToMapFunctionImpl<true>;
+
+} // namespace omniruntime::vectorization

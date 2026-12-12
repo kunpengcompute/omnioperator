@@ -122,42 +122,38 @@ std::string GetSessionTimeZoneName(const config::QueryConfig &config)
 
 class FromUnixTimeFunction : public VectorFunction {
 public:
+    explicit FromUnixTimeFunction(size_t argCount = 0) : argCount_(argCount)
+    {
+    }
+
     void Apply(std::stack<BaseVector *> &args, const DataTypePtr &, BaseVector *&result,
         op::ExecutionContext *context) const override
     {
-        const size_t argCount = args.size();
+        const size_t argCount = argCount_ == 0 ? args.size() : argCount_;
         if (argCount < 2) {
             OMNI_THROW("FromUnixTime function Error", "Expected at least 2 arguments (unixtime, format)");
+        }
+        if (argCount > 4) {
+            OMNI_THROW("FromUnixTime function Error", "Expected 2, 3, or 4 arguments");
+        }
+        if (args.size() < argCount) {
+            OMNI_THROW("FromUnixTime function Error", "Missing FROM_UNIXTIME arguments");
         }
 
         BaseVector *policyArg = nullptr;
         BaseVector *timeZoneArg = nullptr;
-        BaseVector *formatArg = nullptr;
-        BaseVector *inputArg = nullptr;
         if (argCount == 4) {
             policyArg = args.top();
             args.pop();
-            timeZoneArg = args.top();
-            args.pop();
-            formatArg = args.top();
-            args.pop();
-            inputArg = args.top();
-            args.pop();
-        } else if (argCount == 3) {
-            timeZoneArg = args.top();
-            args.pop();
-            formatArg = args.top();
-            args.pop();
-            inputArg = args.top();
-            args.pop();
-        } else if (argCount == 2) {
-            formatArg = args.top();
-            args.pop();
-            inputArg = args.top();
-            args.pop();
-        } else {
-            OMNI_THROW("FromUnixTime function Error", "Expected 2, 3, or 4 arguments");
         }
+        if (argCount >= 3) {
+            timeZoneArg = args.top();
+            args.pop();
+        }
+        auto *formatArg = args.top();
+        args.pop();
+        auto *inputArg = args.top();
+        args.pop();
 
         const int32_t size = inputArg->GetSize();
         if (result == nullptr) {
@@ -364,6 +360,8 @@ public:
             delete policyArg;
         }
     }
+private:
+    const size_t argCount_;
 };
 
 } // namespace
@@ -381,6 +379,14 @@ void RegisterFromUnixTimeFunction(const std::string &name)
         name, {OMNI_LONG, OMNI_VARCHAR, OMNI_VARCHAR, OMNI_VARCHAR}, OMNI_VARCHAR, function);
     VectorFunction::RegisterVectorFunction(
         name, {OMNI_TIMESTAMP, OMNI_VARCHAR, OMNI_VARCHAR, OMNI_VARCHAR}, OMNI_VARCHAR, function);
+}
+
+void RegisterFlinkFromUnixTimeFunction(const std::string &name)
+{
+    // Flink always supplies the format and the session time zone.
+    auto function = std::make_shared<FromUnixTimeFunction>(3);
+    VectorFunction::RegisterVectorFunction(
+        name, {OMNI_LONG, OMNI_VARCHAR, OMNI_VARCHAR}, OMNI_VARCHAR, function);
 }
 
 } // namespace omniruntime::vectorization

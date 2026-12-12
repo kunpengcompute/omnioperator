@@ -9,4 +9,5 @@
 
 namespace omniruntime::vectorization {
 void RegisterFromUnixTimeFunction(const std::string &name);
+void RegisterFlinkFromUnixTimeFunction(const std::string &name);
 }

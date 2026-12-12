@@ -15,6 +15,10 @@ void RegisterFlinkMathFunctions(const std::string &prefix)
         prefix + "flink_atan2", {OMNI_DOUBLE, OMNI_DOUBLE}, OMNI_DOUBLE);
     RegisterFunction<FlinkSignFunction, double, double>(prefix + "flink_sign", {OMNI_DOUBLE}, OMNI_DOUBLE);
     RegisterFunction<FlinkDegreesFunction, double, double>(prefix + "flink_degrees", {OMNI_DOUBLE}, OMNI_DOUBLE);
+    RegisterFunction<FlinkDecimalToDoubleFunction, double, int64_t, int32_t>(
+        prefix + "flink_decimal_to_double", {OMNI_DECIMAL64, OMNI_INT}, OMNI_DOUBLE);
+    RegisterFunction<FlinkDecimalToDoubleFunction, double, type::Decimal128, int32_t>(
+        prefix + "flink_decimal_to_double", {OMNI_DECIMAL128, OMNI_INT}, OMNI_DOUBLE);
     RegisterFunction<FlinkLogFunction, double, double, double>(
         prefix + "flink_log", {OMNI_DOUBLE, OMNI_DOUBLE}, OMNI_DOUBLE);
     RegisterFunction<FlinkLog2Function, double, double>(prefix + "flink_log2", {OMNI_DOUBLE}, OMNI_DOUBLE);

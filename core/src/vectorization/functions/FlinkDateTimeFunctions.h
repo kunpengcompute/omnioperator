@@ -8,8 +8,10 @@
 #include <array>
 #include <chrono>
 #include <cstdint>
+#include <ctime>
 #include <string>
 #include <string_view>
+#include <fmt/format.h>
 
 #include "FlinkDateTimeParsing.h"
 #include "codegen/functions/datetime_functions.h"
@@ -18,6 +20,46 @@
 #include "type/tz/TimeZoneMap.h"
 
 namespace omniruntime::vectorization {
+
+template <typename T>
+struct FlinkDateFormatFunction {
+    bool call(std::string &result, int64_t millis, std::string_view pattern)
+    {
+        return format(result, Timestamp::fromMillis(millis).getSeconds(), pattern);
+    }
+
+    bool call(std::string &result, int64_t millis, std::string_view pattern, std::string_view zoneId)
+    {
+        const auto *zone = tz::locateZone(zoneId, false);
+        if (zone == nullptr) {
+            return false;
+        }
+        const auto local = zone->to_local(std::chrono::seconds{Timestamp::fromMillis(millis).getSeconds()});
+        return format(result, local.count(), pattern);
+    }
+
+private:
+    static bool format(std::string &result, int64_t seconds, std::string_view pattern)
+    {
+        std::tm calendar{};
+        if (!Timestamp::epochToCalendarUtc(seconds, calendar)) {
+            return false;
+        }
+        if (pattern == "HH:mm") {
+            result = fmt::format("{:02}:{:02}", calendar.tm_hour, calendar.tm_min);
+            return true;
+        }
+        if (pattern == "yyyy-MM-dd") {
+            // DateTimeFormatter's yyyy is year-of-era, including a '+' above four digits.
+            int year = calendar.tm_year + 1900;
+            int yearOfEra = year > 0 ? year : 1 - year;
+            result = fmt::format("{}{:04}-{:02}-{:02}", yearOfEra > 9999 ? "+" : "",
+                yearOfEra, calendar.tm_mon + 1, calendar.tm_mday);
+            return true;
+        }
+        return false;
+    }
+};
 
 template <typename T>
 struct FlinkDateToStringFunction {

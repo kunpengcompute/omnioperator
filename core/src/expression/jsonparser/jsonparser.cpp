@@ -172,7 +172,9 @@ Expr *JSONParser::ParseJSONBinary(const Json &jsonExpr)
     }
     const auto leftDataId = leftExpr->GetReturnType()->GetId();
     const auto rightDataId = rightExpr->GetReturnType()->GetId();
-    if (leftDataId == rightDataId) {
+    // Checked decimal multiplication consumes each input with its own precision and scale.
+    if (leftDataId == rightDataId || (op == Operator::TRY_MUL && TypeUtil::IsDecimalType(dataType->GetId())
+        && TypeUtil::IsDecimalType(leftDataId) && TypeUtil::IsDecimalType(rightDataId))) {
         return new BinaryExpr(op, leftExpr, rightExpr, std::move(dataType));
     } else if (!TypeUtil::IsDecimalType(leftDataId) || !TypeUtil::IsDecimalType(rightDataId)) {
         // Directly cast one decimal to another have the possibility of precision overflow.
