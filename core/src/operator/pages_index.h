@@ -230,7 +230,7 @@ private:
 };
 
 template <bool columnsNullFlag, int32_t sortAscendings>
-static int32_t ALWAYS_INLINE Compare(const int32_t sortNullFirsts, const uint64_t *valueAddresses,
+ALWAYS_INLINE int32_t Compare(const int32_t sortNullFirsts, const uint64_t *valueAddresses,
     omniruntime::vec::BaseVector **columns, int32_t leftPosition, int32_t rightPosition,
     omniruntime::op::OperatorUtil::CompareFunc compareFunc)
 {

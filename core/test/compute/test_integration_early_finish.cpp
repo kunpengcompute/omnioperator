@@ -83,47 +83,25 @@ private:
 // ================================================================
 // Helper: run an OmniTask to completion and return total output rows.
 //
-// Completion is signaled by !future.valid() (the future is invalid/empty
-// when the pipeline is done), NOT by a null output pointer.  When the
-// future is valid, the pipeline is blocked — call future.wait() and loop.
+// A valid future means the task is blocked. Wait and retry with an empty future.
 // ================================================================
 static int32_t RunTaskAndCountRows(std::shared_ptr<OmniTask> &task)
 {
     int32_t totalRows = 0;
-    while (true) {
+    bool blocked;
+    do {
         auto future = OmniFuture::makeEmpty();
         auto out = task->Next(&future);
-        if (!future.valid()) {
-            // Pipeline completed — out holds the final batch (or nullptr).
-            if (out != nullptr) {
-                totalRows += out->GetRowCount();
-                VectorHelper::FreeVecBatch(out);
-            }
-            break;
+        blocked = future.valid();
+        if (out != nullptr) {
+            totalRows += out->GetRowCount();
+            VectorHelper::FreeVecBatch(out);
         }
-        // Pipeline is blocked (e.g., waiting for consumer) — wait and retry.
-        future.wait();
-    }
+        if (blocked) {
+            future.wait();
+        }
+    } while (blocked);
     return totalRows;
-}
-
-// ================================================================
-// Helper: run an OmniTask to completion, draining all output batches.
-// Used when we don't need to count rows — just consume everything.
-// ================================================================
-static void RunTaskToCompletion(std::shared_ptr<OmniTask> &task)
-{
-    while (true) {
-        auto future = OmniFuture::makeEmpty();
-        auto out = task->Next(&future);
-        if (!future.valid()) {
-            if (out != nullptr) {
-                VectorHelper::FreeVecBatch(out);
-            }
-            break;
-        }
-        future.wait();
-    }
 }
 
 // ================================================================
@@ -287,7 +265,7 @@ TEST(IntegrationEarlyFinish, testDestructorSafety_AfterEarlyFinish)
     auto task = std::make_shared<OmniTask>(planFragment, config::QueryConfig());
 
     // Run pipeline to completion — triggers early-finish cascade
-    RunTaskToCompletion(task);
+    RunTaskAndCountRows(task);
 
     // Explicitly destroy the task — destructor calls driver->close()
     // which must skip nullptr operators (cascade-released).

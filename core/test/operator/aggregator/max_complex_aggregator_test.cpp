@@ -143,7 +143,7 @@ TEST(ComplexValueStoreTest, SharedRangesOwnDataAfterInputAndOtherRangesAreReleas
     for (int32_t row = 0; row < 3; ++row) elements->SetValue(row, row + 7);
     auto input = std::make_unique<ArrayVector>(3, elements);
     for (int32_t row = 0; row < 3; ++row) input->SetSize(row, 1);
-    auto whole = store.CopyRows(input.get(), {{0, 0}, {0, 1}, {0, 2}});
+    auto whole = store.CopyRows({input.get()}, {{0, 0}, {0, 1}, {0, 2}});
     auto first = store.Share(whole, 0, 1);
     auto rest = store.Share(whole, 1, 2);
     input.reset();

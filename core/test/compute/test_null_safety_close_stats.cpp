@@ -85,7 +85,7 @@ public:
 vec::VectorBatch *CreateSimpleBatch(int32_t rowCount)
 {
     if (rowCount <= 0) {
-        return nullptr; 
+        return nullptr;
     }
     std::vector<type::DataTypePtr> types = {IntType()};
     type::DataTypes sourceTypes(types);
@@ -120,17 +120,18 @@ std::shared_ptr<OmniTask> BuildAndRunLimitPipeline(int32_t dataSize, int32_t lim
     auto task = std::make_shared<OmniTask>(planFragment, config::QueryConfig());
 
     // Run the pipeline to completion
-    while (true) {
+    bool blocked;
+    do {
         auto future = OmniFuture::makeEmpty();
         auto out = task->Next(&future);
         if (out != nullptr) {
             vec::VectorHelper::FreeVecBatch(out);
         }
-        if (!future.valid()) {
-            break;
+        blocked = future.valid();
+        if (blocked) {
+            future.wait();
         }
-        future.wait();
-    }
+    } while (blocked);
 
     return task;
 }
