@@ -10,8 +10,11 @@ case "${1:-}" in
         target=package
         export OMNI_COMPILER_THREAD_COUNT="${OMNI_COMPILER_THREAD_COUNT:-32}"
         ;;
-    # ASan builds use the lower default parallelism from env_check.sh.
-    coverages_cpp) target=coverage-c++ ;;
+    coverages_cpp)
+        target=coverage-c++
+        export OMNI_CI_COVERAGE=1
+        export OMNI_COMPILER_THREAD_COUNT="${OMNI_COMPILER_THREAD_COUNT:-24}"
+        ;;
     *) echo "Usage: $0 {package|coverages_cpp}" >&2; exit 2 ;;
 esac
 
@@ -48,4 +51,20 @@ cd "$OMNI_HOME/.."
 git clone --depth 1 --branch v1.1.16 https://gitcode.com/openeuler/libboundscheck.git libboundscheck
 git clone --depth 1 --branch v3.11.3 https://gitee.com/mirrors/nlohmann-json.git json
 cd "$OMNI_HOME"
-exec bash build.sh "$target"
+# Leave a resource sample in the log even if the worker is terminated mid-build.
+if [[ "$target" == coverage-c++ ]]; then
+    (
+        while true; do
+            for stat in memory.current memory.max memory.events memory/memory.usage_in_bytes memory/memory.limit_in_bytes; do
+                if [[ -r "/sys/fs/cgroup/$stat" ]]; then
+                    echo "$stat: $(cat "/sys/fs/cgroup/$stat")"
+                fi
+            done
+            df -h . || true
+            sleep 120
+        done
+    ) &
+    monitor=$!
+    trap 'kill "$monitor" 2>/dev/null || true' EXIT
+fi
+bash build.sh "$target"

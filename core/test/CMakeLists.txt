@@ -1,3 +1,11 @@
+# Limit concurrent template-heavy test compilations on the Actions coverage worker.
+# Only test objects use the smaller debug format. Production libraries retain their build flags.
+if (IS_COVERAGE_BUILD AND "$ENV{OMNI_CI_COVERAGE}" STREQUAL "1" AND CMAKE_GENERATOR STREQUAL "Ninja")
+    set_property(GLOBAL APPEND PROPERTY JOB_POOLS omni_coverage_tests=6)
+    set(CMAKE_JOB_POOL_COMPILE omni_coverage_tests)
+    add_compile_options(-O1 -g1)
+endif ()
+
 aux_source_directory(${CMAKE_CURRENT_LIST_DIR} TEST_ROOT_SRCS)
 include_directories(/usr/lib/llvm-15/include)
 
