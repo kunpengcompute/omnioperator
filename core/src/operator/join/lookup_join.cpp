@@ -1337,7 +1337,7 @@ template <bool hasJoinFilter, bool singleHT> void LookupJoinOperator::ProbeBatch
                     for (int32_t pos = probeStart; pos < probeEnd; ++pos) {
                         if (LIKELY(pos + kChainPrefetchDist < probeEnd)) {
                             char* hp = heads[pos + kChainPrefetchDist];
-                            if (LIKELY(hp)) __builtin_prefetch(hp, 0, 3);
+                            if (LIKELY(hp != nullptr)) __builtin_prefetch(hp, 0, 3);
                         }
                         if (curProbeNulls[pos]) continue;
                         char* chainHead = heads[pos];
@@ -1743,7 +1743,7 @@ template <bool hasJoinFilter, bool singleHT> void LookupJoinOperator::ProbeBatch
                     for (int32_t pos = probeStart; pos < probeEnd; ++pos) {
                         if (LIKELY(pos + kChainPrefetchDist < probeEnd)) {
                             char* hp = heads[pos + kChainPrefetchDist];
-                            if (LIKELY(hp)) __builtin_prefetch(hp, 0, 3);
+                            if (LIKELY(hp != nullptr)) __builtin_prefetch(hp, 0, 3);
                         }
                         if (curProbeNulls[pos]) {
                             outputBuilder->AppendRowTaper(pos, nullptr, 0, nullptr);
@@ -1902,7 +1902,7 @@ template <bool hasJoinFilter, bool singleHT> void LookupJoinOperator::ProbeBatch
                     for (int32_t pos = probeStart; pos < probeEnd; ++pos) {
                         if (LIKELY(pos + kChainPrefetchDist < probeEnd)) {
                             char* hp = heads[pos + kChainPrefetchDist];
-                            if (LIKELY(hp)) __builtin_prefetch(hp, 0, 3);
+                            if (LIKELY(hp != nullptr)) __builtin_prefetch(hp, 0, 3);
                         }
                         if (curProbeNulls[pos]) continue;
                         char* chainHead = heads[pos];
@@ -2045,7 +2045,7 @@ template <bool hasJoinFilter, bool singleHT> void LookupJoinOperator::ProbeBatch
                     for (int32_t pos = probeStart; pos < probeEnd; ++pos) {
                         if (LIKELY(pos + kChainPrefetchDist < probeEnd)) {
                             char* hp = heads[pos + kChainPrefetchDist];
-                            if (LIKELY(hp)) __builtin_prefetch(hp, 0, 3);
+                            if (LIKELY(hp != nullptr)) __builtin_prefetch(hp, 0, 3);
                         }
                         if (curProbeNulls[pos]) {
                             outputBuilder->AppendRowTaper(pos, nullptr, 0, nullptr);
@@ -2207,7 +2207,7 @@ template <bool hasJoinFilter, bool singleHT> void LookupJoinOperator::ProbeBatch
                     for (int32_t pos = probeStart; pos < probeEnd; ++pos) {
                         if (LIKELY(pos + kChainPrefetchDist < probeEnd)) {
                             char* hp = heads[pos + kChainPrefetchDist];
-                            if (LIKELY(hp)) __builtin_prefetch(hp, 0, 3);
+                            if (LIKELY(hp != nullptr)) __builtin_prefetch(hp, 0, 3);
                         }
                         if (curProbeNulls[pos]) continue;
                         char* chainHead = heads[pos];
@@ -2340,7 +2340,7 @@ template <bool hasJoinFilter, bool singleHT> void LookupJoinOperator::ProbeBatch
                     for (int32_t pos = probeStart; pos < probeEnd; ++pos) {
                         if (LIKELY(pos + kChainPrefetchDist < probeEnd)) {
                             char* hp = heads[pos + kChainPrefetchDist];
-                            if (LIKELY(hp)) __builtin_prefetch(hp, 0, 3);
+                            if (LIKELY(hp != nullptr)) __builtin_prefetch(hp, 0, 3);
                         }
                         if (curProbeNulls[pos]) {
                             outputBuilder->AppendRowTaper(pos, nullptr, 0, nullptr);
@@ -2488,7 +2488,7 @@ template <bool hasJoinFilter, bool singleHT> void LookupJoinOperator::ProbeBatch
                     for (int32_t pos = probeStart; pos < probeEnd; ++pos) {
                         if (LIKELY(pos + kChainPrefetchDist < probeEnd)) {
                             char* hp = heads[pos + kChainPrefetchDist];
-                            if (LIKELY(hp)) __builtin_prefetch(hp, 0, 3);
+                            if (LIKELY(hp != nullptr)) __builtin_prefetch(hp, 0, 3);
                         }
                         if (curProbeNulls[pos]) {
                             outputBuilder->AppendExistenceRow<false>(pos);

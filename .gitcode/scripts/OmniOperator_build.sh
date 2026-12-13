@@ -6,7 +6,11 @@
 set -euo pipefail
 
 case "${1:-}" in
-    package) target=package ;;
+    package)
+        target=package
+        export OMNI_COMPILER_THREAD_COUNT="${OMNI_COMPILER_THREAD_COUNT:-32}"
+        ;;
+    # ASan builds use the lower default parallelism from env_check.sh.
     coverages_cpp) target=coverage-c++ ;;
     *) echo "Usage: $0 {package|coverages_cpp}" >&2; exit 2 ;;
 esac
@@ -24,7 +28,6 @@ export Protobuf_ROOT="$PROTOBUF_HOME"
 export Protobuf_PROTOC_EXECUTABLE="$PROTOBUF_HOME/bin/protoc"
 export CMAKE_PREFIX_PATH="$PROTOBUF_HOME${CMAKE_PREFIX_PATH:+:$CMAKE_PREFIX_PATH}"
 export PATH="$MAVEN_HOME/bin:$HOME/.local/bin:$PROTOBUF_HOME/bin:$JAVA_HOME/bin:$PATH"
-export OMNI_COMPILER_THREAD_COUNT="${OMNI_COMPILER_THREAD_COUNT:-32}"
 
 lib_dirs="/opt/buildtools/libboundscheck/lib:$PROTOBUF_HOME/lib:/usr/local/lib:/usr/local/lib64"
 include_dirs="/opt/buildtools/libboundscheck/include:/opt/buildtools/rapidjson/include:/opt/buildtools"
