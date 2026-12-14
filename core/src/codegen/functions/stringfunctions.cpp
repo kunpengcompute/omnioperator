@@ -3343,7 +3343,18 @@ extern "C" DLLEXPORT int64_t CastStringToTimestamp(int64_t contextPtr, const cha
     }
 
     auto sessionTimezone = tz::locateZone("Asia/Shanghai");
-    return omniruntime::type::util::fromParsedTimestampWithTimeZone(conversionResult.value(), sessionTimezone).toMicros();
+    try {
+        return omniruntime::type::util::fromParsedTimestampWithTimeZone(conversionResult.value(), sessionTimezone)
+            .toMicros();
+    } catch (const std::exception &) {
+        // Year fits the 6-digit parser but not int64 microseconds, or the session
+        // zone rejects the year. Same outcome as an unparsable string.
+        std::string s(str, strLen);
+        std::ostringstream errorMessage;
+        errorMessage << "Cannot cast '" << s << "' to Timestamp.";
+        SetError(contextPtr, errorMessage.str());
+        return 0;
+    }
 }
 
 extern "C" DLLEXPORT int64_t CastStringToTimestampReturnNull(bool *isNull, const char *str, int32_t strLen)
@@ -3354,8 +3365,16 @@ extern "C" DLLEXPORT int64_t CastStringToTimestampReturnNull(bool *isNull, const
         *isNull = true;
         return 0;
     }
-    *isNull = false;
     auto sessionTimezone = tz::locateZone("Asia/Shanghai");
-    return omniruntime::type::util::fromParsedTimestampWithTimeZone(conversionResult.value(), sessionTimezone).toMicros();
+    try {
+        auto micros = omniruntime::type::util::fromParsedTimestampWithTimeZone(conversionResult.value(), sessionTimezone)
+            .toMicros();
+        *isNull = false;
+        return micros;
+    } catch (const std::exception &) {
+        // Contract is null-on-failure: do not throw, or the generated code skips the null write.
+        *isNull = true;
+        return 0;
+    }
 }
 }
