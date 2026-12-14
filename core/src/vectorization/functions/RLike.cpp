@@ -1,127 +1,46 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2025-2025. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2025-2026. All rights reserved.
  * Description: RLike function implementation
  */
 
 #include "RLike.h"
-#include "vector/vector.h"
-#include <limits>
-#include <cstring>
-#include <regex>
-#include <re2/re2.h>
+#include "type/rlike.h"
 
 namespace omniruntime::vectorization {
-    using namespace omniruntime::type;
-    using namespace omniruntime::vec;
+using namespace omniruntime::vec;
 
-bool RLikeFunction::HasRegexMetaChars(const std::string_view &pattern) const {
-    for (char c : pattern) {
-        switch (c) {
-            case '\\':
-            case '.':
-            case '^':
-            case '$':
-            case '|':
-            case '?':
-            case '*':
-            case '+':
-            case '(':
-            case ')':
-            case '[':
-            case ']':
-            case '{':
-            case '}':
-                return true;
-            default:
-                break;
+void RLikeFunction::Apply(std::stack<BaseVector *> &args, const type::DataTypePtr &outputType,
+                          BaseVector *&result, op::ExecutionContext *) const
+{
+    auto release = [](BaseVector *vector) {
+        if (!vector->GetIsField()) {
+            delete vector;
         }
-    }
-    return false;
-}
-
-void RLikeFunction::Apply(std::stack<BaseVector *> &args, const DataTypePtr &outputType,
-                          BaseVector *&result, ExecutionContext *context) const {
-    auto patternVec = args.top();
+    };
+    VectorArgGuard patternVec(args.top(), release);
     args.pop();
-    auto strVec = args.top();
+    VectorArgGuard strVec(args.top(), release);
     args.pop();
 
-    ApplyRLike(strVec, patternVec, result, outputType);
+    const auto size = strVec->GetSize();
+    auto output = std::unique_ptr<BaseVector>(VectorHelper::CreateFlatVector(outputType->GetId(), size));
+    auto *booleans = static_cast<Vector<bool> *>(output.get());
 
-    delete patternVec;
-    delete strVec;
-}
-
-void RLikeFunction::ApplyRLike(BaseVector *strVec, BaseVector *patternVec, BaseVector *&result,
-                               const DataTypePtr &outputType) const {
-    auto size = strVec->GetSize();
-    result = VectorHelper::CreateFlatVector(outputType->GetId(), size);
-
-    if(patternVec->GetEncoding() == OMNI_ENCODING_CONST) {
-        std::string_view pattern = reinterpret_cast<ConstVector<std::string_view> *>(patternVec)->GetConstValue();
-        bool useLiteralContains = !pattern.empty() && !HasRegexMetaChars(pattern);
-        for (int32_t row = 0; row < size; ++row) {
-            if (strVec->IsNull(row)) {
-                result->SetNull(row);
-                continue;
-            }
-
-            std::string_view str = GetStringValueFromVector(strVec, row);
-
-            bool matches = useLiteralContains ? (str.find(pattern) != std::string_view::npos) : MatchRegex(str, pattern);
-            SetBooleanValueToVector(result, row, matches);
+    const bool constantPattern = patternVec->GetEncoding() == OMNI_ENCODING_CONST;
+    const stringImpl::PreparedRLike *prepared = nullptr;
+    for (int32_t row = 0; row < size; ++row) {
+        const int32_t patternRow = constantPattern ? 0 : row;
+        if (strVec->IsNull(row) || patternVec->IsNull(patternRow)) {
+            booleans->SetNull(row);
+            continue;
         }
-    } else {
-        for (int32_t row = 0; row < size; ++row) {
-            if (strVec->IsNull(row) || patternVec->IsNull(row)) {
-                result->SetNull(row);
-                continue;
-            }
-
-            std::string_view str = GetStringValueFromVector(strVec, row);
-            std::string_view pattern = GetStringValueFromVector(patternVec, row);
-
-            bool matches = MatchRegex(str, pattern);
-            SetBooleanValueToVector(result, row, matches);
+        // With a constant pattern, reuse the same matcher for the rest of the batch.
+        if (!prepared || !constantPattern) {
+            prepared = &stringImpl::GetPreparedRLike(VectorHelper::GetStringValueFromVector(patternVec.get(), patternRow));
         }
+        booleans->SetValue(row, prepared->Matches(VectorHelper::GetStringValueFromVector(strVec.get(), row)));
     }
+    result = output.release();
 }
 
-bool RLikeFunction::MatchRegex(const std::string_view &sv, const std::string_view &pattern) const {
-    if (pattern.empty()) {
-        return true;
-    }
-    thread_local std::string cachedPattern;
-    thread_local std::unique_ptr<RE2> cachedRegex;
-    if (std::string_view(cachedPattern) != pattern) {
-        cachedPattern.assign(pattern.data(), pattern.size());
-        cachedRegex = std::make_unique<RE2>(re2::StringPiece(cachedPattern.data(), cachedPattern.length()), RE2::Quiet);
-        if (!cachedRegex->ok()) {
-            OMNI_THROW("RLike regex search Error: ", cachedRegex->error());
-        }
-    }
-    return RE2::PartialMatch(re2::StringPiece(sv.data(), sv.length()), *cachedRegex.get());
-}
-
-std::string_view RLikeFunction::GetStringValueFromVector(BaseVector *vec, int32_t row) const {
-    Encoding encoding = vec->GetEncoding();
-
-    if (encoding == OMNI_ENCODING_CONST) {
-        auto *constVec = static_cast<ConstVector<std::string_view> *>(vec);
-        return constVec->GetConstValue();
-    } else if (encoding == OMNI_FLAT) {
-        auto *flatVec = static_cast<Vector<LargeStringContainer<std::string_view>> *>(vec);
-        return flatVec->GetValue(row);
-    } else if (encoding == OMNI_DICTIONARY) {
-        auto *dictVec = static_cast<Vector<DictionaryContainer<std::string_view, LargeStringContainer>> *>(vec);
-        return dictVec->GetValue(row);
-    } else {
-        OMNI_THROW("RLike function Error", "Unsupported encoding type for string");
-    }
-}
-
-void RLikeFunction::SetBooleanValueToVector(BaseVector *vec, int32_t row, bool value) const {
-    auto *resultVec = static_cast<Vector<bool> *>(vec);
-    resultVec->SetValue(row, value);
-}
-}
+} // namespace omniruntime::vectorization

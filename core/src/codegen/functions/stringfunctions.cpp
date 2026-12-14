@@ -15,7 +15,10 @@
 #include "md5.h"
 #include "dtoa.h"
 #include "type/string_Impl.h"
+#include "type/regexp_replace.h"
+#include "type/rlike.h"
 #include "type/TimestampConversion.h"
+#include "util/like_matcher.h"
 
 namespace omniruntime::codegen::function {
 
@@ -31,6 +34,9 @@ enum class FastLikeKind : uint8_t {
 };
 
 constexpr size_t CODEGEN_LIKE_CACHE_SIZE = 8;
+// ECMAScript std::wregex has no dot-all option. This class matches one character,
+// including line terminators, in both lowered and generated LIKE regexes.
+constexpr std::string_view kLikeAnyCharacter = R"([\s\S])";
 
 bool StartsWith(std::string_view value, std::string_view prefix)
 {
@@ -118,12 +124,52 @@ bool TryBuildFastLike(std::string_view pattern, FastLikeKind &kind, std::string 
     return true;
 }
 
+std::string EnableLikeRegexDotAll(std::string_view pattern)
+{
+    std::string regex;
+    regex.reserve(pattern.size());
+    bool inClass = false;
+    for (size_t i = 0; i < pattern.size(); ++i) {
+        const char token = pattern[i];
+        if (token == '\\' && i + 1 < pattern.size()) {
+            regex += token;
+            regex += pattern[++i];
+            continue;
+        }
+        if (inClass && token == '[' && i + 1 < pattern.size()) {
+            // POSIX character classes, collating elements and equivalence classes
+            // have an inner closing bracket that doesn't end the character class.
+            const char marker = pattern[i + 1];
+            if (marker == ':' || marker == '.' || marker == '=') {
+                const char closing[] = {marker, ']'};
+                const auto end = pattern.find(std::string_view(closing, sizeof(closing)), i + 2);
+                if (end != std::string_view::npos) {
+                    regex += pattern.substr(i, end + sizeof(closing) - i);
+                    i = end + sizeof(closing) - 1;
+                    continue;
+                }
+            }
+        }
+        if (token == '.' && !inClass) {
+            regex += kLikeAnyCharacter;
+            continue;
+        }
+        if (token == '[') {
+            inClass = true;
+        } else if (token == ']') {
+            inClass = false;
+        }
+        regex += token;
+    }
+    return regex;
+}
+
 struct CachedLikeMatcher {
     explicit CachedLikeMatcher(std::string_view regexPattern) : pattern(regexPattern)
     {
         if (!TryBuildFastLike(pattern, kind, literal)) {
             kind = FastLikeKind::REGEX;
-            regex = std::make_unique<std::wregex>(StringUtil::ToWideString(pattern));
+            regex = std::make_unique<std::wregex>(StringUtil::ToWideString(EnableLikeRegexDotAll(pattern)));
         }
     }
 
@@ -282,14 +328,6 @@ void AppendLikeRegexEscaped(char c, std::string &out)
     out += c;
 }
 
-std::string_view TrimLikeEscapeSpaces(std::string_view escapeSeq)
-{
-    while (!escapeSeq.empty() && escapeSeq.back() == ' ') {
-        escapeSeq.remove_suffix(1);
-    }
-    return escapeSeq;
-}
-
 int32_t LikeUtf8LiteralLen(const char *p, size_t remaining)
 {
     if (remaining == 0) {
@@ -305,7 +343,7 @@ int32_t LikeUtf8LiteralLen(const char *p, size_t remaining)
     return len;
 }
 
-/// Convert SQL LIKE pattern to regex string: % -> .*, _ -> ., escape + next char -> literal.
+/// Convert SQL LIKE wildcards to newline-inclusive regex atoms.
 std::string BuildLikeRegex(const std::string_view &pattern, const std::string_view &escapeSeq)
 {
     std::string regexStr;
@@ -332,9 +370,10 @@ std::string BuildLikeRegex(const std::string_view &pattern, const std::string_vi
         }
         char c = pattern[i];
         if (c == kLikeWildcardMany) {
-            regexStr += ".*";
+            regexStr += kLikeAnyCharacter;
+            regexStr += '*';
         } else if (c == kLikeWildcardOne) {
-            regexStr += '.';
+            regexStr += kLikeAnyCharacter;
         } else {
             AppendLikeRegexEscaped(c, regexStr);
         }
@@ -343,28 +382,81 @@ std::string BuildLikeRegex(const std::string_view &pattern, const std::string_vi
     regexStr += '$';
     return regexStr;
 }
+
+struct CachedEscapedLike {
+    CachedEscapedLike(std::string_view pattern, std::string_view escape)
+        : pattern(pattern), escape(escape), regex(StringUtil::ToWideString(BuildLikeRegex(pattern, escape)))
+    {
+    }
+
+    std::string pattern;
+    std::string escape;
+    std::wregex regex;
+};
+
+const std::wregex &GetEscapedLikeRegex(std::string_view pattern, std::string_view escape)
+{
+    static thread_local std::vector<CachedEscapedLike> cache;
+    for (const auto &entry : cache) {
+        if (entry.pattern == pattern && entry.escape == escape) {
+            return entry.regex;
+        }
+    }
+    if (cache.size() >= CODEGEN_LIKE_CACHE_SIZE) {
+        cache.erase(cache.begin());
+    }
+    return cache.emplace_back(pattern, escape).regex;
+}
 } // namespace
 
 bool MatchLikePattern(const std::string_view &str, const std::string_view &pattern, const std::string_view &escapeSeq)
 {
-    std::string strCopy(str);
-    std::string regexStr = BuildLikeRegex(pattern, TrimLikeEscapeSpaces(escapeSeq));
-    std::wregex re(StringUtil::ToWideString(regexStr));
-    return regex_match(StringUtil::ToWideString(strCopy), re);
+    const auto escape = like::NormalizeEscape(escapeSeq);
+    if (const auto matched = like::TryMatchPlain(str, pattern, escape); matched.has_value()) {
+        return *matched;
+    }
+    const auto &regex = GetEscapedLikeRegex(pattern, escape);
+    return std::regex_match(StringUtil::ToWideString(std::string(str)), regex);
+}
+
+static bool MatchLikeWithContext(int64_t contextPtr, std::string_view str, std::string_view pattern,
+    std::string_view escape)
+{
+    try {
+        return MatchLikePattern(str, pattern, escape);
+    } catch (const exception::OmniException &error) {
+        if (contextPtr == 0) {
+            throw;
+        }
+        SetError(contextPtr, error.what());
+        return false;
+    }
 }
 
 extern "C" DLLEXPORT bool LikeStrWithEscape(const char *str, int32_t strLen, const char *pattern, int32_t patternLen,
     const char *escape, int32_t escapeLen, bool isNull)
 {
+    return LikeStrWithEscapeContext(0, str, strLen, pattern, patternLen, escape, escapeLen, isNull);
+}
+
+extern "C" DLLEXPORT bool LikeStrWithEscapeContext(int64_t contextPtr, const char *str, int32_t strLen,
+    const char *pattern, int32_t patternLen, const char *escape, int32_t escapeLen, bool isNull)
+{
     if (isNull) {
         return false;
     }
-    return MatchLikePattern(std::string_view(str, strLen), std::string_view(pattern, patternLen),
+    return MatchLikeWithContext(contextPtr, std::string_view(str, strLen), std::string_view(pattern, patternLen),
         std::string_view(escape, escapeLen));
 }
 
 extern "C" DLLEXPORT bool LikeCharWithEscape(const char *str, int32_t strWidth, int32_t strLen, const char *pattern,
     int32_t patternLen, const char *escape, int32_t escapeLen, bool isNull)
+{
+    return LikeCharWithEscapeContext(0, str, strWidth, strLen, pattern, patternLen, escape, escapeLen, isNull);
+}
+
+extern "C" DLLEXPORT bool LikeCharWithEscapeContext(int64_t contextPtr, const char *str, int32_t strWidth,
+    int32_t strLen, const char *pattern, int32_t patternLen, const char *escape, int32_t escapeLen, bool isNull)
 {
     if (isNull) {
         return false;
@@ -376,7 +468,7 @@ extern "C" DLLEXPORT bool LikeCharWithEscape(const char *str, int32_t strWidth, 
     for (int i = 0; i < paddingCount; i++) {
         originalStr.append(" ");
     }
-    return MatchLikePattern(std::string_view(originalStr), std::string_view(pattern, patternLen),
+    return MatchLikeWithContext(contextPtr, originalStr, std::string_view(pattern, patternLen),
         std::string_view(escape, escapeLen));
 }
 
@@ -1507,39 +1599,28 @@ extern "C" DLLEXPORT bool RLikeStr(const char *str, int32_t strLen, const char *
     if (isNull) {
         return false;
     }
-    std::string s = std::string(str, strLen);
-    std::string r = std::string(regexToMatch, regexLen);
-
-    thread_local std::string cachedPattern;
-    thread_local std::wregex cachedRegex;
-    if (cachedPattern != r) {
-        cachedPattern = r;
-        cachedRegex = std::wregex(StringUtil::ToWideString(r));
-    }
-
-    return std::regex_search(StringUtil::ToWideString(s), cachedRegex);
+    const auto pattern = regexLen == 0 ? std::string_view() : std::string_view(regexToMatch, regexLen);
+    const auto input = strLen == 0 ? std::string_view() : std::string_view(str, strLen);
+    return stringImpl::GetPreparedRLike(pattern).Matches(input);
 }
 
 extern "C" DLLEXPORT bool RegexMatch(const char *srcStr, int32_t srcLen, const char *matchStr, int32_t matchLen,
     bool isNull)
 {
-    if (isNull) {
+    return RegexMatchWithContext(0, srcStr, srcLen, matchStr, matchLen, isNull);
+}
+
+extern "C" DLLEXPORT bool RegexMatchWithContext(int64_t contextPtr, const char *srcStr, int32_t srcLen,
+    const char *matchStr, int32_t matchLen, bool isNull)
+{
+    try {
+        return RLikeStr(srcStr, srcLen, matchStr, matchLen, isNull);
+    } catch (const exception::OmniException &error) {
+        if (contextPtr != 0) {
+            SetError(contextPtr, error.what());
+        }
         return false;
     }
-    if (matchLen == 0) {
-        return true;
-    }
-    std::string s = std::string(srcStr, srcLen);
-    std::string r = std::string(matchStr, matchLen);
-
-    thread_local std::string cachedPattern;
-    thread_local std::unique_ptr<RE2> cachedRegex;
-    if (cachedPattern != r) {
-        cachedPattern = r;
-        cachedRegex = std::make_unique<RE2>(re2::StringPiece(matchStr, matchLen), RE2::Quiet);
-    }
-
-    return RE2::PartialMatch(re2::StringPiece(srcStr, srcLen), *cachedRegex.get());
 }
 
 extern "C" DLLEXPORT const char *CastDateToStringRetNull(int64_t contextPtr, bool *isNull, int32_t value,
@@ -1765,7 +1846,6 @@ extern "C" DLLEXPORT const char *SubstringIndex(int64_t contextPtr, const char *
     return result;
 }
 
-static const re2::RE2 kRegex_FixNameGroup("[(][?]<([^>]*)>", re2::RE2::Quiet);
 
 // Byte-accounting constants for compiled regexes. RE2::ProgramSize() returns an approximate
 // instruction count, not a byte count, and it covers neither the reverse program, the lazily
@@ -1955,62 +2035,61 @@ std::shared_ptr<const re2::RE2> GetOrCompileRe2(int64_t contextPtr, const char *
 extern "C" DLLEXPORT const char *Re2SearchAndExtract(int64_t contextPtr, const char *str, int32_t strLen,
     const char *pattern, int32_t patternLen, int32_t idx, bool isNull, int32_t *outLen)
 {
-    // Null input or an out-of-range group index yields an empty result without touching the
-    // possibly-invalid data pointers.
+    *outLen = 0;
     if (isNull) {
-        *outLen = 0;
         return nullptr;
     }
-    if (idx < 0) {
-        *outLen = 0;
-        return reinterpret_cast<const char *>(EMPTY);
-    }
-    if (patternLen <= 0) {
-        SetError(contextPtr, "Regex compile failed: empty pattern");
-        *outLen = 0;
+    if (patternLen < 0) {
+        SetError(contextPtr, "Regex compile failed: invalid pattern length");
         return nullptr;
     }
 
-    // Fast path: a pure literal pattern needs no regex engine. The match of a literal is
-    // exactly the pattern bytes, and a literal owns no capture groups.
+    const auto patternView = patternLen == 0 ? std::string_view("") : std::string_view(pattern, patternLen);
+    const auto input = str == nullptr || strLen <= 0 ? std::string_view("") : std::string_view(str, strLen);
+    const auto *empty = reinterpret_cast<const char *>(EMPTY);
+    const auto invalidGroup = [&] {
+        SetError(contextPtr, "No group " + std::to_string(idx) + " in regex '" + std::string(patternView) + "'");
+        return nullptr;
+    };
+
+    // Literal patterns, including the empty pattern, only have group 0.
     bool isLiteral = true;
-    for (int32_t i = 0; i < patternLen; ++i) {
-        auto uc = static_cast<uint8_t>(pattern[i]);
+    for (unsigned char byte : patternView) {
         // Only ASCII may take the literal fast path: a non-ASCII byte can be part of an invalid
         // UTF-8 pattern that RE2 would reject, while find() would happily match it.
-        if (uc >= 128 || g_re_meta_chars[uc]) {
+        if (byte >= 128 || g_re_meta_chars[byte]) {
             isLiteral = false;
             break;
         }
     }
     if (isLiteral) {
-        if (idx == 0 && str != nullptr && strLen > 0) {
-            const auto position = std::string_view(str, static_cast<size_t>(strLen))
-                .find(std::string_view(pattern, static_cast<size_t>(patternLen)));
-            if (position != std::string_view::npos) {
-                // The input vector remains alive while the expression result is
-                // consumed.  Return its matching slice just like substr() does,
-                // instead of allocating and copying every result into the arena.
-                *outLen = patternLen;
-                return str + position;
-            }
+        const auto position = input.find(patternView);
+        if (position == std::string_view::npos) {
+            return empty;
         }
-        *outLen = 0;
-        return reinterpret_cast<const char *>(EMPTY);
+        if (idx != 0) {
+            return invalidGroup();
+        }
+        if (patternView.empty()) {
+            return empty;
+        }
+        // Return a view into the input, which stays alive while the result is consumed.
+        *outLen = patternLen;
+        return input.data() + position;
     }
 
     auto re_sp = GetOrCompileRe2(contextPtr, pattern, patternLen);
     if (!re_sp) {
-        *outLen = 0;
         return nullptr;
     }
     const re2::RE2 &re = *re_sp;
-
-    // Bound the group index before touching the reusable buffer. idx is caller supplied, so
-    // idx == INT_MAX would make resize(INT_MAX + 1) attempt a tens-of-gigabyte allocation.
-    if (idx > re.NumberOfCapturingGroups()) {
-        *outLen = 0;
-        return reinterpret_cast<const char *>(EMPTY);
+    const auto text = stringImpl::toStringPiece(input);
+    if (idx < 0 || idx > re.NumberOfCapturingGroups()) {
+        // Spark validates the group after a match. Search without allocating capture slots.
+        if (re.Match(text, 0, text.size(), RE2::UNANCHORED, nullptr, 0)) {
+            return invalidGroup();
+        }
+        return empty;
     }
     const size_t groupCount = static_cast<size_t>(idx) + 1;
     if (tls_submatch.size() < groupCount) {
@@ -2022,16 +2101,13 @@ extern "C" DLLEXPORT const char *Re2SearchAndExtract(int64_t contextPtr, const c
         groups[i] = re2::StringPiece();
     }
 
-    auto input = re2::StringPiece(str, strLen);
-    if (!re.Match(input, 0, strLen, RE2::UNANCHORED, groups, static_cast<int>(groupCount))) {
-        *outLen = 0;
-        return reinterpret_cast<const char *>(EMPTY);
+    if (!re.Match(text, 0, text.size(), RE2::UNANCHORED, groups, static_cast<int>(groupCount))) {
+        return empty;
     }
     const re2::StringPiece extracted = groups[idx];
     // A non-participating optional group yields an empty piece whose data() may be null.
     if (extracted.empty()) {
-        *outLen = 0;
-        return reinterpret_cast<const char *>(EMPTY);
+        return empty;
     }
     *outLen = static_cast<int32_t>(extracted.size());
     // RE2's StringPiece points into `str`; avoid an arena allocation and a
@@ -2045,122 +2121,53 @@ extern "C" DLLEXPORT const char *RegexpReplace(int64_t contextPtr, const char *s
     bool isNull, int32_t *outLen)
 {
     *outLen = 0;
-    if (isNull || stringInputLen < 0 || patternLen <= 0 || replacementLen < 0 || stringInput == nullptr || pattern == nullptr) {
+    if (isNull || stringInputLen < 0 || patternLen < 0 || replacementLen < 0 ||
+        (stringInputLen > 0 && stringInput == nullptr) || (patternLen > 0 && pattern == nullptr)) {
         return nullptr;
     }
-    if (stringInputLen == 0) {
+    if (position < 1) {
+        SetError(contextPtr, "regexp_replace requires a position >= 1");
+        return nullptr;
+    }
+
+    const auto input = stringInputLen == 0 ? std::string_view() : std::string_view(stringInput, stringInputLen);
+    const auto start = stringImpl::RegexpReplaceStart(input, position);
+    std::optional<std::string> replaced;
+    if (start) {
+        const auto patternView = patternLen == 0 ? std::string_view() : std::string_view(pattern, patternLen);
+        const auto replacementView = replacement == nullptr || replacementLen == 0
+            ? std::string_view() : std::string_view(replacement, replacementLen);
+        static thread_local std::optional<stringImpl::PreparedRegexpReplace> prepared;
+        if (!prepared || !prepared->HasPattern(patternView)) {
+            prepared.emplace(patternView);
+        }
+        try {
+            replaced = prepared->Replace(input, *start, replacementView, true);
+        } catch (const omniruntime::exception::OmniException &error) {
+            SetError(contextPtr, error.what());
+            return nullptr;
+        }
+        if (!replaced) {
+            SetError(contextPtr, ("Regex compile failed: " + std::string(patternView)).c_str());
+            return nullptr;
+        }
+    }
+
+    const auto output = replaced ? std::string_view(*replaced) : input;
+    if (output.empty()) {
         return reinterpret_cast<const char *>(EMPTY);
     }
-
-    const int32_t start_pos = std::max(position - 1, static_cast<int32_t>(0));
-    const int32_t suffix_len = stringInputLen - start_pos;
-    std::string newPattern(pattern, patternLen);
-    const std::string replacementStr(replacement == nullptr ? "" : std::string(replacement, replacementLen));
-    std::string buf;
-    buf.reserve(stringInputLen);
-
-    bool is_plain_text = true;
-    for (char c : newPattern) {
-        auto uc = static_cast<uint8_t>(c);
-        if (uc < 128 && g_re_meta_chars[uc]) {
-            is_plain_text = false;
-            break;
-        }
+    if (output.size() > static_cast<size_t>(std::numeric_limits<int32_t>::max())) {
+        SetError(contextPtr, "regexp_replace result is too long");
+        return nullptr;
     }
-
-    if (!is_plain_text) {
-        re2::RE2::GlobalReplace(&newPattern, kRegex_FixNameGroup, R"((?P<\1>))");
+    auto result = ArenaAllocatorMalloc(contextPtr, output.size());
+    if (result != nullptr) {
+        memcpy(result, output.data(), output.size());
+        *outLen = static_cast<int32_t>(output.size());
     }
-
-    if (is_plain_text) {
-        const std::string_view src_sv(stringInput, stringInputLen);
-        const std::string_view pattern_sv(newPattern);
-        const size_t pattern_len = pattern_sv.size();
-        const size_t repl_len = replacementStr.size();
-        const std::string_view suffix_sv = src_sv.substr(start_pos);
-
-        const size_t max_possible_len = start_pos + suffix_sv.size() + (suffix_sv.size() / pattern_len) * std::abs(static_cast<int>(repl_len - pattern_len));
-        buf.reserve(max_possible_len);
-
-        if (start_pos > 0) {
-            buf.append(stringInput, start_pos);
-        }
-
-        size_t last_pos = 0;
-        size_t curr_pos = suffix_sv.find(pattern_sv, last_pos);
-        while (curr_pos != std::string_view::npos) {
-            buf.append(suffix_sv.data() + last_pos, curr_pos - last_pos);
-            if (!replacementStr.empty()) {
-                buf.append(replacementStr);
-            }
-            last_pos = curr_pos + pattern_len;
-            curr_pos = suffix_sv.find(pattern_sv, last_pos);
-        }
-
-        buf.append(suffix_sv.data() + last_pos, suffix_sv.size() - last_pos);
-    } else {
-        static std::unordered_map<std::string, std::shared_ptr<re2::RE2>> replace_re2_cache;
-        static std::shared_mutex replace_re2_mutex;
-        static constexpr size_t REPLACE_MAX_CACHE_SIZE = 128;
-        std::shared_ptr<const re2::RE2> re_sp;
-        {
-            std::shared_lock<std::shared_mutex> read_lock(replace_re2_mutex);
-            auto cache_iter = replace_re2_cache.find(newPattern);
-            if (cache_iter != replace_re2_cache.end()) {
-                re_sp = cache_iter->second;
-            }
-        }
-
-        if (!re_sp) {
-            std::unique_lock<std::shared_mutex> write_lock(replace_re2_mutex);
-            auto cache_iter = replace_re2_cache.find(newPattern);
-            if (cache_iter != replace_re2_cache.end()) {
-                re_sp = cache_iter->second;
-            } else {
-                if (replace_re2_cache.size() >= REPLACE_MAX_CACHE_SIZE) {
-                    replace_re2_cache.clear();
-                }
-                if (newPattern.empty()) {
-                    SetError(contextPtr, "Regex compile failed: empty pattern");
-                    return nullptr;
-                }
-                auto re_uptr = std::make_shared<re2::RE2>(stringImpl::toStringPiece(newPattern), re2::RE2::Quiet);
-                if (!re_uptr->ok()) {
-                    SetError(contextPtr, ("Regex compile failed: " + newPattern).c_str());
-                    return nullptr;
-                }
-                replace_re2_cache.emplace(newPattern, re_uptr);
-                re_sp = std::move(re_uptr);
-            }
-        }
-
-        const re2::RE2& re = *re_sp;
-        const auto& processedReplacement = stringImpl::PrepareRegexpReplaceReplacement(re, replacementStr);
-        re2::StringPiece suffix_sp(stringInput + start_pos, suffix_len);
-        std::string suffix(suffix_sp);
-        re2::RE2::GlobalReplace(&suffix, re, processedReplacement);
-
-        buf.append(stringInput, 0, start_pos);
-        buf.append(std::move(suffix));
-    }
-
-    const size_t length = buf.size();
-    if (length == 0) {
-        *outLen = 0;
-        return reinterpret_cast<const char *>(EMPTY);
-    }
-
-    auto result = ArenaAllocatorMalloc(contextPtr, length);
-    if (result == nullptr) {
-        *outLen = 0;
-        return result;
-    }
-
-    memcpy(result, buf.data(), length);
-    *outLen = static_cast<int32_t>(length);
     return result;
 }
-
 extern "C" DLLEXPORT const char *TrimStr(int64_t contextPtr, const char *trimStr, int32_t trimStrLen,
     const char *srcStr, int32_t srcStrLen, bool isNull, int32_t *outLen)
 {

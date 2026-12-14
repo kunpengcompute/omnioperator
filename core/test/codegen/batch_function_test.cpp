@@ -12,6 +12,7 @@
 #include "codegen/batch_functions/batch_decimal_cast_functions.h"
 #include "operator/execution_context.h"
 #include "codegen/batch_functions/batch_stringfunctions.h"
+#include "codegen/functions/stringfunctions.h"
 #include "codegen/batch_functions/batch_datetime_functions.h"
 #include "util/test_util.h"
 
@@ -1852,6 +1853,91 @@ TEST(BatchFunctionTest, LikeStrCallerContextPatterns)
     EXPECT_FALSE(output[1]);
     EXPECT_TRUE(output[2]);
     EXPECT_TRUE(output[3]);
+}
+
+TEST(BatchFunctionTest, LikeEscapedMatcherPreservesRegexBehavior)
+{
+    EXPECT_TRUE(MatchLikePattern("fooxbar", "foo%bar", "!"));
+    EXPECT_TRUE(MatchLikePattern("foo\nbar", "foo%bar", "!"));
+    EXPECT_TRUE(MatchLikePattern("foo_bar", "foo!_%", "!"));
+    EXPECT_FALSE(MatchLikePattern("foo_bar", "foo!_%", "#"));
+    EXPECT_TRUE(MatchLikePattern("foo_bar", "foo!_%", "!"));
+    EXPECT_TRUE(MatchLikePattern(u8"北京_到上海", u8"%北京!_%上海%", "!"));
+    EXPECT_FALSE(MatchLikePattern(u8"北京X到上海", u8"%北京!_%上海%", "!"));
+    EXPECT_TRUE(MatchLikePattern(u8"中😀", "__", "!"));
+    EXPECT_TRUE(MatchLikePattern(u8"中\u2028文", u8"中%文", "!"));
+}
+
+TEST(BatchFunctionTest, LikeBatchWildcardsMatchLineTerminators)
+{
+    constexpr int32_t rowCount = 5;
+    std::string inputs[rowCount] = {"a\nb", "a\r\nb", "a\r\nb", "a.\nb", "a\nb"};
+    std::string lowered[rowCount] = {"^a.*b$", "^a.b$", "^a..b$", R"(^a\..b$)", "^a.*b$"};
+    std::string patterns[rowCount] = {"a%b", "a_b", "a__b", "a._b", "a%b"};
+    uint8_t escape = '!';
+    uint8_t *inputPointers[rowCount], *loweredPointers[rowCount], *patternPointers[rowCount], *escapes[rowCount];
+    int32_t inputLengths[rowCount], loweredLengths[rowCount], patternLengths[rowCount], escapeLengths[rowCount];
+    bool isNull[rowCount] = {false, false, false, false, true};
+    bool output[rowCount] = {};
+    for (int32_t row = 0; row < rowCount; ++row) {
+        inputPointers[row] = reinterpret_cast<uint8_t *>(inputs[row].data());
+        loweredPointers[row] = reinterpret_cast<uint8_t *>(lowered[row].data());
+        patternPointers[row] = reinterpret_cast<uint8_t *>(patterns[row].data());
+        escapes[row] = &escape;
+        inputLengths[row] = inputs[row].size();
+        loweredLengths[row] = lowered[row].size();
+        patternLengths[row] = patterns[row].size();
+        escapeLengths[row] = 1;
+    }
+    std::vector<bool> expected = {true, false, true, true, false};
+    BatchLikeStr(inputPointers, inputLengths, loweredPointers, loweredLengths, isNull, output, rowCount);
+    AssertBoolEquals(expected, output);
+    BatchLikeStrWithEscape(inputPointers, inputLengths, patternPointers, patternLengths, escapes, escapeLengths,
+        isNull, output, rowCount);
+    AssertBoolEquals(expected, output);
+}
+
+TEST(BatchFunctionTest, LikeBatchSkipsNullRowsAndReportsInvalidEscapes)
+{
+    constexpr int32_t rowCount = 3;
+    std::string input = "a%";
+    std::string trailingEscape = "a!";
+    std::string validPattern = "a!%";
+    std::string invalidSequence = "a!x";
+    uint8_t escape = '!';
+    auto* inputPointer = reinterpret_cast<uint8_t *>(input.data());
+    uint8_t *inputs[] = {inputPointer, inputPointer, inputPointer};
+    uint8_t *patterns[] = {reinterpret_cast<uint8_t *>(trailingEscape.data()),
+        reinterpret_cast<uint8_t *>(validPattern.data()), reinterpret_cast<uint8_t *>(invalidSequence.data())};
+    uint8_t *escapes[] = {&escape, &escape, &escape};
+    int32_t inputLengths[] = {2, 2, 2};
+    int32_t patternLengths[] = {2, 3, 3};
+    int32_t escapeLengths[] = {1, 1, 1};
+    bool isNull[] = {true, false, false};
+    bool output[rowCount] = {};
+
+    ExecutionContext context;
+    const auto contextPtr = reinterpret_cast<int64_t>(&context);
+    BatchLikeStrWithEscapeContext(contextPtr, inputs, inputLengths, patterns, patternLengths, escapes, escapeLengths,
+        isNull, output, rowCount - 1);
+    EXPECT_FALSE(context.HasError());
+    EXPECT_FALSE(output[0]);
+    EXPECT_TRUE(output[1]);
+
+    BatchLikeStrWithEscapeContext(contextPtr, inputs, inputLengths, patterns, patternLengths, escapes, escapeLengths,
+        isNull, output, rowCount);
+    EXPECT_TRUE(context.HasError());
+    EXPECT_NE(context.GetError().find("Escape character must be followed by"), std::string::npos);
+    EXPECT_FALSE(output[2]);
+
+    context.ResetError();
+    escapeLengths[2] = 0;
+    BatchLikeCharWithEscapeContext(contextPtr, inputs, 2, inputLengths, patterns, patternLengths, escapes, escapeLengths,
+        isNull, output, rowCount);
+    EXPECT_TRUE(context.HasError());
+    EXPECT_NE(context.GetError().find("Escape string must be a single character"), std::string::npos);
+    EXPECT_TRUE(output[1]);
+    EXPECT_FALSE(output[2]);
 }
 
 TEST(BatchFunctionTest, LikeCharZh)

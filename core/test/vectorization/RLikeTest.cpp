@@ -5,6 +5,7 @@
 
 #include <gtest/gtest.h>
 #include <iostream>
+#include <memory>
 #include <string>
 #include <vector>
 #include <limits>
@@ -297,25 +298,46 @@ TEST(RLikeTest, RLikeEmptyString) {
     delete resultVec;
 }
 
-// Test: RLike with invalid regex pattern
-TEST(RLikeTest, RLikeInvalidPattern) {
-    std::cout << "=== Test: RLike with invalid regex pattern ===" << std::endl;
+TEST(RLikeTest, RepeatedInvalidPatternThrowsOnEveryEvaluation) {
+    for (bool constant : {false, true}) {
+        for (int attempt = 0; attempt < 2; ++attempt) {
+            auto* input = RLikeFunctionTestHelper::CreateStringVector({"hello"});
+            BaseVector* pattern = constant ? static_cast<BaseVector*>(
+                new ConstVector<std::string_view>("[", OMNI_VARCHAR, 1)) :
+                RLikeFunctionTestHelper::CreateStringVector({"["});
+            BaseVector* result = nullptr;
+            EXPECT_THROW(RLikeFunctionTestHelper::ExecuteRLike(input, pattern, result), exception::OmniException);
+            std::unique_ptr<BaseVector> guard(result);
+            EXPECT_EQ(result, nullptr);
+        }
+    }
+}
 
-    std::vector<std::string> strValues = {"hello", "world"};
-    std::vector<std::string> patterns = {"[", "("};  // Invalid regex patterns
+TEST(RLikeTest, ConstantNullPatternPropagatesNull) {
+    auto* input = RLikeFunctionTestHelper::CreateStringVector({"hello", "", "world"});
+    auto* pattern = new ConstVector<std::string_view>("", OMNI_VARCHAR, 3);
+    pattern->SetNulls(0, true, 3);
+    BaseVector* result = nullptr;
+    RLikeFunctionTestHelper::ExecuteRLike(input, pattern, result);
+    std::unique_ptr<BaseVector> guard(result);
+    ASSERT_NE(result, nullptr);
+    for (int32_t row = 0; row < 3; ++row) {
+        EXPECT_TRUE(result->IsNull(row));
+    }
+}
 
-    BaseVector* strVec = RLikeFunctionTestHelper::CreateStringVector(strValues);
-    BaseVector* patternVec = RLikeFunctionTestHelper::CreateStringVector(patterns);
-    BaseVector* resultVec = nullptr;
-
-    // Invalid regex should return false (not throw)
-    ASSERT_THROW({RLikeFunctionTestHelper::ExecuteRLike(strVec, patternVec, resultVec);}, omniruntime::exception::OmniException)
-        << "RLike should handle invalid regex through throw exception";
-
-    // Apply threw before reaching its delete statements, so args are leaked - clean up here
-    delete strVec;
-    delete patternVec;
-    delete resultVec;
+TEST(RLikeTest, AlternatingPatternsPreserveRegexSearchSemantics) {
+    auto* input = RLikeFunctionTestHelper::CreateStringVector(
+        {"prefix x suffix", "prefix x suffix", "", "", "prefix x suffix", u8"中文"});
+    auto* pattern = RLikeFunctionTestHelper::CreateStringVector({"x", "^x$", "a*", "a+", "x", u8"中"});
+    BaseVector* result = nullptr;
+    RLikeFunctionTestHelper::ExecuteRLike(input, pattern, result);
+    std::unique_ptr<BaseVector> guard(result);
+    ASSERT_NE(result, nullptr);
+    for (int32_t row = 0; row < 6; ++row) {
+        EXPECT_FALSE(result->IsNull(row));
+    }
+    RLikeFunctionTestHelper::ValidateBooleanResult(result, {true, false, true, false, true, true}, 6);
 }
 
 // Test: RLike with quantifier pattern
@@ -334,4 +356,34 @@ TEST(RLikeTest, RLikeQuantifierPattern) {
     RLikeFunctionTestHelper::ValidateBooleanResult(resultVec, expected, strValues.size());
 
     delete resultVec;
+}
+
+TEST(RLikeTest, AnchorsInlineFlagsAndUtf8) {
+    auto* input = RLikeFunctionTestHelper::CreateStringVector(
+        {"prefix\nAbC\nsuffix", "prefix\nAbC\nsuffix", "a\nb", "a\nb", u8"中😀", u8"中😀", "", "", "", "abc"});
+    auto* pattern = RLikeFunctionTestHelper::CreateStringVector(
+        {"(?im)^abc$", "(?i)^abc$", "^a.b$", "(?s)^a.b$", "^..$", "^...$", "", ".", "[", ""});
+    input->SetNull(8);
+    pattern->SetNull(9);
+
+    BaseVector* result = nullptr;
+    RLikeFunctionTestHelper::ExecuteRLike(input, pattern, result);
+    const std::unique_ptr<BaseVector> ownedResult(result);
+    ASSERT_NE(result, nullptr);
+    ASSERT_EQ(result->GetSize(), 10);
+    for (int32_t row = 0; row < result->GetSize(); ++row) {
+        EXPECT_EQ(result->IsNull(row), row >= 8) << row;
+    }
+    RLikeFunctionTestHelper::ValidateBooleanResult(
+        result, {true, false, false, true, true, false, true, false, false, false}, 10);
+}
+
+TEST(RLikeTest, EmptyBatchSkipsInvalidConstantPattern) {
+    auto* input = RLikeFunctionTestHelper::CreateStringVector({});
+    auto* pattern = new ConstVector<std::string_view>("[", OMNI_VARCHAR, 0);
+    BaseVector* result = nullptr;
+    RLikeFunctionTestHelper::ExecuteRLike(input, pattern, result);
+    const std::unique_ptr<BaseVector> ownedResult(result);
+    ASSERT_NE(result, nullptr);
+    EXPECT_EQ(result->GetSize(), 0);
 }

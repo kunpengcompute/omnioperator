@@ -30,8 +30,5 @@ public:
 private:
     void ApplyRegexpReplace(BaseVector *strVec, BaseVector *patternVec, BaseVector *replacementVec,
         BaseVector *positionVec, BaseVector *&result, const DataTypePtr &outputType, ExecutionContext *context) const;
-
-    std::string RegexpReplace(const std::string_view &str, const std::string_view &pattern,
-        const std::string_view &replacement, int32_t position) const;
 };
 }

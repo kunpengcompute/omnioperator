@@ -4,6 +4,7 @@
  */
 #include <limits>
 #include <string>
+#include <string_view>
 
 #include "gtest/gtest.h"
 #include "codegen/functions/stringfunctions.h"
@@ -14,26 +15,60 @@ namespace {
 using namespace omniruntime::codegen::function;
 using namespace omniruntime::op;
 
-void ExpectEmptyGroupResult(int32_t groupIndex)
+TEST(RegexpExtractCodegenTest, InvalidGroupReportsErrorOnlyWhenPatternMatches)
+{
+    for (const std::string_view pattern : {"needle", "(needle)"}) {
+        for (const int32_t group : {-1, 2, std::numeric_limits<int32_t>::max()}) {
+            SCOPED_TRACE(::testing::Message() << "pattern=" << pattern << ", group=" << group);
+            // An invalid group must never size the capture buffer, even when the regex matches.
+            ExecutionContext matchingContext;
+            int32_t outLen = -1;
+            EXPECT_EQ(Re2SearchAndExtract(reinterpret_cast<int64_t>(&matchingContext), "a needle", 8,
+                pattern.data(), static_cast<int32_t>(pattern.size()), group, false, &outLen), nullptr);
+            EXPECT_EQ(outLen, 0);
+            EXPECT_TRUE(matchingContext.HasError());
+            EXPECT_EQ(matchingContext.GetError(),
+                "No group " + std::to_string(group) + " in regex '" + std::string(pattern) + "'");
+
+            ExecutionContext nonMatchingContext;
+            outLen = -1;
+            EXPECT_NE(Re2SearchAndExtract(reinterpret_cast<int64_t>(&nonMatchingContext), "abc", 3,
+                pattern.data(), static_cast<int32_t>(pattern.size()), group, false, &outLen), nullptr);
+            EXPECT_EQ(outLen, 0);
+            EXPECT_FALSE(nonMatchingContext.HasError());
+        }
+    }
+}
+
+TEST(RegexpExtractCodegenTest, EmptyPatternReturnsNonNullEmptyStringForGroupZero)
 {
     ExecutionContext context;
     const auto contextPtr = reinterpret_cast<int64_t>(&context);
-    const std::string input = "a";
-    const std::string pattern = "(a)";
-    int32_t outLen = -1;
-
-    const char *result = Re2SearchAndExtract(contextPtr, input.data(), static_cast<int32_t>(input.size()),
-        pattern.data(), static_cast<int32_t>(pattern.size()), groupIndex, false, &outLen);
-
-    EXPECT_NE(result, nullptr);
-    EXPECT_EQ(outLen, 0);
-    EXPECT_FALSE(context.HasError());
+    for (const std::string_view input : {std::string_view("abc"), std::string_view()}) {
+        int32_t outLen = -1;
+        EXPECT_NE(Re2SearchAndExtract(contextPtr, input.data(), static_cast<int32_t>(input.size()),
+            nullptr, 0, 0, false, &outLen), nullptr);
+        EXPECT_EQ(outLen, 0);
+        EXPECT_FALSE(context.HasError());
+    }
 }
 
-TEST(RegexpExtractCodegenTest, OutOfRangeGroupDoesNotGrowThreadLocalBuffer)
+TEST(RegexpExtractCodegenTest, EmptyPatternMatchesEvenEmptyInputForGroupValidation)
 {
-    ExpectEmptyGroupResult(2);
-    ExpectEmptyGroupResult(std::numeric_limits<int32_t>::max());
+    for (const int32_t group : {-1, 1}) {
+        ExecutionContext context;
+        const auto contextPtr = reinterpret_cast<int64_t>(&context);
+        int32_t outLen = -1;
+        EXPECT_EQ(Re2SearchAndExtract(contextPtr, nullptr, 0, nullptr, 0, group, true, &outLen), nullptr);
+        EXPECT_EQ(outLen, 0);
+        EXPECT_FALSE(context.HasError());
+
+        outLen = -1;
+        EXPECT_EQ(Re2SearchAndExtract(contextPtr, nullptr, 0, nullptr, 0, group, false, &outLen), nullptr);
+        EXPECT_EQ(outLen, 0);
+        EXPECT_TRUE(context.HasError());
+        EXPECT_EQ(context.GetError(), "No group " + std::to_string(group) + " in regex ''");
+    }
 }
 
 TEST(RegexpExtractCodegenTest, OptionalUnmatchedGroupReturnsEmptyWithoutCopy)

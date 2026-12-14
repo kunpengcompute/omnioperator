@@ -38,11 +38,9 @@ private:
     static void SetBooleanValueToVector(BaseVector* vec, int32_t row, bool value);
 
     /// Main implementation: match str against LIKE pattern (% _ escape)
-    void ApplyLike(BaseVector* strVec, BaseVector* patternVec, BaseVector*& result,
-                   const DataTypePtr& outputType) const;
+    void ApplyLike(BaseVector* strVec, BaseVector* patternVec, BaseVector* result) const;
 
-    void ApplyLikeWithEscape(BaseVector* strVec, BaseVector* patternVec, BaseVector* escapeVec, BaseVector*& result,
-                             const DataTypePtr& outputType) const;
+    void ApplyLikeWithEscape(BaseVector* strVec, BaseVector* patternVec, BaseVector* escapeVec, BaseVector* result) const;
 
     /// Convert LIKE pattern to an RE2 regex body; match str full-string via RE2::ANCHOR_BOTH
     bool MatchLike(const std::string_view& str, const std::string_view& pattern) const;
