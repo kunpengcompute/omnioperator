@@ -46,7 +46,12 @@ Expected<int64_t> CastHooks::castStringToTimestamp(const std::string_view &view)
         return folly::makeUnexpected(conversionResult.error());
     }
 
-    return util::fromParsedTimestampWithTimeZone(conversionResult.value(), sessionTimezone).toMicros();
+    try {
+        return util::fromParsedTimestampWithTimeZone(conversionResult.value(), sessionTimezone).toMicros();
+    } catch (const std::exception &) {
+        // A year that does not fit in microseconds. Spark's non-ANSI cast returns null.
+        return folly::makeUnexpected(Status::UserError("Timestamp does not fit in microseconds"));
+    }
 }
 
 template <typename T>

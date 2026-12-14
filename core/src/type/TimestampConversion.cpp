@@ -507,6 +507,19 @@ inline void skipSpaces(const char *buf, size_t len, size_t &pos)
     }
 }
 
+// CHAR values are padded with spaces. Spark ignores that padding.
+// On success pos moves to len. On failure pos is unchanged.
+inline bool finishAtTrailingSpaces(const char *buf, size_t len, size_t &pos)
+{
+    size_t cursor = pos;
+    skipSpaces(buf, len, cursor);
+    if (cursor != len) {
+        return false;
+    }
+    pos = cursor;
+    return true;
+}
+
 bool parseDoubleDigit(const char *buf, size_t len, size_t &pos, int32_t &result)
 {
     if (pos < len && characterIsDigit(buf[pos])) {
@@ -602,7 +615,7 @@ bool tryParseTimeString(const char *buf, size_t len, size_t &pos, int64_t &resul
     return true;
 }
 
-bool tryParseDateString(const char *buf, size_t len, size_t &pos, int64_t &daysSinceEpoch)
+bool tryParseDateString(const char *buf, size_t len, size_t &pos, int64_t &daysSinceEpoch, int maxYearDigits = 7)
 {
     pos = 0;
     if (len == 0) {
@@ -638,9 +651,15 @@ bool tryParseDateString(const char *buf, size_t len, size_t &pos, int64_t &daysS
     if (!characterIsDigit(buf[pos])) {
         return false;
     }
-    // First parse the year.
+    // First parse the year. Spark timestamp years are 4 to 6 digits; date allows 7.
+    // Extra zeros still count, so "0000000" is null for a timestamp even though the value is 0.
+    int yearDigits = 0;
     try {
         for (; pos < len && characterIsDigit(buf[pos]); pos++) {
+            yearDigits++;
+            if (yearDigits > maxYearDigits) {
+                return false;
+            }
             year = checkedPlus((buf[pos] - '0'), checkedMultiply(year, 10));
             if (year > kMaxYear) {
                 break;
@@ -670,8 +689,8 @@ bool tryParseDateString(const char *buf, size_t len, size_t &pos, int64_t &daysS
         }
     }
 
-    // No month or day.
-    if ((pos == len || buf[pos] == 'T')) {
+    // No month or day. A year with only trailing spaces is still that year.
+    if (pos == len || (pos < len && buf[pos] == 'T') || finishAtTrailingSpaces(buf, len, pos)) {
         Expected<int64_t> expected = daysSinceEpochFromDate(year, 1, 1);
         if (expected.hasError()) {
             return false;
@@ -696,8 +715,8 @@ bool tryParseDateString(const char *buf, size_t len, size_t &pos, int64_t &daysS
         return false;
     }
 
-    // No day.
-    if ((pos == len || buf[pos] == 'T')) {
+    // No day. Same trailing-space rule as a year-only value.
+    if (pos == len || (pos < len && buf[pos] == 'T') || finishAtTrailingSpaces(buf, len, pos)) {
         Expected<int64_t> expected = daysSinceEpochFromDate(year, month, 1);
         if (expected.hasError()) {
             return false;
@@ -754,7 +773,8 @@ bool tryParseTimestampString(const char *buf, size_t len, size_t &pos, Timestamp
     int64_t daysSinceEpoch = 0;
     int64_t microsSinceMidnight = 0;
 
-    if (!tryParseDateString(buf, len, pos, daysSinceEpoch)) {
+    // Spark timestamp years allow at most 6 digits. Date allows 7.
+    if (!tryParseDateString(buf, len, pos, daysSinceEpoch, 6)) {
         return false;
     }
 
@@ -904,7 +924,13 @@ Expected<int64_t> FromTimestampString(const char *str, size_t len)
     if (pos < len) {
         return folly::makeUnexpected(ParserError(str, len));
     }
-    return resultTimestamp.toMicros();
+    try {
+        return resultTimestamp.toMicros();
+    } catch (const std::exception &) {
+        // A parsed year can still be outside the int64 microsecond range.
+        return folly::makeUnexpected(vectorization::Status::UserError(
+            "Timestamp does not fit in microseconds"));
+    }
 }
 
 Expected<int32_t> fromDateString(const char *str, size_t len)
@@ -941,8 +967,10 @@ Expected<ParsedTimestampWithTimeZone> fromTimestampWithTimezoneString(const char
     const tz::TimeZone *timeZone = nullptr;
     std::optional<int64_t> offset = std::nullopt;
 
-    if (pos < len && characterIsSpace(str[pos])) {
-        pos++;
+    // CHAR padding is trailing spaces. Spark does not treat that padding as a timezone.
+    skipSpaces(str, len, pos);
+    if (pos >= len) {
+        return {{resultTimestamp, timeZone, offset}};
     }
 
     // If there is anything left to parse, it must be a timezone definition.
