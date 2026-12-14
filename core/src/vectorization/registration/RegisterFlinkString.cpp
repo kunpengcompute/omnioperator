@@ -55,6 +55,8 @@ void RegisterFlinkStringFunctions(const std::string &prefix)
         prefix + "flink_lower", {OMNI_CHAR, OMNI_VARCHAR}, OMNI_CHAR);
     RegisterFunction<FlinkAsciiFunction, int32_t, std::string_view>(
         prefix + "flink_ascii", {OMNI_VARCHAR}, OMNI_INT);
+    RegisterFunction<FlinkDecodeUtf8Function, std::string, std::string_view>(
+        prefix + "flink_decode_utf8", {OMNI_VARBINARY}, OMNI_VARCHAR);
     RegisterFunction<FlinkEncodeGbkFunction, std::string, std::string_view>(
         prefix + "flink_encode_gbk", {OMNI_VARCHAR}, OMNI_VARBINARY);
     RegisterFunction<FlinkCharWidthFunction, std::string, std::string_view, int32_t>(
@@ -94,6 +96,8 @@ void RegisterFlinkStringFunctions(const std::string &prefix)
     // aligned with Flink SQL TO_BASE64 (RFC 4648). Spark base64 emits CRLF every 76 chars.
     RegisterFunction<FlinkBase64Function, std::string, std::string_view>(
         prefix + "flink_base64", {OMNI_VARCHAR}, OMNI_VARCHAR);
+    RegisterFunction<FlinkBase64Function, std::string, std::string_view>(
+        prefix + "flink_base64", {OMNI_VARBINARY}, OMNI_VARCHAR);
 
     // Flink REPLACE (SqlFunctionUtils.replace -> Java String.replace): an empty search string
     // inserts the replacement around every character, where Spark returns the input unchanged.

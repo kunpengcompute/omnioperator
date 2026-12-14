@@ -197,6 +197,37 @@ TEST(FromUnixTimeTest, PreservesTheEnclosingExpressionsOperand)
     delete result;
 }
 
+TEST(FromUnixTimeTest, FlinkWeekYearUsesSessionZoneAndLocaleWeekRules)
+{
+    auto signature = std::make_shared<FunctionSignature>("flink_from_unixtime",
+        std::vector<DataTypeId>{OMNI_LONG, OMNI_VARCHAR, OMNI_VARCHAR, OMNI_INT, OMNI_INT}, OMNI_VARCHAR);
+    auto function = VectorFunction::Find(signature);
+    ASSERT_NE(function, nullptr);
+
+    const auto check = [&](std::string_view zone, int firstDay, int minimalDays,
+                           const std::vector<std::string> &expected) {
+        std::stack<BaseVector *> args;
+        auto sibling = std::make_unique<ConstVector<bool>>(true, OMNI_BOOLEAN, 2);
+        args.push(sibling.get());
+        args.push(FromUnixTimeTestHelper::CreateLongVector({1577664000, 1609459200}));
+        args.push(new ConstVector<std::string_view>("yyyy YYYY YY ww 'Y'", OMNI_VARCHAR, 2));
+        args.push(new ConstVector<std::string_view>(zone, OMNI_VARCHAR, 2));
+        args.push(new ConstVector<int32_t>(firstDay, OMNI_INT, 2));
+        args.push(new ConstVector<int32_t>(minimalDays, OMNI_INT, 2));
+        ExecutionContext context;
+        context.SetResultRowSize(2);
+        BaseVector *result = nullptr;
+        function->Apply(args, std::make_shared<DataType>(OMNI_VARCHAR), result, &context);
+        ASSERT_EQ(args.size(), 1u);
+        EXPECT_EQ(args.top(), sibling.get());
+        FromUnixTimeTestHelper::ValidateResult(result, expected, {false, false}, 2);
+        delete result;
+    };
+    check("UTC", 1, 1, {"2019 2020 20 01 Y", "2021 2021 21 01 Y"});
+    check("UTC", 2, 4, {"2019 2020 20 01 Y", "2021 2020 20 53 Y"});
+    check("America/Los_Angeles", 2, 4, {"2019 2019 19 52 Y", "2020 2020 20 53 Y"});
+}
+
 // Test: from_unixtime with date-only format
 TEST(FromUnixTimeTest, DateOnlyFormat) {
     std::vector<int64_t> unixSeconds = {0, 100};

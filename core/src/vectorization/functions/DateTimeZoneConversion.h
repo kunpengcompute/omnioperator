@@ -25,6 +25,8 @@ struct CalendarTime {
     int32_t microsOfSecond{0};
     int32_t offsetSeconds{0};
     std::string zoneAbbreviation;
+    int32_t weekYear{0};
+    int32_t weekOfYear{0};
 };
 
 struct UtcToLocalState {

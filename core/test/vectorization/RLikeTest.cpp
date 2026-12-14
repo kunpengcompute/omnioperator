@@ -318,3 +318,41 @@ TEST(RLikeTest, FlinkRegexpReturnsFalseForEmptyOrInvalidPatterns)
         }
     }
 }
+
+TEST(RLikeTest, FlinkRegexpEndAnchorUsesJavaLineTerminators)
+{
+    struct TestCase {
+        std::string text;
+        std::string pattern;
+        bool matches;
+    };
+    const std::vector<TestCase> cases = {
+        {"a\n", "a$", true}, {"a\r", "a$", true}, {"a\r\n", "a$", true},
+        {u8"a\u0085", "a$", true}, {u8"a\u2028", "a$", true}, {u8"a\u2029", "a$", true},
+        {"a\v", "a$", false}, {"a\f", "a$", false}, {"a\nb", "a$", false},
+        {"a\n\n", "a$", false}, {"a\r\n", R"(a\r$)", false}, {"a\n", R"(a\z)", false},
+        {"a\r\nb", "(?m)^a$", true}, {"a\vb", "(?m)^a$", false}, {"b\va", "(?m)^a$", false},
+        {"a\r", "(?d)a$", false}, {"a\n", "(?d)a$", true}, {"a\n", R"((a$)\n)", true},
+        {"aa\n", "a{2}$", true}, {"a", "a{q}$", false},
+        {"$\n", R"(\$$)", true}, {"$", "[$]", true}, {"a$", R"(\Qa$\E)", true},
+        {u8"\u0661\n", R"(\d+$)", false}, {u8"\u0661\n", R"((?U:\d+)$)", true},
+        {"\v\n", ".$", true}, {"", "(?m)^$", false}, {"a\n", "(?dm)^$", false},
+        {"\n", "(?m)^$", true}, {"", "^$", true}, {"foo\n", "foo", true}
+    };
+    std::vector<std::string> strings;
+    std::vector<std::string> patterns;
+    for (const auto &test : cases) {
+        strings.push_back(test.text);
+        patterns.push_back(test.pattern);
+    }
+    BaseVector *result = nullptr;
+    RLikeFunctionTestHelper::ExecuteRLike(RLikeFunctionTestHelper::CreateStringVector(strings),
+        RLikeFunctionTestHelper::CreateStringVector(patterns), result, "flink_regexp");
+    std::unique_ptr<BaseVector> owner(result);
+    ASSERT_NE(result, nullptr);
+    auto *values = static_cast<Vector<bool> *>(result);
+    for (size_t row = 0; row < cases.size(); ++row) {
+        ASSERT_FALSE(values->IsNull(row));
+        EXPECT_EQ(values->GetValue(row), cases[row].matches) << "Row " << row;
+    }
+}
