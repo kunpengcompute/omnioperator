@@ -75,10 +75,6 @@ public:
 
     void addSplitToStoreLocked(SplitsStore &splitsStore, Split &&split);
 
-    std::vector <omniruntime::PlanNodeId> getScanNodeIds(std::shared_ptr<const PlanNode> &planNode);
-
-    omniruntime::PlanNodeId getScanNodeId(std::shared_ptr<const PlanNode> &planNode);
-
 private:
     std::vector<std::shared_ptr<OmniDriver>> drivers_;
     PlanFragment planFragment_;
