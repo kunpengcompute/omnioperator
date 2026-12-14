@@ -11,7 +11,7 @@
 
 #include <string>
 #include "../functions/FlinkDateTimeFunctions.h"
-#include "../functions/FromUnixTime.h"
+#include "../functions/FlinkFromUnixTime.h"
 #include "../functions/FlinkYear.h"
 #include "../functions/FlinkQuarter.h"
 #include "../functions/FlinkMonth.h"

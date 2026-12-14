@@ -29,11 +29,6 @@ namespace {
 
 constexpr int64_t kMicrosPerSecond = 1'000'000;
 
-struct SparkTimestampParts {
-    int64_t seconds;
-    int32_t microsOfSecond;
-};
-
 int64_t WrapToSparkLong(__int128_t value)
 {
     constexpr __int128_t kUint64Modulus =
@@ -59,6 +54,8 @@ int64_t FloorDiv(int64_t dividend, int64_t divisor)
     return quotient;
 }
 
+} // namespace
+
 SparkTimestampParts ConvertUnixSecondsToSparkTimestamp(int64_t unixSeconds)
 {
     constexpr int64_t kMinSafeUnixSeconds =
@@ -72,6 +69,8 @@ SparkTimestampParts ConvertUnixSecondsToSparkTimestamp(int64_t unixSeconds)
     const int64_t seconds = FloorDiv(micros, kMicrosPerSecond);
     return {seconds, static_cast<int32_t>(micros - seconds * kMicrosPerSecond)};
 }
+
+namespace {
 
 int64_t GetLongValueFromVector(BaseVector *vector, int32_t row)
 {
@@ -122,22 +121,15 @@ std::string GetSessionTimeZoneName(const config::QueryConfig &config)
 
 class FromUnixTimeFunction : public VectorFunction {
 public:
-    explicit FromUnixTimeFunction(size_t argCount = 0) : argCount_(argCount)
-    {
-    }
-
     void Apply(std::stack<BaseVector *> &args, const DataTypePtr &, BaseVector *&result,
         op::ExecutionContext *context) const override
     {
-        const size_t argCount = argCount_ == 0 ? args.size() : argCount_;
+        const size_t argCount = args.size();
         if (argCount < 2) {
             OMNI_THROW("FromUnixTime function Error", "Expected at least 2 arguments (unixtime, format)");
         }
         if (argCount > 4) {
             OMNI_THROW("FromUnixTime function Error", "Expected 2, 3, or 4 arguments");
-        }
-        if (args.size() < argCount) {
-            OMNI_THROW("FromUnixTime function Error", "Missing FROM_UNIXTIME arguments");
         }
 
         BaseVector *policyArg = nullptr;
@@ -360,8 +352,6 @@ public:
             delete policyArg;
         }
     }
-private:
-    const size_t argCount_;
 };
 
 } // namespace
@@ -379,14 +369,6 @@ void RegisterFromUnixTimeFunction(const std::string &name)
         name, {OMNI_LONG, OMNI_VARCHAR, OMNI_VARCHAR, OMNI_VARCHAR}, OMNI_VARCHAR, function);
     VectorFunction::RegisterVectorFunction(
         name, {OMNI_TIMESTAMP, OMNI_VARCHAR, OMNI_VARCHAR, OMNI_VARCHAR}, OMNI_VARCHAR, function);
-}
-
-void RegisterFlinkFromUnixTimeFunction(const std::string &name)
-{
-    // Flink always supplies the format and the session time zone.
-    auto function = std::make_shared<FromUnixTimeFunction>(3);
-    VectorFunction::RegisterVectorFunction(
-        name, {OMNI_LONG, OMNI_VARCHAR, OMNI_VARCHAR}, OMNI_VARCHAR, function);
 }
 
 } // namespace omniruntime::vectorization

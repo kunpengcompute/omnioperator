@@ -9,5 +9,11 @@
 
 namespace omniruntime::vectorization {
 void RegisterFromUnixTimeFunction(const std::string &name);
-void RegisterFlinkFromUnixTimeFunction(const std::string &name);
+
+struct SparkTimestampParts {
+    int64_t seconds;
+    int32_t microsOfSecond;
+};
+
+SparkTimestampParts ConvertUnixSecondsToSparkTimestamp(int64_t unixSeconds);
 }

@@ -589,7 +589,8 @@ CompiledFormatPattern CompileFormatPattern(
     bool legacyPolicy)
 {
     CompiledFormatPattern result;
-    result.formatterKind = formatterKind;
+    const bool flink = formatterKind == FormatterKind::FLINK_FROM_UNIXTIME;
+    result.formatterKind = flink ? FormatterKind::FROM_UNIXTIME : formatterKind;
     result.legacyPolicy = legacyPolicy;
 
     size_t i = 0;
@@ -605,6 +606,10 @@ CompiledFormatPattern CompileFormatPattern(
                 while (i < format.size()) {
                     if (format[i] == '\'') {
                         ++i;
+                        if (flink && i < format.size() && format[i] == '\'') {
+                            literal += format[i++];
+                            continue;
+                        }
                         break;
                     }
                     literal += format[i++];
@@ -626,6 +631,9 @@ CompiledFormatPattern CompileFormatPattern(
         }
         result.tokens.push_back({CompiledTokenKind::PATTERN, symbol, static_cast<uint32_t>(width), {}});
         result.requiresZoneName = result.requiresZoneName || symbol == 'v' || symbol == 'z';
+        if (flink && (symbol == 'Y' || symbol == 'w')) {
+            result.requiresWeekFields = true;
+        }
         i += width;
     }
     size_t maxResultSize = 0;
@@ -689,8 +697,18 @@ int32_t FormatDateTimeToBuffer(
         const char token = compiledToken.symbol;
         const size_t width = compiledToken.width;
         switch (token) {
-            case 'y':
             case 'Y':
+                if (format.requiresWeekFields) {
+                    const auto weekYear = calendarTime.weekYear;
+                    if (weekYear < 0) {
+                        writer.Append("-");
+                    }
+                    const auto magnitude = std::abs(weekYear);
+                    writer.AppendPaddedNumber(width == 2 ? magnitude % 100 : magnitude, width);
+                    break;
+                }
+                [[fallthrough]];
+            case 'y':
                 if (format.formatterKind == FormatterKind::DATE_FORMAT) {
                     writer.AppendPaddedNumber(
                         width == 2 ? (timeInfo.tm_year + 1900) % 100 : timeInfo.tm_year + 1900,
@@ -752,6 +770,10 @@ int32_t FormatDateTimeToBuffer(
                 writer.AppendFormattedNumber(((month - 1) / 3) + 1, width);
                 break;
             case 'w': {
+                if (format.requiresWeekFields) {
+                    writer.AppendPaddedNumber(calendarTime.weekOfYear, width);
+                    break;
+                }
                 char buffer[8] = {};
                 const size_t length = strftime(buffer, sizeof(buffer), "%V", &timeInfo);
                 std::string week = length == 0 ? "" : std::string(buffer, length);

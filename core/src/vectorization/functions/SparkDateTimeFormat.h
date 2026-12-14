@@ -42,6 +42,7 @@ bool ParseDateTimeString(
 enum class FormatterKind {
     DATE_FORMAT,
     FROM_UNIXTIME,
+    FLINK_FROM_UNIXTIME,
 };
 
 enum class CompiledTokenKind {
@@ -67,6 +68,7 @@ struct CompiledFormatPattern {
     FormatterKind formatterKind{FormatterKind::DATE_FORMAT};
     bool legacyPolicy{false};
     bool requiresZoneName{false};
+    bool requiresWeekFields{false};
     size_t maxResultSize{0};
     FastFormatKind fastFormatKind{FastFormatKind::NONE};
     size_t fixedResultSize{0};
