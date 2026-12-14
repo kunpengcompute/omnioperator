@@ -20,6 +20,38 @@
 namespace omniruntime::vectorization {
 
 template <typename T>
+struct FlinkDecodeUtf8Function {
+    bool call(std::string& result, const std::string_view& input)
+    {
+        const auto* data = reinterpret_cast<const uint8_t*>(input.data());
+        const auto size = static_cast<int32_t>(input.size());
+        int32_t pos = 0;
+        int32_t validStart = 0;
+        while (pos < size) {
+            const int32_t start = pos;
+            UChar32 cp;
+            // The JDK replaces a UTF-8 encoded surrogate as one malformed sequence.
+            if (data[pos] == 0xED && size - pos >= 2 && data[pos + 1] >= 0xA0 && data[pos + 1] <= 0xBF) {
+                pos += 2;
+                if (pos < size && U8_IS_TRAIL(data[pos])) {
+                    ++pos;
+                }
+                cp = -1;
+            } else {
+                U8_NEXT(data, pos, size, cp);
+            }
+            if (cp < 0) {
+                result.append(input.substr(validStart, start - validStart));
+                result.append("\xEF\xBF\xBD");
+                validStart = pos;
+            }
+        }
+        result.append(input.substr(validStart));
+        return true;
+    }
+};
+
+template <typename T>
 struct FlinkEncodeGbkFunction {
     bool call(std::string &result, std::string_view input)
     {

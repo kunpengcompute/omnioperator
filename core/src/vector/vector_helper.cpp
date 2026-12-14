@@ -811,6 +811,7 @@ BaseVector *VectorHelper::SliceConstVector(BaseVector *vector, int length)
     switch (dataTypeId) {
         case type::OMNI_INT:
         case type::OMNI_DATE32:
+        case type::OMNI_INTERVAL_MONTHS:
             result = new ConstVector<int32_t>(
                 reinterpret_cast<ConstVector<int32_t> *>(vector)->GetConstValue(), dataTypeId, length);
             break;
@@ -826,6 +827,7 @@ BaseVector *VectorHelper::SliceConstVector(BaseVector *vector, int length)
         case type::OMNI_TIMESTAMP:
         case type::OMNI_DATE64:
         case type::OMNI_DECIMAL64:
+        case type::OMNI_INTERVAL_DAY_TIME:
             result = new ConstVector<int64_t>(
                 reinterpret_cast<ConstVector<int64_t> *>(vector)->GetConstValue(), dataTypeId, length);
             break;
@@ -944,6 +946,7 @@ BaseVector *VectorHelper::CopyPositionsDictionaryVector(BaseVector *vector, int 
     DataTypeId dataTypeId = vector->GetTypeId();
     switch (dataTypeId) {
         case type::OMNI_INT:
+        case type::OMNI_INTERVAL_MONTHS:
         case type::OMNI_DATE32: {
             return reinterpret_cast<Vector<DictionaryContainer<int32_t>> *>(vector)->CopyPositions(positions,
                 offset, length);
@@ -959,6 +962,7 @@ BaseVector *VectorHelper::CopyPositionsDictionaryVector(BaseVector *vector, int 
         case type::OMNI_LONG:
         case type::OMNI_TIMESTAMP:
         case type::OMNI_DATE64:
+        case type::OMNI_INTERVAL_DAY_TIME:
         case type::OMNI_DECIMAL64: {
             return reinterpret_cast<Vector<DictionaryContainer<int64_t>> *>(vector)->CopyPositions(positions,
                 offset, length);
@@ -1026,6 +1030,7 @@ BaseVector *VectorHelper::CopyPositionsVector(BaseVector *vector, int *positions
     DataTypeId dataTypeId = vector->GetTypeId();
     switch (dataTypeId) {
         case type::OMNI_INT:
+        case type::OMNI_INTERVAL_MONTHS:
         case type::OMNI_DATE32: {
             return reinterpret_cast<Vector<int32_t> *>(vector)->CopyPositions(positions, offset, length);
         }
@@ -1038,6 +1043,7 @@ BaseVector *VectorHelper::CopyPositionsVector(BaseVector *vector, int *positions
         case type::OMNI_LONG:
         case type::OMNI_TIMESTAMP:
         case type::OMNI_DATE64:
+        case type::OMNI_INTERVAL_DAY_TIME:
         case type::OMNI_DECIMAL64:
         case type::OMNI_TIME_WITHOUT_TIME_ZONE:
         case type::OMNI_TIMESTAMP_WITHOUT_TIME_ZONE:

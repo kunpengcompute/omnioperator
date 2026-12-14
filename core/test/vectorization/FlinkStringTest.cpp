@@ -31,10 +31,10 @@ using namespace omniruntime::TestUtil;
 namespace {
 using VarcharVector = Vector<LargeStringContainer<std::string_view>>;
 
-BaseVector *MakeStringVector(const std::vector<std::string> &values, const std::vector<bool> &nulls)
+BaseVector *MakeStringVector(const std::vector<std::string> &values, const std::vector<bool> &nulls,
+    DataTypeId type = OMNI_VARCHAR)
 {
-    // CreateFlatVector keeps the OMNI_VARCHAR type id, which is what the registrations use.
-    BaseVector *vec = VectorHelper::CreateFlatVector(OMNI_VARCHAR, values.size());
+    BaseVector *vec = VectorHelper::CreateFlatVector(type, values.size());
     vec->SetIsField(true);
     auto *typed = dynamic_cast<VarcharVector *>(vec);
     EXPECT_NE(typed, nullptr);
@@ -132,6 +132,23 @@ TEST(FlinkSubstrTest, ThreeArgBoundaries) {
     delete posVec;
     delete lenVec;
     delete result;
+}
+
+TEST(FlinkDecodeUtf8Test, ReplacesMalformedSequencesLikeJava)
+{
+    const std::string replacement = "\xEF\xBF\xBD";
+    const std::vector<std::string> input = {
+        std::string("a\0b", 3), "\xF0\x9F\x98\x80", "\xFF", "\xED\xA0\x80", "\xE1\x80",
+        "\xF0\x80\x80\x80", "\xE1\x80!", "", ""
+    };
+    const std::vector<bool> nulls = {false, false, false, false, false, false, false, false, true};
+    std::unique_ptr<BaseVector> bytes(MakeStringVector(input, nulls, OMNI_VARBINARY));
+    BaseVector *output = nullptr;
+    ApplyStringFunction("flink_decode_utf8", {bytes.get()}, output);
+    std::unique_ptr<BaseVector> result(output);
+    ASSERT_NE(result, nullptr);
+    ExpectStrings(result.get(), {input[0], input[1], replacement, replacement, replacement,
+        replacement + replacement + replacement + replacement, replacement + "!", "", ""}, nulls);
 }
 
 TEST(FlinkSubstrTest, TwoArgBoundaries) {
