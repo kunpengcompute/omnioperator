@@ -45,6 +45,10 @@ private:
         if (!Timestamp::epochToCalendarUtc(seconds, calendar)) {
             return false;
         }
+        if (pattern == "HH") {
+            result = fmt::format("{:02}", calendar.tm_hour);
+            return true;
+        }
         if (pattern == "HH:mm") {
             result = fmt::format("{:02}:{:02}", calendar.tm_hour, calendar.tm_min);
             return true;
