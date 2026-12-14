@@ -68,8 +68,8 @@ OmniOperator算子加速是鲲鹏BoostKit大数据OmniRuntime的特性之一，�
 |OmniRuntime压缩包|SparkExtension场景必选|解压后获得OmniOperator算子加速安装包|BoostKit-omniruntime_1.9.0.zip|[OmniRuntime压缩包下载](https://kunpeng-repo.obs.cn-north-4.myhuaweicloud.com/Kunpeng%20BoostKit/Kunpeng%20BoostKit%2025.3.0/BoostKit-omniruntime_1.9.0.zip)|
 |SparkExtension|SparkExtension场景必选|Spark引擎扩展包，按Spark版本选择|boostkit-omniop-spark-3.3.1-2.0.0-aarch64.zip|[SparkExtension下载](https://gitcode.com/boostkit/boostkit-bigdata/releases/download/Kunpeng-BoostKit-25.3.0-OmniOperator-release/boostkit-omniop-spark-3.3.1-2.0.0-aarch64.zip)|
 |Dependency_library|SparkExtension场景必选|运行时依赖库，按操作系统选择|Dependency_library_openeuler22.03.zip|[Dependency_library下载](https://gitcode.com/boostkit/boostkit-bigdata/releases/download/Kunpeng-BoostKit-25.3.0-OmniOperator-release/Dependency_library_openeuler22.03.zip)|
-|Gluten|Gluten场景必选|Gluten适配包，按Spark版本选择：Spark 3.5.2对应2.2.0，Spark 3.4.3对应2.0.0，Spark 3.3.1对应1.0.0|BoostKit-omniruntime-gluten-2.2.0.zip|[Gluten下载](https://atomgit.com/openeuler/OmniOperator/releases/download/26.1.0-OmniOperator-2.2.0-release/BoostKit-omniruntime-gluten-2.2.0.zip)|
-|Dependency_library_Gluten|Gluten场景必选|Gluten运行时依赖库|Dependency_library_Gluten.zip|[Dependency_library_Gluten下载](https://atomgit.com/openeuler/OmniOperator/releases/download/26.1.0-OmniOperator-2.2.0-release/Dependency_library_Gluten.zip)|
+|Gluten|Gluten场景必选|Gluten适配包，按Spark版本选择：Spark 3.5.2对应2.3.0，Spark 3.4.3对应2.0.0，Spark 3.3.1对应1.0.0|BoostKit-omniruntime-gluten-2.3.0.zip|[OmniOperator发布页](https://gitcode.com/openeuler/OmniOperator/releases)（在发布页找到Gluten对应版本的Release，从该Release的附件中下载与Spark版本匹配的适配包，例如`BoostKit-omniruntime-gluten-2.3.0.zip`）|
+|Dependency_library_Gluten|Gluten场景必选|Gluten运行时依赖库|Dependency_library_Gluten.zip|[OmniOperator发布页](https://gitcode.com/openeuler/OmniOperator/releases)（与Gluten适配包位于同一Release的附件中，下载`Dependency_library_Gluten.zip`）|
 
 >![说明](public_sys-resources/icon-note.gif) **说明：**
 >
@@ -108,9 +108,15 @@ OmniOperator算子加速是鲲鹏BoostKit大数据OmniRuntime的特性之一，�
     ```shell
     cd /opt/omni-operator
 
-    # SparkExtension场景改为 DEP_DIR=Dependency_library_openeuler22.03
-    DEP_DIR=Dependency_library_Gluten
-    unzip ${DEP_DIR}.zip
+    # Gluten场景
+    DEP_ZIP=Dependency_library_Gluten.zip
+    DEP_DIR=openEuler22.03_JDK8/Dependency_library_Gluten
+
+    # SparkExtension场景改用以下两行
+    # DEP_ZIP=Dependency_library_openeuler22.03.zip
+    # DEP_DIR=Dependency_library_openeuler22.03
+
+    unzip ${DEP_ZIP}
     cp ${DEP_DIR}/* /opt/omni-operator/lib/
     ```
 
@@ -181,7 +187,9 @@ OmniOperator算子加速是鲲鹏BoostKit大数据OmniRuntime的特性之一，�
 
 #### 方式二：安装Gluten场景软件包<a name="install_gluten_package"></a>
 
-1. 将`BoostKit-omniruntime-gluten-2.3.0.zip`上传至`/opt`目录，并确认`Dependency_library_Gluten.zip`已按[安装运行依赖](#install_dependencies)放置在`/opt/omni-operator`目录。
+1. 下载并上传软件包。
+
+    从[OmniOperator发布页](https://gitcode.com/openeuler/OmniOperator/releases)找到Gluten 2.3.0对应版本的Release，从该Release的附件中下载`BoostKit-omniruntime-gluten-2.3.0.zip`和`Dependency_library_Gluten.zip`，将`BoostKit-omniruntime-gluten-2.3.0.zip`上传至`/opt`目录，并确认`Dependency_library_Gluten.zip`已按[安装运行依赖](#install_dependencies)放置在`/opt/omni-operator`目录。
 
 2. 创建安装脚本`/opt/install_gluten.sh`，写入以下内容。
 
@@ -238,8 +246,9 @@ OmniOperator算子加速是鲲鹏BoostKit大数据OmniRuntime的特性之一，�
         echo "Warning: No BoostKit-omniruntime-omnioperator-*.zip found in $TMP_DIR"
     fi
 
-    if ls boostkit-omniop-operator-*.tar.gz 1>/dev/null 2>&1; then
-        tar -zxvf boostkit-omniop-operator-*.tar.gz
+    operator_tar_pkg=$(find . -name "boostkit-omniop-operator-*.tar.gz" | head -n 1)
+    if [ -n "$operator_tar_pkg" ]; then
+        tar -zxvf "$operator_tar_pkg"
     else
         echo "Warning: No boostkit-omniop-operator-*.tar.gz found in $TMP_DIR"
     fi
@@ -336,14 +345,15 @@ beeline -u jdbc:hive2://localhost:10000/default -e "show databases like 'tpcds%'
     beeline -u jdbc:hive2://localhost:10000/default -e "show databases like 'tpcds%';"
     ```
 
-    预期输出中包含`tpcds_bin_partitioned_decimal_orc_2`。
+    预期输出中包含`tpcds_bin_partitioned_decimal_orc_2`。将命令中的库名替换为上一步查询到的实际库名后，执行以下命令查询数据量。
 
-    ```sql
-    use tpcds_bin_partitioned_decimal_orc_2;
-    select count(*) from item;
-    select count(*) from inventory;
-    select count(*) from date_dim;
-    select count(*) from store_sales;
+    ```shell
+    beeline -u jdbc:hive2://localhost:10000/default \
+      -e "use tpcds_bin_partitioned_decimal_orc_2;
+          select count(*) from item;
+          select count(*) from inventory;
+          select count(*) from date_dim;
+          select count(*) from store_sales;"
     ```
 
     SF=2的参考行数为：`item` 26000行、`inventory` 16966305行、`date_dim` 73049行、`store_sales` 5760749行。四张表均有数据且量级相符即可继续后续步骤。
