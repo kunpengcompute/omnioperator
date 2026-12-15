@@ -19,8 +19,8 @@ using namespace omniruntime::op;
 
 using Decimal128Product = Decimal128Wrapper<false>;
 
-inline Decimal128Product MultiplyDecimal128ToScale(const Decimal128Product &left,
-    const Decimal128Product &right, int32_t rescaleFactor)
+inline bool MultiplyDecimal128ToScale(const Decimal128Product &left,
+    const Decimal128Product &right, int32_t rescaleFactor, Decimal128Product &result)
 {
     int256_t product = int256_t(left.GetValue()) * int256_t(right.GetValue());
     int256_t divisor = rescaleFactor <= MAX_SCALE
@@ -32,16 +32,25 @@ inline Decimal128Product MultiplyDecimal128ToScale(const Decimal128Product &left
     int256_t quotient;
     int256_t remainder;
     int256_t::Divide(product, divisor, quotient, remainder);
+    // Do not narrow an overflowing quotient to uint128_t. The truncation can
+    // make the low bits look like a valid Decimal128 and hide Spark's
+    // CheckOverflow result as a non-null value.
+    if (quotient > int256_t(Decimal128Product::DECIMAL128_MAX_VALUE)) {
+        return false;
+    }
     if (rescaleFactor > 0 && remainder >= divisor / int256_t(2)) {
         quotient = quotient + int256_t(1);
+        if (quotient > int256_t(Decimal128Product::DECIMAL128_MAX_VALUE)) {
+            return false;
+        }
     }
-    auto result = Decimal128Product(quotient.ConvertTo<uint128_t>());
+    result = Decimal128Product(quotient.ConvertTo<uint128_t>());
     auto leftCopy = left;
     auto rightCopy = right;
     if (leftCopy.IsNegative() != rightCopy.IsNegative()) {
         result.Negate();
     }
-    return result;
+    return true;
 }
 
 // Decimal multiplication follows the same DecimalOperations paths as codegen
@@ -150,7 +159,7 @@ private:
             const Decimal128 x = VectorHelper::GetValueFromVector<Decimal128>(leftVec, row);
             const Decimal128 y = VectorHelper::GetValueFromVector<Decimal128>(rightVec, row);
             if (rescaleFactor >= 0) {
-                product = MultiplyDecimal128ToScale(Decimal128Wrapper(x), Decimal128Wrapper(y), rescaleFactor);
+                return MultiplyDecimal128ToScale(Decimal128Wrapper(x), Decimal128Wrapper(y), rescaleFactor, product);
             } else {
                 DecimalOperations::InternalDecimalMultiply(Decimal128Wrapper(x).SetScale(xScale), xScale, xPrecision,
                     Decimal128Wrapper(y).SetScale(yScale), yScale, yPrecision, product);
@@ -162,7 +171,7 @@ private:
             const int64_t x = VectorHelper::GetValueFromVector<int64_t>(leftVec, row);
             const Decimal128 y = VectorHelper::GetValueFromVector<Decimal128>(rightVec, row);
             if (rescaleFactor >= 0) {
-                product = MultiplyDecimal128ToScale(Decimal128Wrapper(x), Decimal128Wrapper(y), rescaleFactor);
+                return MultiplyDecimal128ToScale(Decimal128Wrapper(x), Decimal128Wrapper(y), rescaleFactor, product);
             } else {
                 DecimalOperations::InternalDecimalMultiply(Decimal128Wrapper(x).SetScale(xScale), xScale, xPrecision,
                     Decimal128Wrapper(y).SetScale(yScale), yScale, yPrecision, product);
@@ -174,7 +183,7 @@ private:
             const Decimal128 x = VectorHelper::GetValueFromVector<Decimal128>(leftVec, row);
             const int64_t y = VectorHelper::GetValueFromVector<int64_t>(rightVec, row);
             if (rescaleFactor >= 0) {
-                product = MultiplyDecimal128ToScale(Decimal128Wrapper(x), Decimal128Wrapper(y), rescaleFactor);
+                return MultiplyDecimal128ToScale(Decimal128Wrapper(x), Decimal128Wrapper(y), rescaleFactor, product);
             } else {
                 DecimalOperations::InternalDecimalMultiply(Decimal128Wrapper(x).SetScale(xScale), xScale, xPrecision,
                     Decimal128Wrapper(y).SetScale(yScale), yScale, yPrecision, product);
