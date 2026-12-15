@@ -136,6 +136,48 @@ TEST(CollectSetVarcharAggregatorTest, PartialProcessGroupAndExtractValuesVarchar
     static_cast<CollectSetVarcharAggregator *>(agg.get())->DestroyState(state.get());
 }
 
+TEST(CollectSetVarcharAggregatorTest, PartialUsesWindowRelativeNulls)
+{
+    using StringVector = Vector<LargeStringContainer<std::string_view>>;
+    CollectSetAggregatorFactory factory;
+    auto varcharType = VarcharType(100);
+    auto arrayType = ArrayOf(varcharType);
+    std::vector<int32_t> channels = {0};
+    auto agg = factory.CreateAggregator(DataTypes(std::vector<DataTypePtr>{varcharType}),
+        DataTypes(std::vector<DataTypePtr>{arrayType}), channels, true, true, false);
+    ASSERT_NE(agg, nullptr);
+
+    auto executionContext = std::make_unique<ExecutionContext>();
+    agg->SetExecutionContext(executionContext.get());
+    auto state = NewAndInitState(agg.get());
+
+    auto *input = new StringVector(3, OMNI_VARCHAR);
+    input->SetValue(0, "date");
+    input->SetValue(1, "apple");
+    input->SetNull(2);
+    auto *batch = new VectorBatch(3);
+    batch->Append(input);
+    agg->ProcessGroup(state.get(), batch, 1);
+    auto groupedState = NewAndInitState(agg.get());
+    std::vector<AggregateState *> rowStates = {groupedState.get()};
+    agg->ProcessGroup(rowStates, batch, 1);
+
+    VectorHelper::FreeVecBatch(batch);
+
+    ArrayVector output(2, std::make_shared<StringVector>(0, OMNI_VARCHAR));
+    std::vector<BaseVector *> extractVectors = {&output};
+    agg->ExtractValues(state.get(), extractVectors, 0);
+    agg->DestroyState(state.get());
+    agg->ExtractValues(groupedState.get(), extractVectors, 1);
+    agg->DestroyState(groupedState.get());
+    for (int32_t row = 0; row < 2; ++row) {
+        auto result = output.GetArrayAt(row, false);
+        ASSERT_NE(result, nullptr);
+        ASSERT_EQ(result->GetSize(), 1);
+        EXPECT_EQ(static_cast<StringVector *>(result.get())->GetValue(0), "apple");
+    }
+}
+
 TEST(CollectSetVarcharAggregatorTest, PartialProcessGroupEmptyInputExtractNull)
 {
     CollectSetAggregatorFactory factory;

@@ -151,7 +151,7 @@ static void UpdatePartialStateVarchar(DefaultHashMap<std::string, int8_t> *uniqu
         }
         std::string_view constVal = static_cast<vec::ConstVector<std::string_view> *>(vector)->GetConstValue();
         for (int32_t i = 0; i < rowCount; i++) {
-            if ((nullMap == nullptr || !(*nullMap)[baseRowIndex + i]) &&
+            if ((nullMap == nullptr || !(*nullMap)[i]) &&
                 !vector->IsNull(baseRowIndex + i)) {
                 uniqueValues->Emplace(std::string(constVal));
             }
@@ -159,18 +159,18 @@ static void UpdatePartialStateVarchar(DefaultHashMap<std::string, int8_t> *uniqu
     } else if (isDictionary) {
         auto *dictVec = reinterpret_cast<Vector<DictionaryContainer<std::string_view, LargeStringContainer>> *>(vector);
         for (int32_t i = 0; i < rowCount; i++) {
-            if ((nullMap == nullptr || !(*nullMap)[baseRowIndex + i]) &&
+            if ((nullMap == nullptr || !(*nullMap)[i]) &&
                 !vector->IsNull(baseRowIndex + i)) {
-                std::string_view sv = dictVec->GetValue(i);
+                std::string_view sv = dictVec->GetValue(baseRowIndex + i);
                 uniqueValues->Emplace(std::string(sv));
             }
         }
     } else {
         auto *flatVec = reinterpret_cast<Vector<LargeStringContainer<std::string_view>> *>(vector);
         for (int32_t i = 0; i < rowCount; i++) {
-            if ((nullMap == nullptr || !(*nullMap)[baseRowIndex + i]) &&
+            if ((nullMap == nullptr || !(*nullMap)[i]) &&
                 !vector->IsNull(baseRowIndex + i)) {
-                std::string_view sv = flatVec->GetValue(i);
+                std::string_view sv = flatVec->GetValue(baseRowIndex + i);
                 uniqueValues->Emplace(std::string(sv));
             }
         }
@@ -180,9 +180,9 @@ static void UpdatePartialStateVarchar(DefaultHashMap<std::string, int8_t> *uniqu
 static void UpdateFinalStateVarchar(DefaultHashMap<std::string, int8_t> *uniqueValues, ArrayVector *arrayVector,
     int32_t rowCount, const std::shared_ptr<NullsHelper> nullMap, int32_t baseRowIndex) {
     for (int32_t i = 0; i < rowCount; i++) {
-        if ((nullMap == nullptr || !(*nullMap)[baseRowIndex + i]) &&
+        if ((nullMap == nullptr || !(*nullMap)[i]) &&
             !arrayVector->IsNull(baseRowIndex + i)) {
-            std::shared_ptr<BaseVector> elemHolder = arrayVector->GetArrayAt(i, false);
+            std::shared_ptr<BaseVector> elemHolder = arrayVector->GetArrayAt(baseRowIndex + i, false);
             BaseVector *elemVec = elemHolder.get();
             if (elemVec == nullptr || elemVec->GetSize() == 0) continue;
             auto *strElemVec = reinterpret_cast<Vector<LargeStringContainer<std::string_view>> *>(elemVec);
@@ -219,13 +219,13 @@ void CollectSetVarcharAggregator::ProcessGroupInternal(std::vector<AggregateStat
         auto *uniqueValues = reinterpret_cast<DefaultHashMap<std::string, int8_t> *>(s->uniqueValuesAddr);
         if (IsInputRaw()) {
             BaseVector *sliced = vector->Slice(offset, 1);
-            auto rowNullMap = SliceNullMapForSingleRow(nullMap, offset);
+            auto rowNullMap = SliceNullMapForSingleRow(nullMap, static_cast<int32_t>(rowIndex));
             UpdatePartialStateVarchar(uniqueValues, sliced, 1, rowNullMap, isDictionary, 0);
             delete sliced;
         } else {
             auto *arrayVector = reinterpret_cast<ArrayVector *>(vector);
             BaseVector *sliced = arrayVector->Slice(offset, 1);
-            auto rowNullMap = SliceNullMapForSingleRow(nullMap, offset);
+            auto rowNullMap = SliceNullMapForSingleRow(nullMap, static_cast<int32_t>(rowIndex));
             UpdateFinalStateVarchar(uniqueValues, static_cast<ArrayVector *>(sliced), 1, rowNullMap, 0);
             delete sliced;
         }
