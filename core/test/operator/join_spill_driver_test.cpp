@@ -145,7 +145,7 @@ void PumpLimitDrivers(JoinType joinType, int32_t *outputRows, bool *finished)
         {config::QueryConfig::KSpillDir, std::string("/tmp/join-spill-upstream-limit-") + std::to_string(++seq)},
     });
     std::vector<std::shared_ptr<OmniDriver>> drivers;
-    LocalPlanner::plan(fragment, &drivers, queryConfig, nullptr);
+    LocalPlanner::plan(fragment, &drivers, queryConfig, {});
     ASSERT_GE(drivers.size(), 2u);
     int32_t quiet = 0;
     *outputRows = 0;
