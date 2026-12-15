@@ -14,6 +14,7 @@
 #include "vectorization/registration/Register.h"
 #include "vectorization/functions/ToTimestamp.h"
 #include "vectorization/VectorFunction.h"
+#include "vectorization/functions/DateTimeZoneConversion.h"
 #include "codegen/func_signature.h"
 #include "vector/vector_helper.h"
 #include "vector/vector.h"
@@ -601,6 +602,24 @@ TEST(ToTimestampTest, ToUnixTimestamp_StringWithTimeFormat) {
     EXPECT_EQ(resultTyped->GetValue(0), 86410LL);
 
     delete resultVec;
+}
+
+TEST(ToTimestampTest, LegacyHistoricalUnixTimestampUsesExecutorTimeZone)
+{
+    const auto *sessionZone = tz::locateZone("Asia/Shanghai");
+    config::QueryConfig utc({{config::QueryConfig::kSparkJvmTimezone, "UTC"},
+        {config::QueryConfig::kSparkJvmRawOffsetSeconds, "0"}});
+    config::QueryConfig shanghai({{config::QueryConfig::kSparkJvmTimezone, "Asia/Shanghai"},
+        {config::QueryConfig::kSparkJvmRawOffsetSeconds, "28800"}});
+
+    // Wall-clock epoch seconds for 1582-08-10 09:17:07 and 1900-01-01 12:00:00.
+    constexpr int64_t historicalLocal = -12224961773LL;
+    constexpr int64_t modernLocal = -2208945600LL;
+    EXPECT_EQ(datetime::ConvertSparkLegacyHistoricalUnixTimestamp(historicalLocal, sessionZone, utc),
+        -12224990573LL);
+    EXPECT_EQ(datetime::ConvertSparkLegacyHistoricalUnixTimestamp(historicalLocal, sessionZone, shanghai),
+        -12224990916LL);
+    EXPECT_FALSE(datetime::ConvertSparkLegacyHistoricalUnixTimestamp(modernLocal, sessionZone, utc).has_value());
 }
 
 // ========== Edge Cases ==========

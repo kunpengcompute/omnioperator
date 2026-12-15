@@ -148,7 +148,7 @@ namespace omniruntime::reader {
     */
     std::unique_ptr<ColumnReader> omniBuildReader(const Type& type,
                                                  StripeStreams& stripe, common::JulianGregorianRebase *julianPtr,
-                                                 int64_t rawOffsetMicros) {
+                                                 const std::string &writerZone, int64_t rawOffsetMicros) {
         switch (static_cast<int64_t>(type.getKind())) {
             case ::orc::DATE:
             case ::orc::INT:
@@ -178,13 +178,13 @@ namespace omniruntime::reader {
                 return std::make_unique<OmniByteColumnReader>(type, stripe);
 
             case ::orc::STRUCT:
-                return std::make_unique<OmniStructColumnReader>(type, stripe, julianPtr, rawOffsetMicros);
+                return std::make_unique<OmniStructColumnReader>(type, stripe, julianPtr, writerZone, rawOffsetMicros);
 
             case ::orc::TIMESTAMP:
-                return std::make_unique<OmniTimestampColumnReader>(type, stripe, false, julianPtr, rawOffsetMicros);
+                return std::make_unique<OmniTimestampColumnReader>(type, stripe, false, julianPtr, writerZone, rawOffsetMicros);
 
             case ::orc::TIMESTAMP_INSTANT:
-                return std::make_unique<OmniTimestampColumnReader>(type, stripe, true, julianPtr, rawOffsetMicros);
+                return std::make_unique<OmniTimestampColumnReader>(type, stripe, true, julianPtr, writerZone, rawOffsetMicros);
 
             case ::orc::DECIMAL:
                 // Is this a Hive 0.11 or 0.12 file?
@@ -196,9 +196,9 @@ namespace omniruntime::reader {
                     return std::make_unique<OmniDecimal128ColumnReader>(type, stripe);
                 }
             case ::orc::MAP:
-                return std::make_unique<OmniMapColumnReader>(type, stripe, julianPtr, rawOffsetMicros);
+                return std::make_unique<OmniMapColumnReader>(type, stripe, julianPtr, writerZone, rawOffsetMicros);
             case ::orc::LIST:
-                return std::make_unique<OmniListColumnReader>(type, stripe, julianPtr, rawOffsetMicros);
+                return std::make_unique<OmniListColumnReader>(type, stripe, julianPtr, writerZone, rawOffsetMicros);
             case ::orc::FLOAT:
                 return std::make_unique<OmniFloatColumnReader>(type, stripe);
             case ::orc::DOUBLE:
@@ -281,7 +281,8 @@ namespace omniruntime::reader {
     * OmniStructColumnReader funcs
     */
     OmniStructColumnReader::OmniStructColumnReader(const Type& type, StripeStreams& stripe,
-        common::JulianGregorianRebase *julianPtr, int64_t rawOffsetMicros): OmniColumnReader(type, stripe), type_(&type) {
+        common::JulianGregorianRebase *julianPtr, const std::string &writerZone, int64_t rawOffsetMicros)
+        : OmniColumnReader(type, stripe), type_(&type) {
         // count the number of selected sub-columns
         const std::vector<bool> selectedColumns = stripe.getSelectedColumns();
         switch (static_cast<int64_t>(stripe.getEncoding(columnId).kind())) {
@@ -289,7 +290,7 @@ namespace omniruntime::reader {
                 for(unsigned int i = 0; i < type.getSubtypeCount(); ++i) {
                     const Type& child = *type.getSubtype(i);
                     if (selectedColumns[static_cast<uint64_t>(child.getColumnId())]) {
-                        children.push_back(omniBuildReader(child, stripe, julianPtr, rawOffsetMicros));
+                        children.push_back(omniBuildReader(child, stripe, julianPtr, writerZone, rawOffsetMicros));
                         selectedChildIndices_.push_back(i);
                     }
                 }
@@ -396,8 +397,8 @@ namespace omniruntime::reader {
      * OmniListColumnReader funcs
      */
     OmniListColumnReader::OmniListColumnReader(const orc::Type& type, orc::StripeStreams& stripe,
-                                               common::JulianGregorianRebase *julianPtr,
-                                               int64_t rawOffsetMicros): OmniColumnReader(type, stripe), orcType(&type) {
+        common::JulianGregorianRebase *julianPtr, const std::string &writerZone, int64_t rawOffsetMicros)
+        : OmniColumnReader(type, stripe), orcType(&type) {
         // count the number of selected sub-columns
         const std::vector<bool> selectedColumns = stripe.getSelectedColumns();
         RleVersion vers = omniConvertRleVersion(stripe.getEncoding(columnId).kind());
@@ -408,7 +409,7 @@ namespace omniruntime::reader {
         rle = createOmniRleDecoder(std::move(stream), false, vers, memoryPool);
         const Type& childType = *type.getSubtype(0);
         if (selectedColumns[static_cast<uint64_t>(childType.getColumnId())]) {
-            child = omniBuildReader(childType, stripe, julianPtr, rawOffsetMicros);
+            child = omniBuildReader(childType, stripe, julianPtr, writerZone, rawOffsetMicros);
         }
     }
 
@@ -496,8 +497,8 @@ namespace omniruntime::reader {
     }
 
     OmniMapColumnReader::OmniMapColumnReader(const orc::Type& type, orc::StripeStreams& stripe,
-                                             common::JulianGregorianRebase *julianPtr,
-                                             int64_t rawOffsetMicros): OmniColumnReader(type, stripe), orcType(&type) {
+        common::JulianGregorianRebase *julianPtr, const std::string &writerZone, int64_t rawOffsetMicros)
+        : OmniColumnReader(type, stripe), orcType(&type) {
         const std::vector<bool> selectedColumns = stripe.getSelectedColumns();
         RleVersion vers = omniConvertRleVersion(stripe.getEncoding(columnId).kind());
         std::unique_ptr<SeekableInputStream> stream =
@@ -506,11 +507,11 @@ namespace omniruntime::reader {
 
         const Type* keyType = type.getSubtype(0);
         if (selectedColumns[static_cast<uint64_t>(keyType->getColumnId())]) {
-            keyReader = omniBuildReader(*keyType, stripe, julianPtr, rawOffsetMicros);
+            keyReader = omniBuildReader(*keyType, stripe, julianPtr, writerZone, rawOffsetMicros);
         }
         const Type* valueType = type.getSubtype(1);
         if (selectedColumns[static_cast<uint64_t>(valueType->getColumnId())]) {
-            valueReader = omniBuildReader(*valueType, stripe, julianPtr, rawOffsetMicros);
+            valueReader = omniBuildReader(*valueType, stripe, julianPtr, writerZone, rawOffsetMicros);
         }
     }
 
@@ -745,7 +746,22 @@ namespace omniruntime::reader {
                     }
                 }
                 int64_t writerTime = secsBuffer[i] + epochOffset;
-                if (!sameTimezone) {
+                const bool useJvmOffsets = historicalTimeZones.writer &&
+                    secsBuffer[i] + historicalTimeZones.writer->epochSeconds < 0;
+                if (useJvmOffsets) {
+                    int64_t decodedSeconds = secsBuffer[i] + historicalTimeZones.writer->epochSeconds;
+                    // Java ORC corrects negative fractional timestamps before the timezone lookup.
+                    if (nanoBuffer[i] > 999999) {
+                        --decodedSeconds;
+                    }
+                    writerTime = decodedSeconds;
+                    if (historicalTimeZones.writer != historicalTimeZones.reader) {
+                        const auto writerOffset = historicalTimeZones.writer->OffsetAt(decodedSeconds);
+                        const auto readerOffset = historicalTimeZones.reader->OffsetAt(decodedSeconds);
+                        const auto adjusted = decodedSeconds + writerOffset - readerOffset;
+                        writerTime = decodedSeconds + writerOffset - historicalTimeZones.reader->OffsetAt(adjusted);
+                    }
+                } else if (!sameTimezone) {
                     // adjust timestamp value to same wall clock time if writer and reader
                     // time zones have different rules, which is required for Apache Orc.
                     const auto& wv = writerTimezone.getVariant(writerTime);
@@ -759,7 +775,7 @@ namespace omniruntime::reader {
                     }
                 }
                 secsBuffer[i] = writerTime;
-                if (secsBuffer[i] < 0 && nanoBuffer[i] > 999999) {
+                if (!useJvmOffsets && secsBuffer[i] < 0 && nanoBuffer[i] > 999999) {
                     secsBuffer[i] -= 1;
                 }
 
@@ -1321,7 +1337,7 @@ namespace omniruntime::reader {
                                                          StripeStreams& stripe,
                                                          bool isInstantType,
                                                          common::JulianGregorianRebase *julianPtr,
-                                                         int64_t rawOffsetMicros
+                                                         const std::string &writerZone, int64_t rawOffsetMicros
     ): OmniColumnReader(type, stripe),
         writerTimezone(isInstantType ?
                        ::orc::getTimezoneByName("GMT") :
@@ -1330,8 +1346,11 @@ namespace omniruntime::reader {
                        ::orc::getTimezoneByName("GMT") :
                        (julianPtr == nullptr ? ::orc::getLocalTimezone() : ::orc::getTimezoneByName(julianPtr->GetTz()))),
         epochOffset(writerTimezone.getEpoch()),
-        sameTimezone(writerTimezone.getEpoch() == readerTimezone.getEpoch()),
+        // The ORC epoch only captures the offset in January 2015. Different
+        // zones can share that offset while having different historical rules.
+        sameTimezone(&writerTimezone == &readerTimezone),
         julianPtr(julianPtr),
+        historicalTimeZones(isInstantType ? OrcHistoricalTimeZonePair{} : GetOrcHistoricalTimeZones(writerZone)),
         useSparkInstantConvention(isInstantType && rawOffsetMicros != 0),
         tzOffsetMicros(useSparkInstantConvention ? rawOffsetMicros : 0L),
         sessionZone(julianPtr == nullptr ? nullptr :

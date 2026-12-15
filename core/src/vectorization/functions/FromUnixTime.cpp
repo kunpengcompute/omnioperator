@@ -222,7 +222,15 @@ public:
                              const datetime::ResolvedTimeZone &resolvedTimeZone) {
             const SparkTimestampParts timestampParts = ConvertUnixSecondsToSparkTimestamp(unixSeconds);
             datetime::CalendarTime calendarTime;
-            if (!datetime::ToCalendar(
+            const bool convertedByLegacyFormatter = compiledFormat.legacyPolicy &&
+                datetime::ToSparkLegacyFromUnixTimeCalendar(
+                    timestampParts.seconds,
+                    timestampParts.microsOfSecond,
+                    resolvedTimeZone,
+                    context->queryConfig(),
+                    calendarTime,
+                    compiledFormat.requiresZoneName);
+            if (!convertedByLegacyFormatter && !datetime::ToCalendar(
                 timestampParts.seconds,
                 timestampParts.microsOfSecond,
                 resolvedTimeZone,
