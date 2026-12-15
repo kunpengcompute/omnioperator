@@ -206,6 +206,12 @@ public:
         return timezoneRawOffsetMicros_;
     }
 
+    bool GetOrcGregorianToJulian() const;
+
+    int64_t GetOrcLmtRemainderMicros() const;
+
+    int64_t GetOrcLmtUntilMicros() const;
+
     const std::shared_ptr<common::PredicateCondition> &GetPredicatePtr() const
     {
         return predicatePtr_;

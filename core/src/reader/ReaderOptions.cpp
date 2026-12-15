@@ -308,6 +308,35 @@ void ReaderOptions::ParseOrcMetadata()
     }
 }
 
+bool ReaderOptions::GetOrcGregorianToJulian() const
+{
+    if (enhancementJson_ == nullptr || !enhancementJson_->contains("orc gregorian to julian")) {
+        return false;
+    }
+    const auto &value = enhancementJson_->at("orc gregorian to julian");
+    return value.is_boolean() && value.get<bool>();
+}
+
+namespace {
+int64_t JsonInt64OrZero(const std::shared_ptr<nlohmann::json> &json, const char *key)
+{
+    if (json == nullptr || !json->contains(key) || !json->at(key).is_number()) {
+        return 0;
+    }
+    return json->at(key).get<int64_t>();
+}
+}
+
+int64_t ReaderOptions::GetOrcLmtRemainderMicros() const
+{
+    return JsonInt64OrZero(enhancementJson_, "orc lmt remainder micros");
+}
+
+int64_t ReaderOptions::GetOrcLmtUntilMicros() const
+{
+    return JsonInt64OrZero(enhancementJson_, "orc lmt until micros");
+}
+
 nlohmann::json OptimizeJsonPredicate(
         const nlohmann::json& json_predicate,
         const std::unordered_set<std::string>& available_columns) {

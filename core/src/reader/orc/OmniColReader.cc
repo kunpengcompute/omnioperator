@@ -148,7 +148,8 @@ namespace omniruntime::reader {
     */
     std::unique_ptr<ColumnReader> omniBuildReader(const Type& type,
                                                  StripeStreams& stripe, common::JulianGregorianRebase *julianPtr,
-                                                 const std::string &writerZone, int64_t rawOffsetMicros) {
+                                                 const std::string &writerZone, int64_t rawOffsetMicros,
+                                                 bool rebaseGregorianToJulian, int64_t lmtRemainderMicros, int64_t lmtUntilMicros) {
         switch (static_cast<int64_t>(type.getKind())) {
             case ::orc::DATE:
             case ::orc::INT:
@@ -178,13 +179,16 @@ namespace omniruntime::reader {
                 return std::make_unique<OmniByteColumnReader>(type, stripe);
 
             case ::orc::STRUCT:
-                return std::make_unique<OmniStructColumnReader>(type, stripe, julianPtr, writerZone, rawOffsetMicros);
+                return std::make_unique<OmniStructColumnReader>(
+                    type, stripe, julianPtr, writerZone, rawOffsetMicros, rebaseGregorianToJulian, lmtRemainderMicros, lmtUntilMicros);
 
             case ::orc::TIMESTAMP:
-                return std::make_unique<OmniTimestampColumnReader>(type, stripe, false, julianPtr, writerZone, rawOffsetMicros);
+                return std::make_unique<OmniTimestampColumnReader>(
+                    type, stripe, false, julianPtr, writerZone, rawOffsetMicros, rebaseGregorianToJulian, lmtRemainderMicros, lmtUntilMicros);
 
             case ::orc::TIMESTAMP_INSTANT:
-                return std::make_unique<OmniTimestampColumnReader>(type, stripe, true, julianPtr, writerZone, rawOffsetMicros);
+                return std::make_unique<OmniTimestampColumnReader>(
+                    type, stripe, true, julianPtr, writerZone, rawOffsetMicros, rebaseGregorianToJulian, lmtRemainderMicros, lmtUntilMicros);
 
             case ::orc::DECIMAL:
                 // Is this a Hive 0.11 or 0.12 file?
@@ -196,9 +200,11 @@ namespace omniruntime::reader {
                     return std::make_unique<OmniDecimal128ColumnReader>(type, stripe);
                 }
             case ::orc::MAP:
-                return std::make_unique<OmniMapColumnReader>(type, stripe, julianPtr, writerZone, rawOffsetMicros);
+                return std::make_unique<OmniMapColumnReader>(
+                    type, stripe, julianPtr, writerZone, rawOffsetMicros, rebaseGregorianToJulian, lmtRemainderMicros, lmtUntilMicros);
             case ::orc::LIST:
-                return std::make_unique<OmniListColumnReader>(type, stripe, julianPtr, writerZone, rawOffsetMicros);
+                return std::make_unique<OmniListColumnReader>(
+                    type, stripe, julianPtr, writerZone, rawOffsetMicros, rebaseGregorianToJulian, lmtRemainderMicros, lmtUntilMicros);
             case ::orc::FLOAT:
                 return std::make_unique<OmniFloatColumnReader>(type, stripe);
             case ::orc::DOUBLE:
@@ -281,7 +287,8 @@ namespace omniruntime::reader {
     * OmniStructColumnReader funcs
     */
     OmniStructColumnReader::OmniStructColumnReader(const Type& type, StripeStreams& stripe,
-        common::JulianGregorianRebase *julianPtr, const std::string &writerZone, int64_t rawOffsetMicros)
+        common::JulianGregorianRebase *julianPtr, const std::string &writerZone, int64_t rawOffsetMicros,
+        bool rebaseGregorianToJulian, int64_t lmtRemainderMicros, int64_t lmtUntilMicros)
         : OmniColumnReader(type, stripe), type_(&type) {
         // count the number of selected sub-columns
         const std::vector<bool> selectedColumns = stripe.getSelectedColumns();
@@ -290,7 +297,8 @@ namespace omniruntime::reader {
                 for(unsigned int i = 0; i < type.getSubtypeCount(); ++i) {
                     const Type& child = *type.getSubtype(i);
                     if (selectedColumns[static_cast<uint64_t>(child.getColumnId())]) {
-                        children.push_back(omniBuildReader(child, stripe, julianPtr, writerZone, rawOffsetMicros));
+                        children.push_back(omniBuildReader(
+                            child, stripe, julianPtr, writerZone, rawOffsetMicros, rebaseGregorianToJulian, lmtRemainderMicros, lmtUntilMicros));
                         selectedChildIndices_.push_back(i);
                     }
                 }
@@ -397,7 +405,8 @@ namespace omniruntime::reader {
      * OmniListColumnReader funcs
      */
     OmniListColumnReader::OmniListColumnReader(const orc::Type& type, orc::StripeStreams& stripe,
-        common::JulianGregorianRebase *julianPtr, const std::string &writerZone, int64_t rawOffsetMicros)
+        common::JulianGregorianRebase *julianPtr, const std::string &writerZone, int64_t rawOffsetMicros,
+        bool rebaseGregorianToJulian, int64_t lmtRemainderMicros, int64_t lmtUntilMicros)
         : OmniColumnReader(type, stripe), orcType(&type) {
         // count the number of selected sub-columns
         const std::vector<bool> selectedColumns = stripe.getSelectedColumns();
@@ -409,7 +418,7 @@ namespace omniruntime::reader {
         rle = createOmniRleDecoder(std::move(stream), false, vers, memoryPool);
         const Type& childType = *type.getSubtype(0);
         if (selectedColumns[static_cast<uint64_t>(childType.getColumnId())]) {
-            child = omniBuildReader(childType, stripe, julianPtr, writerZone, rawOffsetMicros);
+            child = omniBuildReader(childType, stripe, julianPtr, writerZone, rawOffsetMicros, rebaseGregorianToJulian, lmtRemainderMicros, lmtUntilMicros);
         }
     }
 
@@ -497,7 +506,8 @@ namespace omniruntime::reader {
     }
 
     OmniMapColumnReader::OmniMapColumnReader(const orc::Type& type, orc::StripeStreams& stripe,
-        common::JulianGregorianRebase *julianPtr, const std::string &writerZone, int64_t rawOffsetMicros)
+        common::JulianGregorianRebase *julianPtr, const std::string &writerZone, int64_t rawOffsetMicros,
+        bool rebaseGregorianToJulian, int64_t lmtRemainderMicros, int64_t lmtUntilMicros)
         : OmniColumnReader(type, stripe), orcType(&type) {
         const std::vector<bool> selectedColumns = stripe.getSelectedColumns();
         RleVersion vers = omniConvertRleVersion(stripe.getEncoding(columnId).kind());
@@ -507,11 +517,13 @@ namespace omniruntime::reader {
 
         const Type* keyType = type.getSubtype(0);
         if (selectedColumns[static_cast<uint64_t>(keyType->getColumnId())]) {
-            keyReader = omniBuildReader(*keyType, stripe, julianPtr, writerZone, rawOffsetMicros);
+            keyReader = omniBuildReader(
+                *keyType, stripe, julianPtr, writerZone, rawOffsetMicros, rebaseGregorianToJulian, lmtRemainderMicros, lmtUntilMicros);
         }
         const Type* valueType = type.getSubtype(1);
         if (selectedColumns[static_cast<uint64_t>(valueType->getColumnId())]) {
-            valueReader = omniBuildReader(*valueType, stripe, julianPtr, writerZone, rawOffsetMicros);
+            valueReader = omniBuildReader(
+                *valueType, stripe, julianPtr, writerZone, rawOffsetMicros, rebaseGregorianToJulian, lmtRemainderMicros, lmtUntilMicros);
         }
     }
 
@@ -787,6 +799,25 @@ namespace omniruntime::reader {
                     const int64_t guessUtcSec = secsBuffer[i] + tzOffsetMicros / 1000000L;
                     data[i] = static_cast<T>(
                             micros + DstAwareOffsetMicros(sessionZone, guessUtcSec, tzOffsetMicros));
+                } else if (rebaseGregorianToJulian) {
+                    // File calendar is Spark hybrid. The writer
+                    // (rebaseGregorianToJulianMicros) moves whole days and keeps
+                    // the time of day: UTC 1500-01-01, day -171664, is stored as
+                    // -171655. Output is Spark logical microseconds.
+                    // julianPtr->RebaseJulianToGregorianMicros is that inverse and
+                    // already applies the sub-day part of its diffs. Adding
+                    // lmtRemainderMicros again would shift the clock twice.
+                    // UTC's remainder is zero, so the inverse alone restores
+                    // -171664. Without a Julian table, only the sub-day remainder
+                    // can be applied, and the cutoff is the stored timeline
+                    // (switches.last), the same instant the inverse compares.
+                    int64_t micros = secsBuffer[i] * 1000000L + nanoBuffer[i] / 1000L;
+                    if (julianPtr != nullptr) {
+                        micros = julianPtr->RebaseJulianToGregorianMicros(micros);
+                    } else if (lmtRemainderMicros != 0 && micros < lmtUntilMicros) {
+                        micros += lmtRemainderMicros;
+                    }
+                    data[i] = static_cast<T>(micros);
                 } else if (julianPtr != nullptr) {
                     data[i] = static_cast<T>(
                             julianPtr->RebaseJulianToGregorianMicros(secsBuffer[i] * 1000000L + nanoBuffer[i] / 1000L));
@@ -1337,7 +1368,10 @@ namespace omniruntime::reader {
                                                          StripeStreams& stripe,
                                                          bool isInstantType,
                                                          common::JulianGregorianRebase *julianPtr,
-                                                         const std::string &writerZone, int64_t rawOffsetMicros
+                                                         const std::string &writerZone, int64_t rawOffsetMicros,
+                                                         bool rebaseGregorianToJulian,
+                                                         int64_t lmtRemainderMicros,
+                                                         int64_t lmtUntilMicros
     ): OmniColumnReader(type, stripe),
         writerTimezone(isInstantType ?
                        ::orc::getTimezoneByName("GMT") :
@@ -1354,7 +1388,11 @@ namespace omniruntime::reader {
         useSparkInstantConvention(isInstantType && rawOffsetMicros != 0),
         tzOffsetMicros(useSparkInstantConvention ? rawOffsetMicros : 0L),
         sessionZone(julianPtr == nullptr ? nullptr :
-                    omniruntime::tz::locateZone(julianPtr->GetTz(), false)) {
+                    omniruntime::tz::locateZone(julianPtr->GetTz(), false)),
+        rebaseGregorianToJulian(rebaseGregorianToJulian && !isInstantType),
+        sessionRawOffsetMicros(rawOffsetMicros),
+        lmtRemainderMicros(lmtRemainderMicros),
+        lmtUntilMicros(lmtUntilMicros) {
         RleVersion vers = omniConvertRleVersion(stripe.getEncoding(columnId).kind());
         std::unique_ptr<SeekableInputStream> stream =
                 stripe.getStream(columnId, ::orc::proto::Stream_Kind_DATA, true);

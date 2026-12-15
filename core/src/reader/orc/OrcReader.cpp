@@ -182,7 +182,10 @@ void OrcRowReader::StartNextStripe()
                                                readerTimezone);
         reader = omniruntime::reader::omniBuildReader(getSelectedType(), stripeStreams,
             julianPtr.get(), currentStripeFooter.writertimezone(),
-            options_->GetTimezoneRawOffsetMicros());
+            options_->GetTimezoneRawOffsetMicros(),
+            options_->GetOrcGregorianToJulian(),
+            options_->GetOrcLmtRemainderMicros(),
+            options_->GetOrcLmtUntilMicros());
 
         if (sargsApplier) {
             // move to the 1st selected row group when PPD is enabled.
