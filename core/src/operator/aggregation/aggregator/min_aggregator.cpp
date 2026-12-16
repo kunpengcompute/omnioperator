@@ -101,6 +101,43 @@ void MinAggregator<IN_ID, OUT_ID>::ProcessSingleInternal(AggregateState *state, 
     const int32_t rowOffset, const int32_t rowCount, const std::shared_ptr<NullsHelper> nullMap)
 {
     auto *minState = MinState::CastState(state);
+    if constexpr (std::is_floating_point_v<InType>) {
+        const auto encoding = vector->GetEncoding();
+        if (rowCount <= 0) {
+            return;
+        }
+        if (encoding == vec::OMNI_ENCODING_CONST) {
+            for (int32_t i = 0; i < rowCount; ++i) {
+                if (nullMap == nullptr || !(*nullMap)[i]) {
+                    const auto value = static_cast<vec::ConstVector<InType> *>(vector)->GetConstValue();
+                    MergeFloatingBatch<false>(minState->value, minState->valueState, value);
+                    break;
+                }
+            }
+            return;
+        }
+        if (encoding == vec::OMNI_FLAT || encoding == vec::OMNI_DICTIONARY) {
+            ResultType batch;
+            const bool dictionary = encoding == vec::OMNI_DICTIONARY;
+            const auto *ptr = dictionary ? reinterpret_cast<InType *>(GetValuesFromDict<IN_ID>(vector)) :
+                reinterpret_cast<InType *>(GetValuesFromVector<IN_ID>(vector)) + rowOffset;
+            bool valid;
+            if (nullMap == nullptr) {
+                valid = dictionary ? ReduceFloating<false, InType, true, false>(ptr,
+                    GetIdsFromDict<IN_ID>(vector) + rowOffset, nullptr, rowCount, batch) :
+                    ReduceFloating<false, InType, false, false>(ptr, nullptr, nullptr, rowCount, batch);
+            } else {
+                auto nulls = nullMap->convertToArray(rowCount);
+                valid = dictionary ? ReduceFloating<false, InType, true, true>(ptr,
+                    GetIdsFromDict<IN_ID>(vector) + rowOffset, nulls.data(), rowCount, batch) :
+                    ReduceFloating<false, InType, false, true>(ptr, nullptr, nulls.data(), rowCount, batch);
+            }
+            if (valid) {
+                MergeFloatingBatch<false>(minState->value, minState->valueState, batch);
+            }
+            return;
+        }
+    }
     if (vector->GetEncoding() == vec::OMNI_ENCODING_CONST) {
         if (nullMap == nullptr) {
             auto constValue = static_cast<vec::ConstVector<InType> *>(vector)->GetConstValue();
@@ -158,9 +195,12 @@ void MinAggregator<IN_ID, OUT_ID>::ProcessGroupInternal(std::vector<AggregateSta
     const int32_t rowOffset, const std::shared_ptr<NullsHelper> nullMap)
 {
     if (vector->GetEncoding() == vec::OMNI_ENCODING_CONST) {
-        if (nullMap == nullptr) {
+        if (nullMap == nullptr || std::is_floating_point_v<InType>) {
             auto constValue = static_cast<vec::ConstVector<InType> *>(vector)->GetConstValue();
             for (size_t i = 0; i < rowStates.size(); ++i) {
+                if (nullMap != nullptr && (*nullMap)[i]) {
+                    continue;
+                }
                 MinState::template UpdateState<InType, ResultType>(rowStates[i] + aggStateOffset, constValue);
             }
         }
@@ -168,7 +208,18 @@ void MinAggregator<IN_ID, OUT_ID>::ProcessGroupInternal(std::vector<AggregateSta
         auto *ptr = reinterpret_cast<InType *>(GetValuesFromVector<IN_ID>(vector));
         ptr += rowOffset;
         if (nullMap == nullptr) {
-            AddUseRowIndex<InType, MinState::template UpdateState<InType, ResultType>>(rowStates, aggStateOffset, ptr);
+            if constexpr (std::is_floating_point_v<InType>) {
+                // Interleave independent group lookups without reordering repeated keys.
+                const auto offset = aggStateOffset;
+                const auto count = rowStates.size();
+                auto *const *states = rowStates.data();
+#pragma GCC unroll 8
+                for (size_t i = 0; i < count; ++i) {
+                    MinState::template UpdateState<InType, ResultType>(states[i] + offset, ptr[i]);
+                }
+            } else {
+                AddUseRowIndex<InType, MinState::template UpdateState<InType, ResultType>>(rowStates, aggStateOffset, ptr);
+            }
         } else {
             AddConditionalUseRowIndex<InType, MinState::template UpdateStateWithCondition<InType, ResultType, false>>(
                 rowStates, aggStateOffset, ptr, *nullMap);
