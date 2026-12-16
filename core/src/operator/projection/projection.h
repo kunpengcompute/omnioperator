@@ -10,6 +10,7 @@
 #include "expression/expressions.h"
 #include "operator/execution_context.h"
 #include "operator/operator.h"
+#include "operator/util/identity_projection.h"
 #include "operator/operator_factory.h"
 #include "operator/status.h"
 #include "plannode/planNode.h"
@@ -27,7 +28,10 @@ class ProjectionOperator : public Operator {
 public:
     explicit ProjectionOperator(std::shared_ptr<ExpressionEvaluator> &exprEvaluator)
         : projectedVecs(nullptr), exprEvaluator(exprEvaluator)
-    {}
+    {
+        FillProjectIdentity(identityProjections_, exprEvaluator->GetProjections(),
+            exprEvaluator->GetProjectExprs());
+    }
 
     ~ProjectionOperator() override = default;
 

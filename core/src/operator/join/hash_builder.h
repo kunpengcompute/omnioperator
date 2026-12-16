@@ -36,6 +36,13 @@ public:
         std::shared_ptr<const HashJoinNode> planNode, bool enableSveJoin = false, bool enableTaper = true);
     omniruntime::op::Operator *CreateOperator() override;
 
+    void SetDynamicFilterPushdownEnabled(bool enabled);
+
+    bool IsDynamicFilterPushdownEnabled() const
+    {
+        return dynamicFilterPushdownEnabled_;
+    }
+
     HashTableVariants *GetHashTablesVariants()
     {
         return hashTablesVariants;
@@ -46,6 +53,8 @@ private:
     std::vector<int32_t> buildHashCols;
     HashTableVariants *hashTablesVariants;
     std::atomic<int32_t> operatorIndex;
+
+    bool dynamicFilterPushdownEnabled_ = false;
 
     template <bool NeedVisited>
     HashTableVariants* InitTaperVariant(int32_t buildHashColsCount, int32_t operatorCount, JoinType joinType,
@@ -58,7 +67,8 @@ private:
 
 class HashBuilderOperator : public Operator {
 public:
-    HashBuilderOperator(const DataTypes &buildTypes, HashTableVariants *hashTables, int32_t partitionIndex);
+    HashBuilderOperator(const DataTypes &buildTypes, HashTableVariants *hashTables, int32_t partitionIndex,
+        bool dynamicFilterPushdownEnabled = false);
 
     ~HashBuilderOperator() = default;
 
@@ -95,6 +105,7 @@ private:
     DataTypes buildTypes;
     int32_t partitionIndex;
     HashTableVariants *hashTablesVariants;
+    const bool dynamicFilterPushdownEnabled_ = false;
 };
 
 int32_t GetTypeLength(int buildHashColsCount, DataTypes& buildTypes, std::vector<int32_t>& buildHashCols);

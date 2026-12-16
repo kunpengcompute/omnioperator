@@ -82,6 +82,20 @@ public:
         return capacity_;
     }
 
+    // Occupied keys only. The all-ones sentinel (int32 -1) lives beside the slot array.
+    template <typename Fn>
+    void ForEachOccupied(Fn &&fn) const
+    {
+        if (hasEmptyKeyValue_) {
+            fn(kEmptyKey, emptyKeyValue_);
+        }
+        for (uint64_t i = 0; i < capacity_; ++i) {
+            if (slots_[i].key != kEmptyKey) {
+                fn(slots_[i].key, slots_[i].val);
+            }
+        }
+    }
+
     inline ResultType EmplaceNotNullKey(KeyType key)
     {
         if (unlikely(static_cast<uint32_t>(key) == kEmptyKey)) {

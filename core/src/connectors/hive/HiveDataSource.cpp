@@ -13,8 +13,27 @@
 
 #include <string>
 #include <unordered_map>
+#include "reader/common/DateFilterRebase.h"
+#include "util/debug.h"
 
 namespace omniruntime::connector::hive {
+
+namespace {
+
+void LogDynamicFilterIfHiveOrc(bool &logged, bool installed, const std::shared_ptr<HiveConnectorSplit> &split)
+{
+    if (logged || !installed || split == nullptr || split->fileFormat != omniruntime::codegen::FileFormat::ORC) {
+        return;
+    }
+    auto it = split->customSplitInfo.find("table_format");
+    if (it != split->customSplitInfo.end() && !it->second.empty() && it->second != "hive") {
+        return;
+    }
+    logged = true;
+    LogInfo("Dynamic filter pushdown is enabled.");
+}
+
+} // namespace
 
 class HiveTableHandle;
 class HiveColumnHandle;
@@ -64,6 +83,44 @@ HiveDataSource::HiveDataSource(
                              partitionKeys_, infoColumns_, specialColumns_);
 }
 
+void HiveDataSource::addDynamicFilter(type::column_index_t channel, ::common::FilterPtr filter)
+{
+    if (scanSpec_ == nullptr || filter == nullptr) {
+        return;
+    }
+    auto *child = scanSpec_->getChildByChannel(channel);
+    if (child == nullptr) {
+        LogDebug("DFP: HiveDataSource has no ScanSpec child for channel %u", static_cast<unsigned>(channel));
+        return;
+    }
+    // Partition values are parsed as Spark days, so only file columns move to stored days.
+    if (channel < readerOutputType_->size() && readerOutputType_->childAt(channel)->GetId() == type::OMNI_DATE32 &&
+        partitionKeys_.find(child->fieldName()) == partitionKeys_.end()) {
+        filter = ::common::rebaseDateFilterToStoredDays(filter);
+    }
+    if (child->filter() != nullptr) {
+        const int oldKind = static_cast<int>(child->filter()->kind());
+        auto merged = child->filter()->mergeWith(filter.get());
+        if (merged == nullptr) {
+            LogDebug("DFP: mergeWith returned null channel=%u name=%s existingKind=%d incomingKind=%d; "
+                    "keeping incoming filter (existing predicate dropped; Conjunction not implemented)",
+                static_cast<unsigned>(channel), child->fieldName().c_str(), oldKind,
+                static_cast<int>(filter->kind()));
+            child->setFilter(std::move(filter));
+        } else {
+            child->setFilter(std::move(merged));
+        }
+    } else {
+        child->setFilter(std::move(filter));
+    }
+    LogDebug("DFP: HiveDataSource applied filter channel=%u kind=%d name=%s",
+        static_cast<unsigned>(channel),
+        child->filter() != nullptr ? static_cast<int>(child->filter()->kind()) : -1,
+        child->fieldName().c_str());
+    dynamicFilterInstalled_ = true;
+    LogDynamicFilterIfHiveOrc(dynamicFilterEnabledLogged_, dynamicFilterInstalled_, split_);
+}
+
 std::unique_ptr<SplitReader> HiveDataSource::createSplitReader() {
     return SplitReader::create(
             split_,
@@ -83,9 +140,13 @@ void HiveDataSource::addSplit(std::shared_ptr<ConnectorSplit> split, uint64_t si
 
     splitReader_ = createSplitReader();
     splitReader_->prepareSplit(readerOutputType_, size, readMode);
+    LogDynamicFilterIfHiveOrc(dynamicFilterEnabledLogged_, dynamicFilterInstalled_, split_);
 }
 
 std::optional<vec::VectorBatch *> HiveDataSource::next(uint64_t size) {
+    if (splitReader_ != nullptr && splitReader_->emptySplit()) {
+        return getEmptyOutput();
+    }
     const std::vector <std::shared_ptr<omniruntime::type::DataType>> children = readerOutputType_->Children();
     std::vector<int> dataTypeIdVector;
     for (int i = 0; i < children.size(); i++) {

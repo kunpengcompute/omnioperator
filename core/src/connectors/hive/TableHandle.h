@@ -173,12 +173,24 @@ public:
         return enhancementJson_;
     }
 
+    /// Only the filter-while-decode reader evaluates the ScanSpec filter per row; the legacy path
+    /// keeps the filter for stripe and row group pruning and still returns every row of the groups
+    /// it reads. Read from the same enhancementJson entry the reader itself parses so the two can
+    /// never disagree.
+    bool dropsFilteredRows() const override
+    {
+        return filterWhileDecode_;
+    }
+
 private:
+    static bool ParseFilterWhileDecode(const std::string& enhancementJson);
+
     const std::string tableName_;
     const bool filterPushdownEnabled_;
     const type::RowTypePtr dataColumns_;
     const std::unordered_map<std::string, std::string> tableParameters_;
     const std::string enhancementJson_;
+    const bool filterWhileDecode_;
 };
 
 } // namespace omniruntime::connector::hive

@@ -17,6 +17,8 @@
 #include "operator/operator_factory.h"
 #include "vector/vector_batch.h"
 #include "compute/task.h"
+#include "reader/common/Filter.h"
+#include <unordered_map>
 
 namespace omniruntime {
 namespace op {
@@ -60,6 +62,21 @@ public:
 
     bool isFinished();
 
+    bool canAddDynamicFilter() const override
+    {
+        return true;
+    }
+
+    /// The ScanSpec filter is applied per row only by the selective reader; with
+    /// filter-while-decode off the reader keeps the filter for row group and stripe pruning and
+    /// still hands back every row of the groups it does read.
+    bool enforcesDynamicFilterPerRow() const override
+    {
+        return tableHandle_->dropsFilteredRows();
+    }
+
+    void addDynamicFilter(uint32_t channel, ::common::FilterPtr filter) override;
+
     /// The name of runtime stats specific to table scan.
     /// The number of running table scan drivers.
     ///
@@ -70,6 +87,8 @@ public:
 
 private:
     bool getSplit();
+
+    void flushPendingDynamicFilters();
 
     const std::shared_ptr <connector::ConnectorTableHandle> tableHandle_;
     const std::unordered_map <std::string, std::shared_ptr<connector::ColumnHandle>> columnHandles_;
@@ -87,6 +106,7 @@ private:
     std::shared_ptr <SplitsStore> splitsStore_;
 
     int32_t readySplitIndex = 0;
+    std::unordered_map<uint32_t, ::common::FilterPtr> pendingDynamicFilters_;
 };
 } // namespace op
 } // namespace omniruntime

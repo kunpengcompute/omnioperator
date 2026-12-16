@@ -33,6 +33,7 @@ public:
     void BuildOutput(BaseVector **probeOutputColumns, JoinType joinType,
                      bool isShuffleExchangeBuildPlan, VectorBatch **outputVecBatch, BuildSide buildSide);
     void ConstructProbeColumns(VectorBatch *vectorBatch, BaseVector **probeAllColumns, int32_t rowCount);
+    void BuildPassthroughProbeOutput(VectorBatch *probeInput, VectorBatch **outputVecBatch, BuildSide buildSide);
     template <bool isInnerJoin, bool isShuffleExchangeBuildPlan>
     void ConstructBuildColumnWithTaper(VectorBatch *vectorBatch, int32_t rowCount);
     template <bool isInnerJoin, bool isShuffleExchangeBuildPlan>
@@ -238,8 +239,26 @@ public:
     OmniStatus Close() override;
     BlockingReason IsBlocked(ContinueFuture* future) override;
 
+    bool hasPendingDynamicFilters() const override;
+
+    std::unordered_map<uint32_t, ::common::FilterPtr> getPendingDynamicFilters() override;
+
+    void clearPendingDynamicFilters() override
+    {
+        dynamicFiltersPushed_ = true;
+    }
+
+    void onDynamicFiltersPushed(size_t appliedCount, size_t enforcedCount) override
+    {
+        dynamicFiltersAppliedCount_ = appliedCount;
+        dynamicFiltersEnforcedCount_ = enforcedCount;
+    }
+
 private:
     void InitFirst();
+    void InitIdentityProjections(const std::vector<int32_t> &outputList);
+    void MaybeEnableReplaceWithDynamicFilter();
+    int32_t EmitReplacedWithDynamicFilterOutput(omniruntime::vec::VectorBatch **outputVecBatch);
 
     template<typename T, bool hasJoinFilter, JoinType joinType, bool hasNull>
     void ArrayJoinProbeSIMDNeon(BaseVector ***buildColumns, size_t probeHashColsCount,
@@ -352,6 +371,10 @@ private:
     bool taperNeedsUnvisited_ = false;
     std::vector<char*> taperChainHeads_;
     omniruntime::vec::VectorBatch* taperChainHeadsBatch_ = nullptr;
+    bool dynamicFiltersPushed_ = false;
+    size_t dynamicFiltersAppliedCount_ = 0;
+    size_t dynamicFiltersEnforcedCount_ = 0;
+    bool canReplaceWithDynamicFilter_ = false;
 };
 } // end of op
 } // end of omniruntime

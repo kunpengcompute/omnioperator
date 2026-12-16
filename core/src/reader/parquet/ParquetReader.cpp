@@ -101,7 +101,8 @@ bool ReadAndFilterData(ParquetRowReader& rowReaderPtr,
                                   predicateCondition->getIsAllNotNullColumns());
         predicateCondition->SetSurvivingPositions(std::move(positions));
     } catch (const std::exception &e) {
-        LogError("filterData fail: %s", e.what());
+        ClearRecordBatch(*recordBatch);
+        throw OmniException("OPERATOR_RUNTIME_ERROR", std::string("Parquet predicate filtering failed: ") + e.what());
     }
     return false;
 }

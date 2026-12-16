@@ -5,6 +5,7 @@
 
 #include "group_aggregation_expr.h"
 #include "agg_util.h"
+#include "operator/util/identity_projection.h"
 #include "operator/util/operator_util.h"
 #include "vector/vector_helper.h"
 
@@ -107,6 +108,7 @@ HashAggregationWithExprOperatorFactory::HashAggregationWithExprOperatorFactory(
 
     this->originSourceTypes = std::make_unique<DataTypes>(sourceDataTypes);
     this->sourceTypes = std::make_unique<DataTypes>(newSourceTypes);
+    FillIdentityFromGroupingKeys(this->groupingIdentity_, groupByKeys, groupByNum);
     this->hashAggOperatorFactory =
         new HashAggregationOperatorFactory(groupByCol, *groupByTypes, aggColIdx, aggInputDataTypes, aggOutputTypes,
         aggFuncTypes, maskColumns, inputRaws, outputPartial, hasAggFilters, operatorConfig, step,
@@ -160,7 +162,7 @@ Operator *HashAggregationWithExprOperatorFactory::CreateOperator()
 {
     auto hashAggOperator = static_cast<HashAggregationOperator *>(hashAggOperatorFactory->CreateOperator());
     auto *op = new HashAggregationWithExprOperator(*originSourceTypes, *sourceTypes, projections, aggSimpleFilters,
-        hashAggOperator, queryConfig_);
+        hashAggOperator, queryConfig_, groupingIdentity_);
     op->Init();
     return op;
 }
@@ -168,12 +170,13 @@ Operator *HashAggregationWithExprOperatorFactory::CreateOperator()
 HashAggregationWithExprOperator::HashAggregationWithExprOperator(const DataTypes &originSourceTypes,
     const DataTypes &sourceTypes, std::vector<std::unique_ptr<Projection>> &projections,
     std::vector<SimpleFilter *> &aggSimpleFilters, HashAggregationOperator *hashAggOperator,
-    config::QueryConfig queryConfig)
+    config::QueryConfig queryConfig, std::vector<IdentityProjection> groupingIdentity)
     : originTypes(originSourceTypes),
       sourceTypes(sourceTypes),
       projections(projections),
       hashAggOperator(hashAggOperator)
 {
+    identityProjections_ = std::move(groupingIdentity);
     executionContext->SetConfig(queryConfig);
     adaptivePartialAgg = queryConfig.EnableAdaptivePartialAggregation();
     adaptivePartialAggMinRows = queryConfig.AdaptivePartialAggregationMinRows();

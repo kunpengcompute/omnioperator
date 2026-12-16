@@ -17,6 +17,7 @@
  */
 
 #include "OmniColReader.hh"
+#include <vector>
 #include "orc/ByteRLE.hh"
 #include "orc/wrap/orc-proto-wrapper.hh"
 #include "orc/orc_proto.pb.h"
@@ -135,7 +136,18 @@ namespace omniruntime::reader {
         }
         return numValues;
     }
-    
+
+    bool OmniColumnReader::readNullsForBatch(uint64_t rowsToRead, uint64_t *nullsScratch)
+    {
+        if (!notNullDecoder) {
+            return false;
+        }
+        const uint64_t words = BitUtil::Nwords(static_cast<int32_t>(rowsToRead)) + 1;
+        memset(nullsScratch, 0, words * sizeof(uint64_t));
+        notNullDecoder->nextNulls(reinterpret_cast<char *>(nullsScratch), rowsToRead, nullptr);
+        return BitUtil::HasBitSet(nullsScratch, 0, static_cast<int32_t>(rowsToRead));
+    }
+
     void OmniColumnReader::seekToRowGroup(std::unordered_map<uint64_t, PositionProvider> &positions) {
         if (notNullDecoder) {
             notNullDecoder->seek(positions.at(columnId));
@@ -674,6 +686,17 @@ namespace omniruntime::reader {
         rle->next(vec, numValues, hasNull ? reinterpret_cast<uint64_t*>(nulls) : nullptr, omniTypeId);
     }
 
+    bool OmniIntegerColumnReader::readNullsForBatch(uint64_t rowsToRead, uint64_t *nullsScratch) {
+        if (!notNullDecoder) {
+            return false;
+        }
+        // nextNulls may leave the tail untouched; zero so unread bits read as not-null.
+        const uint64_t words = BitUtil::Nwords(static_cast<int32_t>(rowsToRead)) + 1;
+        memset(nullsScratch, 0, words * sizeof(uint64_t));
+        notNullDecoder->nextNulls(reinterpret_cast<char*>(nullsScratch), rowsToRead, nullptr);
+        return BitUtil::HasBitSet(nullsScratch, 0, static_cast<int32_t>(rowsToRead));
+    }
+
     void OmniBooleanColumnReader::next(BaseVector *vec, uint64_t numValues, uint64_t *incomingNulls,
         int omniTypeId) {
         auto nulls = omniruntime::vec::unsafe::UnsafeBaseVector::GetNulls(vec);
@@ -950,6 +973,17 @@ namespace omniruntime::reader {
             static_cast<int>(numValues), container, nullsBuf.get(), dataTypeId);
     }
 
+    bool OmniStringDictionaryColumnReader::readNullsForBatch(uint64_t rowsToRead, uint64_t *nullsScratch)
+    {
+        if (!notNullDecoder) {
+            return false;
+        }
+        const uint64_t words = BitUtil::Nwords(static_cast<int32_t>(rowsToRead)) + 1;
+        memset(nullsScratch, 0, words * sizeof(uint64_t));
+        notNullDecoder->nextNulls(reinterpret_cast<char *>(nullsScratch), rowsToRead, nullptr);
+        return BitUtil::HasBitSet(nullsScratch, 0, static_cast<int32_t>(rowsToRead));
+    }
+
     void OmniStringDirectColumnReader::next(BaseVector *vec, uint64_t numValues, 
         uint64_t *incomingNulls, int omniTypeId) {
         auto nulls = omniruntime::vec::unsafe::UnsafeBaseVector::GetNulls(vec);
@@ -1221,15 +1255,36 @@ namespace omniruntime::reader {
 
     uint64_t OmniDecimal64ColumnReader::skip(uint64_t numValues) {
         numValues = OmniColumnReader::skip(numValues);
+        skipNonNullValues(numValues);
+        return numValues;
+    }
+
+    void OmniDecimal64ColumnReader::skipNonNullValues(uint64_t n)
+    {
         uint64_t skipped = 0;
-        while (skipped < numValues) {
+        while (skipped < n) {
             readBuffer();
             if (!(0x80 & *(buffer++))) {
                 skipped += 1;
             }
         }
-        scaleDecoder->skip(numValues);
-        return numValues;
+        if (n > 0) {
+            scaleDecoder->skipValues(n);
+        }
+    }
+
+    void OmniDecimal64ColumnReader::decodeNonNullDecimal64(int64_t *dest, uint64_t n)
+    {
+        if (n == 0) {
+            return;
+        }
+        if (scaleScratch.size() < n) {
+            scaleScratch.resize(n);
+        }
+        scaleDecoder->next(scaleScratch.data(), n, nullptr);
+        ReadValuesBatch(dest, static_cast<int64_t>(n));
+        UnZigZagBatchHEFs8p2(reinterpret_cast<uint64_t *>(dest), n);
+        UnScaleBatch(dest, scaleScratch.data(), static_cast<int64_t>(n));
     }
 
     void OmniDecimal64ColumnReader::seekToRowGroup(
@@ -1271,6 +1326,25 @@ namespace omniruntime::reader {
         omniUnZigZagInt128(value);
         scaleInt128(value, static_cast<uint32_t>(scale),
                     static_cast<uint32_t>(currentScale));
+    }
+
+    void OmniDecimal128ColumnReader::decodeNonNullDecimal128(omniruntime::type::Decimal128 *dest, uint64_t n)
+    {
+        if (n == 0) {
+            return;
+        }
+        if (scaleScratch.size() < n) {
+            scaleScratch.resize(n);
+        }
+        scaleDecoder->next(scaleScratch.data(), n, nullptr);
+        for (uint64_t i = 0; i < n; ++i) {
+            ::orc::Int128 value = 0;
+            readInt128(value, static_cast<int32_t>(scaleScratch[i]));
+            __int128_t dst = value.getHighBits();
+            dst <<= 64;
+            dst |= value.getLowBits();
+            dest[i] = omniruntime::type::Decimal128(dst);
+        }
     }
 
     OmniDecimalHive11ColumnReader::OmniDecimalHive11ColumnReader(const Type& type, StripeStreams& stripe)
@@ -1447,6 +1521,62 @@ namespace omniruntime::reader {
         // clear buffer state after seek
         lastBuffer = nullptr;
         lastBufferLength =0;
+    }
+
+    bool OmniStringDirectColumnReader::readNullsForBatch(uint64_t rowsToRead, uint64_t *nullsScratch)
+    {
+        if (!notNullDecoder) {
+            return false;
+        }
+        const uint64_t words = BitUtil::Nwords(static_cast<int32_t>(rowsToRead)) + 1;
+        memset(nullsScratch, 0, words * sizeof(uint64_t));
+        notNullDecoder->nextNulls(reinterpret_cast<char *>(nullsScratch), rowsToRead, nullptr);
+        return BitUtil::HasBitSet(nullsScratch, 0, static_cast<int32_t>(rowsToRead));
+    }
+
+    void OmniStringDirectColumnReader::skipDataBytes(size_t bytes)
+    {
+        if (bytes == 0) {
+            return;
+        }
+        if (bytes <= lastBufferLength) {
+            lastBufferLength -= bytes;
+            lastBuffer += bytes;
+            return;
+        }
+        bytes -= lastBufferLength;
+        lastBufferLength = 0;
+        lastBuffer = nullptr;
+        const size_t cap = static_cast<size_t>(std::numeric_limits<int>::max());
+        while (bytes != 0) {
+            size_t step = bytes > cap ? cap : bytes;
+            blobStream->Skip(static_cast<int>(step));
+            bytes -= step;
+        }
+    }
+
+    void OmniStringDirectColumnReader::readDataBytes(size_t bytes, char *dest)
+    {
+        if (bytes == 0) {
+            return;
+        }
+        size_t filled = 0;
+        while (filled < bytes) {
+            if (lastBufferLength == 0) {
+                const void *readBuffer = nullptr;
+                int readLength = 0;
+                if (!blobStream->Next(&readBuffer, &readLength) || readLength <= 0) {
+                    throw ::orc::ParseError("failed to read in OmniStringDirectColumnReader.readDataBytes");
+                }
+                lastBuffer = static_cast<const char *>(readBuffer);
+                lastBufferLength = static_cast<size_t>(readLength);
+            }
+            const size_t take = std::min(lastBufferLength, bytes - filled);
+            memcpy(dest + filled, lastBuffer, take);
+            lastBuffer += take;
+            lastBufferLength -= take;
+            filled += take;
+        }
     }
 
     OmniStringDictionaryColumnReader::OmniStringDictionaryColumnReader(const Type& type, StripeStreams& stripe)

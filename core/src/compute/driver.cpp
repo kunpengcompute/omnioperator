@@ -17,6 +17,7 @@
 #include "driver.h"
 #include "codegen/time_util.h"
 #include <memory>
+#include <optional>
 
 namespace omniruntime::compute {
 std::atomic_uint64_t BlockingState::numBlockdDrivers_{0};
@@ -150,6 +151,9 @@ StopReason OmniDriver::RunInternal(
                 if (blockingReason_ != BlockingReason::kNotBlocked) {
                     return BlockDriver(self, i, std::move(future), blockingState);
                 }
+                if (dynamicFilterPushdownEnabled_) {
+                    pushdownFilters(static_cast<size_t>(i));
+                }
 
                 if (i < numOperators - 1) {
                     auto *nextOp = operators_[i + 1].get();
@@ -230,6 +234,58 @@ StopReason OmniDriver::RunInternal(
     }
 }
 #undef CALL_OPERATOR
+
+void OmniDriver::pushdownFilters(size_t operatorIndex)
+{
+    if (!dynamicFilterPushdownEnabled_ || operatorIndex == 0) {
+        return;
+    }
+    auto *source = operators_[operatorIndex].get();
+    if (source == nullptr || !source->hasPendingDynamicFilters()) {
+        return;
+    }
+    auto filters = source->getPendingDynamicFilters();
+    if (filters.empty()) {
+        return;
+    }
+    source->clearPendingDynamicFilters();
+    size_t appliedCount = 0;
+    size_t enforcedCount = 0;
+    LogDebug("DFP: pushdownFilters from op[%zu] %s filterCount=%zu", operatorIndex,
+        source->operatorType().c_str(), filters.size());
+    for (auto &[channel, filter] : filters) {
+        std::optional<uint32_t> mapped = channel;
+        for (int32_t j = static_cast<int32_t>(operatorIndex) - 1; j >= 0 && mapped.has_value(); --j) {
+            auto *prev = operators_[static_cast<size_t>(j)].get();
+            if (prev == nullptr) {
+                continue;
+            }
+            if (prev->canAddDynamicFilter()) {
+                prev->addDynamicFilter(*mapped, filter);
+                ++appliedCount;
+                const bool enforced = prev->enforcesDynamicFilterPerRow();
+                enforcedCount += enforced ? 1 : 0;
+                LogDebug("DFP: applied filter origCh=%u finalCh=%u to op[%d] %s perRow=%d", channel, *mapped, j,
+                    prev->operatorType().c_str(), static_cast<int>(enforced));
+                mapped.reset();
+                break;
+            }
+            const auto nextMapped = omniruntime::op::GetIdentityInputChannel(prev->identityProjections(), *mapped);
+            if (!nextMapped.has_value()) {
+                LogDebug("DFP: blocked at op[%d] %s (no identity mapping for ch=%u)", j,
+                    prev->operatorType().c_str(), *mapped);
+                break;
+            }
+            mapped = nextMapped;
+        }
+        if (mapped.has_value()) {
+            LogDebug("DFP: filter origCh=%u did not reach a scan (stopped at pipeline start)", channel);
+        }
+    }
+    source->onDynamicFiltersPushed(appliedCount, enforcedCount);
+    LogDebug("DFP: pushdownFilters done op[%zu] appliedCount=%zu enforcedCount=%zu", operatorIndex, appliedCount,
+        enforcedCount);
+}
 
 StopReason OmniDriver::BlockDriver(
     const std::shared_ptr<OmniDriver> &self,

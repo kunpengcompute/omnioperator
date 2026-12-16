@@ -58,6 +58,7 @@ private:
     std::vector<omniruntime::expressions::Expr *> effectiveBuildHashKeys;
     std::vector<std::unique_ptr<Projection>> projections;
     HashBuilderOperatorFactory *operatorFactory;
+    config::QueryConfig queryConfig_{};
 };
 
 class HashBuilderWithExprOperator : public Operator {

@@ -19,6 +19,9 @@
 #ifndef OMNI_COL_READER_HH
 #define OMNI_COL_READER_HH
 
+#include <string_view>
+#include <vector>
+
 #include "orc/ColumnReader.hh"
 #include "orc/RLE.hh"
 #include "orc/Type.hh"
@@ -27,6 +30,7 @@
 #include "orc/Int128.hh"
 #include "OmniByteRLE.hh"
 #include "reader/common/JulianGregorianRebase.h"
+#include "type/decimal128.h"
 
 namespace omniruntime::tz {
     class TimeZone;
@@ -61,6 +65,9 @@ namespace omniruntime::reader {
          * @param positions a list of PositionProviders storing the positions
          */
         virtual void seekToRowGroup(std::unordered_map<uint64_t, ::orc::PositionProvider> &positions);
+
+        // Consume PRESENT for rowsToRead. False means the batch has no nulls (no present stream).
+        bool readNullsForBatch(uint64_t rowsToRead, uint64_t *nullsScratch);
 
         std::unique_ptr<OmniBooleanRleDecoder> notNullDecoder;
     };
@@ -237,10 +244,17 @@ namespace omniruntime::reader {
 
         uint64_t skip(uint64_t numValues) override;
 
-        void next(omniruntime::vec::BaseVector *vec, uint64_t numValues, 
+        void next(omniruntime::vec::BaseVector *vec, uint64_t numValues,
             uint64_t *incomingNulls, int omniTypeId) override;
 
         void seekToRowGroup(std::unordered_map<uint64_t, ::orc::PositionProvider>& positions) override;
+
+        // Advance PRESENT by rowsToRead; write null bitmap into scratch (bit set = null).
+        // Returns whether any null exists. No PRESENT stream: returns false, leaves scratch untouched.
+        // nullsScratch must hold at least BitUtil::Nwords(rowsToRead) + 1 words.
+        bool readNullsForBatch(uint64_t rowsToRead, uint64_t *nullsScratch);
+
+        OmniRleDecoderV2 *dataDecoder() const { return rle.get(); }
     };
 
     class OmniTimestampColumnReader: public OmniColumnReader {
@@ -402,6 +416,20 @@ namespace omniruntime::reader {
             uint64_t skip(uint64_t numValues) override;
 
             void seekToRowGroup(std::unordered_map<uint64_t, ::orc::PositionProvider>& positions) override;
+
+            // Selective string projection: PRESENT + DATA(id) without full nextAsDictionary.
+            bool readNullsForBatch(uint64_t rowsToRead, uint64_t *nullsScratch);
+            OmniRleDecoderV2 *dataDecoder() const { return rle.get(); }
+
+            int32_t GetOmniDictSize() const { return omniDictSize_; }
+            std::shared_ptr<omniruntime::vec::LargeStringContainer<std::string_view>> GetOmniDict() const
+            {
+                return omniDict_;
+            }
+            std::string_view GetOmniDictValue(int32_t id) const
+            {
+                return omniDict_->GetValue(id);
+            }
     };
 
     class OmniStringDirectColumnReader: public OmniColumnReader {
@@ -434,6 +462,14 @@ namespace omniruntime::reader {
 
         void seekToRowGroup(
                 std::unordered_map<uint64_t, ::orc::PositionProvider>& positions) override;
+
+        // Selective string projection helpers.
+        bool readNullsForBatch(uint64_t rowsToRead, uint64_t *nullsScratch);
+        OmniRleDecoderV2 *lengthDecoder() const { return lengthRle.get(); }
+        bool isCharType() const { return isChar; }
+        // Skip / read contiguous DATA bytes (respects lastBuffer_* window).
+        void skipDataBytes(size_t bytes);
+        void readDataBytes(size_t bytes, char *dest);
     };
 
     class OmniDecimal64ColumnReader: public OmniColumnReader {
@@ -454,6 +490,10 @@ namespace omniruntime::reader {
             const char* bufferEnd;
 
             std::unique_ptr<OmniRleDecoderV2> scaleDecoder;
+
+            // Reused by the decodeNonNull* helpers, which the selective reader calls many times
+            // per batch. Grows to the largest request and never shrinks.
+            std::vector<int64_t> scaleScratch;
 
             /**
              * Read the valueStream for more bytes.
@@ -534,6 +574,11 @@ namespace omniruntime::reader {
 
             void seekToRowGroup(
                     std::unordered_map<uint64_t, ::orc::PositionProvider>& positions) override;
+
+            // VALUE + SECONDARY only (PRESENT already consumed by readNullsForBatch).
+            // SCALE uses skipValues so it can mix with Omni next() in the same stripe.
+            void skipNonNullValues(uint64_t n);
+            void decodeNonNullDecimal64(int64_t *dest, uint64_t n);
     };
 
     class OmniDecimal128ColumnReader : public OmniDecimal64ColumnReader {
@@ -544,6 +589,8 @@ namespace omniruntime::reader {
     public:
         OmniDecimal128ColumnReader(const ::orc::Type& type, ::orc::StripeStreams& stipe);
         ~OmniDecimal128ColumnReader() override;
+
+        void decodeNonNullDecimal128(omniruntime::type::Decimal128 *dest, uint64_t n);
     
     private:
         void readInt128(::orc::Int128& value, int32_t currentScale);

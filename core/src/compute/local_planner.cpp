@@ -12,6 +12,7 @@
 
 #include <operator/aggregation/group_aggregation_expr.h>
 
+#include "operator/join/dynamic_filter_generation.h"
 #include "operator/join/hash_builder_expr.h"
 #include "operator/join/lookup_join_expr.h"
 #include "operator/join/lookup_join_wrapper.h"
@@ -32,8 +33,36 @@
 #include "operator/unnest/unnest.h"
 #include "operator/tablescan/TableScan.h"
 #include "compute/task.h"
+#include "connectors/hive/HiveConnector.h"
+#include "util/debug.h"
 
 namespace omniruntime::compute {
+
+namespace {
+
+bool ResolveDynamicFilterPushdownEnabled(const config::QueryConfig &queryConfig)
+{
+    if (queryConfig.dynamicFilterPushdownEnabled()) {
+        return true;
+    }
+    // Gluten getOmniConf forwards Spark keys containing "omni" onto HiveConnector, even when
+    // GetQueryContextConf did not copy them into QueryConfig (cpp-omni not rebuilt).
+    for (const auto &[id, connector] : omniruntime::connector::getAllConnectors()) {
+        auto hive = std::dynamic_pointer_cast<omniruntime::connector::hive::HiveConnector>(connector);
+        if (hive == nullptr || hive->connectorConfig() == nullptr) {
+            continue;
+        }
+        const auto &cfg = hive->connectorConfig();
+        if (cfg->Get<bool>(config::QueryConfig::kDynamicFilterPushdownEnabledSpark, false) ||
+            cfg->Get<bool>(config::QueryConfig::kDynamicFilterPushdownEnabled, false)) {
+            LogDebug("DFP: enabled via connector config id=%s (QueryConfig key was missing)", id.c_str());
+            return true;
+        }
+    }
+    return false;
+}
+
+} // namespace
 
 // Returns ture if source nodes must run in a separate pipeline
 bool MustStartNewPipeline(int sourceId) { return sourceId != 0; }
@@ -146,7 +175,7 @@ void planDetail(
 {
     OperatorFactory* factory = nullptr;
     if (!currentOperators) {
-        drivers->emplace_back(std::make_unique<OmniDriver>());
+        drivers->emplace_back(std::make_unique<OmniDriver>(ResolveDynamicFilterPushdownEnabled(queryConfig)));
         currentOperators = drivers->back()->operators();
         factories = drivers->back()->operatorFactories();
     }
@@ -222,6 +251,15 @@ void planDetail(
 
     if (auto joinNode = std::dynamic_pointer_cast<const HashJoinNode>(planNode)) {
         auto res = createHashBuilderOperatorPairFactory(joinNode, queryConfig);
+        // Do not scan the hash table for a filter that cannot change a scan.
+        // Walk already-built probe operators with the same identityProjections_ rules as Driver.
+        const bool cfgEnabled = ResolveDynamicFilterPushdownEnabled(queryConfig);
+        const auto skip = op::GetDynamicFilterGenerationSkipReason(*joinNode, *currentOperators);
+        const bool dfpEnabled = cfgEnabled && skip == op::DynamicFilterGenerationSkip::kNone;
+        if (cfgEnabled && skip != op::DynamicFilterGenerationSkip::kNone) {
+            LogDebug("DFP: skip generation, reason=%s", op::DynamicFilterGenerationSkipName(skip));
+        }
+        res.second->SetDynamicFilterPushdownEnabled(dfpEnabled);
         auto builderDriver = builderDrivers[1][0];
         builderDriver->operators()->emplace_back(createOperator(res.first, joinNode));
         factories->emplace_back(res.first);

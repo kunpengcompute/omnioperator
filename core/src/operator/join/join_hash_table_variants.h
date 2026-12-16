@@ -9,6 +9,8 @@
 #include <functional>
 #include <stdexcept>
 #include <string_view>
+#include <mutex>
+#include <unordered_map>
 #include <variant>
 #include <vector>
 
@@ -21,7 +23,7 @@
 #include "common_join.h"
 #include "row_ref.h"
 #include "operator/join/taper_join_hash_table_variants.h"
-
+#include "reader/common/Filter.h"
 #include "sve_join_hash_table32.h"
 
 namespace omniruntime {
@@ -46,8 +48,8 @@ template <typename KeyType, typename RowRefListType> class JoinHashTableVariants
 public:
     using Key = KeyType;
     using Mapped = RowRefListType;
-    static constexpr bool IS_SIMPLE_KEY = (std::is_same_v<KeyType, int16_t> || std::is_same_v<KeyType, int32_t> ||
-                                           std::is_same_v<KeyType, int64_t>);
+    static constexpr bool IS_SIMPLE_KEY = (std::is_same_v<KeyType, int8_t> || std::is_same_v<KeyType, int16_t> ||
+                                           std::is_same_v<KeyType, int32_t> || std::is_same_v<KeyType, int64_t>);
 
     ALWAYS_INLINE bool HasDuplicates() const { return true; } // default to true
 
@@ -197,6 +199,25 @@ public:
         return columns[partitionIndex];
     }
 
+    /// Safe to call from several task threads at once: on BHJ every task that loses the build
+    /// race shares one cached instance of this object (BroadcastHashTableCache), and each of them
+    /// reaches here through InjectCachedVariants, SetDynamicFilterPushdownEnabled and the prebuilt
+    /// branch of HashBuilderOperator::GetOutput. The first caller does the work; the rest return
+    /// once it has published.
+    void BuildDynamicFilters();
+
+    /// Only valid once BuildDynamicFilters() has returned on the calling thread, which is what
+    /// gives the reader a happens-before edge to the writer.
+    const std::unordered_map<int32_t, ::common::FilterPtr> &GetDynamicFilters() const
+    {
+        return dynamicFilters_;
+    }
+
+    ALWAYS_INLINE bool HasDuplicateKeys() const
+    {
+        return hasDuplicateKeys_;
+    }
+
     ALWAYS_INLINE JoinType GetJoinType() const
     {
         return joinType;
@@ -340,6 +361,12 @@ private:
     size_t sizeOfRowRefList = 0;
     bool isNeedNullKeyTable = false;
     OmniStatus status = OmniStatus::OMNI_STATUS_NORMAL;
+    // Guards the three members below against the concurrent BuildDynamicFilters() calls a shared
+    // broadcast hash table attracts. Never held across anything but that one function.
+    std::mutex dynamicFiltersMutex_;
+    std::unordered_map<int32_t, ::common::FilterPtr> dynamicFilters_;
+    bool dynamicFiltersBuilt_ = false;
+    bool hasDuplicateKeys_ = false;
 };
 
 using HashTableVariants =

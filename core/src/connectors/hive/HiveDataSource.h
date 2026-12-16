@@ -48,6 +48,8 @@ public:
 
     std::optional<vec::VectorBatch *> next(uint64_t size) override;
 
+    void addDynamicFilter(type::column_index_t channel, ::common::FilterPtr filter) override;
+
     uint64_t getCompletedRows() const override
     {
         return completedRows_;
@@ -108,6 +110,8 @@ private:
     std::atomic <uint64_t> totalRemainingFilterTime_{0};
     uint64_t completedRows_{0};
     uint64_t completedBytes_{0};
+    bool dynamicFilterInstalled_ = false;
+    bool dynamicFilterEnabledLogged_ = false;
 
     // Field indices referenced in both remaining filter and output type. These
     // columns need to be materialized eagerly to avoid missing values in output.

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) Huawei Technologies Co., Ltd. 2025. All rights reserved.
+ * Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
  * You can use this software according to the terms and conditions of the Mulan PSL v2.
  * You may obtain a copy of Mulan PSL v2 at:
  *          http://license.coscl.org.cn/MulanPSL2
@@ -11,8 +11,11 @@
 
 #pragma once
 
+#include <string>
+#include <unordered_map>
 #include <vector>
 #include "type/data_type.h"
+#include "reader/common/Filter.h"
 
 namespace omniruntime {
 namespace codegen {
@@ -60,6 +63,11 @@ public:
     void setProjectOut(bool projectOut)
     {
         projectOut_ = projectOut;
+    }
+
+    bool projectOut() const
+    {
+        return projectOut_;
     }
 
     // Position in the RowVector returned by the top level scan. Applies
@@ -120,7 +128,7 @@ public:
     {
         switch (type.GetId()) {
             case type::OMNI_ROW: {
-                const RowType &rowType = static_cast<const type::RowType &>(type);
+                const type::RowType &rowType = static_cast<const type::RowType &>(type);
                 for (auto i = 0; i < rowType.size(); ++i) {
                     addFieldRecursively(rowType.nameOf(i), *rowType.childAt(i), i);
                 }
@@ -133,7 +141,7 @@ public:
 
     /// Invoke the function provided on each node of the ScanSpec tree.
     template<typename F>
-    void visit(const DataType &type, F &&f);
+    void visit(const type::DataType &type, F &&f);
 
     void setFlatMapAsStruct(bool value)
     {
@@ -158,8 +166,58 @@ public:
         return it->second;
     }
 
+    /// Child whose output channel matches 'channel' (top-level projected fields).
+    ScanSpec *getChildByChannel(type::column_index_t channel) const
+    {
+        for (const auto &child : children_) {
+            if (child && child->channel() == channel) {
+                return child.get();
+            }
+        }
+        return nullptr;
+    }
+
+    // Pushed filter; orthogonal to projectOut_ (filter-only / filter+project).
+    void setFilter(::common::FilterPtr filter)
+    {
+        filter_ = std::move(filter);
+    }
+
+    ::common::Filter *filter() const
+    {
+        return filter_.get();
+    }
+
+    // For holders that need the filter to stay alive and address-stable while they remember a
+    // decision made about it (see SelectiveColumnReader::MarkFilterProvenAlwaysTrue).
+    const ::common::FilterPtr &filterPtr() const
+    {
+        return filter_;
+    }
+
+    bool hasFilter() const
+    {
+        return filter_ != nullptr;
+    }
+
+    // Whether any leaf filter exists in the subtree (capability gate: no pushable → skip new path).
+    bool hasAnyLeafFilter() const
+    {
+        if (filter_ != nullptr) {
+            return true;
+        }
+        for (const auto &child : children_) {
+            if (child->hasAnyLeafFilter()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
 private:
     bool disableStatsBasedFilterReorder_{false};
+
+    ::common::FilterPtr filter_;
 
     std::unordered_map<std::string, ScanSpec *> childByFieldName_;
     // Column name if this is a struct mamber. String key if this
@@ -188,10 +246,10 @@ private:
 };
 
 template<typename F>
-void ScanSpec::visit(const DataType &type, F &&f)
+void ScanSpec::visit(const type::DataType &type, F &&f)
 {
     f(type, *this);
-    const RowType &rowType = static_cast<const type::RowType &>(type);
+    const type::RowType &rowType = static_cast<const type::RowType &>(type);
     for (auto &child: children_) {
         child->visit(*rowType.childAt(child->channel()), std::forward<F>(f));
     }
