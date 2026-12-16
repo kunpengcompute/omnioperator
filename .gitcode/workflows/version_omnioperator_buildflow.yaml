@@ -1,9 +1,9 @@
 name: OmniOperator Version BuildFlow
 
 on:
-  pull_request_target:      # PR 合入后触发：closed 事件覆盖“合入”和“仅关闭”，jobs 里再用 merged 字段过滤
+  pull_request_target:      # PR 合入后触发：AtomGit 的活动类型是 merge（不是 closed），本身就是"已合入"，无需再用 merged 字段过滤
     types:
-      - closed
+      - merge
     branches:
       - '**'
   workflow_dispatch:
@@ -22,7 +22,6 @@ stages: # 阶段，不超过16个阶段，不超过256个job
     jobs: # 任务，单 stage 下最多100个；不写 needs 即同阶段并行
       OmniOperator_openEuler2203_JDK8:
         name: OmniOperator openEuler22.03 JDK8
-        if: ${{ atomgit.event_name != 'MR' || atomgit.event.pull_request.merged == true }}   # 手动照常执行，PR 场景仅在已合入时执行
         uses: .gitcode/workflows/version_build_omnioperator.yaml
         with:
           docker_img: ${{ env.docker_img_openeuler2203 }}
@@ -31,7 +30,6 @@ stages: # 阶段，不超过16个阶段，不超过256个job
           OmniOperator_branch: ${{ atomgit.event.pull_request.base.ref || inputs.OmniOperator_branch }}
       OmniOperator_openEuler2203_JDK17:
         name: OmniOperator openEuler22.03 JDK17
-        if: ${{ atomgit.event_name != 'MR' || atomgit.event.pull_request.merged == true }}   # 手动照常执行，PR 场景仅在已合入时执行
         uses: .gitcode/workflows/version_build_omnioperator.yaml
         with:
           docker_img: ${{ env.docker_img_openeuler2203 }}
