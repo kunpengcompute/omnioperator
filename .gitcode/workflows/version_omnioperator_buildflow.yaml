@@ -27,7 +27,7 @@ stages: # 阶段，不超过16个阶段，不超过256个job
           docker_img: ${{ env.docker_img_openeuler2203 }}
           module: openEuler22.03_JDK8
           jdk_version: '8'
-          OmniOperator_branch: ${{ atomgit.event.pull_request.base.ref || inputs.OmniOperator_branch }}
+          OmniOperator_branch: ${{ atomgit.event.pull_request.base.ref }}
       OmniOperator_openEuler2203_JDK17:
         name: OmniOperator openEuler22.03 JDK17
         uses: .gitcode/workflows/version_build_omnioperator.yaml
@@ -35,4 +35,4 @@ stages: # 阶段，不超过16个阶段，不超过256个job
           docker_img: ${{ env.docker_img_openeuler2203 }}
           module: openEuler22.03_JDK17
           jdk_version: '17'
-          OmniOperator_branch: ${{ atomgit.event.pull_request.base.ref || inputs.OmniOperator_branch }}
+          OmniOperator_branch: ${{ atomgit.event.pull_request.base.ref }}
