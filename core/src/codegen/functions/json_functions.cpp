@@ -15,14 +15,14 @@ extern "C" DLLEXPORT const char *GetJsonObject(int64_t contextPtr, const char *j
     }
     std::string_view json_sv(jsonStr, jsonLen);
     std::string_view path_sv(pathStr, pathLen);
-    auto tok = std::make_unique<JsonPathTokenizer>();
-    if (!tok->reset(path_sv)) {
+    JsonPathTokenizer tok;
+    if (!tok.reset(path_sv)) {
         return nullptr;
     }
 
     std::optional<std::string> resultOpt;
     try {
-        resultOpt = traverse_and_extract(json_sv, *tok);
+        resultOpt = traverse_and_extract(json_sv, tok);
         if (!resultOpt.has_value()) {
             return nullptr;
         }

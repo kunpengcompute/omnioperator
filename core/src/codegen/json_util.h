@@ -13,6 +13,7 @@
 #include "rapidjson/reader.h"
 #include "rapidjson/stringbuffer.h"
 #include "rapidjson/writer.h"
+#include "util/relaxed_json.h"
 
 namespace omniruntime::codegen::function {
 
@@ -110,7 +111,9 @@ inline std::optional<std::string> traverse_and_extract(const std::string_view js
 {
     rapidjson::Document doc;
     doc.Parse<rapidjson::kParseNoFlags>(json_sv.data(), json_sv.size());
-    if (doc.HasParseError()) {
+    if (doc.HasParseError() && !json::RetryRelaxedJson(json_sv, [&](std::string_view text) {
+            return !doc.Parse(text.data(), text.size()).HasParseError();
+        })) {
         return std::nullopt;
     }
 

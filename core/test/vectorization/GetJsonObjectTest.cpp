@@ -118,8 +118,7 @@
      BaseVector* pathVec = GetJsonObjectTestHelper::CreateStringVector(pathInputs);
      BaseVector* result = nullptr;
      GetJsonObjectTestHelper::ExecuteGetJsonObject(jsonVec, pathVec, result);
-     // When path is "$", return the original JSON string (preserving format)
-     GetJsonObjectTestHelper::ValidateStringResult(result, 0, R"({"a": "hello"})");
+     GetJsonObjectTestHelper::ValidateStringResult(result, 0, R"({"a":"hello"})");
      delete result;
  }
  
@@ -338,4 +337,92 @@
      GetJsonObjectTestHelper::ValidateStringResult(result, 0, "dotval");
      delete result;
  }
- 
+
+TEST(GetJsonObjectTest, ConstantRootAndInvalidPath)
+{
+    using Helper = GetJsonObjectTestHelper;
+    for (std::string_view path : {"$", "$."}) {
+        auto *json = Helper::CreateStringVector({" { \"v\": 1 }", "not json", "null", "1"});
+        json->SetNull(3);
+        BaseVector *result = nullptr;
+        Helper::ExecuteGetJsonObject(json, new ConstVector<std::string_view>(path, OMNI_VARCHAR, 4), result);
+        if (path == "$") {
+            Helper::ValidateStringResult(result, 0, R"({"v":1})");
+            Helper::ValidateStringResult(result, 2, "null");
+        } else {
+            Helper::ValidateNullResult(result, 0);
+            Helper::ValidateNullResult(result, 2);
+        }
+        Helper::ValidateNullResult(result, 1);
+        Helper::ValidateNullResult(result, 3);
+        delete result;
+    }
+}
+
+TEST(GetJsonObjectTest, SingleQuotedFields)
+{
+    using Helper = GetJsonObjectTestHelper;
+    auto *json = Helper::CreateStringVector({
+        "{'a':1}", R"({'a':'O\'Brien'})", R"({"a":"O'Brien"})", R"({'a':'say "hi"'})",
+        R"({'a':[{'x':1},{'x':2}]})", R"({"a":{'x':9007199254740993}})", "{'a':null}",
+        "{'a':'broken}", R"({'a':'bad\q'})", "{a:1}", "{'a':1.2300e+5}", R"({'a':'C:\\test'})"});
+    auto *paths = Helper::CreateStringVector({"$.a", "$.a", "$.a", "$.a", "$.a[*].x", "$.a.x",
+        "$.a", "$.a", "$.a", "$.a", "$.a", "$.a"});
+    BaseVector *result = nullptr;
+    Helper::ExecuteGetJsonObject(json, paths, result);
+    Helper::ValidateStringResult(result, 0, "1");
+    Helper::ValidateStringResult(result, 1, "O'Brien");
+    Helper::ValidateStringResult(result, 2, "O'Brien");
+    Helper::ValidateStringResult(result, 3, R"(say "hi")");
+    Helper::ValidateStringResult(result, 4, "[1,2]");
+    Helper::ValidateStringResult(result, 5, "9007199254740993");
+    for (int i = 6; i < 10; ++i) {
+        Helper::ValidateNullResult(result, i);
+    }
+    Helper::ValidateStringResult(result, 10, "123000.0");
+    Helper::ValidateStringResult(result, 11, R"(C:\test)");
+    delete result;
+}
+
+TEST(GetJsonObjectTest, SparkRootValues)
+{
+    using Helper = GetJsonObjectTestHelper;
+    const std::vector<std::string> inputs = {
+        "not json", "{", "", "[1,]", "null", R"("hello")", R"("")", "-0", "1.2300e+5",
+        R"([ 9007199254740993, null, true ])", R"({"a":1, "a":2})", R"({'k': 'a"b'})",
+        "{\"s\":\"a\nb\"}", R"(["\uD83D\uDE00"])", R"({"a":1} extra)", R"({"a":7})"};
+    BaseVector *result = nullptr;
+    std::vector<std::string> paths(inputs.size(), "$");
+    paths.back() = "$.a";
+    Helper::ExecuteGetJsonObject(Helper::CreateStringVector(inputs), Helper::CreateStringVector(paths), result);
+    for (int i = 0; i < 4; ++i) {
+        Helper::ValidateNullResult(result, i);
+    }
+    const std::vector<std::string> expected = {
+        "null", "hello", "", "0", "123000.0", "[9007199254740993,null,true]", R"({"a":1,"a":2})",
+        R"({"k":"a\"b"})", R"({"s":"a\nb"})", R"(["\uD83D\uDE00"])", R"({"a":1})", "7"};
+    for (size_t i = 0; i < expected.size(); ++i) {
+        Helper::ValidateStringResult(result, i + 4, expected[i]);
+    }
+    delete result;
+}
+
+TEST(GetJsonObjectTest, SparkNumbersAndWildcard)
+{
+    using Helper = GetJsonObjectTestHelper;
+    auto *json = Helper::CreateStringVector({
+        R"({"a":1.234567890123456789e20})", R"({"a":123456789012345678901234567890})",
+        R"({"b":[1,null,3]})", R"([{"a":1},{"a":2}])", "not json", "[null]", "[]", R"(["x"])"});
+    auto *paths = Helper::CreateStringVector({"$.a", "$.a", "$.b[*]", "$[*].a", "$.a", "$[0]", "$[*]", "$[*]"});
+    BaseVector *result = nullptr;
+    Helper::ExecuteGetJsonObject(json, paths, result);
+    Helper::ValidateStringResult(result, 0, "1.2345678901234568E20");
+    Helper::ValidateStringResult(result, 1, "123456789012345678901234567890");
+    Helper::ValidateStringResult(result, 2, "[1,null,3]");
+    Helper::ValidateStringResult(result, 3, "[1,2]");
+    Helper::ValidateNullResult(result, 4);
+    Helper::ValidateStringResult(result, 5, "null");
+    Helper::ValidateNullResult(result, 6);
+    Helper::ValidateStringResult(result, 7, R"("x")");
+    delete result;
+}
