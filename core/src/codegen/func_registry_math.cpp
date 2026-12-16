@@ -14,6 +14,13 @@ const std::string AbsFnStr()
     return absFnStr;
 }
 
+// INPUT_DATA calls already pass the combined null flag after the arguments.
+template <typename T>
+static T RoundIntegerWithNull(T value, int32_t scale, bool isAnyNull)
+{
+    return SparkRoundInteger(value, scale, &isAnyNull);
+}
+
 const std::string RoundFnStr()
 {
     const std::string roundFnStr = "round";
@@ -311,9 +318,10 @@ std::vector<Function> MathFunctionRegistry::GetFunctions()
         Function(reinterpret_cast<void *>(Pmod<int32_t>), PmodFnStr(), {}, intParams, OMNI_INT, INPUT_DATA),
         Function(reinterpret_cast<void *>(Pmod<int64_t>), PmodFnStr(), {}, longParams, OMNI_LONG, INPUT_DATA),
         // insert native functions for each round math function
-        Function(reinterpret_cast<void *>(Round<int32_t>), RoundFnStr(), {}, intParams, OMNI_INT, INPUT_DATA),
-        Function(reinterpret_cast<void *>(RoundLong), RoundFnStr(), {}, { OMNI_LONG, OMNI_INT }, OMNI_LONG,
+        Function(reinterpret_cast<void *>(RoundIntegerWithNull<int32_t>), RoundFnStr(), {}, intParams, OMNI_INT,
             INPUT_DATA),
+        Function(reinterpret_cast<void *>(RoundIntegerWithNull<int64_t>), RoundFnStr(), {}, {OMNI_LONG, OMNI_INT},
+            OMNI_LONG, INPUT_DATA),
         Function(reinterpret_cast<void *>(Round<double>), RoundFnStr(), {}, { OMNI_DOUBLE, OMNI_INT }, OMNI_DOUBLE,
             INPUT_DATA),
         Function(reinterpret_cast<void *>(Greatest<int32_t>), GreatestFnStr(), {}, { OMNI_INT, OMNI_INT }, OMNI_INT,

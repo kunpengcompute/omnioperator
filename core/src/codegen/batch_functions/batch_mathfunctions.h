@@ -7,6 +7,8 @@
 
 #include <iostream>
 #include <cmath>
+#include "util/spark_round.h"
+#include "util/spark_integer_math.h"
 #include <type_traits>
 
 #ifdef _WIN32
@@ -164,24 +166,13 @@ extern "C" DLLEXPORT void BatchRoundLong(int64_t *num, int32_t *decimals, bool *
 template <typename T>
 extern DLLEXPORT void BatchRound(T *num, int32_t *decimals, bool *isAnyNull, T *output, int32_t rowCnt)
 {
-    const int32_t scale = decimals[0];
-    const double factor = std::pow(10, scale);
-
-    for (int i = 0; i < rowCnt; ++i) {
-        if (std::isnan(num[i]) || std::isinf(num[i])) {
-            output[i] = num[i];
-            continue;
-        }
-
-        if constexpr (std::is_floating_point_v<T>) {
-            const T largeThreshold = static_cast<T>(std::ldexp(1.0, std::is_same_v<T, float> ? 24 : 53));
-            if (scale >= 0 && std::fabs(num[i]) >= largeThreshold) {
-                output[i] = num[i];
-                continue;
-            }
-        }
-
-        output[i] = std::round(num[i] * factor) / factor;
+    if (rowCnt <= 0) {
+        return;
+    }
+    if constexpr (std::is_integral_v<T>) {
+        SparkRoundIntegerBatch(num, decimals[0], output, rowCnt, isAnyNull);
+    } else {
+        SparkRoundBatch(num, decimals[0], output, rowCnt);
     }
 }
 

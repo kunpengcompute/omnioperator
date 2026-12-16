@@ -7,6 +7,7 @@
 
 #include <iostream>
 #include <cmath>
+#include "util/spark_round.h"
 #include "util/spark_integer_math.h"
 #include <type_traits>
 
@@ -328,19 +329,11 @@ template <typename T> extern DLLEXPORT T Pmod(T x, T y)
 
 template <typename T> extern DLLEXPORT T Round(T num, int32_t decimals)
 {
-    if (std::isnan(num) || std::isinf(num)) {
-        return num;
+    if constexpr (std::is_integral_v<T>) {
+        return SparkRoundInteger(num, decimals);
+    } else {
+        return static_cast<T>(SparkRoundFloating(num, decimals));
     }
-    if constexpr (std::is_floating_point_v<T>) {
-        // With nonnegative scale, values without a fractional part round to themselves.
-        const T largeThreshold = static_cast<T>(std::ldexp(1.0, std::is_same_v<T, float> ? 24 : 53));
-        if (decimals >= 0 && std::fabs(num) >= largeThreshold) {
-            return num;
-        }
-    }
-    const double factor = std::pow(10, decimals);
-
-    return std::round(num * factor) / factor;
 }
 
 template <typename T> extern DLLEXPORT T Greatest(T lValue, bool lIsNull, T rValue, bool rIsNull, bool *retIsNull)

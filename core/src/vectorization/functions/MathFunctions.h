@@ -8,6 +8,7 @@
 #include "util/compiler_util.h"
 #include "vectorization/Status.h"
 #include <cmath>
+#include "util/spark_round.h"
 #include "util/spark_integer_math.h"
 #include <iostream>
 #include <random>
@@ -542,24 +543,9 @@ namespace omniruntime::vectorization {
         ALWAYS_INLINE Status call(TInput &result, const TInput &a, const int32_t &scale)
         {
             if constexpr (std::is_integral_v<TInput>) {
-                result = a;
+                result = SparkRoundInteger(a, scale);
             } else {
-                // Spark rounds floating point values using BigDecimal, so a magnitude large
-                // enough to overflow `a * factor` (e.g. Double.MAX_VALUE with a positive
-                // scale) must round to itself rather than to +/-Infinity. At magnitudes
-                // >= 2^(mantissa bits) the value has no representable fractional part, so
-                // rounding at a nonnegative scale is an identity operation.
-                const int mantissaBits = std::is_same_v<TInput, float> ? 24 : 53;
-                const TInput largeThreshold = static_cast<TInput>(std::ldexp(1.0, mantissaBits));
-                if (scale >= 0 && std::abs(a) >= largeThreshold) {
-                    result = a;
-                    return Status::OK();
-                }
-                const double factor = std::pow(10, scale);
-                result = static_cast<TInput>(std::round(a * factor) / factor);
-                if (result == static_cast<TInput>(0)) {
-                    result = static_cast<TInput>(0);
-                }
+                result = static_cast<TInput>(SparkRoundFloating(a, scale));
             }
             return Status::OK();
         }

@@ -1018,6 +1018,105 @@ TEST(MathFunctionsExtendedTest, RintDoubleEdgeCases) {
 }
 
 // Test round function for double
+TEST(MathFunctionsExtendedTest, RoundIntegerScalesAndNarrowing)
+{
+    RegisterFunctions::Register();
+    TestBinaryRoundOperation<int8_t, OMNI_BYTE>("round",
+        {124, 125, -125, -128, 127}, {-1, -1, -1, -2, -3}, {120, -126, 126, -100, 0});
+    TestBinaryRoundOperation<int16_t, OMNI_SHORT>("round",
+        {32767, -32768, 15000, -15000}, {-1, -1, -4, -4}, {-32766, 32766, 20000, -20000});
+    TestBinaryRoundOperation<int32_t, OMNI_INT>("round",
+        {15, -15, 6, 4, 123, INT32_MAX, INT32_MIN, 0},
+        {-1, -1, -1, -1, -2, -1, -1, INT32_MIN},
+        {20, -20, 10, 0, 100, -2147483646, 2147483646, 0});
+    TestBinaryRoundOperation<int64_t, OMNI_LONG>("round",
+        {INT64_MAX, INT64_MIN, INT64_MAX, INT64_MIN, 5000000000000000000LL},
+        {INT32_MAX, 0, -1, -1, -19},
+        {INT64_MAX, INT64_MIN, INT64_MIN + 2, INT64_MAX - 1, -8446744073709551616LL});
+}
+
+TEST(MathFunctionsExtendedTest, RoundIntegerUnderflow)
+{
+    EXPECT_THROW(SparkRoundInteger<int8_t>(1, INT32_MIN), std::underflow_error);
+    EXPECT_THROW(SparkRoundInteger<int16_t>(-1, INT32_MIN), std::underflow_error);
+    EXPECT_THROW(SparkRoundInteger<int32_t>(15, INT32_MIN), std::underflow_error);
+    EXPECT_THROW(SparkRoundInteger<int64_t>(-15, INT32_MIN), std::underflow_error);
+    EXPECT_EQ(SparkRoundInteger<int64_t>(0, INT32_MIN), 0);
+    EXPECT_EQ(SparkRoundInteger<int32_t>(15, -100), 0);
+    int64_t input[] = {0, -15};
+    int64_t output[2]{};
+    EXPECT_THROW(SparkRoundIntegerBatch(input, INT32_MIN, output, 2), std::underflow_error);
+    EXPECT_NO_THROW(SparkRoundIntegerBatch(input, INT32_MIN, output, 0));
+}
+
+TEST(MathFunctionsExtendedTest, RoundIntegerConstantScaleAndNulls)
+{
+    RegisterFunctions::Register();
+    auto signature = std::make_shared<FunctionSignature>("round",
+        std::vector<DataTypeId>{OMNI_INT, OMNI_INT}, OMNI_INT);
+    auto fn = VectorFunction::Find(signature);
+    ASSERT_NE(fn, nullptr);
+    ExecutionContext context;
+    context.SetResultRowSize(3);
+    for (bool hasNull : {false, true}) {
+        auto *values = static_cast<Vector<int32_t> *>(VectorHelper::CreateFlatVector(OMNI_INT, 3));
+        values->SetValue(0, 15);
+        values->SetValue(1, -15);
+        values->SetValue(2, 6);
+        if (hasNull) {
+            values->SetNull(1);
+        }
+        std::stack<BaseVector *> args;
+        args.push(values);
+        args.push(new ConstVector<int32_t>(-1, OMNI_INT, 3));
+        BaseVector *out = nullptr;
+        fn->Apply(args, std::make_shared<DataType>(OMNI_INT), out, &context);
+        std::unique_ptr<BaseVector> guard(out);
+        ASSERT_NE(out, nullptr);
+        auto *result = static_cast<Vector<int32_t> *>(out);
+        EXPECT_EQ(result->GetValue(0), 20);
+        EXPECT_EQ(result->IsNull(1), hasNull);
+        if (!hasNull) {
+            EXPECT_EQ(result->GetValue(1), -20);
+        }
+        EXPECT_EQ(result->GetValue(2), 10);
+    }
+}
+
+TEST(MathFunctionsExtendedTest, RoundConstantScaleWithAndWithoutNulls)
+{
+    RegisterFunctions::Register();
+    auto signature = std::make_shared<FunctionSignature>("round",
+        std::vector<DataTypeId>{OMNI_DOUBLE, OMNI_INT}, OMNI_DOUBLE);
+    auto fn = VectorFunction::Find(signature);
+    ASSERT_NE(fn, nullptr);
+    ExecutionContext context;
+    context.SetResultRowSize(3);
+    for (bool hasNull : {false, true}) {
+        auto *values = static_cast<Vector<double> *>(VectorHelper::CreateFlatVector(OMNI_DOUBLE, 3));
+        values->SetValue(0, 1.005);
+        values->SetValue(1, -1.005);
+        values->SetValue(2, 0.285);
+        if (hasNull) {
+            values->SetNull(1);
+        }
+        std::stack<BaseVector *> args;
+        args.push(values);
+        args.push(new ConstVector<int32_t>(2, OMNI_INT, 3));
+        BaseVector *out = nullptr;
+        fn->Apply(args, std::make_shared<DataType>(OMNI_DOUBLE), out, &context);
+        std::unique_ptr<BaseVector> guard(out);
+        ASSERT_NE(out, nullptr);
+        auto *result = static_cast<Vector<double> *>(out);
+        EXPECT_EQ(result->GetValue(0), 1.01);
+        EXPECT_EQ(result->IsNull(1), hasNull);
+        if (!hasNull) {
+            EXPECT_EQ(result->GetValue(1), -1.01);
+        }
+        EXPECT_EQ(result->GetValue(2), 0.29);
+    }
+}
+
 TEST(MathFunctionsExtendedTest, CastFloatWithoutDoubleRounding)
 {
     auto type = std::make_shared<DataType>(OMNI_FLOAT);
@@ -1046,6 +1145,15 @@ TEST(MathFunctionsExtendedTest, CastFloatWithoutDoubleRounding)
     EXPECT_TRUE(result->IsNull(5));
 }
 
+TEST(MathFunctionsExtendedTest, SparkHalfUpAndAdjacentDoubles)
+{
+    EXPECT_EQ(SparkRoundFloating(1.005, 2), 1.01);
+    EXPECT_EQ(SparkRoundFloating(-1.005, 2), -1.01);
+    EXPECT_EQ(SparkRoundFloating(std::nextafter(1.005, 0.0), 2), 1.0);
+    EXPECT_EQ(SparkRoundFloating(std::nextafter(1.005, 2.0), 2), 1.01);
+    EXPECT_EQ(SparkRoundFloating(15.0, -1), 20.0);
+}
+
 TEST(MathFunctionsExtendedTest, SparkDecimalTargetScale)
 {
     int64_t small = 0;
@@ -1058,6 +1166,19 @@ TEST(MathFunctionsExtendedTest, SparkDecimalTargetScale)
     EXPECT_TRUE(large == 3141592653589793000LL);
     EXPECT_FALSE(SparkFloatingToDecimal(9.995, 3, 2, small));
     EXPECT_FALSE(SparkFloatingToDecimal(INFINITY, 38, 18, large));
+}
+
+TEST(MathFunctionsExtendedTest, RoundExtremeScales)
+{
+    EXPECT_EQ(RoundExtremeScale(2.0, 308), 2.0);
+    EXPECT_EQ(RoundExtremeScale(-3.0, 310), -3.0);
+    EXPECT_EQ(RoundExtremeScale(1.5e-310, 310), 2e-310);
+    EXPECT_EQ(RoundExtremeScale(-9.95e-309, 310), -1e-308);
+    EXPECT_EQ(RoundExtremeScale(1e-311, 310), 0.0);
+    EXPECT_EQ(RoundExtremeScale(std::numeric_limits<double>::max(), -309), 0.0);
+    EXPECT_FALSE(std::signbit(RoundExtremeScale(-3.0, -330)));
+    EXPECT_TRUE(std::isinf(RoundExtremeScale(-INFINITY, -330)));
+    EXPECT_TRUE(std::isnan(RoundExtremeScale(NAN, 310)));
 }
 
 TEST(MathFunctionsExtendedTest, RoundDouble) {

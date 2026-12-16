@@ -31,6 +31,47 @@ template <typename T> bool CmpArray(T *x, T *y, int32_t rowCnt)
     return true;
 }
 
+TEST(BatchFunctionTest, RoundIntegerUnderflowSkipsNullRows)
+{
+    int32_t scale = INT32_MIN;
+    int32_t input[] = {0, 15};
+    int32_t output[2]{};
+    bool nulls[] = {false, true};
+    EXPECT_NO_THROW(BatchRound(input, &scale, nulls, output, 2));
+    EXPECT_EQ(output[0], 0);
+    EXPECT_THROW(BatchRound(input, &scale, nullptr, output, 2), std::underflow_error);
+
+    int64_t longs[] = {-15, INT64_MIN};
+    int32_t scales[] = {-1, INT32_MIN};
+    int64_t rounded[2]{};
+    EXPECT_NO_THROW(BatchRoundLong(longs, scales, nulls, rounded, 2));
+    EXPECT_EQ(rounded[0], -20);
+    nulls[1] = false;
+    EXPECT_THROW(BatchRoundLong(longs, scales, nulls, rounded, 2), std::underflow_error);
+}
+
+TEST(BatchFunctionTest, RoundIntegerScales)
+{
+    int32_t input[] = {15, -15, 6, INT32_MAX};
+    int32_t scale = -1;
+    int32_t output[4]{};
+    BatchRound(input, &scale, nullptr, output, 4);
+    EXPECT_EQ(output[0], 20);
+    EXPECT_EQ(output[1], -20);
+    EXPECT_EQ(output[2], 10);
+    EXPECT_EQ(output[3], -2147483646);
+    BatchRound<int32_t>(nullptr, nullptr, nullptr, nullptr, 0);
+
+    int64_t longs[] = {INT64_MIN, INT64_MAX, 5000000000000000000LL, -15};
+    int32_t scales[] = {0, -1, -19, -1};
+    int64_t rounded[4]{};
+    BatchRoundLong(longs, scales, nullptr, rounded, 4);
+    EXPECT_EQ(rounded[0], INT64_MIN);
+    EXPECT_EQ(rounded[1], INT64_MIN + 2);
+    EXPECT_EQ(rounded[2], -8446744073709551616LL);
+    EXPECT_EQ(rounded[3], -20);
+}
+
 TEST(BatchFunctionTest, CastBasicTypes)
 {
     ConfigUtil::SetRoundingRule(RoundingRule::HALF_UP);

@@ -488,7 +488,7 @@ extern "C" DLLEXPORT void BatchRoundLong(int64_t *num, int32_t *decimals, bool *
     int32_t rowCnt)
 {
     for (int i = 0; i < rowCnt; ++i) {
-        output[i] = RoundOperator(num[i], decimals[i]);
+        output[i] = SparkRoundInteger(num[i], decimals[i], isAnyNull, i);
     }
 }
 }

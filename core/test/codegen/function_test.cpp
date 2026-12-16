@@ -1369,6 +1369,24 @@ TEST(FunctionTest, CastNumToString)
     delete context;
 }
 
+TEST(FunctionTest, RoundIntegerBoundaries)
+{
+    EXPECT_EQ(Round<int32_t>(15, -1), 20);
+    EXPECT_EQ(Round<int32_t>(-15, -1), -20);
+    EXPECT_EQ(Round<int32_t>(INT32_MAX, -1), -2147483646);
+    EXPECT_EQ(Round<int32_t>(INT32_MIN, -10), 0);
+    EXPECT_EQ(RoundLong(INT64_MAX, -1), INT64_MIN + 2);
+    EXPECT_EQ(RoundLong(INT64_MIN, -1), INT64_MAX - 1);
+    EXPECT_EQ(RoundLong(4999999999999999999LL, -19), 0);
+    EXPECT_EQ(RoundLong(5000000000000000000LL, -19), -8446744073709551616LL);
+    EXPECT_EQ(RoundLong(-5000000000000000000LL, -19), 8446744073709551616LL);
+    EXPECT_THROW(RoundLong(INT64_MIN, INT32_MIN), std::underflow_error);
+    EXPECT_THROW(Round<int32_t>(15, INT32_MIN), std::underflow_error);
+    EXPECT_EQ(RoundLong(0, INT32_MIN), 0);
+    EXPECT_EQ(Round<int32_t>(0, INT32_MIN), 0);
+    EXPECT_EQ(RoundLong(INT64_MAX, INT32_MAX), INT64_MAX);
+}
+
 TEST(FunctionTest, Round)
 {
     EXPECT_EQ(10, Round<int32_t>(10, 0));
