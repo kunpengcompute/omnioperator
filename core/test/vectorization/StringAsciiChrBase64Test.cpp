@@ -68,7 +68,7 @@ TEST_F(StringAsciiChrBase64Test, AsciiBasic) {
     EXPECT_EQ(intVec->GetValue(1), 32);   // space
     EXPECT_EQ(intVec->GetValue(2), 65);   // 'A'
     EXPECT_EQ(intVec->GetValue(3), 86);   // 'V' (first char of VELOX)
-    EXPECT_EQ(intVec->GetValue(4), 21704); // U+54C8
+    EXPECT_EQ(intVec->GetValue(4), -27); // Signed UTF-8 lead byte 0xE5.
 
     delete resultVector;
     delete inputVec;

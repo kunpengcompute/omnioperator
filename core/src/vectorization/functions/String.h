@@ -662,7 +662,7 @@ struct CharLengthFunction {
 };
 
 /// ascii(string) -> int32
-/// Returns the ASCII/Unicode code point of the first character; 0 for empty string.
+/// Spark returns the signed first UTF-8 byte, or zero for an empty string.
 template <typename T>
 struct AsciiFunction {
     ALWAYS_INLINE void call(int32_t& result, const std::string_view& s) {
@@ -670,8 +670,7 @@ struct AsciiFunction {
             result = 0;
             return;
         }
-        int byteLen = 0;
-        result = Utf8FirstCodepoint(s.data(), s.size(), byteLen);
+        result = static_cast<int8_t>(s.front());
     }
 };
 
