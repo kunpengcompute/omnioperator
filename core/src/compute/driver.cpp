@@ -204,7 +204,8 @@ StopReason OmniDriver::RunInternal(
                         withDeltaCpuWallTimer(op, &OperatorStats::getOutputTime, [&]() {
                             CALL_OPERATOR(op->GetOutput(&orphan), op, curOperatorId_, kOpMethodGetOutput);
                         });
-                        if (orphan != nullptr) {
+                        const bool drained = orphan != nullptr;
+                        if (drained) {
                             VectorHelper::FreeVecBatch(orphan);
                             LogDebug("Orphan output from operator %d discarded (downstream released).", i);
                         }
@@ -212,7 +213,10 @@ StopReason OmniDriver::RunInternal(
                             ReleaseFinishedOperators(i);
                             break;
                         }
-                        i += 1;
+                        // Retry only after progress. An empty operator may need more input.
+                        if (drained) {
+                            i += 1;
+                        }
                         continue;
                     }
 
