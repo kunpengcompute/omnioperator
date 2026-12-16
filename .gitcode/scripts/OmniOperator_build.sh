@@ -53,7 +53,7 @@ fi
 check_required_env() {
     source "${SCRIPT_ROOT}/init_env.sh"
     print_config
-    require_config OmniOperatorJIT_Version jdk_version OMNI_COMPILER_THREAD_COUNT
+    require_config OmniOperatorJIT_Version jdk_version OMNI_COMPILER_THREAD_COUNT Product_Version
 }
 
 # 校验入参
