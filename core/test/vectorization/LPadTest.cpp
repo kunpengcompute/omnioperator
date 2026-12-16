@@ -203,6 +203,23 @@ TEST(LPadTest, Truncation) {
     delete result;
 }
 
+TEST(LPadTest, EmptyPadTruncatesWithoutExtending) {
+    using Helper = LPadFunctionTestHelper;
+    auto *strings = Helper::CreateStringVector({"ab12ab", "😀😀", "abc", "", "中文😀x"});
+    auto *sizes = Helper::CreateInt64Vector({3, 3, 3, 3, 3});
+    auto *pads = Helper::CreateStringVector({"", "", "", "", ""});
+    BaseVector *result = nullptr;
+    Helper::ExecuteLPadInt64(strings, sizes, pads, result);
+    for (int row = 0; row < 5; ++row) {
+        EXPECT_FALSE(result->IsNull(row));
+    }
+    Helper::ValidateStringResult(result, {"ab1", "😀😀", "abc", "", "中文😀"}, 5);
+    delete strings;
+    delete sizes;
+    delete pads;
+    delete result;
+}
+
 // Test lpad with empty input string
 TEST(LPadTest, EmptyInputString) {
     std::vector<std::string> strings = {"", ""};

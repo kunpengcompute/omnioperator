@@ -1038,7 +1038,7 @@ private:
 /// pad(string, size, padString) -> varchar
 /// Pads string to size characters with padString. If size is less than the length
 /// of string, the result is truncated to size characters. size must not be negative
-/// and padString must be non-empty.
+/// and an empty pad string leaves a short input unchanged.
 /// Supports both ASCII and Unicode strings.
 /// @tparam lpad If true, left pads the string (padding at beginning).
 ///              If false, right pads the string (padding at end).
@@ -1056,18 +1056,6 @@ struct PadFunctionBase {
             return true;
         }
 
-        // Validate padString
-        if (padString.empty()) {
-            result.clear();
-            return true;
-        }
-
-        int64_t padStringCharLength = stringImpl::length<false /*isAscii*/>(padString);
-        if (padStringCharLength <= 0) {
-            result.clear();
-            return true;
-        }
-
         int64_t stringCharLength = stringImpl::length<false /*isAscii*/>(string);
 
         // If string has at least size characters, truncate it if necessary
@@ -1075,6 +1063,18 @@ struct PadFunctionBase {
             size_t prefixByteSize = static_cast<size_t>(
                 stringImpl::cappedByteLengthUnicode(string.data(), string.size(), size));
             result.assign(string.data(), prefixByteSize);
+            return true;
+        }
+
+        // Validate padString
+        if (padString.empty()) {
+            result.assign(string);
+            return true;
+        }
+
+        int64_t padStringCharLength = stringImpl::length<false /*isAscii*/>(padString);
+        if (padStringCharLength <= 0) {
+            result.assign(string);
             return true;
         }
 
