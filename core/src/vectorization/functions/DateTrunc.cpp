@@ -9,8 +9,7 @@
  * date_trunc(precision, date)     -> date     (days since epoch)
  *
  * For TIMESTAMP input:
- *   - Sub-day truncations (MICROSECOND to HOUR) use direct arithmetic on
- *     the microsecond value for optimal performance.
+ *   - MINUTE and HOUR truncate in local time, including historical offsets.
  *   - Day-level and above (DAY to YEAR) use calendar time manipulation
  *     via Timestamp::epochToCalendarUtc / calendarUtcToEpoch.
  *
@@ -124,11 +123,11 @@ static void TruncateCalendarFields(std::tm &tmValue, DateTruncMode level)
 }
 
 /// Truncates a TIMESTAMP value (microseconds since epoch) to the specified
-/// precision level. For sub-DAY levels, uses direct arithmetic. For DAY and
+/// precision level. For sub-minute levels, uses direct arithmetic. For DAY and
 /// above, uses calendar-time manipulation.
 /// @param timestampMicros Input timestamp in microseconds since epoch
 /// @param level Truncation precision level
-/// @param timeZone Optional timezone for local-time truncation (DAY+ levels)
+/// @param timeZone Optional timezone for local-time truncation (MINUTE and above)
 /// @return Truncated timestamp in microseconds since epoch
 static int64_t TruncateTimestamp(int64_t timestampMicros, DateTruncMode level,
     const tz::TimeZone *timeZone = nullptr)
@@ -143,22 +142,16 @@ static int64_t TruncateTimestamp(int64_t timestampMicros, DateTruncMode level,
         case DateTruncMode::TRUNC_TO_SECOND: {
             return FloorDiv(timestampMicros, 1000000LL) * 1000000LL;
         }
-        case DateTruncMode::TRUNC_TO_MINUTE: {
-            // Timezone offsets are multiples of ≥30 min, so direct arithmetic
-            // is always correct (matching Velox's adjustEpoch(seconds, 60)).
-            return FloorDiv(timestampMicros, 60000000LL) * 60000000LL;
-        }
+        case DateTruncMode::TRUNC_TO_MINUTE:
         case DateTruncMode::TRUNC_TO_HOUR: {
-            if (timeZone != nullptr) {
-                // For timezones with fractional-hour offsets (e.g. +05:30),
-                // truncate in local time via UTC delta to avoid to_sys DST risk.
-                auto localSec = timeZone->to_local(
-                    std::chrono::seconds(FloorDiv(timestampMicros, 1000000LL)));
-                int64_t delta = localSec.count() -
-                    FloorDiv(localSec.count(), 3600) * 3600;
-                return timestampMicros - delta * 1000000LL;
-            }
-            return FloorDiv(timestampMicros, 3600000000LL) * 3600000000LL;
+            // Historical offsets can include seconds. Subtract the local remainder
+            // in UTC to preserve the original offset during a DST overlap.
+            const int64_t unit = level == DateTruncMode::TRUNC_TO_HOUR ? 3600 : 60;
+            const auto utcSeconds = FloorDiv(timestampMicros, 1000000LL);
+            const auto localSeconds = timeZone == nullptr ? utcSeconds :
+                timeZone->to_local(std::chrono::seconds(utcSeconds)).count();
+            const auto remainder = localSeconds - FloorDiv(localSeconds, unit) * unit;
+            return Timestamp(utcSeconds - remainder, 0).toMicros();
         }
         case DateTruncMode::TRUNC_TO_DAY:
         case DateTruncMode::TRUNC_TO_WEEK:

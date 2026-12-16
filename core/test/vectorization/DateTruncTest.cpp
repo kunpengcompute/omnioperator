@@ -127,7 +127,8 @@ public:
     /// The format and input vectors are consumed by Apply — caller must NOT
     /// delete them.
     static void ExecuteTimestamp(const std::string& format,
-                                  BaseVector* inputVec, BaseVector*& result) {
+                                  BaseVector* inputVec, BaseVector*& result,
+                                  const std::string& zone = "") {
         int32_t size = inputVec->GetSize();
         auto* fmtVec = VectorHelper::CreateFlatVector(OMNI_VARCHAR, size);
         auto* typedFmt =
@@ -147,6 +148,13 @@ public:
 
         auto outType = std::make_shared<TimestampDataType>();
         ExecutionContext ctx;
+        if (!zone.empty()) {
+            using omniruntime::config::QueryConfig;
+            std::unordered_map<std::string, std::string> values{
+                {QueryConfig::kSessionTimezone, zone}, {QueryConfig::kAdjustTimestampToTimezone, "true"}};
+            QueryConfig config(std::move(values));
+            ctx.SetConfig(config);
+        }
         ctx.SetResultRowSize(size);
         std::stack<BaseVector*> args;
         args.push(fmtVec);
@@ -190,6 +198,21 @@ public:
 // =========================================================================
 // TIMESTAMP — all precision levels
 // =========================================================================
+
+TEST(DateTruncTest, LocalHourAndHistoricalMinute) {
+    auto check = [](const std::string& unit, int64_t input, const std::string& zone, int64_t expected) {
+        auto* iv = DateTruncTestHelper::CreateTimestampVector({input});
+        BaseVector* rv = nullptr;
+        DateTruncTestHelper::ExecuteTimestamp(unit, iv, rv, zone);
+        ASSERT_NE(rv, nullptr);
+        EXPECT_FALSE(rv->IsNull(0));
+        EXPECT_EQ(static_cast<Vector<int64_t>*>(rv)->GetValue(0), expected);
+        delete rv;
+    };
+    check("HOUR", -1, "UTC", -3600000000LL);
+    check("HOUR", 123456, "Asia/Kolkata", -1800000000LL);
+    check("MINUTE", -2208988800000000LL, "Asia/Shanghai", -2208988843000000LL);
+}
 
 TEST(DateTruncTest, TimestampMicrosecond) {
     auto t1 = DateTruncTestHelper::MakeTimestampUtc(2024, 6, 15, 12, 30, 45, 123456);
