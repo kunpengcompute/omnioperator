@@ -69,17 +69,11 @@ public:
             SelectivityVector rows(size);
             rows.setFromBitsNegate(inputNulls, size);
 
+            const auto *sessionTz = getTimeZoneFromConfig(context->queryConfigRef());
             rows.applyToSelected([&](vector_size_t i) {
-                int64_t microseconds = inputRaw[i];
-                int64_t seconds = microseconds / kMicrosPerSecond;
-
-                std::tm tmValue;
-                if (Timestamp::epochToCalendarUtc(seconds, tmValue)) {
-                    resultRaw[i] = static_cast<int32_t>(tmValue.tm_sec);
-                    result->SetNotNull(i);
-                } else {
-                    result->SetNull(i);
-                }
+                const auto ts = Timestamp::fromMicros(inputRaw[i]);
+                resultRaw[i] = util::GetDateTime(ts, sessionTz).tm_sec;
+                result->SetNotNull(i);
             });
         }
         delete inputArg;

@@ -77,7 +77,8 @@ public:
         return vec;
     }
 
-    static void ExecuteSecond(BaseVector* inputVec, DataTypeId inputTypeId, BaseVector*& result) {
+    static void ExecuteSecond(BaseVector* inputVec, DataTypeId inputTypeId, BaseVector*& result,
+        const std::string& zone = "") {
         auto signature = std::make_shared<FunctionSignature>("second",
             std::vector<DataTypeId>{inputTypeId}, OMNI_INT);
         auto function = VectorFunction::Find(signature);
@@ -85,6 +86,13 @@ public:
 
         auto outputType = std::make_shared<DataType>(OMNI_INT);
         ExecutionContext context;
+        if (!zone.empty()) {
+            using omniruntime::config::QueryConfig;
+            std::unordered_map<std::string, std::string> values{
+                {QueryConfig::kSessionTimezone, zone}, {QueryConfig::kAdjustTimestampToTimezone, "true"}};
+            QueryConfig config(std::move(values));
+            context.SetConfig(config);
+        }
         context.SetResultRowSize(inputVec->GetSize());
         std::stack<BaseVector*> args;
         args.push(inputVec);
@@ -141,6 +149,18 @@ public:
 };
 
 // Test: Second from timestamp - basic cases
+TEST(SecondTest, NegativeFractionAndHistoricalOffset) {
+    using Helper = SecondFunctionTestHelper;
+    auto* input = Helper::CreateTimestampVector({-1, -2208988800000000LL});
+    BaseVector* result = nullptr;
+    Helper::ExecuteSecond(input, OMNI_TIMESTAMP, result, "Asia/Shanghai");
+    ASSERT_NE(result, nullptr);
+    EXPECT_FALSE(result->IsNull(0));
+    EXPECT_FALSE(result->IsNull(1));
+    Helper::ValidateResult(result, {59, 43}, 2);
+    delete result;
+}
+
 TEST(SecondTest, TimestampBasic) {
     std::cout << "=== Test: Second from TIMESTAMP - basic cases ===" << std::endl;
     
