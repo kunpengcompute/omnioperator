@@ -47,8 +47,7 @@ int64_t ConvertLocalMicrosToUtc(
     const Timestamp timestamp = Timestamp::fromMicros(localMicros);
     const auto utcSeconds = datetime::ConvertLocalToUtc(
         std::chrono::seconds(timestamp.getSeconds()), timeZone, &state);
-    return utcSeconds.count() * Timestamp::kMicrosecondsInSecond +
-        (localMicros % Timestamp::kMicrosecondsInSecond);
+    return Timestamp(utcSeconds.count(), timestamp.getNanos()).toMicros();
 }
 
 std::string_view GetStringValueFromVector(BaseVector *vec, int32_t row)
@@ -96,8 +95,7 @@ public:
 
         bool formatIsConst = (formatArg->GetEncoding() == OMNI_ENCODING_CONST);
         datetime::CompiledParseFormat constCompiledFormat;
-        // get_timestamp has no policy argument and currently follows LEGACY parsing semantics.
-        constexpr bool isLegacy = true;
+        const bool isLegacy = context->queryConfig().SparkLegacyTimeParserPolicy() == "LEGACY";
 
         if (formatIsConst) {
             auto *constFormatVec = static_cast<ConstVector<std::string_view> *>(formatArg);
