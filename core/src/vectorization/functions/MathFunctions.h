@@ -8,6 +8,7 @@
 #include "util/compiler_util.h"
 #include "vectorization/Status.h"
 #include <cmath>
+#include "util/spark_integer_math.h"
 #include <iostream>
 #include <random>
 #include <utility>
@@ -350,13 +351,10 @@ namespace omniruntime::vectorization {
     struct PModIntFunction {
         template <typename TInput>
         ALWAYS_INLINE Status call(TInput& result, const TInput a, const TInput n) {
-            TInput r;
-            Status status = RemainderFunction<T>().call(r, a, n);
-            if (!status.ok()) {
-                return status;
+            if (n == 0) {
+                return Status::UserError("Division by zero");
             }
-            bool keepR = (r > 0 && n > 0) || (r <= 0 && n < 0);
-            result = keepR ? r : (r + n) % n;
+            result = SparkPmodNonZero(a, n);
             return Status::OK();
         }
     };
@@ -369,8 +367,21 @@ namespace omniruntime::vectorization {
                 return Status::UserError("Division by zero");
             }
             TInput r = std::fmod(a, n);
-            bool keepR = (r > 0 && n > 0) || (r <= 0 && n < 0);
-            result = keepR ? r : std::fmod(r + n, n);
+            result = r;
+            if (r < 0) {
+                const TInput sum = r + n;
+                // |r| < |n|, so reducing the rounded sum needs at most one
+                // subtraction, except when rounding gives exactly 2*n.
+                if (n > 0) {
+                    result = sum == n ? TInput(0) : sum;
+                } else {
+                    const TInput reduced = sum - n;
+                    result = (reduced == n || reduced == 0) ? -TInput(0) : reduced;
+                }
+                if (UNLIKELY(!std::isfinite(sum))) {
+                    result = std::numeric_limits<TInput>::quiet_NaN();
+                }
+            }
             return Status::OK();
         }
     };

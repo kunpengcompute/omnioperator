@@ -873,21 +873,29 @@ TEST(MathFunctionsTest, LogBaseXDouble) {
     TestBinaryMathOperation<double, OMNI_DOUBLE>("log", leftData, rightData, expectedResults);
 }
 
+TEST(MathFunctionsExtendedTest, PmodIntegerBoundaries)
+{
+    EXPECT_EQ(SparkPmodNonZero<int32_t>(INT32_MIN, -1), 0);
+    EXPECT_EQ(SparkPmodNonZero<int64_t>(INT64_MIN, -1), 0);
+    EXPECT_EQ(SparkPmodNonZero<int32_t>(-1, INT32_MIN), INT32_MAX);
+    EXPECT_EQ(SparkPmodNonZero<int64_t>(-1, INT64_MIN), INT64_MAX);
+    EXPECT_EQ(SparkPmodNonZero<int16_t>(-1, INT16_MIN), -1);
+    EXPECT_EQ(SparkPmodNonZero<int8_t>(-1, INT8_MIN), -1);
+}
+
 // Test pmod function for int32
 TEST(MathFunctionsExtendedTest, PmodInt32) {
     std::vector<int32_t> leftData = {1, -1, 3, -1, 391819};
     std::vector<int32_t> rightData = {3, 3, -2, -3, 8292};
-	// pmod(1,3)=1, pmod(-1,3)=2, pmod(3,-2)=-1 (same sign as divisor), pmod(-1,-3)=-1, pmod(391819,8292)=2095
-    std::vector<int32_t> expected = {1, 2, -1, -1, 2095};
+    std::vector<int32_t> expected = {1, 2, 1, -1, 2095};
 	TestBinaryMathOperation<int32_t, OMNI_INT>("pmod", leftData, rightData, expected);
 }
 
 // Test pmod function for int64
-// pmod(a,n): result has same sign as n. pmod(4293096798,-925): r=4293096798%(-925)=673, keepR=false, result=(673-925)%(-925)=-252 (not 673).
 TEST(MathFunctionsExtendedTest, PmodInt64) {
     std::vector<int64_t> leftData = {4611791058295013614LL, -3828032596LL, 4293096798LL, -15181561541535LL};
     std::vector<int64_t> rightData = {2147532562LL, 48163LL, -925LL, -23LL};
-    std::vector<int64_t> expected = {0LL, 10807LL, -252LL, -5LL};
+    std::vector<int64_t> expected = {0LL, 10807LL, 673LL, -5LL};
 	TestBinaryMathOperation<int64_t, OMNI_LONG>("pmod", leftData, rightData, expected);
 }
 
@@ -895,8 +903,7 @@ TEST(MathFunctionsExtendedTest, PmodInt64) {
 TEST(MathFunctionsExtendedTest, PmodDouble) {
     std::vector<double> leftData = {0.5, -1.1, 0.7};
     std::vector<double> rightData = {0.3, 2.0, -0.3};
-    // pmod(0.5,0.3)=0.2, pmod(-1.1,2.0)=0.9, pmod(0.7,-0.3)=-0.2 (same sign as divisor), row 3: div by zero -> NULL
-    std::vector<double> expected = {0.2, 0.9, -0.2}; // Last one should be NULL due to division by zero
+    std::vector<double> expected = {0.2, 0.9, 0.1};
 	TestBinaryMathOperation<double, OMNI_DOUBLE>("pmod", leftData, rightData, expected);
 }
 

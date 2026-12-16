@@ -7,6 +7,7 @@
 
 #include <iostream>
 #include <cmath>
+#include "util/spark_integer_math.h"
 #include <type_traits>
 
 // All extern functions go here temporarily
@@ -322,15 +323,7 @@ extern "C" DLLEXPORT double Expm1Function(double a);
 
 template <typename T> extern DLLEXPORT T Pmod(T x, T y)
 {
-    if (y == 0) {
-        return 0;
-    }
-    T r = x % y;
-    if (r < 0) {
-        return (r + y) % y;
-    } else {
-        return r;
-    }
+    return y == 0 ? 0 : SparkPmodNonZero(x, y);
 }
 
 template <typename T> extern DLLEXPORT T Round(T num, int32_t decimals)

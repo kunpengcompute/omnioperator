@@ -479,18 +479,8 @@ extern "C" DLLEXPORT void BatchEqualBool(bool *left, bool toCmp, int32_t rowCnt)
 
 extern "C" DLLEXPORT void BatchPmod(int32_t *x, int32_t *y, bool *isAnyNull, int32_t *output, int32_t rowCnt)
 {
-    int32_t r;
     for (int i = 0; i < rowCnt; i++) {
-        if (y[i] == 0) {
-            output[i] = 0;
-            continue;
-        }
-        r = x[i] % y[i];
-        if (r < 0) {
-            output[i] = (r + y[i]) % y[i];
-        } else {
-            output[i] = r;
-        }
+        output[i] = Pmod(x[i], y[i]);
     }
 }
 
