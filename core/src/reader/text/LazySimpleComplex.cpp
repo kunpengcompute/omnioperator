@@ -10,6 +10,7 @@
 #include <string_view>
 #include <unordered_set>
 
+#include "reader/text/LazySimpleSerdeCodec.h"
 #include "vector/array_vector.h"
 #include "vector/map_vector.h"
 #include "vector/row_vector.h"
@@ -20,9 +21,26 @@ namespace {
 
 using Field = std::optional<std::string_view>;
 
-bool IsString(type::DataTypeId id)
+size_t SeparatorDepth(const type::DataType& type)
 {
-    return id == type::OMNI_VARCHAR || id == type::OMNI_CHAR;
+    switch (type.GetId()) {
+        case type::OMNI_ARRAY:
+            return 1 + SeparatorDepth(*static_cast<const type::ArrayType&>(type).ElementType());
+        case type::OMNI_MAP: {
+            const auto& map = static_cast<const type::MapType&>(type);
+            return 2 + std::max(SeparatorDepth(*map.Key()), SeparatorDepth(*map.Value()));
+        }
+        case type::OMNI_ROW: {
+            const auto& row = static_cast<const type::RowType&>(type);
+            size_t childDepth = 0;
+            for (int32_t child = 0; child < row.size(); ++child) {
+                childDepth = std::max(childDepth, SeparatorDepth(*row.childAt(child)));
+            }
+            return 1 + childDepth;
+        }
+        default:
+            return 0;
+    }
 }
 
 bool IsIntegral(type::DataTypeId id)
@@ -75,28 +93,6 @@ bool IsHiveBoolean(std::string_view value)
             [](unsigned char actual, char lower) { return (actual | 0x20) == lower; });
 }
 
-std::string_view Unescape(
-    std::string_view value, const DelimitedOptions& options, std::string& scratch)
-{
-    if (!options.escapeEnabled || value.find(options.escapeChar) == std::string_view::npos) {
-        return value;
-    }
-    scratch.clear();
-    for (size_t index = 0; index < value.size(); ++index) {
-        auto byte = value[index];
-        if (IsEscaped(value, index, options)) {
-            byte = value[++index];
-            if (byte == 'n') {
-                byte = '\n';
-            } else if (byte == 'r') {
-                byte = '\r';
-            }
-        }
-        scratch.push_back(byte);
-    }
-    return scratch;
-}
-
 int32_t VectorSize(size_t size)
 {
     if (size > static_cast<size_t>(std::numeric_limits<int32_t>::max())) {
@@ -129,8 +125,9 @@ std::unique_ptr<vec::BaseVector> DecodeLeaf(
             strings->SetNull(index);
         } else {
             auto value = *field;
-            if (IsString(typeId)) {
-                value = Unescape(value, options.delimited, scratch);
+            if (IsLazySimpleStringType(typeId)) {
+                scratch.clear();
+                value = UnescapeLazySimpleString(value, options.delimited, scratch);
             } else if (typeId == type::OMNI_BOOLEAN) {
                 value = value.size() == 4 ? "true" : "false";
             }
@@ -209,8 +206,9 @@ std::unique_ptr<vec::BaseVector> DecodeValues(
                 }
                 const auto keyEnd = FindSeparator(entry, keySeparator, options.delimited);
                 const auto key = entry.substr(0, keyEnd);
+                scratch.clear();
                 if (IsNull(key, options) ||
-                    !seen.emplace(Unescape(key, options.delimited, scratch)).second) {
+                    !seen.emplace(UnescapeLazySimpleString(key, options.delimited, scratch)).second) {
                     continue;
                 }
                 keys.emplace_back(key);
@@ -235,25 +233,24 @@ std::unique_ptr<vec::BaseVector> DecodeValues(
     return arrays;
 }
 
-void AppendLeaf(std::string_view bytes, bool escape, const LazySimpleOptions& options, std::string& out)
-{
-    if (!escape || !options.delimited.escapeEnabled) {
-        out.append(bytes);
-        return;
-    }
-    for (auto byte : bytes) {
-        if (byte == options.delimited.escapeChar || options.separators.find(byte) != std::string::npos) {
-            out.push_back(options.delimited.escapeChar);
-        }
-        out.push_back(byte);
-    }
-}
-
 } // namespace
 
 bool IsLazySimpleComplexType(type::DataTypeId type)
 {
     return type == type::OMNI_ARRAY || type == type::OMNI_MAP || type == type::OMNI_ROW;
+}
+
+void ValidateLazySimpleSeparators(const type::RowType& schema, const LazySimpleOptions& options)
+{
+    for (int32_t column = 0; column < schema.size(); ++column) {
+        const auto depth = SeparatorDepth(*schema.childAt(column));
+        if (depth != 0 && options.separators.size() <= depth) {
+            // The first separator splits the top-level fields.
+            throw std::runtime_error("LazySimple column " + schema.nameOf(column) + " requires " +
+                std::to_string(depth + 1) + " bytes in text.lazy_simple_separators, got " +
+                std::to_string(options.separators.size()) + ".");
+        }
+    }
 }
 
 std::unique_ptr<vec::BaseVector> DecodeLazySimpleColumn(
@@ -311,9 +308,9 @@ LazySimpleColumnEncoder::LazySimpleColumnEncoder(
         }
         default:
             if (begin != end) {
-                strings_ = converter.EncodeColumn(vector, type, begin, end, {}, {});
+                strings_ = converter.EncodeLazySimpleValueColumn(vector, type, begin, end);
             }
-            escapeLeaf_ = IsString(type->GetId());
+            escapeLeaf_ = IsLazySimpleStringType(type->GetId());
             break;
     }
 }
@@ -330,7 +327,7 @@ void LazySimpleColumnEncoder::Append(
         if (strings_->IsNull(index)) {
             out.append(options.delimited.nullLiteral);
         } else {
-            AppendLeaf(vec::VectorHelper::GetStringValueFromVector(strings_.get(), index),
+            AppendLazySimpleField(vec::VectorHelper::GetStringValueFromVector(strings_.get(), index),
                 escapeLeaf_, options, out);
         }
         return;

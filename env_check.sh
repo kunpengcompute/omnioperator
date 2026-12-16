@@ -141,7 +141,7 @@ setup_dependencies() {
     git clone --branch ${folly_tag} --depth=1 ${folly_repo} ${folly_source_dir}
     cd ${folly_source_dir}
     mkdir -p build && cd build
-    cmake .. -DBUILD_TESTS=OFF -DFOLLY_HAVE_INT128_T=ON \
+    cmake .. -DBUILD_TESTS=OFF -DFOLLY_HAVE_INT128_T=ON -DFOLLY_NO_EXCEPTION_TRACER=ON \
       -DBUILD_SHARED_LIBS=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
       -DCMAKE_SHARED_LINKER_FLAGS="-fuse-ld=lld" \
       -DCMAKE_EXE_LINKER_FLAGS="-fuse-ld=lld" \

@@ -432,6 +432,11 @@ TEST(LazySimpleSerdeCodecTest, HandlesDelimiterEscapeAndNull)
     EXPECT_EQ(decoded.fields[0].value, "left");
     EXPECT_EQ(decoded.fields[1].value, "escaped|value");
     EXPECT_TRUE(decoded.fields[2].isNull);
+    codec->DecodeRecord(R"(a\nb|c\rd|e\\nf)", decoded);
+    ASSERT_EQ(decoded.fields.size(), 3);
+    EXPECT_EQ(decoded.fields[0].value, "a\nb");
+    EXPECT_EQ(decoded.fields[1].value, "c\rd");
+    EXPECT_EQ(decoded.fields[2].value, R"(e\nf)");
 
     std::string encoded;
     codec->EncodeRecord(
@@ -901,6 +906,30 @@ TEST(TextWriterTest, WritesLazySimpleMultipleColumns)
     std::remove(path.c_str());
 }
 
+TEST(TextWriterTest, WritesLazySimpleBinaryFromVarcharVector)
+{
+    TextFormatOptions format;
+    format.sourceKind = TextSourceKind::HIVE_TEXT;
+    format.codecKind = TextCodecKind::LAZY_SIMPLE;
+    format.common.charset = "UTF-8";
+    format.common.compressionCodec = "NONE";
+    auto& options = format.dialect.emplace<LazySimpleOptions>();
+    options.delimited.fieldDelimiter = '\t';
+    options.delimited.nullLiteral = "\\N";
+
+    vec::Vector<vec::LargeStringContainer<std::string_view>> values(3);
+    values.SetValue(0, std::string_view("\0\xff\0", 3));
+    values.SetNull(1);
+    values.SetValue(2, "");
+    const auto path = MakeTempPath(".txt");
+    TextWriter writer(format, type::ROW({"payload"}, {std::make_shared<type::VarBinaryDataType>()}));
+    writer.Init(UriInfo("file", path, "", "-1"));
+    writer.Write(&values, 0, 3);
+    writer.Close();
+    EXPECT_EQ(ReadBytes(path), "AP8A\n\\N\n\n");
+    std::remove(path.c_str());
+}
+
 TEST(TextReaderTest, LazySimpleRoundTripsSingleLevelComplexColumns)
 {
     const auto strings = type::VarcharType();
@@ -989,6 +1018,65 @@ TEST(TextReaderTest, LazySimpleComplexLeavesFollowHiveEscapingAndIntegralRules)
     EXPECT_EQ(values->GetValue(3), 3);
     EXPECT_EQ(values->GetValue(4), 2);
     EXPECT_EQ(values->GetValue(5), 0);
+}
+
+TEST(TextReaderTest, RejectsTooFewLazySimpleSeparatorsForNestedMap)
+{
+    TextFormatOptions format;
+    format.sourceKind = TextSourceKind::HIVE_TEXT;
+    format.codecKind = TextCodecKind::LAZY_SIMPLE;
+    format.common.charset = "UTF-8";
+    format.common.compressionCodec = "NONE";
+    auto& lazy = format.dialect.emplace<LazySimpleOptions>();
+    lazy.delimited.fieldDelimiter = '|';
+    lazy.separators = "|,:";
+    const auto map = std::make_shared<type::MapType>(type::VarcharType(), type::IntType());
+    const auto schema = type::ROW({"items"}, {std::make_shared<type::ArrayType>(map)});
+
+    const auto path = MakeTempPath(".txt");
+    WriteBytes(path, "a:1\n");
+    auto options = MakeReaderOptions(path, 0, std::numeric_limits<int64_t>::max(), false);
+    options->SetFileRowType(schema);
+    options->SetRowType(schema);
+    TextReader reader(options, format);
+    reader.InitReader();
+    EXPECT_THROW(reader.CreateRowReader(), std::runtime_error);
+    EXPECT_THROW((TextWriter(format, schema)), std::runtime_error);
+    std::remove(path.c_str());
+}
+
+TEST(TextValueConverterTest, LazySimpleBinaryAndFloatUseHiveRepresentations)
+{
+    TextValueConverter converter("UTC");
+    using StringVector = vec::Vector<vec::LargeStringContainer<std::string_view>>;
+    auto binaryType = std::make_shared<type::VarBinaryDataType>(0);
+    auto input = std::unique_ptr<vec::BaseVector>(vec::VectorHelper::CreateStringVector(4));
+    auto& values = static_cast<StringVector&>(*input);
+    values.SetValue(0, "AP8A");
+    values.SetValue(1, "raw!");
+    values.SetValue(2, "");
+    values.SetNull(3);
+    auto decoded = converter.DecodeLazySimpleValueColumn(std::move(input), binaryType, {});
+    ASSERT_EQ(decoded->GetTypeId(), type::OMNI_VARBINARY);
+    EXPECT_EQ(vec::VectorHelper::GetStringValueFromVector(decoded.get(), 0),
+        std::string_view("\0\xff\0", 3));
+    EXPECT_EQ(vec::VectorHelper::GetStringValueFromVector(decoded.get(), 1), "raw!");
+    EXPECT_FALSE(decoded->IsNull(2));
+    EXPECT_TRUE(decoded->IsNull(3));
+    auto encoded = converter.EncodeLazySimpleValueColumn(decoded.get(), binaryType, 0, 4);
+    EXPECT_EQ(vec::VectorHelper::GetStringValueFromVector(encoded.get(), 0), "AP8A");
+    EXPECT_EQ(vec::VectorHelper::GetStringValueFromVector(encoded.get(), 1), "cmF3IQ==");
+    EXPECT_EQ(vec::VectorHelper::GetStringValueFromVector(encoded.get(), 2), "");
+    EXPECT_TRUE(encoded->IsNull(3));
+
+    auto floatType = std::make_shared<type::FloatDataType>();
+    vec::ConstVector<float> value(-107608024.0f, type::OMNI_FLOAT, 2);
+    value.SetNull(1);
+    auto formatted = converter.EncodeLazySimpleValueColumn(&value, floatType, 0, 2);
+    EXPECT_EQ(vec::VectorHelper::GetStringValueFromVector(formatted.get(), 0), "-1.07608024E8");
+    auto reparsed = converter.DecodeLazySimpleValueColumn(std::move(formatted), floatType, {});
+    EXPECT_EQ(vec::VectorHelper::GetValueFromVector<float>(reparsed.get(), 0), -107608024.0f);
+    EXPECT_TRUE(reparsed->IsNull(1));
 }
 
 TEST(TextValueConverterTest, ReusesTimeExpressionsForCustomFormats)
