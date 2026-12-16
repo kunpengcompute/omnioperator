@@ -3,6 +3,7 @@
  * Description: visitor class for expressions
  */
 
+#include <algorithm>
 #include <string>
 #include "../functions/String.h"
 #include "../functions/SplitFunction.h"
@@ -16,6 +17,29 @@
 #include "RegistrationHelpers.h"
 
 namespace omniruntime::vectorization {
+template <>
+struct SimpleNullRows<LocateFunction<int32_t>> {
+    static constexpr bool enabled = true;
+
+    template <typename Needle, typename Text, typename Start>
+    static void apply(int32_t *out, uint64_t *nulls, int32_t size, const Needle &, const Text &, const Start &start)
+    {
+        // Spark evaluates start first. A NULL start yields zero even for a NULL string.
+        if (start.vector->GetEncoding() == OMNI_ENCODING_CONST) {
+            if (start.vector->IsNull(0)) {
+                std::fill_n(out, size, 0);
+                BitUtil::FillBits(nulls, 0, size, false);
+            }
+            return;
+        }
+        const auto *bits = reinterpret_cast<const uint64_t *>(unsafe::UnsafeBaseVector::GetNulls(start.vector));
+        BitUtil::ForEachSetBit(bits, 0, size, [&](int32_t row) {
+            out[row] = 0;
+            BitUtil::SetBit(nulls, row, false);
+        });
+    }
+};
+
 void RegisterStringFunctions(const std::string &prefix)
 {
     RegisterFunction<InstrFunction, int32_t, std::string_view, std::string_view>(prefix + "instr", {OMNI_VARCHAR, OMNI_VARCHAR}, OMNI_INT);

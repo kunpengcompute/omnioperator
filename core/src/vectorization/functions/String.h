@@ -516,8 +516,7 @@ struct RTrimWithCharsFunction {
 /// Returns 1-based position (first character is at position 1).
 /// Returns 0 if substring is not found, start < 1, or start > string length.
 /// Returns 1 if substring is empty.
-/// Note: Under SimpleFunction null propagation, any NULL argument (substring/string/start) yields
-/// result NULL; Spark's "start NULL -> 0" semantics are not supported by the current framework.
+/// SimpleNullRows handles NULL starts before the non-null rows are evaluated.
 template <typename T>
 struct LocateFunction {
     // Non-nullable version for better performance when all arguments are non-null
@@ -533,9 +532,9 @@ struct LocateFunction {
             return true;
         }
         
-        // Calculate string length in characters (Unicode-aware)
-        int64_t stringLength = stringImpl::length<false /*isAscii*/>(string);
-        if (start > static_cast<int32_t>(stringLength)) {
+        // A character index cannot exceed the byte length. Avoid scanning the
+        // entire string just to validate a position near the beginning.
+        if (static_cast<size_t>(start) > string.size()) {
             result = 0;
             return true;
         }
@@ -543,6 +542,10 @@ struct LocateFunction {
         // Find the start byte index of the start character for Unicode strings
         int64_t startByteIndex = stringImpl::cappedByteLengthUnicode(
             string.data(), string.size(), start - 1);
+        if (static_cast<size_t>(startByteIndex) >= string.size()) {
+            result = 0;
+            return true;
+        }
 
         // Search from start position
         std::string_view searchString(string.data() + startByteIndex, string.size() - startByteIndex);

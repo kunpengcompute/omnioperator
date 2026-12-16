@@ -199,10 +199,48 @@ TEST(LocateTest, NullHandling) {
     LocateFunctionTestHelper::ExecuteLocate(subVec, strVec, startVec, OMNI_INT, result);
     EXPECT_TRUE(result->IsNull(0));  // substring NULL → result NULL
     EXPECT_TRUE(result->IsNull(1));  // string NULL → result NULL
-    EXPECT_TRUE(result->IsNull(2));  // start NULL → result NULL（框架预设，非 Spark 的 0）
+    EXPECT_FALSE(result->IsNull(2));
+    EXPECT_EQ(static_cast<Vector<int32_t> *>(result)->GetValue(2), 0);
     delete subVec;
     delete strVec;
     delete startVec;
+    delete result;
+}
+
+TEST(LocateTest, NullStartOverridesNullTextAcrossWords) {
+    using Helper = LocateFunctionTestHelper;
+    constexpr int rows = 67;
+    auto *sub = Helper::CreateStringVector(std::vector<std::string>(rows, "a"));
+    auto *text = Helper::CreateStringVector(std::vector<std::string>(rows, "ba"));
+    auto *start = Helper::CreateNumericVector(std::vector<int32_t>(rows, 1), OMNI_INT);
+    text->SetNull(62);
+    text->SetNull(63);
+    start->SetNull(63);
+    start->SetNull(64);
+    start->SetNull(66);
+    BaseVector *result = nullptr;
+    Helper::ExecuteLocate(sub, text, start, OMNI_INT, result);
+    for (int row = 0; row < rows; ++row) {
+        EXPECT_EQ(result->IsNull(row), row == 62);
+        if (row != 62) {
+            EXPECT_EQ(static_cast<Vector<int32_t> *>(result)->GetValue(row), start->IsNull(row) ? 0 : 2);
+        }
+    }
+    delete result;
+    delete start;
+
+    auto *constant = new ConstVector<int32_t>(1, OMNI_INT, rows);
+    constant->SetIsField(true);
+    constant->SetNull(0);
+    result = nullptr;
+    Helper::ExecuteLocate(sub, text, constant, OMNI_INT, result);
+    for (int row = 0; row < rows; ++row) {
+        EXPECT_FALSE(result->IsNull(row));
+        EXPECT_EQ(static_cast<Vector<int32_t> *>(result)->GetValue(row), 0);
+    }
+    delete constant;
+    delete sub;
+    delete text;
     delete result;
 }
 
