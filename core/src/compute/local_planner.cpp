@@ -135,7 +135,7 @@ std::shared_ptr<omniruntime::op::Operator> createUnionBuildOperator(
 OperatorFactory* createOperatorFactory(
     const std::shared_ptr<const PlanNode>& planNode,
     const config::QueryConfig& queryConfig,
-    std::shared_ptr<SplitsStore> splitsStore,
+    const LocalPlanner::ScanSplitStores &scanSplitStores,
     const FilterNode *parentFilter)
 {
     if (auto orderByNode = std::dynamic_pointer_cast<const OrderByNode>(planNode)) {
@@ -178,7 +178,10 @@ OperatorFactory* createOperatorFactory(
     } else if (auto unnestNode = std::dynamic_pointer_cast<const UnnestNode>(planNode)) {
         return UnnestOperatorFactory::CreateUnnestOperatorFactory(unnestNode);
     } else if (auto tableScanNode = std::dynamic_pointer_cast<const TableScanNode>(planNode)) {
-        return TableScanOperatorFactory::CreateTableScanOperatorFactory(tableScanNode, queryConfig, splitsStore);
+        // Each scan consumes its own queue. A scan without assigned splits is empty.
+        const auto splits = scanSplitStores.find(tableScanNode->Id());
+        return TableScanOperatorFactory::CreateTableScanOperatorFactory(
+            tableScanNode, queryConfig, splits == scanSplitStores.end() ? nullptr : splits->second);
     } else {
         throw omniruntime::exception::OmniException(
             "PLANNODE_NOT_SUPPORT", "The plannode is not supported yet." + planNode->Id());
@@ -217,7 +220,7 @@ void planDetail(
     std::vector<std::shared_ptr<OmniDriver>>* drivers,
     std::vector<OperatorFactory*>* factories,
     const config::QueryConfig& queryConfig,
-    std::shared_ptr<SplitsStore> splitsStore,
+    const LocalPlanner::ScanSplitStores &scanSplitStores,
     const FilterNode *parentFilter = nullptr)
 {
     OperatorFactory* factory = nullptr;
@@ -236,7 +239,7 @@ void planDetail(
         for (int32_t i = 0; i < sources.size(); ++i) {
             bool newPipeline = MustStartNewPipeline(i);
             planDetail(sources[i], newPipeline ? nullptr : currentOperators,
-                newPipeline ? &builderDrivers[i] : drivers, newPipeline ? nullptr : factories, queryConfig, splitsStore,
+                newPipeline ? &builderDrivers[i] : drivers, newPipeline ? nullptr : factories, queryConfig, scanSplitStores,
                 filter);
         }
     }
@@ -333,7 +336,7 @@ void planDetail(
         factories->emplace_back(nestedLoopJoinBuilderOperatorFactory);
         factory = nestedLoopJoinLookupWrapperOperatorFactory;
     } else {
-        factory = createOperatorFactory(planNode, queryConfig, splitsStore, parentFilter);
+        factory = createOperatorFactory(planNode, queryConfig, scanSplitStores, parentFilter);
     }
 
     auto currentOperator = createOperator(factory, planNode);
@@ -381,14 +384,14 @@ void LocalPlanner::plan(
     const PlanFragment& fragment,
     std::vector<std::shared_ptr<OmniDriver>>* drivers,
     const config::QueryConfig& queryConfig,
-    std::shared_ptr<SplitsStore> splitsStore)
+    const ScanSplitStores &scanSplitStores)
 {
     planDetail(fragment.planNode,
         nullptr,
         drivers,
         nullptr,
         queryConfig,
-        splitsStore);
+        scanSplitStores);
     (*drivers)[0]->outputDriver = true;
     for (const auto &driver : *drivers) {
         driver->PrepareIndexedSortInputs();

@@ -11,10 +11,12 @@
 
 #include <gtest/gtest.h>
 #include <gmock/gmock.h>
+#include <algorithm>
 #include <memory>
 #include <deque>
 #include "operator/tablescan/TableScan.h"
 #include "vector/vector_batch.h"
+#include "vector/vector.h"
 #include "connectors/Split.h"
 #include "plannode/planNode.h"
 #include "compute/task.h"
@@ -126,4 +128,60 @@ TableScanOperator op(sharedMockNode, 1000, common::ReadMode::POSITION_READ, null
 
 EXPECT_FALSE(op.isFinished());
 unregisterConnector(connector1->connectorId());
+}
+
+TEST(TableScanOperatorTest, NativeUnionReadsBothScanSplitStores)
+{
+    const std::string connectorId = "test-native-union-scan";
+    auto connector = std::make_shared<NiceMock<MockConnector>>(connectorId);
+    registerConnector(connector);
+
+    auto makeScan = [&](const PlanNodeId &id, const std::vector<int32_t> &keys) {
+        auto handle = std::make_shared<ConnectorTableHandle>(connectorId);
+        auto split = std::make_shared<ConnectorSplit>(connectorId);
+        auto source = std::make_unique<NiceMock<MockDataSource>>();
+        EXPECT_CALL(*source, addSplit(split, _, _)).Times(1);
+        EXPECT_CALL(*source, next(_))
+            .WillOnce([keys](uint64_t) -> std::optional<vec::VectorBatch *> {
+                auto *batch = new vec::VectorBatch(keys.size());
+                auto *column = new vec::Vector<int32_t>(keys.size());
+                for (size_t row = 0; row < keys.size(); ++row) {
+                    column->SetValue(row, keys[row]);
+                }
+                batch->Append(column);
+                return batch;
+            })
+            .WillOnce(Return(std::optional<vec::VectorBatch *>{nullptr}));
+        EXPECT_CALL(*connector, createDataSource(_, handle, _)).WillOnce(Return(ByMove(std::move(source))));
+
+        auto node = std::make_shared<TableScanNode>(id,
+            std::vector<std::shared_ptr<DataType>>{std::make_shared<DataType>(type::OMNI_INT)},
+            std::vector<std::string>{"key"}, handle,
+            std::unordered_map<std::string, std::shared_ptr<ColumnHandle>>{});
+        return std::make_pair(node, split);
+    };
+
+    auto [left, leftSplit] = makeScan("left", {11, 12});
+    auto [right, rightSplit] = makeScan("right", {21, 21, 22});
+    {
+        auto root = std::make_shared<UnionNode>("union", std::vector<PlanNodePtr>{left, right}, false);
+        compute::OmniTask task(PlanFragment(root), config::QueryConfig{});
+        // Insert the right split first to verify dispatch uses the scan ID.
+        task.addSplit(right->Id(), Split(std::move(rightSplit)));
+        task.addSplit(left->Id(), Split(std::move(leftSplit)));
+        task.noMoreSplits(left->Id());
+        task.noMoreSplits(right->Id());
+
+        std::vector<int32_t> actual;
+        while (auto *next = task.Next()) {
+            std::unique_ptr<vec::VectorBatch> batch(next);
+            const auto *column = static_cast<vec::Vector<int32_t> *>(batch->Get(0));
+            for (int32_t row = 0; row < batch->GetRowCount(); ++row) {
+                actual.push_back(column->GetValue(row));
+            }
+        }
+        std::sort(actual.begin(), actual.end());
+        EXPECT_EQ(actual, (std::vector<int32_t>{11, 12, 21, 21, 22}));
+    }
+    unregisterConnector(connectorId);
 }
