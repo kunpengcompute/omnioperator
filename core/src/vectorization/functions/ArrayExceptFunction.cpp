@@ -4,6 +4,7 @@
  */
 
 #include "ArrayExceptFunction.h"
+#include "type/floating_point_util.h"
 #include "vector/vector_helper.h"
 #include "type/string_Impl.h"
 #include <unordered_set>
@@ -14,50 +15,6 @@ namespace omniruntime::vectorization {
 using namespace omniruntime::type;
 using namespace omniruntime::vec;
 using namespace omniruntime::op;
-
-namespace {
-
-struct FloatHash {
-    size_t operator()(float val) const
-    {
-        if (std::isnan(val)) {
-            return std::hash<float>{}(std::numeric_limits<float>::quiet_NaN());
-        }
-        return std::hash<float>{}(val);
-    }
-};
-
-struct FloatEqual {
-    bool operator()(float a, float b) const
-    {
-        if (std::isnan(a) && std::isnan(b)) {
-            return true;
-        }
-        return a == b;
-    }
-};
-
-struct DoubleHash {
-    size_t operator()(double val) const
-    {
-        if (std::isnan(val)) {
-            return std::hash<double>{}(std::numeric_limits<double>::quiet_NaN());
-        }
-        return std::hash<double>{}(val);
-    }
-};
-
-struct DoubleEqual {
-    bool operator()(double a, double b) const
-    {
-        if (std::isnan(a) && std::isnan(b)) {
-            return true;
-        }
-        return a == b;
-    }
-};
-
-} // anonymous namespace
 
 template <typename T>
 void ArrayExceptFunction::ProcessTyped(ArrayVector *leftArray, ArrayVector *rightArray,
@@ -169,7 +126,7 @@ void ArrayExceptFunction::ProcessTyped<float>(ArrayVector *leftArray, ArrayVecto
         int64_t rightStart = rightOffsets[row];
         int64_t rightEnd = rightOffsets[row + 1];
 
-        std::unordered_set<float, FloatHash, FloatEqual> rightSet;
+        std::unordered_set<float, FloatingPointUtil::ArrayHash<float>, FloatingPointUtil::ArrayEqual<float>> rightSet;
         bool rightHasNull = false;
 
         for (int64_t i = rightStart; i < rightEnd; ++i) {
@@ -183,7 +140,7 @@ void ArrayExceptFunction::ProcessTyped<float>(ArrayVector *leftArray, ArrayVecto
         int64_t leftStart = leftOffsets[row];
         int64_t leftEnd = leftOffsets[row + 1];
 
-        std::unordered_set<float, FloatHash, FloatEqual> outputSet;
+        std::unordered_set<float, FloatingPointUtil::ArrayHash<float>, FloatingPointUtil::ArrayEqual<float>> outputSet;
         bool outputHasNull = false;
 
         for (int64_t i = leftStart; i < leftEnd; ++i) {
@@ -196,8 +153,7 @@ void ArrayExceptFunction::ProcessTyped<float>(ArrayVector *leftArray, ArrayVecto
             } else {
                 float val = leftElemVec->GetValue(static_cast<int32_t>(i));
                 if (rightSet.find(val) == rightSet.end()) {
-                    if (outputSet.find(val) == outputSet.end()) {
-                        outputSet.insert(val);
+                    if (outputSet.insert(val).second) {
                         newElementVector->SetNotNull(newElementIndex);
                         newElementVector->SetValue(newElementIndex, val);
                         newElementIndex++;
@@ -245,7 +201,7 @@ void ArrayExceptFunction::ProcessTyped<double>(ArrayVector *leftArray, ArrayVect
         int64_t rightStart = rightOffsets[row];
         int64_t rightEnd = rightOffsets[row + 1];
 
-        std::unordered_set<double, DoubleHash, DoubleEqual> rightSet;
+        std::unordered_set<double, FloatingPointUtil::ArrayHash<double>, FloatingPointUtil::ArrayEqual<double>> rightSet;
         bool rightHasNull = false;
 
         for (int64_t i = rightStart; i < rightEnd; ++i) {
@@ -259,7 +215,7 @@ void ArrayExceptFunction::ProcessTyped<double>(ArrayVector *leftArray, ArrayVect
         int64_t leftStart = leftOffsets[row];
         int64_t leftEnd = leftOffsets[row + 1];
 
-        std::unordered_set<double, DoubleHash, DoubleEqual> outputSet;
+        std::unordered_set<double, FloatingPointUtil::ArrayHash<double>, FloatingPointUtil::ArrayEqual<double>> outputSet;
         bool outputHasNull = false;
 
         for (int64_t i = leftStart; i < leftEnd; ++i) {
@@ -272,8 +228,7 @@ void ArrayExceptFunction::ProcessTyped<double>(ArrayVector *leftArray, ArrayVect
             } else {
                 double val = leftElemVec->GetValue(static_cast<int32_t>(i));
                 if (rightSet.find(val) == rightSet.end()) {
-                    if (outputSet.find(val) == outputSet.end()) {
-                        outputSet.insert(val);
+                    if (outputSet.insert(val).second) {
                         newElementVector->SetNotNull(newElementIndex);
                         newElementVector->SetValue(newElementIndex, val);
                         newElementIndex++;
