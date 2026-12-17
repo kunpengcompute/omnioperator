@@ -10,6 +10,7 @@
 #include <cmath>
 
 #include "test/util/test_util.h"
+#include "ArrayFloatingTestHelper.h"
 #include "vectorization/registration/Register.h"
 #include "vectorization/ExprEval.h"
 #include "expression/expressions.h"
@@ -793,4 +794,12 @@ TEST_F(ArraysOverlapTest, BothArraysNullElementsNoOverlap)
     delete context;
     delete input;
     delete result;
+}
+
+TEST_F(ArraysOverlapTest, SignedZeroAndNaN)
+{
+    array_test::Check<float>("arrays_overlap", {-0.0}, {0.0}, {0});
+    array_test::Check<float>("arrays_overlap", {NAN}, {-NAN}, {1});
+    array_test::Check<double>("arrays_overlap", {-0.0}, {0.0}, {0});
+    array_test::Check<double>("arrays_overlap", {NAN}, {-NAN}, {1});
 }
