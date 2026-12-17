@@ -4,6 +4,7 @@
  */
 
 #include "ArrayDistinctFunction.h"
+#include "type/floating_point_util.h"
 #include "vector/vector_helper.h"
 #include "type/string_Impl.h"
 #include <unordered_set>
@@ -14,50 +15,6 @@ namespace omniruntime::vectorization {
 using namespace omniruntime::type;
 using namespace omniruntime::vec;
 using namespace omniruntime::op;
-
-namespace {
-
-struct FloatHash {
-    size_t operator()(float val) const
-    {
-        if (std::isnan(val)) {
-            return std::hash<float>{}(std::numeric_limits<float>::quiet_NaN());
-        }
-        return std::hash<float>{}(val);
-    }
-};
-
-struct FloatEqual {
-    bool operator()(float a, float b) const
-    {
-        if (std::isnan(a) && std::isnan(b)) {
-            return true;
-        }
-        return a == b;
-    }
-};
-
-struct DoubleHash {
-    size_t operator()(double val) const
-    {
-        if (std::isnan(val)) {
-            return std::hash<double>{}(std::numeric_limits<double>::quiet_NaN());
-        }
-        return std::hash<double>{}(val);
-    }
-};
-
-struct DoubleEqual {
-    bool operator()(double a, double b) const
-    {
-        if (std::isnan(a) && std::isnan(b)) {
-            return true;
-        }
-        return a == b;
-    }
-};
-
-} // anonymous namespace
 
 template <typename T>
 void ArrayDistinctFunction::ProcessTyped(ArrayVector *arrayVec, ArrayVector *resultArray,
@@ -149,7 +106,7 @@ void ArrayDistinctFunction::ProcessTyped<float>(ArrayVector *arrayVec, ArrayVect
         int64_t startOffset = offsets[row];
         int64_t endOffset = offsets[row + 1];
 
-        std::unordered_set<float, FloatHash, FloatEqual> uniqueSet;
+        std::unordered_set<float, FloatingPointUtil::ArrayHash<float>, FloatingPointUtil::ArrayEqual<float>> uniqueSet;
         bool hasNull = false;
 
         for (int64_t i = startOffset; i < endOffset; ++i) {
@@ -161,8 +118,7 @@ void ArrayDistinctFunction::ProcessTyped<float>(ArrayVector *arrayVec, ArrayVect
                 }
             } else {
                 float val = inputElemVec->GetValue(static_cast<int32_t>(i));
-                if (uniqueSet.find(val) == uniqueSet.end()) {
-                    uniqueSet.insert(val);
+                if (uniqueSet.insert(val).second) {
                     newElementVector->SetNotNull(newElementIndex);
                     newElementVector->SetValue(newElementIndex, val);
                     newElementIndex++;
@@ -207,7 +163,7 @@ void ArrayDistinctFunction::ProcessTyped<double>(ArrayVector *arrayVec, ArrayVec
         int64_t startOffset = offsets[row];
         int64_t endOffset = offsets[row + 1];
 
-        std::unordered_set<double, DoubleHash, DoubleEqual> uniqueSet;
+        std::unordered_set<double, FloatingPointUtil::ArrayHash<double>, FloatingPointUtil::ArrayEqual<double>> uniqueSet;
         bool hasNull = false;
 
         for (int64_t i = startOffset; i < endOffset; ++i) {
@@ -219,8 +175,7 @@ void ArrayDistinctFunction::ProcessTyped<double>(ArrayVector *arrayVec, ArrayVec
                 }
             } else {
                 double val = inputElemVec->GetValue(static_cast<int32_t>(i));
-                if (uniqueSet.find(val) == uniqueSet.end()) {
-                    uniqueSet.insert(val);
+                if (uniqueSet.insert(val).second) {
                     newElementVector->SetNotNull(newElementIndex);
                     newElementVector->SetValue(newElementIndex, val);
                     newElementIndex++;

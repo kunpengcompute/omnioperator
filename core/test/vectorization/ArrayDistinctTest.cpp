@@ -10,6 +10,7 @@
 #include <cmath>
 
 #include "test/util/test_util.h"
+#include "ArrayFloatingTestHelper.h"
 #include "vectorization/registration/Register.h"
 #include "vectorization/ExprEval.h"
 #include "expression/expressions.h"
@@ -453,4 +454,10 @@ TEST_F(ArrayDistinctTest, MultipleRowsMixed)
     delete context;
     delete input;
     delete result;
+}
+
+TEST_F(ArrayDistinctTest, SignedZeroAndNaN)
+{
+    array_test::Check<float>("array_distinct", {-0.0, 0.0, -0.0, NAN, -NAN}, {}, {-0.0, 0.0, NAN});
+    array_test::Check<double>("array_distinct", {-0.0, 0.0, -0.0, NAN, -NAN}, {}, {-0.0, 0.0, NAN});
 }

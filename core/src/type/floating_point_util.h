@@ -53,6 +53,33 @@ public:
         return bits;
     }
 
+    // Spark 3.2 array sets use boxed equality: canonical NaNs but distinct signed zeros.
+    template <typename T>
+    static auto ArrayKey(T value) noexcept
+    {
+        using Bits = std::conditional_t<sizeof(T) == 4, uint32_t, uint64_t>;
+        const T key = IsNaN(value) ? std::numeric_limits<T>::quiet_NaN() : value;
+        Bits bits;
+        std::memcpy(&bits, &key, sizeof(bits));
+        return bits;
+    }
+
+    template <typename T>
+    struct ArrayHash {
+        std::size_t operator()(T value) const noexcept
+        {
+            return ArrayKey(value);
+        }
+    };
+
+    template <typename T>
+    struct ArrayEqual {
+        bool operator()(T left, T right) const noexcept
+        {
+            return ArrayKey(left) == ArrayKey(right);
+        }
+    };
+
     // Returns -1, 0 or 1 in ascending order. All NaNs compare equal and sort
     // after positive infinity. Native comparisons already treat both zeros as equal.
     template <typename T>
