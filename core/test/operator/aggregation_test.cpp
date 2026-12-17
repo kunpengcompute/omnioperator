@@ -6008,6 +6008,38 @@ TEST(AggregattorTest, covar_pop_aggregation_test) {
     delete vectorBatch;
 }
 
+TEST(AggregattorTest, covar_samp_single_pair_legacy_test) {
+    op::CovarSampAggregatorFactory factory;
+    DataTypes inputs(std::vector<DataTypePtr>{DoubleType(), DoubleType()});
+    DataTypes outputs(std::vector<DataTypePtr>{DoubleType()});
+    std::vector<int32_t> channels = {0, 1};
+    auto agg = factory.CreateAggregator(inputs, outputs, channels, true, false, false);
+    ASSERT_NE(agg.get(), nullptr);
+    VectorBatch batch(2);
+    for (double value : {7.0, 3.0}) {
+        auto *col = new Vector<double>(2);
+        col->SetValue(0, value);
+        col->SetValue(1, value);
+        batch.Append(col);
+    }
+    auto state = NewAndInitState(agg.get());
+    agg->ProcessGroup(state.get(), &batch, 0, 1);
+    std::vector<AggregateState *> groups = {state.get()};
+    for (bool legacy : {false, true}) {
+        agg->SetStatisticalAggregate(legacy);
+        Vector<double> result(2);
+        std::vector<BaseVector *> columns = {&result};
+        agg->ExtractValuesBatch(groups, columns, 0, 1);
+        agg->ExtractValues(state.get(), columns, 1);
+        for (int i = 0; i < 2; ++i) {
+            EXPECT_EQ(result.IsNull(i), !legacy);
+            if (legacy) {
+                EXPECT_TRUE(std::isnan(result.GetValue(i)));
+            }
+        }
+    }
+}
+
 // covar_samp: sample covariance. Raw input 2 DOUBLE columns, output 1 double.
 // Merge: 1 container (Spark order n,xAvg,yAvg,ck all Double). Partial output: same Spark order. Final = c2/(count-1).
 // Same data => covar_samp = 10
