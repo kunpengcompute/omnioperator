@@ -146,6 +146,36 @@ TEST(omni_row, double_write_buffer)
     EXPECT_EQ(*(reinterpret_cast<double *>(buffer + 1)), value);
 }
 
+TEST(omni_row, float_write_buffer)
+{
+    float value = -3.1415926f;
+    SerializedValue<float> serializedValue;
+    serializedValue.SetValue(value);
+    auto len = serializedValue.CompactLength();
+    EXPECT_EQ(len, 1 + 4);
+    uint8_t buffer[len];
+    uint8_t *end = serializedValue.WriteBuffer(buffer);
+    EXPECT_EQ(buffer + len, end);
+    EXPECT_EQ(buffer[0], 0b00000100);
+    EXPECT_EQ(*(reinterpret_cast<float *>(buffer + 1)), value);
+}
+
+TEST(omni_row, float_negative_roundtrip)
+{
+    float value = -1.5f;
+    SerializedValue<float> serializedValue;
+    serializedValue.SetValue(value);
+    auto len = serializedValue.CompactLength();
+    uint8_t buffer[len];
+    uint8_t *end = serializedValue.WriteBuffer(buffer);
+    EXPECT_EQ(buffer + len, end);
+
+    Vector<float> vec(1);
+    uint8_t *rest = RowToVec<type::OMNI_FLOAT>(buffer, &vec, 0);
+    EXPECT_EQ(rest, buffer + len);
+    EXPECT_EQ(vec.GetValue(0), value);
+}
+
 TEST(omni_row, bool_write_buffer)
 {
     bool value = true;

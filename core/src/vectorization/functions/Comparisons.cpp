@@ -51,7 +51,8 @@ class ComparisonFunction final : public VectorFunction {
             rightSelectivity->setFromBitsNegate(rightNullBits, rowSize);
             leftSelectivity->intersect(*rightSelectivity);
             leftSelectivity->applyToSelected([&](vector_size_t i) {
-                comparedResult->SetValue(i, cmp(rightVector->GetValue(i), leftVector->GetValue(i)));
+                // (flat, dictionary): keep the original operand order, i.e. cmp(left, right).
+                comparedResult->SetValue(i, cmp(leftVector->GetValue(i), rightVector->GetValue(i)));
             });
         }
     }

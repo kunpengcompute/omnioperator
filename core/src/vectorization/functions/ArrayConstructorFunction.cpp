@@ -25,10 +25,10 @@ bool ArrayConstructorFunction::IsValueNull(BaseVector *vec, int32_t row)
 template <typename T>
 T ArrayConstructorFunction::GetValue(BaseVector *vec, int32_t row)
 {
-    if (vec->GetEncoding() == OMNI_ENCODING_CONST) {
-        return static_cast<ConstVector<T> *>(vec)->GetConstValue();
-    }
-    return static_cast<Vector<T> *>(vec)->GetValue(row);
+    // Arguments can arrive dictionary-encoded (the native ORC reader dictionary-encodes low-cardinality
+    // columns). Reading the raw value buffer of such a vector yields dictionary indexes instead of the real
+    // values, and that buffer is null for container vectors, so resolve the value through the encoding.
+    return VectorHelper::GetValueFromVector<T>(vec, row);
 }
 
 std::string_view ArrayConstructorFunction::GetStringValue(BaseVector *vec, int32_t row)

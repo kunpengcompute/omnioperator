@@ -76,26 +76,21 @@ void CorrAggregator<IN_ID, OUT_ID>::ExtractValues(const AggregateState *state, s
     if (outputPartial) {
         // Spark order: (n, xAvg, yAvg, ck, xMk, yMk) all Double
         double n = static_cast<double>(s->count);
-        double xAvg = (n > 0) ? (s->sum_x / n) : 0.0;
-        double yAvg = (n > 0) ? (s->sum_y / n) : 0.0;
-        double ck = (n > 0) ? (s->sum_xy - s->sum_x * s->sum_y / n) : 0.0;
-        double xMk = (n > 0) ? (s->sum_xx - s->sum_x * s->sum_x / n) : 0.0;
-        double yMk = (n > 0) ? (s->sum_yy - s->sum_y * s->sum_y / n) : 0.0;
         if (vectors.size() >= kCorrPartialColumnCount) {
             reinterpret_cast<Vector<double> *>(vectors[0])->SetValue(rowIndex, n);
-            reinterpret_cast<Vector<double> *>(vectors[1])->SetValue(rowIndex, xAvg);
-            reinterpret_cast<Vector<double> *>(vectors[2])->SetValue(rowIndex, yAvg);
-            reinterpret_cast<Vector<double> *>(vectors[3])->SetValue(rowIndex, ck);
-            reinterpret_cast<Vector<double> *>(vectors[4])->SetValue(rowIndex, xMk);
-            reinterpret_cast<Vector<double> *>(vectors[5])->SetValue(rowIndex, yMk);
+            reinterpret_cast<Vector<double> *>(vectors[1])->SetValue(rowIndex, s->xAvg);
+            reinterpret_cast<Vector<double> *>(vectors[2])->SetValue(rowIndex, s->yAvg);
+            reinterpret_cast<Vector<double> *>(vectors[3])->SetValue(rowIndex, s->ck);
+            reinterpret_cast<Vector<double> *>(vectors[4])->SetValue(rowIndex, s->xMk);
+            reinterpret_cast<Vector<double> *>(vectors[5])->SetValue(rowIndex, s->yMk);
         } else {
             auto *vec = static_cast<ContainerVector *>(vectors[0]);
             reinterpret_cast<Vector<double> *>(vec->GetValue(0))->SetValue(rowIndex, n);
-            reinterpret_cast<Vector<double> *>(vec->GetValue(1))->SetValue(rowIndex, xAvg);
-            reinterpret_cast<Vector<double> *>(vec->GetValue(2))->SetValue(rowIndex, yAvg);
-            reinterpret_cast<Vector<double> *>(vec->GetValue(3))->SetValue(rowIndex, ck);
-            reinterpret_cast<Vector<double> *>(vec->GetValue(4))->SetValue(rowIndex, xMk);
-            reinterpret_cast<Vector<double> *>(vec->GetValue(5))->SetValue(rowIndex, yMk);
+            reinterpret_cast<Vector<double> *>(vec->GetValue(1))->SetValue(rowIndex, s->xAvg);
+            reinterpret_cast<Vector<double> *>(vec->GetValue(2))->SetValue(rowIndex, s->yAvg);
+            reinterpret_cast<Vector<double> *>(vec->GetValue(3))->SetValue(rowIndex, s->ck);
+            reinterpret_cast<Vector<double> *>(vec->GetValue(4))->SetValue(rowIndex, s->xMk);
+            reinterpret_cast<Vector<double> *>(vec->GetValue(5))->SetValue(rowIndex, s->yMk);
         }
     } else {
         // Spark: corr has no result when count < 2 (single row or empty); return NULL.
@@ -103,9 +98,9 @@ void CorrAggregator<IN_ID, OUT_ID>::ExtractValues(const AggregateState *state, s
             static_cast<OutVector *>(vectors[0])->SetNull(rowIndex);
             return;
         }
-        double corr = CorrFromSuffStats(s->count, s->sum_x, s->sum_y, s->sum_xx, s->sum_yy, s->sum_xy);
-        if (!std::isfinite(corr)) {
-            this->SetNullOrThrowException(vectors[0], rowIndex, "corr_aggregator overflow.");
+        double corr = 0.0;
+        if (!CorrFromStats(s->count, s->ck, s->xMk, s->yMk, corr)) {
+            static_cast<OutVector *>(vectors[0])->SetNull(rowIndex);
             return;
         }
         static_cast<OutVector *>(vectors[0])->SetValue(rowIndex, static_cast<OutType>(corr));
@@ -145,13 +140,12 @@ void CorrAggregator<IN_ID, OUT_ID>::ExtractValuesBatch(std::vector<AggregateStat
                 this->SetNullOrThrowException(vectors.size() >= kCorrPartialColumnCount ? vectors[0] : reinterpret_cast<BaseVector *>(vN), i, "corr_aggregator overflow.");
             } else {
                 double n = static_cast<double>(s->count);
-                double xAvg = s->sum_x / n, yAvg = s->sum_y / n;
                 vN->SetValue(i, n);
-                vXAvg->SetValue(i, xAvg);
-                vYAvg->SetValue(i, yAvg);
-                vCk->SetValue(i, s->sum_xy - s->sum_x * s->sum_y / n);
-                vXMk->SetValue(i, s->sum_xx - s->sum_x * s->sum_x / n);
-                vYMk->SetValue(i, s->sum_yy - s->sum_y * s->sum_y / n);
+                vXAvg->SetValue(i, s->xAvg);
+                vYAvg->SetValue(i, s->yAvg);
+                vCk->SetValue(i, s->ck);
+                vXMk->SetValue(i, s->xMk);
+                vYMk->SetValue(i, s->yMk);
             }
         }
     } else {
@@ -165,9 +159,9 @@ void CorrAggregator<IN_ID, OUT_ID>::ExtractValuesBatch(std::vector<AggregateStat
             } else if (s->IsOverFlowed()) {
                 this->SetNullOrThrowException(v, i, "corr_aggregator overflow.");
             } else {
-                double corr = CorrFromSuffStats(s->count, s->sum_x, s->sum_y, s->sum_xx, s->sum_yy, s->sum_xy);
-                if (!std::isfinite(corr)) {
-                    this->SetNullOrThrowException(v, i, "corr_aggregator overflow.");
+                double corr = 0.0;
+                if (!CorrFromStats(s->count, s->ck, s->xMk, s->yMk, corr)) {
+                    v->SetNull(i);
                 } else {
                     v->SetValue(i, static_cast<OutType>(corr));
                 }
@@ -213,14 +207,12 @@ void CorrAggregator<IN_ID, OUT_ID>::ExtractValuesForSpill(std::vector<AggregateS
             vYMk->SetNull(i);
         } else {
             double n = static_cast<double>(s->count);
-            double xAvg = s->sum_x / n;
-            double yAvg = s->sum_y / n;
             vN->SetValue(i, n);
-            vXAvg->SetValue(i, xAvg);
-            vYAvg->SetValue(i, yAvg);
-            vCk->SetValue(i, s->sum_xy - s->sum_x * s->sum_y / n);
-            vXMk->SetValue(i, s->sum_xx - s->sum_x * s->sum_x / n);
-            vYMk->SetValue(i, s->sum_yy - s->sum_y * s->sum_y / n);
+            vXAvg->SetValue(i, s->xAvg);
+            vYAvg->SetValue(i, s->yAvg);
+            vCk->SetValue(i, s->ck);
+            vXMk->SetValue(i, s->xMk);
+            vYMk->SetValue(i, s->yMk);
         }
     }
 }
@@ -229,7 +221,7 @@ template <DataTypeId IN_ID, DataTypeId OUT_ID>
 void CorrAggregator<IN_ID, OUT_ID>::InitState(AggregateState *state) {
     auto *s = CorrPartialState::CastState(state + aggStateOffset);
     s->count = 0;
-    s->sum_x = s->sum_y = s->sum_xx = s->sum_yy = s->sum_xy = 0;
+    s->xAvg = s->yAvg = s->ck = s->xMk = s->yMk = 0;
     s->valueState = AggValueState::EMPTY_VALUE;
 }
 
@@ -248,24 +240,33 @@ void CorrAggregator<IN_ID, OUT_ID>::ProcessSingleInternal(AggregateState *state,
         auto *col2 = curVectorBatch->Get(channels[1]);
         bool col1Const = (col1->GetEncoding() == vec::OMNI_ENCODING_CONST);
         bool col2Const = (col2->GetEncoding() == vec::OMNI_ENCODING_CONST);
-        if (col1Const || col2Const) {
+        bool col1Dict = (col1->GetEncoding() == vec::OMNI_DICTIONARY);
+        bool col2Dict = (col2->GetEncoding() == vec::OMNI_DICTIONARY);
+        if (col1Const || col2Const || col1Dict || col2Dict) {
             InType constVal1{}, constVal2{};
-            InType *p1 = nullptr, *p2 = nullptr;
+            const InType *p1 = nullptr, *p2 = nullptr;
+            const int32_t *ids1 = nullptr, *ids2 = nullptr;
             if (col1Const) {
                 constVal1 = static_cast<vec::ConstVector<InType> *>(col1)->GetConstValue();
+            } else if (col1Dict) {
+                p1 = reinterpret_cast<const InType *>(GetValuesFromDict<IN_ID>(col1));
+                ids1 = GetIdsFromDict<IN_ID>(col1) + rowOffset;
             } else {
-                p1 = reinterpret_cast<InType *>(GetValuesFromVector<IN_ID>(col1)) + rowOffset;
+                p1 = reinterpret_cast<const InType *>(GetValuesFromVector<IN_ID>(col1)) + rowOffset;
             }
             if (col2Const) {
                 constVal2 = static_cast<vec::ConstVector<InType> *>(col2)->GetConstValue();
+            } else if (col2Dict) {
+                p2 = reinterpret_cast<const InType *>(GetValuesFromDict<IN_ID>(col2));
+                ids2 = GetIdsFromDict<IN_ID>(col2) + rowOffset;
             } else {
-                p2 = reinterpret_cast<InType *>(GetValuesFromVector<IN_ID>(col2)) + rowOffset;
+                p2 = reinterpret_cast<const InType *>(GetValuesFromVector<IN_ID>(col2)) + rowOffset;
             }
             for (int32_t i = 0; i < rowCount; i++) {
                 if (nullMap && (*nullMap)[i]) continue;
                 if (col1->IsNull(rowOffset + i) || col2->IsNull(rowOffset + i)) continue;
-                InType v1 = col1Const ? constVal1 : p1[i];
-                InType v2 = col2Const ? constVal2 : p2[i];
+                InType v1 = col1Const ? constVal1 : (col1Dict ? p1[ids1[i]] : p1[i]);
+                InType v2 = col2Const ? constVal2 : (col2Dict ? p2[ids2[i]] : p2[i]);
                 double x, y;
                 if constexpr (std::is_same_v<InType, type::Decimal128>) {
                     x = static_cast<double>(type::Decimal128Wrapper(v1));
@@ -274,14 +275,7 @@ void CorrAggregator<IN_ID, OUT_ID>::ProcessSingleInternal(AggregateState *state,
                     x = static_cast<double>(v1);
                     y = static_cast<double>(v2);
                 }
-                s->count += 1;
-                s->sum_x += x; s->sum_y += y;
-                s->sum_xx += x * x; s->sum_yy += y * y; s->sum_xy += x * y;
-                if (!std::isfinite(s->sum_x) || !std::isfinite(s->sum_y) || !std::isfinite(s->sum_xx) ||
-                    !std::isfinite(s->sum_yy) || !std::isfinite(s->sum_xy)) {
-                    s->valueState = AggValueState::OVERFLOWED;
-                    break;
-                }
+                CorrStableUpdate(s->count, s->xAvg, s->yAvg, s->ck, s->xMk, s->yMk, x, y);
             }
         } else {
             auto *p1 = reinterpret_cast<InType *>(GetValuesFromVector<IN_ID>(col1));
@@ -289,7 +283,7 @@ void CorrAggregator<IN_ID, OUT_ID>::ProcessSingleInternal(AggregateState *state,
             p1 += rowOffset;
             p2 += rowOffset;
             std::shared_ptr<NullsHelper> nm = nullMap ? nullMap : std::make_shared<NullsHelper>(std::make_shared<NullsBuffer>(rowCount));
-            CorrAccumulateRaw<InType, false>(s->count, s->sum_x, s->sum_y, s->sum_xx, s->sum_yy, s->sum_xy, s->valueState, p1, p2, rowCount, *nm);
+            CorrAccumulateRaw<InType, false>(s->count, s->xAvg, s->yAvg, s->ck, s->xMk, s->yMk, s->valueState, p1, p2, rowCount, *nm);
         }
         if (s->count > 0 && s->valueState != AggValueState::OVERFLOWED) {
             s->valueState = AggValueState::NORMAL;
@@ -309,20 +303,15 @@ void CorrAggregator<IN_ID, OUT_ID>::ProcessSingleInternal(AggregateState *state,
             if (n <= 0) continue;
             CorrPartialState other;
             other.count = static_cast<int64_t>(n);
-            other.sum_x = n * vXAvg[i];
-            other.sum_y = n * vYAvg[i];
-            other.sum_xx = vXMk[i] + n * vXAvg[i] * vXAvg[i];
-            other.sum_yy = vYMk[i] + n * vYAvg[i] * vYAvg[i];
-            other.sum_xy = vCk[i] + n * vXAvg[i] * vYAvg[i];
-            if (!std::isfinite(other.sum_x) || !std::isfinite(other.sum_y) || !std::isfinite(other.sum_xx) ||
-                !std::isfinite(other.sum_yy) || !std::isfinite(other.sum_xy)) {
-                other.valueState = AggValueState::OVERFLOWED;
-            } else {
-                other.valueState = AggValueState::NORMAL;
-            }
+            other.xAvg = vXAvg[i];
+            other.yAvg = vYAvg[i];
+            other.ck = vCk[i];
+            other.xMk = vXMk[i];
+            other.yMk = vYMk[i];
+            other.valueState = AggValueState::NORMAL;
             s->Merge(other);
         }
-        if (s->count > 0) {
+        if (s->count > 0 && !s->IsOverFlowed()) {
             s->valueState = AggValueState::NORMAL;
         }
     }
@@ -336,25 +325,34 @@ void CorrAggregator<IN_ID, OUT_ID>::ProcessGroupInternal(std::vector<AggregateSt
         auto *col2 = curVectorBatch->Get(channels[1]);
         bool col1Const = (col1->GetEncoding() == vec::OMNI_ENCODING_CONST);
         bool col2Const = (col2->GetEncoding() == vec::OMNI_ENCODING_CONST);
+        bool col1Dict = (col1->GetEncoding() == vec::OMNI_DICTIONARY);
+        bool col2Dict = (col2->GetEncoding() == vec::OMNI_DICTIONARY);
         InType constVal1{}, constVal2{};
-        InType *p1 = nullptr, *p2 = nullptr;
+        const InType *p1 = nullptr, *p2 = nullptr;
+        const int32_t *ids1 = nullptr, *ids2 = nullptr;
         if (col1Const) {
             constVal1 = static_cast<vec::ConstVector<InType> *>(col1)->GetConstValue();
+        } else if (col1Dict) {
+            p1 = reinterpret_cast<const InType *>(GetValuesFromDict<IN_ID>(col1));
+            ids1 = GetIdsFromDict<IN_ID>(col1) + rowOffset;
         } else {
-            p1 = reinterpret_cast<InType *>(GetValuesFromVector<IN_ID>(col1)) + rowOffset;
+            p1 = reinterpret_cast<const InType *>(GetValuesFromVector<IN_ID>(col1)) + rowOffset;
         }
         if (col2Const) {
             constVal2 = static_cast<vec::ConstVector<InType> *>(col2)->GetConstValue();
+        } else if (col2Dict) {
+            p2 = reinterpret_cast<const InType *>(GetValuesFromDict<IN_ID>(col2));
+            ids2 = GetIdsFromDict<IN_ID>(col2) + rowOffset;
         } else {
-            p2 = reinterpret_cast<InType *>(GetValuesFromVector<IN_ID>(col2)) + rowOffset;
+            p2 = reinterpret_cast<const InType *>(GetValuesFromVector<IN_ID>(col2)) + rowOffset;
         }
         const size_t rowCount = rowStates.size();
         for (size_t i = 0; i < rowCount; i++) {
             if (nullMap && (*nullMap)[i]) continue;
             if (col1->IsNull(rowOffset + i) || col2->IsNull(rowOffset + i)) continue;
             auto *s = CorrPartialState::CastState(rowStates[i] + aggStateOffset);
-            InType v1 = col1Const ? constVal1 : p1[i];
-            InType v2 = col2Const ? constVal2 : p2[i];
+            InType v1 = col1Const ? constVal1 : (col1Dict ? p1[ids1[i]] : p1[i]);
+            InType v2 = col2Const ? constVal2 : (col2Dict ? p2[ids2[i]] : p2[i]);
             double x, y;
             if constexpr (std::is_same_v<InType, type::Decimal128>) {
                 x = static_cast<double>(type::Decimal128Wrapper(v1));
@@ -363,15 +361,8 @@ void CorrAggregator<IN_ID, OUT_ID>::ProcessGroupInternal(std::vector<AggregateSt
                 x = static_cast<double>(v1);
                 y = static_cast<double>(v2);
             }
-            s->count += 1;
-            s->sum_x += x; s->sum_y += y;
-            s->sum_xx += x * x; s->sum_yy += y * y; s->sum_xy += x * y;
-            if (!std::isfinite(s->sum_x) || !std::isfinite(s->sum_y) || !std::isfinite(s->sum_xx) ||
-                !std::isfinite(s->sum_yy) || !std::isfinite(s->sum_xy)) {
-                s->valueState = AggValueState::OVERFLOWED;
-            } else {
-                s->valueState = AggValueState::NORMAL;
-            }
+            CorrStableUpdate(s->count, s->xAvg, s->yAvg, s->ck, s->xMk, s->yMk, x, y);
+            s->valueState = AggValueState::NORMAL;
         }
     } else {
         // Merge: 6 RAW Double columns (Gluten). Spark order: n, xAvg, yAvg, ck, xMk, yMk
@@ -389,20 +380,15 @@ void CorrAggregator<IN_ID, OUT_ID>::ProcessGroupInternal(std::vector<AggregateSt
             if (n <= 0) continue;
             CorrPartialState other;
             other.count = static_cast<int64_t>(n);
-            other.sum_x = n * vXAvg[i];
-            other.sum_y = n * vYAvg[i];
-            other.sum_xx = vXMk[i] + n * vXAvg[i] * vXAvg[i];
-            other.sum_yy = vYMk[i] + n * vYAvg[i] * vYAvg[i];
-            other.sum_xy = vCk[i] + n * vXAvg[i] * vYAvg[i];
-            if (!std::isfinite(other.sum_x) || !std::isfinite(other.sum_y) || !std::isfinite(other.sum_xx) ||
-                !std::isfinite(other.sum_yy) || !std::isfinite(other.sum_xy)) {
-                other.valueState = AggValueState::OVERFLOWED;
-            } else {
-                other.valueState = AggValueState::NORMAL;
-            }
+            other.xAvg = vXAvg[i];
+            other.yAvg = vYAvg[i];
+            other.ck = vCk[i];
+            other.xMk = vXMk[i];
+            other.yMk = vYMk[i];
+            other.valueState = AggValueState::NORMAL;
             auto *s = CorrPartialState::CastState(rowStates[i] + aggStateOffset);
             s->Merge(other);
-            if (s->count > 0) {
+            if (s->count > 0 && !s->IsOverFlowed()) {
                 s->valueState = AggValueState::NORMAL;
             }
         }
@@ -437,17 +423,12 @@ void CorrAggregator<IN_ID, OUT_ID>::ProcessGroupUnspill(std::vector<UnspillRowIn
         auto *vYMk = static_cast<Vector<double> *>(batch->Get(vYMkIdx));
         CorrPartialState other;
         other.count = static_cast<int64_t>(nD);
-        other.sum_x = nD * vX->GetValue(index);
-        other.sum_y = nD * vY->GetValue(index);
-        other.sum_xx = vXMk->GetValue(index) + nD * vX->GetValue(index) * vX->GetValue(index);
-        other.sum_yy = vYMk->GetValue(index) + nD * vY->GetValue(index) * vY->GetValue(index);
-        other.sum_xy = vCk->GetValue(index) + nD * vX->GetValue(index) * vY->GetValue(index);
-        if (!std::isfinite(other.sum_x) || !std::isfinite(other.sum_y) || !std::isfinite(other.sum_xx) ||
-            !std::isfinite(other.sum_yy) || !std::isfinite(other.sum_xy)) {
-            other.valueState = AggValueState::OVERFLOWED;
-        } else {
-            other.valueState = AggValueState::NORMAL;
-        }
+        other.xAvg = vX->GetValue(index);
+        other.yAvg = vY->GetValue(index);
+        other.ck = vCk->GetValue(index);
+        other.xMk = vXMk->GetValue(index);
+        other.yMk = vYMk->GetValue(index);
+        other.valueState = AggValueState::NORMAL;
         auto *s = CorrPartialState::CastState(row.state + aggStateOffset);
         s->Merge(other);
         if (s->count > 0 && !s->IsOverFlowed()) {

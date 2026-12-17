@@ -62,6 +62,7 @@ public:
     static constexpr int32_t PrefixLen = 1;
     static constexpr int32_t BIT_64 = 64;
     static constexpr int32_t BIT_8 = 8;
+    static constexpr int32_t BIT_4 = 4;
     static constexpr int32_t BIT_1 = 1;
     static constexpr int32_t BIT_16 = 16;
     static constexpr int8_t FIX_BIT = 0;
@@ -460,6 +461,8 @@ public:
         if constexpr (std::is_same_v<T, std::string_view>) {
             // for varchar
             return CompactNonNegLen(value.length());
+        } else if constexpr (std::is_same_v<T, float>) {
+            return BIT_4;
         } else if constexpr (std::is_same_v<T, double>) {
             return BIT_8;
         } else if constexpr (std::is_same_v<T, type::Decimal128>) {
@@ -505,6 +508,12 @@ public:
                 std::copy(reinterpret_cast<uint8_t *>(&value), reinterpret_cast<uint8_t *>(&value) + BIT_16,
                     writeBuffer);
                 return writeBuffer + BIT_16;
+            } else if constexpr (std::is_same_v<T, float>) {
+                *writeBuffer = (FIX_BIT | (0x0 << NULL_POS) | BIT_4);
+                ++writeBuffer;
+                std::copy(reinterpret_cast<uint8_t *>(&value), reinterpret_cast<uint8_t *>(&value) + BIT_4,
+                    writeBuffer);
+                return writeBuffer + BIT_4;
             } else if constexpr (std::is_same_v<T, double>) {
                 // fix len for decimal
                 *writeBuffer = (FIX_BIT | (0x0 << NULL_POS) | BIT_8);
