@@ -11,6 +11,7 @@
 #include <limits>
 
 #include "test/util/test_util.h"
+#include "ArrayFloatingTestHelper.h"
 #include "vectorization/registration/Register.h"
 #include "vectorization/ExprEval.h"
 #include "expression/expressions.h"
@@ -1402,4 +1403,10 @@ TEST_F(ArrayIntersectTest, MultipleRowsMixedNulls)
     delete context;
     delete vectorBatch;
     delete result;
+}
+
+TEST_F(ArrayIntersectTest, SignedZeroAndNaN)
+{
+    array_test::Check<float>("array_intersect", {-0.0, 0.0, NAN, -NAN}, {0.0, -NAN}, {0.0, NAN});
+    array_test::Check<double>("array_intersect", {-0.0, 0.0, NAN, -NAN}, {0.0, -NAN}, {0.0, NAN});
 }
