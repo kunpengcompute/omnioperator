@@ -7,6 +7,7 @@
 #define OMNI_RUNTIME_SUM_SPARK_DECIMAL_AGGREGATOR_H
 
 #include "aggregator.h"
+#include "global_decimal_sum.h"
 #include "type/decimal_operations.h"
 #include "type/decimal128.h"
 
@@ -109,6 +110,8 @@ public:
     };
 #pragma pack(pop)
 
+    using GlobalState = GlobalDecimalState<SumSparkDecimalState>;
+
     SumSparkDecimalAggregator(const DataTypes &inputTypes, const DataTypes &outputTypes, std::vector<int32_t> &channels,
         bool inputRaw, bool outputPartial, bool isOverflowAsNull)
         : TypedAggregator(OMNI_AGGREGATION_TYPE_SUM, inputTypes, outputTypes, channels, inputRaw, outputPartial,
@@ -131,6 +134,9 @@ public:
 
     size_t GetStateSize() override
     {
+        if (InDecimalId == OMNI_DECIMAL128 && isGlobalAggregation) {
+            return sizeof(GlobalState);
+        }
         return sizeof(SumSparkDecimalState);
     }
 
@@ -184,6 +190,11 @@ public:
         BaseVector *vector = vectors[0];
         int128_t resultDec = 0;
         bool isOverflow = (sumSparkDecimalState->valueState == AggValueState::OVERFLOWED);
+        if constexpr (InDecimalId == OMNI_DECIMAL128) {
+            if (isGlobalAggregation) {
+                isOverflow |= static_cast<const GlobalState *>(sumSparkDecimalState)->OutsideDecimalRange();
+            }
+        }
         bool isEmpty = (sumSparkDecimalState->valueState == AggValueState::EMPTY_VALUE);
 
         if (outputPartial) {
@@ -315,6 +326,9 @@ public:
         SumSparkDecimalState *sumSparkDecimalState = SumSparkDecimalState::CastState(state + aggStateOffset);
         sumSparkDecimalState->valueState = AggValueState::EMPTY_VALUE;
         sumSparkDecimalState->value = ResultType{};
+        if (InDecimalId == OMNI_DECIMAL128 && isGlobalAggregation) {
+            static_cast<GlobalState *>(sumSparkDecimalState)->wraps = 0;
+        }
     }
 
     // groupState will offset aggStateOffset in initState()
@@ -468,6 +482,35 @@ public:
         const int32_t rowCount, const std::shared_ptr<NullsHelper> nullMap)
     {
         SumSparkDecimalState *sumSparkDecimalState = SumSparkDecimalState::CastState(state);
+        if constexpr (InDecimalId == OMNI_DECIMAL128) {
+            if (isGlobalAggregation) {
+                auto *global = static_cast<GlobalState *>(sumSparkDecimalState);
+                if (global->IsOverFlowed()) {
+                    return;
+                }
+                if (inputRaw) {
+                    if (global->AddRaw(vector, rowOffset, rowCount, nullMap.get()) > 0) {
+                        global->valueState = AggValueState::NORMAL;
+                    }
+                } else {
+                    auto *sums = static_cast<Decimal128 *>(GetValuesFromVector<OMNI_DECIMAL128>(vector)) + rowOffset;
+                    auto *meta = curVectorBatch->Get(channels[1]);
+                    auto *empty = static_cast<bool *>(GetValuesFromVector<OMNI_BOOLEAN>(meta)) + rowOffset;
+                    for (int32_t i = 0; i < rowCount; ++i) {
+                        // An overflow already materialized by a partial stage is irreversible.
+                        if ((nullMap && (*nullMap)[i])) {
+                            global->SetOverFlow();
+                            return;
+                        }
+                        if (!empty[i]) {
+                            global->Merge(sums[i]);
+                            global->valueState = AggValueState::NORMAL;
+                        }
+                    }
+                }
+                return;
+            }
+        }
         if (inputRaw) {
             if (vector->GetEncoding() == vec::OMNI_ENCODING_CONST) {
                 if (nullMap == nullptr) {
