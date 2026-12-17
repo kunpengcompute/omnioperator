@@ -57,7 +57,7 @@ public:
 
     constexpr static inline int32_t Nbytes(int32_t bits)
     {
-        return RoundUp(bits, 8) / 8;
+        return static_cast<int32_t>(RoundUp(static_cast<int64_t>(bits), 8) / 8);
     }
 
     constexpr static inline uint64_t Nwords(int32_t bits)
@@ -108,7 +108,7 @@ public:
         if (begin >= end) {
             return;
         }
-        int32_t firstWord = RoundUp(begin, 64);
+        const auto firstWord = RoundUp(static_cast<int64_t>(begin), 64);
         int32_t lastWord = end & ~63L;
         if (lastWord < firstWord) {
             partialWordFunc(lastWord / 64, LowMask(end - lastWord) & HighMask(firstWord - begin));
@@ -117,7 +117,7 @@ public:
         if (begin != firstWord) {
             partialWordFunc(begin / 64, HighMask(firstWord - begin));
         }
-        for (int32_t i = firstWord; i + 64 <= lastWord; i += 64) {
+        for (auto i = firstWord; i < lastWord; i += 64) {
             fullWordFunc(i / 64);
         }
         if (end != lastWord) {
@@ -131,7 +131,7 @@ public:
         if (begin >= end) {
             return true;
         }
-        int32_t firstWord = RoundUp(begin, 64);
+        const auto firstWord = RoundUp(static_cast<int64_t>(begin), 64);
         int32_t lastWord = end & ~63L;
         if (lastWord < firstWord) {
             return partialWordFunc(lastWord / 64, LowMask(end - lastWord) & HighMask(firstWord - begin));
@@ -141,7 +141,7 @@ public:
                 return false;
             }
         }
-        for (int32_t i = firstWord; i + 64 <= lastWord; i += 64) {
+        for (auto i = firstWord; i < lastWord; i += 64) {
             if (!fullWordFunc(i / 64)) {
                 return false;
             }
@@ -406,7 +406,7 @@ public:
         if (begin >= end) {
             return true;
         }
-        int32_t firstWord = RoundUp(begin, 64);
+        const auto firstWord = RoundUp(static_cast<int64_t>(begin), 64);
         int32_t lastWord = end & ~63L;
         if (lastWord < firstWord) {
             return partialWordFunc(lastWord / 64, LowMask(end - lastWord) & HighMask(firstWord - begin));

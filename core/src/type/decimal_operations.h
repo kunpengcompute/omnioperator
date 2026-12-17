@@ -1275,6 +1275,12 @@ static std::array<int64_t, 19> INT64_TEN_POWERS_TABLE = {
     1000000000000000000L   // 18 / 10^18
 };
 
+static inline uint64_t UnsignedMagnitude(int64_t value)
+{
+    const auto bits = static_cast<uint64_t>(value);
+    return value < 0 ? uint64_t{0} - bits : bits;
+}
+
 static inline int CountLeadingZeros(uint64_t value)
 {
     int bitpos = 0;
@@ -1305,9 +1311,7 @@ static inline int32_t MaxBitsRequiredIncreaseAfterScaling(int32_t scale_by)
 // Returns the maximum possible number of bits required to represent num * 10^scale_by.
 static inline int32_t MaxBitsRequiredAfterScaling(int64_t value, int32_t scale_by)
 {
-    auto value_abs = std::abs(value);
-
-    int32_t num_occupied = 64 - CountLeadingZeros(value_abs);
+    int32_t num_occupied = 64 - CountLeadingZeros(UnsignedMagnitude(value));
     return num_occupied + MaxBitsRequiredIncreaseAfterScaling(scale_by);
 }
 
@@ -1568,7 +1572,8 @@ public:
 
     OpStatus IsOverflow(int32_t precision = 18)
     {
-        if (abs(val) < TenOfScaleMultipliers[precision]) {
+        if (precision >= 0 && precision <= MAX_PRECISION &&
+            UnsignedMagnitude(val) < TenOfScaleMultipliers[precision]) {
             return overflow;
         }
         return OpStatus::OP_OVERFLOW;
@@ -1935,19 +1940,8 @@ public:
     // check if unscaled value is overflow under the representation of Decimal(precision, scale)
     static inline bool IsUnscaledLongOverflow(int64_t unscaled, int32_t precision, int32_t scale)
     {
-        int64_t maxDecimal64 = INT64_TEN_POWERS_TABLE[MAX_DECIMAL64_DIGITS];
-        if (unscaled <= -maxDecimal64 || unscaled >= maxDecimal64) {
-            if (precision <= MAX_DECIMAL64_DIGITS) {
-                return true;
-            }
-            return false;
-        }
-
-        int64_t p = precision <= MAX_DECIMAL64_DIGITS ? INT64_TEN_POWERS_TABLE[precision] : pow(10, precision);
-        if (unscaled <= -p || unscaled >= p) {
-            return true;
-        }
-        return false;
+        return precision < 0 || precision > MAX_PRECISION ||
+            UnsignedMagnitude(unscaled) >= TenOfScaleMultipliers[precision];
     }
 
     static int32_t MaxStringViewSize(int precision, int scale)

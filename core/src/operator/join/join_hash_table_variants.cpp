@@ -929,10 +929,13 @@ bool JoinHashTableVariants<KeyType, RowRefListType>::TryToBuildArrayTable(uint32
     int32_t vecBatchCount = vecBatchesOnePartition.size();
     max = std::numeric_limits<T>::min();
     min = std::numeric_limits<T>::max();
-    int64_t uint32Max = UINT32_MAX;
+    const auto maxDenseSpan = static_cast<__int128>(rangeUpperBound) * ARRAY_THRESHOLD;
     for (int32_t vecBatchIdx = 0; vecBatchIdx < vecBatchCount; ++vecBatchIdx) {
         VectorBatch *vecBatch = vecBatchesOnePartition[vecBatchIdx];
         auto rowCount = static_cast<uint32_t>(vecBatch->GetRowCount());
+        if (rowCount == 0) {
+            continue;
+        }
         auto vector = vecBatch->Get(colIndex);
         if (vector->GetEncoding() == OMNI_ENCODING_CONST) {
             if (!vector->IsNull(0)) {
@@ -957,12 +960,11 @@ bool JoinHashTableVariants<KeyType, RowRefListType>::TryToBuildArrayTable(uint32
                 max = std::max(max, *maxPtr);
                 min = std::min(min, *minPtr);
             }
-            // to prevent max - min overflow
-            if (max > 0 && min < 0 && min + ARRAY_THRESHOLD * rangeUpperBound < max) {
-                return false;
-            }
-            if (max - min > uint32Max) {
-                return false;
+            if (max >= min) {
+                const auto span = static_cast<__int128>(max) - min;
+                if (span > UINT32_MAX || (max > 0 && min < 0 && span > maxDenseSpan)) {
+                    return false;
+                }
             }
         } else {
             return false;
@@ -972,18 +974,17 @@ bool JoinHashTableVariants<KeyType, RowRefListType>::TryToBuildArrayTable(uint32
     if (max < min) { // vecBatchCount might be 0, so max and min stay unchanged.
         return false;
     }
-    if (min < 0 && std::numeric_limits<T>::max() + min < max) {
-        return false;
-    }
-    if (max - min > uint32Max || max - min > ARRAY_THRESHOLD * rangeUpperBound) {
+    const auto span = static_cast<__int128>(max) - min;
+    // Preserve the native key-minus-min index range used by insertion and probing.
+    if (span > std::numeric_limits<T>::max() || span > UINT32_MAX || span > maxDenseSpan) {
         return false;
     }
 
-    rangeUpperBound = max - min + 1;
+    const auto arraySize = static_cast<int64_t>(span + 1);
     if (isNeedNullKeyTable) {
-        EmplaceKeyToArrayTable(min, max, rangeUpperBound, partitionIndex);
+        EmplaceKeyToArrayTable(min, max, arraySize, partitionIndex);
     } else {
-        EmplaceNotNullKeyToArrayTable(min, max, rangeUpperBound, partitionIndex);
+        EmplaceNotNullKeyToArrayTable(min, max, arraySize, partitionIndex);
     }
     return true;
 }
