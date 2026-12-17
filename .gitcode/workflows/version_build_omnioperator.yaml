@@ -15,7 +15,24 @@ on:
       OmniOperator_branch:
         required: true
         type: string
-
+  workflow_dispatch:
+    inputs:
+      OmniOperator_branch:
+        required: true
+        default: 'master'
+        type: string
+      docker_img:
+        required: true
+        default: 'swr.cn-north-4.myhuaweicloud.com/cloud_boostkit/openeuler_22.03_lts_sp3:omnistream_arm_03'
+        type: string
+      module:
+        required: true
+        default: 'openEuler22.03_JDK8'
+        type: string
+      jdk_version:
+        required: true
+        default: '8'
+        type: string
 jobs:
   JOB_Compile:
     name: OmniOperator Build
@@ -26,11 +43,15 @@ jobs:
       id-token: write
     container:
       image: ${{ inputs.docker_img }}
+      options: --user root
     env:
       module: ${{ inputs.module }}
       jdk_version: ${{ inputs.jdk_version }}
       OmniOperator_branch: ${{ inputs.OmniOperator_branch }}
     steps:
+      - name: view branch name
+        run: |-
+          echo "${{ inputs.OmniOperator_branch }}"
       - name: checkout_build_scripts
         uses: checkout
         with:
