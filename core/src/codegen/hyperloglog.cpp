@@ -128,9 +128,20 @@ void SparseHll::serialize(char *output) const
     std::memcpy(output + 6, entries_.data(), n * kEntrySize);
 }
 
+static uint32_t SparseEntryCount(const char *data)
+{
+    return (static_cast<uint32_t>(static_cast<uint8_t>(data[2])) << 24) |
+        (static_cast<uint32_t>(static_cast<uint8_t>(data[3])) << 16) |
+        (static_cast<uint32_t>(static_cast<uint8_t>(data[4])) << 8) | static_cast<uint8_t>(data[5]);
+}
+
 bool SparseHll::canDeserialize(const char *data, int32_t len)
 {
-    return len >= 6 && data[0] == 1;
+    if (data == nullptr || len < 6 || data[0] != 1) {
+        return false;
+    }
+    const auto count = SparseEntryCount(data);
+    return count <= static_cast<uint32_t>(len - 6) / kEntrySize;
 }
 
 int8_t SparseHll::deserializeIndexBitLength(const char *data)
@@ -157,16 +168,11 @@ void SparseHll::mergeWith(const SparseHll &other)
 
 void SparseHll::mergeWith(const char *serialized, int32_t len)
 {
-    if (!canDeserialize(serialized, len) || len < 6) {
+    if (!canDeserialize(serialized, len)) {
         return;
     }
-    int32_t n = (static_cast<uint8_t>(serialized[2]) << 24) | (static_cast<uint8_t>(serialized[3]) << 16) |
-                (static_cast<uint8_t>(serialized[4]) << 8) | static_cast<uint8_t>(serialized[5]);
-    int32_t payload = n * kEntrySize;
-    if (6 + payload > len) {
-        return;
-    }
-    for (int32_t i = 0; i < n; ++i) {
+    const auto count = SparseEntryCount(serialized);
+    for (uint32_t i = 0; i < count; ++i) {
         uint32_t e;
         std::memcpy(&e, serialized + 6 + i * kEntrySize, kEntrySize);
         uint32_t idx = e >> 6;
@@ -229,9 +235,6 @@ DenseHll::DenseHll(const char *serialized, int32_t len)
     }
     indexBitLength_ = static_cast<int8_t>(serialized[1]);
     int32_t m = 1 << indexBitLength_;
-    if (len < 2 + m) {
-        return;
-    }
     registers_.resize(m);
     std::memcpy(registers_.data(), serialized + 2, m);
 }
@@ -299,7 +302,8 @@ void DenseHll::serialize(char *output) const
 
 bool DenseHll::canDeserialize(const char *data, int32_t len)
 {
-    return len >= 2 && data[0] == 2 && data[1] >= 4 && data[1] <= 16;
+    return data != nullptr && len >= 2 && data[0] == 2 && data[1] >= 4 && data[1] <= 16 &&
+        len - 2 >= (1 << data[1]);
 }
 
 int8_t DenseHll::deserializeIndexBitLength(const char *data)
@@ -309,7 +313,7 @@ int8_t DenseHll::deserializeIndexBitLength(const char *data)
 
 void DenseHll::mergeWith(const DenseHll &other)
 {
-    if (registers_.size() != other.registers_.size()) {
+    if (indexBitLength_ != other.indexBitLength_ || registers_.size() != other.registers_.size()) {
         return;
     }
     for (size_t i = 0; i < registers_.size(); ++i) {
@@ -326,11 +330,11 @@ void DenseHll::mergeWith(const char *serialized, int32_t len)
     }
     int8_t p = static_cast<int8_t>(serialized[1]);
     int32_t m = 1 << p;
-    if (len < 2 + m) {
-        return;
-    }
     if (registers_.empty()) {
         initialize(p);
+    }
+    if (p != indexBitLength_ || registers_.size() != static_cast<size_t>(m)) {
+        return;
     }
     for (int32_t i = 0; i < m; ++i) {
         int8_t v = static_cast<int8_t>(serialized[2 + i]);
@@ -375,7 +379,7 @@ int64_t HllAccumulator::cardinality() const
 
 void HllAccumulator::mergeWith(const char *serialized, int32_t len)
 {
-    if (len < 2) {
+    if (serialized == nullptr || len < 2) {
         return;
     }
     if (HllCanDeserializeBoolean(serialized, len)) {
@@ -399,9 +403,12 @@ void HllAccumulator::mergeWith(const char *serialized, int32_t len)
             other.mergeIntoDense(&denseHll_);
         }
     } else if (DenseHll::canDeserialize(serialized, len)) {
+        const auto precision = DenseHll::deserializeIndexBitLength(serialized);
         if (indexBitLength_ < 0) {
-            indexBitLength_ = DenseHll::deserializeIndexBitLength(serialized);
+            indexBitLength_ = precision;
             denseHll_.initialize(indexBitLength_);
+        } else if (indexBitLength_ != precision) {
+            return;
         }
         if (isSparse_) {
             toDense();
