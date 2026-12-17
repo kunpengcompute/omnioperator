@@ -3180,6 +3180,40 @@ TEST(AggregatorTest, sum_spark_decimal_global_cancellation)
     }
 }
 
+TEST(AggregatorTest, avg_spark_decimal_global_cancellation)
+{
+    AverageSparkAggregatorFactory factory;
+    DataTypes inputs(std::vector<DataTypePtr>{Decimal128Type(38, 0)});
+    DataTypes outputs(std::vector<DataTypePtr>{Decimal128Type(38, 4)});
+    std::vector<int32_t> channels{0};
+    auto agg = factory.CreateAggregator(inputs, outputs, channels, true, false, true);
+    ASSERT_NE(agg, nullptr);
+    const auto groupedSize = agg->GetStateSize();
+    agg->SetGlobalAggregation();
+    EXPECT_EQ(agg->GetStateSize(), groupedSize + sizeof(int64_t));
+    for (int sign : {-1, 1}) {
+        auto state = NewAndInitState(agg.get());
+        const auto m = sign * DECIMAL128_MAX_VALUE;
+        VectorBatch batch(5);
+        auto *values = new Vector<Decimal128>(5);
+        batch.Append(values);
+        values->SetValue(0, Decimal128(m));
+        values->SetValue(1, Decimal128(m));
+        values->SetValue(2, Decimal128(-m));
+        values->SetValue(3, Decimal128(-m));
+        values->SetValue(4, Decimal128(sign));
+        Vector<Decimal128> result(2);
+        std::vector<BaseVector *> cols{&result};
+        agg->ProcessGroup(state.get(), &batch, 0, 2);
+        agg->ExtractValues(state.get(), cols, 0);
+        EXPECT_TRUE(result.IsNull(0));
+        agg->ProcessGroup(state.get(), &batch, 2, 3);
+        agg->ExtractValues(state.get(), cols, 1);
+        ASSERT_FALSE(result.IsNull(1));
+        EXPECT_EQ(result.GetValue(1).ToInt128(), sign * 2000);
+    }
+}
+
 TEST(AggregatorTest, try_sum_test)
 {
     int32_t rowCnt=200;
