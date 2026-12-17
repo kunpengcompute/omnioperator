@@ -1,13 +1,14 @@
 /*
  * Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
  * Description: Corr aggregate (Partial: 6 values, Final: 1 double)
- *   Partial state order: count, sum_x, sum_y, sum_xx, sum_yy, sum_xy
+ *   Partial state order: count, xAvg, yAvg, ck, xMk, yMk
  */
 #ifndef OMNI_RUNTIME_CORR_AGGREGATOR_H
 #define OMNI_RUNTIME_CORR_AGGREGATOR_H
 
 #include <cstdint>
 #include <cmath>
+#include <limits>
 #include <type_traits>
 #include "typed_aggregator.h"
 #include "operator/aggregation/container_vector.h"
@@ -58,10 +59,11 @@ VECTORIZE_LOOP FAST_MATH NO_INLINE void CorrAccumulateRaw(int64_t &count, double
 }
 
 // Compute Pearson correlation from Spark's partial statistics (n, ck, xMk, yMk): ck / sqrt(xMk * yMk).
-// Spark only returns NULL when n < 2; zero variance yields NaN (0 / 0), not NULL.
 inline bool CorrFromStats(int64_t n, double ck, double xMk, double yMk, double &out) {
     if (n < 2) return false;
-    out = ck / std::sqrt(xMk * yMk);
+    const double denominator = std::sqrt(xMk * yMk);
+    if (denominator == 0.0) return false;
+    out = ck / denominator;
     return true;
 }
 
@@ -72,6 +74,14 @@ class CorrAggregator : public TypedAggregator {
     using OutVector = typename AggNativeAndVectorType<OUT_ID>::vector;
     using OutType = typename AggNativeAndVectorType<OUT_ID>::type;
     using ResultType = typename AggNativeAndVectorType<OUT_ID>::type;
+
+    void WriteInsufficientPairs(OutVector *out, int32_t row, int64_t count) const {
+        if (count == 1 && this->IsStatisticalAggregate()) {
+            out->SetValue(row, std::numeric_limits<double>::quiet_NaN());
+        } else {
+            out->SetNull(row);
+        }
+    }
 
 #pragma pack(push, 1)
     struct CorrPartialState {
