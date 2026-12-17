@@ -885,7 +885,7 @@ public:
 
     ALWAYS_INLINE void Expand(int32_t needCapacity)
     {
-        CheckRequestedCapacity(needCapacity);
+        this->CheckRequestedCapacity(needCapacity);
         if(needCapacity <= this->size){
             return;
         }
@@ -896,7 +896,7 @@ public:
             return;
         }
 
-        int32_t newCapacity = ExpandedCapacity(this->capacity, needCapacity);
+        int32_t newCapacity = this->ExpandedCapacity(this->capacity, needCapacity);
         int32_t oldSize = this->size;
 
         auto newNullsBuffer = std::make_shared<NullsBuffer>(newCapacity);
