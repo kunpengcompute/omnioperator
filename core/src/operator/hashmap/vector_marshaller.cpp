@@ -10,6 +10,8 @@
 #include "vector/map_vector.h"
 #include "vector/vector.h"
 #include "util/omni_exception.h"
+#include "util/spark_floating_point.h"
+#include "vector/vector_helper.h"
 #include <unordered_map>
 
 static constexpr int32_t BYTE_1 = 1;
@@ -222,6 +224,28 @@ ALWAYS_INLINE VectorComparator SelectComparatorByEncodingAndType(BaseVector *vec
     return nullptr;
 }
 
+template <type::DataTypeId id>
+static void SerializeSparkFixedPartitionKey(BaseVector *vector, int32_t rowIdx,
+    mem::SimpleArenaAllocator &arenaAllocator, StringRef &result);
+
+static VectorSerializer SelectSparkPartitionKeySerializer(BaseVector *vector, DataTypeId typeId)
+{
+    switch (typeId) {
+        case OMNI_FLOAT:
+        case OMNI_DOUBLE:
+        case OMNI_ARRAY:
+        case OMNI_ROW:
+            return GetSparkPartitionKeySerializer(typeId);
+        case OMNI_INTERVAL_MONTHS:
+            return SerializeSparkFixedPartitionKey<OMNI_INTERVAL_MONTHS>;
+        case OMNI_INTERVAL_DAY_TIME:
+            return SerializeSparkFixedPartitionKey<OMNI_INTERVAL_DAY_TIME>;
+        default:
+            return SelectSerializerByEncodingAndType(vector, typeId);
+    }
+}
+
+template <bool sparkPartitionKey = false>
 void ALWAYS_INLINE ArrayVectorSerializer(ArrayVector &arrayVector, int32_t rowIdx, mem::SimpleArenaAllocator
     &arenaAllocator, StringRef &result) {
     int64_t offset = arrayVector.GetOffset(rowIdx);
@@ -237,9 +261,10 @@ void ALWAYS_INLINE ArrayVectorSerializer(ArrayVector &arrayVector, int32_t rowId
     auto elementVec = arrayVector.GetElementVector().get();
     int64_t start = offset;
     int64_t end = offset + size;
-    auto elementTypeId = elementVec->GetTypeId();
+    auto elementTypeId = static_cast<DataTypeId>(elementVec->GetTypeId());
 
-    auto serializer = SelectSerializerByEncodingAndType(elementVec, static_cast<type::DataTypeId>(elementTypeId));
+    auto serializer = sparkPartitionKey ? SelectSparkPartitionKeySerializer(elementVec, elementTypeId) :
+        SelectSerializerByEncodingAndType(elementVec, elementTypeId);
     if (serializer == nullptr) {
         auto message = "Finding serializer for ArrayVector element failed.";
         throw OmniException("HashAgg SERIALIZED FAILED : ", message);
@@ -250,6 +275,7 @@ void ALWAYS_INLINE ArrayVectorSerializer(ArrayVector &arrayVector, int32_t rowId
     }
 }
 
+template <bool sparkPartitionKey = false>
 void ALWAYS_INLINE RowVectorSerializer(RowVector &rowVector, int32_t rowIdx, mem::SimpleArenaAllocator
     &arenaAllocator, StringRef &result) {
     int32_t childCount = rowVector.ChildSize();
@@ -267,7 +293,8 @@ void ALWAYS_INLINE RowVectorSerializer(RowVector &rowVector, int32_t rowIdx, mem
         auto &childVec = rowVector.ChildAt(i);
         auto childTypeId = static_cast<type::DataTypeId>(childVec->GetTypeId());
 
-        auto serializer = SelectSerializerByEncodingAndType(childVec.get(), childTypeId);
+        auto serializer = sparkPartitionKey ? SelectSparkPartitionKeySerializer(childVec.get(), childTypeId) :
+            SelectSerializerByEncodingAndType(childVec.get(), childTypeId);
         if (serializer == nullptr) {
             auto message = "Finding serializer for RowVector field failed, typeId=" + std::to_string(childTypeId);
             throw OmniException("SERIALIZED FAILED : ", message);
@@ -799,6 +826,22 @@ void NullFixedLenTypeSerializer(mem::SimpleArenaAllocator &arenaAllocator, Strin
 }
 
 template <type::DataTypeId id>
+static void SerializeSparkFixedPartitionKey(BaseVector *vector, int32_t rowIdx,
+    mem::SimpleArenaAllocator &arenaAllocator, StringRef &result)
+{
+    if (vector->IsNull(rowIdx)) {
+        NullFixedLenTypeSerializer(arenaAllocator, result);
+        return;
+    }
+    const auto value = vec::VectorHelper::GetFlatValue<id>(vector, rowIdx);
+    if constexpr (id == OMNI_FLOAT || id == OMNI_DOUBLE) {
+        FixedLenTypeSerializer(NormalizeSparkFloatingPoint(value), arenaAllocator, result);
+    } else {
+        FixedLenTypeSerializer(value, arenaAllocator, result);
+    }
+}
+
+template <type::DataTypeId id, bool sparkPartitionKey = false>
 void SerializeValueIntoArena(BaseVector *baseVector, int32_t rowIdx, mem::SimpleArenaAllocator &arenaAllocator,
                              StringRef &result)
 {
@@ -819,11 +862,11 @@ void SerializeValueIntoArena(BaseVector *baseVector, int32_t rowIdx, mem::Simple
             Decimal128Serializer(value, arenaAllocator, result);
         } else if constexpr (std::is_same_v<RawDataType, ArrayType>) {
             auto *arrayVector = dynamic_cast<ArrayVector *>(baseVector);
-            ArrayVectorSerializer(*arrayVector, rowIdx, arenaAllocator, result);
+            ArrayVectorSerializer<sparkPartitionKey>(*arrayVector, rowIdx, arenaAllocator, result);
         } else if constexpr (std::is_same_v<RawDataType, RowType>) {
             // OMNI_ROW - Struct type
             auto *rowVector = dynamic_cast<RowVector *>(baseVector);
-            RowVectorSerializer(*rowVector, rowIdx, arenaAllocator, result);
+            RowVectorSerializer<sparkPartitionKey>(*rowVector, rowIdx, arenaAllocator, result);
         } else {
             auto value = rawVector->GetValue(rowIdx);
             FixedLenTypeSerializer<RawDataType>(value, arenaAllocator, result);
@@ -841,6 +884,22 @@ void SerializeValueIntoArena(BaseVector *baseVector, int32_t rowIdx, mem::Simple
         } else {
             NullFixedLenTypeSerializer(arenaAllocator, result);
         }
+    }
+}
+
+VectorSerializer GetSparkPartitionKeySerializer(DataTypeId typeId)
+{
+    switch (typeId) {
+        case OMNI_FLOAT:
+            return SerializeSparkFixedPartitionKey<OMNI_FLOAT>;
+        case OMNI_DOUBLE:
+            return SerializeSparkFixedPartitionKey<OMNI_DOUBLE>;
+        case OMNI_ARRAY:
+            return SerializeValueIntoArena<OMNI_ARRAY, true>;
+        case OMNI_ROW:
+            return SerializeValueIntoArena<OMNI_ROW, true>;
+        default:
+            return vectorSerializerCenter[typeId];
     }
 }
 

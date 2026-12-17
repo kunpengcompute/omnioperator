@@ -6,9 +6,13 @@
 #include "window_group_limit.h"
 #include "operator/util/operator_util.h"
 #include "type/data_type.h"
+#include "util/spark_floating_point.h"
 #include "vector/array_vector.h"
 #include "vector/row_vector.h"
 #include "vector/vector_helper.h"
+
+#include <algorithm>
+#include <cmath>
 
 using namespace omniruntime::op;
 using namespace omniruntime::type;
@@ -79,6 +83,9 @@ template <type::DataTypeId typeId>
 void SetPartitionValueFromFlat(vec::BaseVector *inputVec, int32_t inputPos, vec::BaseVector *outputVec,
     int32_t outputPos)
 {
+    if (inputVec->GetEncoding() == OMNI_ENCODING_CONST && inputVec->GetSize() <= 1) {
+        inputPos = 0;
+    }
     if (inputVec->IsNull(inputPos)) {
         if constexpr (typeId == OMNI_VARCHAR || typeId == OMNI_CHAR || typeId == OMNI_VARBINARY) {
             static_cast<VarcharVector *>(outputVec)->SetNull(outputPos);
@@ -89,13 +96,10 @@ void SetPartitionValueFromFlat(vec::BaseVector *inputVec, int32_t inputPos, vec:
     }
 
     using RawDataType = typename NativeAndVectorType<typeId>::type;
+    auto value = VectorHelper::GetFlatValue<typeId>(inputVec, inputPos);
     if constexpr (typeId == OMNI_VARCHAR || typeId == OMNI_CHAR || typeId == OMNI_VARBINARY) {
-        auto outputVarcharVec = static_cast<VarcharVector *>(outputVec);
-        auto inputVarcharVec = static_cast<VarcharVector *>(inputVec);
-        auto value = inputVarcharVec->GetValue(inputPos);
-        outputVarcharVec->SetValue(outputPos, value);
+        static_cast<VarcharVector *>(outputVec)->SetValue(outputPos, value);
     } else {
-        auto value = static_cast<Vector<RawDataType> *>(inputVec)->GetValue(inputPos);
         static_cast<Vector<RawDataType> *>(outputVec)->SetValue(outputPos, value);
     }
 }
@@ -262,6 +266,14 @@ static int32_t CompareValueFromDictionary(BaseVector *leftVec, int32_t leftPos, 
         auto rightValue = static_cast<Vector<RawDataType> *>(rightVec)->GetValue(rightPos);
         return leftValue > rightValue ? 1 : leftValue < rightValue ? -1 : 0;
     }
+}
+
+template <DataTypeId typeId>
+static int32_t CompareDenseRankFloatingPoint(BaseVector *leftVec, int32_t leftPos, BaseVector *rightVec,
+    int32_t rightPos)
+{
+    return CompareSparkFloatingPoint(VectorHelper::GetFlatValue<typeId>(leftVec, leftPos),
+        VectorHelper::GetFlatValue<typeId>(rightVec, rightPos));
 }
 
 static std::vector<GetValueFunc> getValueFromFlatFuncs = {
@@ -611,7 +623,7 @@ WindowGroupLimitOperator::WindowGroupLimitOperator(const type::DataTypes &source
     serializers.resize(partitionColNum);
 
     auto inputColNum = sourceTypes.GetSize();
-    equalFuncs.resize(inputColNum);
+    equalFuncs.resize(sortColNum);
     createVectorFuncs.resize(inputColNum);
     setOutputValueFuncs.resize(inputColNum);
     for (int32_t i = 0; i < inputColNum; i++) {
@@ -675,12 +687,11 @@ void WindowGroupLimitOperator::Prepare(BaseVector **inputVectors)
 {
     auto sourceTypeIds = sourceTypes.GetIds();
     for (int32_t i = 0; i < partitionColNum; ++i) {
-        auto partitionCol = partitionCols[i];
-        auto curTypeId = sourceTypeIds[partitionCol];
-        serializers[i] = vectorSerializerCenter[curTypeId];
+        auto curTypeId = sourceTypes.GetType(partitionCols[i])->GetId();
+        serializers[i] = GetSparkPartitionKeySerializer(curTypeId);
     }
 
-    useOptimizedPath = (sortColNum == 1);
+    useOptimizedPath = (sortColNum == 1 && funcName != "dense_rank");
     if (useOptimizedPath) {
         auto sortCol = sortCols[0];
         auto curTypeId = sourceTypeIds[sortCol];
@@ -717,6 +728,13 @@ void WindowGroupLimitOperator::Prepare(BaseVector **inputVectors)
         }
         sortCompareFuncs[i] = compareFromFlatFuncs[curTypeId];
         equalFuncs[i] = equalFromFlatFuncs[curTypeId];
+        if (funcName == "dense_rank") {
+            if (curTypeId == OMNI_FLOAT) {
+                sortCompareFuncs[i] = CompareDenseRankFloatingPoint<OMNI_FLOAT>;
+            } else if (curTypeId == OMNI_DOUBLE) {
+                sortCompareFuncs[i] = CompareDenseRankFloatingPoint<OMNI_DOUBLE>;
+            }
+        }
     }
 }
 
@@ -727,6 +745,7 @@ void WindowGroupLimitOperator::InsertNewPartition(StringRef &key, VectorBatch *i
     value->rowIndexes[0] = inputRowIdx;
     value->nextIndex = 1;
     partitionedMap[key] = value;
+    partitionOrder.push_back(value);
 }
 
 void WindowGroupLimitOperator::InsertNewValueOptimize(LimitPartitionValue &value, vec::VectorBatch *inputVecBatch,
@@ -912,6 +931,31 @@ void WindowGroupLimitOperator::UpdatePartitionValueRowNumber(LimitPartitionValue
     rowIndexes[insertPos] = inputRowIdx;
 }
 
+void WindowGroupLimitOperator::UpdatePartitionValueDenseRank(LimitPartitionValue &value, VectorBatch *inputVecBatch,
+    BaseVector **sortVectors, int32_t inputRowIdx)
+{
+    auto &groups = value.denseRankGroups;
+    auto compare = [&](const auto &group) {
+        const auto &first = group.front();
+        return CompareForSortCols(sortVectors, inputRowIdx, first.batch, first.index);
+    };
+    auto position = std::partition_point(groups.begin(), groups.end(),
+        [&](const auto &group) { return compare(group) > 0; });
+    if (position != groups.end() && compare(*position) == 0) {
+        position->push_back({inputVecBatch, inputRowIdx});
+    } else {
+        if (position == groups.end() && groups.size() == static_cast<size_t>(n)) {
+            return;
+        }
+        groups.insert(position, std::vector<WindowGroupLimitRow>{{inputVecBatch, inputRowIdx}});
+        if (groups.size() > static_cast<size_t>(n)) {
+            value.denseRankRowCount -= static_cast<int64_t>(groups.back().size());
+            groups.pop_back();
+        }
+    }
+    ++value.denseRankRowCount;
+}
+
 int32_t WindowGroupLimitOperator::AddInput(omniruntime::vec::VectorBatch *inputVecBatch)
 {
     if (inputVecBatch->GetRowCount() <= 0) {
@@ -930,7 +974,17 @@ int32_t WindowGroupLimitOperator::AddInput(omniruntime::vec::VectorBatch *inputV
         if (inputVector->GetEncoding() == OMNI_DICTIONARY) {
             inputVectors[i] = VectorHelper::DecodeDictionaryVector(inputVector);
             delete inputVector;
-            inputVector = nullptr;
+        } else if (inputVector->GetEncoding() == OMNI_ENCODING_CONST &&
+            (std::find(partitionCols.begin(), partitionCols.end(), i) != partitionCols.end() ||
+             std::find(sortCols.begin(), sortCols.end(), i) != sortCols.end())) {
+            // Key serializers and comparators require flat vectors. Keep payload columns encoded.
+            const auto rows = inputVecBatch->GetRowCount();
+            std::unique_ptr<BaseVector> flat(VectorHelper::CreateFlatVector(inputVector->GetTypeId(), rows));
+            for (int32_t row = 0; row < rows; ++row) {
+                setOutputValueFuncs[i](inputVector, row, flat.get(), row);
+            }
+            std::replace(inputVectors, inputVectors + inputColNum, inputVector, flat.release());
+            delete inputVector;
         }
     }
     Prepare(inputVectors);
@@ -947,7 +1001,19 @@ int32_t WindowGroupLimitOperator::AddInput(omniruntime::vec::VectorBatch *inputV
     auto &arenaAllocator = *(executionContext->GetArena());
     auto inputRowCount = inputVecBatch->GetRowCount();
 
-    if (funcName == "rank" && useOptimizedPath) {
+    if (funcName == "dense_rank") {
+        for (int32_t rowIdx = 0; rowIdx < inputRowCount; rowIdx++) {
+            auto key = GenerateWindowPartitionKey(partitionVectors, partitionColNum, rowIdx, arenaAllocator);
+            auto [keyPos, inserted] = partitionedMap.try_emplace(key, nullptr);
+            if (inserted) {
+                keyPos->second = new LimitPartitionValue(0);
+                partitionOrder.push_back(keyPos->second);
+            } else {
+                arenaAllocator.RollBackContinualMem();
+            }
+            UpdatePartitionValueDenseRank(*keyPos->second, inputVecBatch, sortVectors, rowIdx);
+        }
+    } else if (funcName == "rank" && useOptimizedPath) {
         for (int32_t rowIdx = 0; rowIdx < inputRowCount; rowIdx++) {
             type::StringRef key = GenerateWindowPartitionKey(partitionVectors, partitionColNum, rowIdx, arenaAllocator);
             auto keyPos = partitionedMap.find(key);
@@ -1013,8 +1079,6 @@ int32_t WindowGroupLimitOperator::AddInput(omniruntime::vec::VectorBatch *inputV
         }
     }
 
-    currentIter = partitionedMap.begin();
-
     return 0;
 }
 
@@ -1024,58 +1088,51 @@ int32_t WindowGroupLimitOperator::GetOutput(omniruntime::vec::VectorBatch **outp
         SetStatus(OMNI_STATUS_NORMAL);
         return 0;
     }
+    const bool denseRank = funcName == "dense_rank";
     int32_t outputRowCount = 0;
-    std::unordered_map<type::StringRef, LimitPartitionValue *, WindowGroupLimitPartitionHash>::iterator mapPos;
-    auto mapEnd = partitionedMap.end();
-    for (mapPos = currentIter; mapPos != mapEnd; ++mapPos) {
-        auto value = mapPos->second;
-        auto rowsToAdd = value->nextIndex;
-        if (outputRowCount + rowsToAdd > maxRowCount) {
-            break;
-        }
-        outputRowCount += rowsToAdd;
+    int64_t offset = currentRow;
+    for (size_t partition = currentPartition;
+         partition < partitionOrder.size() && outputRowCount < maxRowCount; ++partition) {
+        const auto remaining = partitionOrder[partition]->RowCount(denseRank) - offset;
+        outputRowCount += static_cast<int32_t>(std::min<int64_t>(remaining, maxRowCount - outputRowCount));
+        offset = 0;
     }
     if (outputRowCount == 0) {
         SetStatus(OMNI_STATUS_FINISHED);
         return 0;
     }
 
-    std::unordered_map<type::StringRef, LimitPartitionValue *, WindowGroupLimitPartitionHash>::iterator end;
-    if (mapPos == mapEnd) {
-        end = mapEnd;
-        SetStatus(OMNI_STATUS_FINISHED);
-    } else {
-        end = mapPos++;
-    }
-
-    auto outputColNum = sourceTypes.GetSize();
+    const auto outputColNum = sourceTypes.GetSize();
     auto result = std::make_unique<VectorBatch>(outputRowCount);
-
-    int32_t resultRowIdx = 0;
     VectorHelper::AppendVectors(result.get(), sourceTypes, outputRowCount);
     auto resultVectors = result->GetVectors();
-    bool stopOutput = false;
-    for (auto iter = currentIter; iter != end && !stopOutput; ++iter) {
-        auto mapValue = iter->second;
-        auto vecBatches = mapValue->vecBatches;
-        auto rowIndexes = mapValue->rowIndexes;
-        auto vecBatchSize = mapValue->nextIndex;
-        for (int32_t i = 0; i < vecBatchSize; i++) {
-            if (resultRowIdx >= maxRowCount) {
-                stopOutput = true;
-                break;
+    for (int32_t outputRow = 0; outputRow < outputRowCount; ++outputRow) {
+        const auto &value = *partitionOrder[currentPartition];
+        WindowGroupLimitRow row;
+        if (denseRank) {
+            const auto &group = value.denseRankGroups[currentDenseRankGroup];
+            row = group[currentDenseRankGroupRow++];
+            if (currentDenseRankGroupRow == group.size()) {
+                ++currentDenseRankGroup;
+                currentDenseRankGroupRow = 0;
             }
-            auto vecBatch = vecBatches[i];
-            auto rowIndex = rowIndexes[i];
-            for (int32_t j = 0; j < outputColNum; j++) {
-                setOutputValueFuncs[j](vecBatch->Get(j), rowIndex, resultVectors[j], resultRowIdx);
-            }
-            resultRowIdx++;
+        } else {
+            row = {value.vecBatches[currentRow], value.rowIndexes[currentRow]};
         }
+        for (int32_t col = 0; col < outputColNum; ++col) {
+            setOutputValueFuncs[col](row.batch->Get(col), row.index, resultVectors[col], outputRow);
+        }
+        if (++currentRow == value.RowCount(denseRank)) {
+            ++currentPartition;
+            currentRow = 0;
+            currentDenseRankGroup = 0;
+        }
+    }
+    if (currentPartition == partitionOrder.size()) {
+        SetStatus(OMNI_STATUS_FINISHED);
     }
     UpdateGetOutputInfo(outputRowCount);
     *outputVecBatch = result.release();
-    currentIter = end;
     return 0;
 }
 

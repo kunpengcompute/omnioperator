@@ -6,6 +6,7 @@
 #include <memory>
 #include "vector/vector.h"
 #include "util/operator_util.h"
+#include "util/spark_floating_point.h"
 
 using namespace omniruntime::vec;
 using namespace omniruntime::type;
@@ -51,65 +52,22 @@ static ALWAYS_INLINE bool ValueEqualsValueIgnoreNulls(omniruntime::vec::BaseVect
     T rightValue;
     if (leftVector->GetEncoding() == OMNI_DICTIONARY) {
         leftValue = static_cast<DictionaryVector *>(leftVector)->GetValue(leftIndex);
+    } else if (leftVector->GetEncoding() == OMNI_ENCODING_CONST) {
+        leftValue = static_cast<ConstVector<T> *>(leftVector)->GetConstValue();
     } else {
         leftValue = static_cast<FlatVector *>(leftVector)->GetValue(leftIndex);
     }
     if (rightVector->GetEncoding() == OMNI_DICTIONARY) {
         rightValue = static_cast<DictionaryVector *>(rightVector)->GetValue(rightIndex);
+    } else if (rightVector->GetEncoding() == OMNI_ENCODING_CONST) {
+        rightValue = static_cast<ConstVector<T> *>(rightVector)->GetConstValue();
     } else {
         rightValue = static_cast<FlatVector *>(rightVector)->GetValue(rightIndex);
+    }
+    if constexpr (std::is_floating_point_v<T>) {
+        return CompareSparkFloatingPoint(leftValue, rightValue) == 0;
     }
     return leftValue == rightValue;
-}
-
-static ALWAYS_INLINE bool DoubleValueEqualsValueIgnoreNulls(omniruntime::vec::BaseVector *leftVector,
-    uint32_t leftIndex, omniruntime::vec::BaseVector *rightVector, uint32_t rightIndex)
-{
-    using DictionaryVector = Vector<DictionaryContainer<double>>;
-    using FlatVector = Vector<double>;
-    double leftValue;
-    double rightValue;
-    if (leftVector->GetEncoding() == OMNI_DICTIONARY) {
-        leftValue = static_cast<DictionaryVector *>(leftVector)->GetValue(leftIndex);
-    } else {
-        leftValue = static_cast<FlatVector *>(leftVector)->GetValue(leftIndex);
-    }
-    if (rightVector->GetEncoding() == OMNI_DICTIONARY) {
-        rightValue = static_cast<DictionaryVector *>(rightVector)->GetValue(rightIndex);
-    } else {
-        rightValue = static_cast<FlatVector *>(rightVector)->GetValue(rightIndex);
-    }
-
-    if (std::abs(leftValue - rightValue) < __DBL_EPSILON__) {
-        return true;
-    } else {
-        return false;
-    }
-}
-
-static ALWAYS_INLINE bool FloatValueEqualsValueIgnoreNulls(omniruntime::vec::BaseVector *leftVector,
-    uint32_t leftIndex, omniruntime::vec::BaseVector *rightVector, uint32_t rightIndex)
-{
-    using DictionaryVector = Vector<DictionaryContainer<float>>;
-    using FlatVector = Vector<float>;
-    float leftValue;
-    float rightValue;
-    if (leftVector->GetEncoding() == OMNI_DICTIONARY) {
-        leftValue = static_cast<DictionaryVector *>(leftVector)->GetValue(leftIndex);
-    } else {
-        leftValue = static_cast<FlatVector *>(leftVector)->GetValue(leftIndex);
-    }
-    if (rightVector->GetEncoding() == OMNI_DICTIONARY) {
-        rightValue = static_cast<DictionaryVector *>(rightVector)->GetValue(rightIndex);
-    } else {
-        rightValue = static_cast<FlatVector *>(rightVector)->GetValue(rightIndex);
-    }
-
-    if (std::abs(leftValue - rightValue) < __FLT_EPSILON__) {
-        return true;
-    } else {
-        return false;
-    }
 }
 
 static ALWAYS_INLINE bool VarcharValueEqualsValueIgnoreNulls(omniruntime::vec::BaseVector *leftVector,
@@ -157,9 +115,9 @@ bool ValueEqualsValueIgnoreNulls(int32_t dataType, BaseVector *leftVector, uint3
         case OMNI_DECIMAL64:
             return ValueEqualsValueIgnoreNulls<int64_t>(leftVector, leftRowIndex, rightVector, rightRowIndex);
         case OMNI_FLOAT:
-            return FloatValueEqualsValueIgnoreNulls(leftVector, leftRowIndex, rightVector, rightRowIndex);
+            return ValueEqualsValueIgnoreNulls<float>(leftVector, leftRowIndex, rightVector, rightRowIndex);
         case OMNI_DOUBLE:
-            return DoubleValueEqualsValueIgnoreNulls(leftVector, leftRowIndex, rightVector, rightRowIndex);
+            return ValueEqualsValueIgnoreNulls<double>(leftVector, leftRowIndex, rightVector, rightRowIndex);
         case OMNI_BOOLEAN:
             return ValueEqualsValueIgnoreNulls<bool>(leftVector, leftRowIndex, rightVector, rightRowIndex);
         case OMNI_VARCHAR:

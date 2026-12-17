@@ -3,19 +3,123 @@
  */
 
 #include "gtest/gtest.h"
+#include "operator/util/operator_util.h"
 #include "operator/window/window_group_limit_expr.h"
 #include "vector/vector_helper.h"
 #include "util/test_util.h"
+
+#include <limits>
 
 using namespace omniruntime::vec;
 using namespace omniruntime::op;
 using namespace omniruntime::expressions;
 using namespace std;
-using namespace TestUtil;
+using namespace omniruntime::TestUtil;
 
 using VarcharVector = Vector<LargeStringContainer<std::string_view>>;
 
 namespace WindowGroupLimitWithExprTest {
+static bool RowsEqual(VectorBatch *actual, int32_t actualRow, VectorBatch *expected, int32_t expectedRow)
+{
+    for (int32_t column = 0; column < actual->GetVectorCount(); ++column) {
+        auto *actualVector = actual->Get(column);
+        auto *expectedVector = expected->Get(column);
+        const auto type = expectedVector->GetTypeId();
+        if (actualVector->GetTypeId() != type ||
+            OperatorUtil::CompareStructFieldAt(actualVector, actualRow, expectedVector, expectedRow, type) !=
+                OperatorUtil::COMPARE_STATUS_EQUAL) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static testing::AssertionResult RowsMatchIgnoreOrder(VectorBatch *actual, VectorBatch *expected)
+{
+    const auto rowCount = expected->GetRowCount();
+    if (actual == nullptr || actual->GetRowCount() != rowCount ||
+        actual->GetVectorCount() != expected->GetVectorCount()) {
+        return testing::AssertionFailure() << "Unexpected output batch shape";
+    }
+
+    std::vector<bool> matched(rowCount);
+    for (int32_t actualRow = 0; actualRow < rowCount; ++actualRow) {
+        int32_t expectedRow = 0;
+        while (expectedRow < rowCount &&
+            (matched[expectedRow] || !RowsEqual(actual, actualRow, expected, expectedRow))) {
+            ++expectedRow;
+        }
+        if (expectedRow == rowCount) {
+            return testing::AssertionFailure() << "No unmatched expected row for output row " << actualRow;
+        }
+        matched[expectedRow] = true;
+    }
+    return testing::AssertionSuccess();
+}
+
+TEST(WindowGroupLimitWithExprOperatorTest, DenseRankKeepsTiesAcrossInputAndOutputBatches)
+{
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    // A wide declared payload makes the output batch limit two rows.
+    DataTypes inputTypes({LongType(), LongType(), DoubleType(), LongType()});
+    DataTypes types({LongType(), LongType(), DoubleType(), LongType(),
+        VarcharType(512 * 1024), LongType(), LongType()});
+    WindowGroupLimitOperatorFactory factory(types, 2, "dense_rank", {0, 6}, {2, 3}, {0, 1}, {0, 1});
+    auto appendConstants = [](VectorBatch *batch) {
+        using namespace omniruntime::type;
+        batch->Append(new ConstVector<std::string_view>("payload", OMNI_VARCHAR));
+        ConstVector<int64_t> number(42, OMNI_LONG, batch->GetRowCount());
+        number.SetNull(2);
+        batch->Append(VectorHelper::SliceVector(&number, 0, batch->GetRowCount()));
+        batch->Append(new ConstVector<int64_t>(7, OMNI_LONG));
+    };
+    using WindowOperator = omniruntime::op::Operator;
+    std::unique_ptr<WindowOperator, decltype(&WindowOperator::DeleteOperator)> op(factory.CreateOperator(),
+        WindowOperator::DeleteOperator);
+
+    int64_t group1[] = {0, 1, 0, 0, 1};
+    int64_t id1[] = {0, 1, 2, 3, 4};
+    double score1[] = {8, 6, 9, 8, 6};
+    int64_t secondary1[] = {1, 1, 0, 1, 1};
+    auto first = CreateVectorBatch(inputTypes, 5, group1, id1, score1, secondary1);
+    appendConstants(first);
+    first->Get(3)->SetNull(2);
+    op->AddInput(first);
+
+    int64_t group2[] = {0, 0, 0, 1, 0, 0, 1, 0, 0};
+    int64_t id2[] = {5, 6, 7, 8, 9, 10, 11, 12, 13};
+    double score2[] = {9, nan, 9, 6, 9, 8, 0, nan, nan};
+    int64_t secondary2[] = {1, 0, 0, 1, 0, 1, 1, 0, 0};
+    auto second = CreateVectorBatch(inputTypes, 9, group2, id2, score2, secondary2);
+    appendConstants(second);
+    for (auto i : {1, 2, 4, 7, 8}) {
+        second->Get(3)->SetNull(i);
+    }
+    second->Get(2)->SetNull(6);
+    op->AddInput(second);
+    op->setNoMoreInput(true);
+
+    std::vector<int64_t> ids;
+    while (!op->isFinished()) {
+        VectorBatch *output = nullptr;
+        op->GetOutput(&output);
+        ASSERT_NE(output, nullptr);
+        EXPECT_LE(output->GetRowCount(), 2);
+        auto idVector = static_cast<Vector<int64_t> *>(output->Get(1));
+        for (int32_t i = 0; i < output->GetRowCount(); ++i) {
+            ids.push_back(idVector->GetValue(i));
+            EXPECT_EQ(static_cast<VarcharVector *>(output->Get(4))->GetValue(i), "payload");
+            EXPECT_EQ(output->Get(5)->IsNull(i), ids.back() == 2 || ids.back() == 7);
+            if (!output->Get(5)->IsNull(i)) {
+                EXPECT_EQ(static_cast<Vector<int64_t> *>(output->Get(5))->GetValue(i), 42);
+            }
+            EXPECT_EQ(static_cast<Vector<int64_t> *>(output->Get(6))->GetValue(i), 7);
+        }
+        VectorHelper::FreeVecBatch(output);
+    }
+    EXPECT_EQ(ids, (std::vector<int64_t>{6, 12, 13, 2, 7, 9, 1, 4, 8, 11}));
+}
+
 // rank + Desc + NullLast
 TEST(WindowGroupLimitWithExprOperatorTest, TestRankDescNullLast)
 {
@@ -663,7 +767,7 @@ TEST(WindowGroupLimitWithExprOperatorTest, TestRowNumberPartitionByArrayFloat)
     expArrayCol->SetSize(3, 1);
     expectBatch->Append(expArrayCol);
 
-    EXPECT_TRUE(VecBatchMatchIgnoreOrder(outputVecBatch, expectBatch));
+    EXPECT_TRUE(RowsMatchIgnoreOrder(outputVecBatch, expectBatch));
 
     Expr::DeleteExprs(partitionKeys);
     Expr::DeleteExprs(sortKeys);
@@ -770,7 +874,7 @@ TEST(WindowGroupLimitWithExprOperatorTest, TestRowNumberSortByArrayFloat)
     }
     expectBatch->Append(expArrayCol);
 
-    EXPECT_TRUE(VecBatchMatchIgnoreOrder(outputVecBatch, expectBatch));
+    EXPECT_TRUE(RowsMatchIgnoreOrder(outputVecBatch, expectBatch));
 
     Expr::DeleteExprs(partitionKeys);
     Expr::DeleteExprs(sortKeys);
@@ -869,7 +973,7 @@ TEST(WindowGroupLimitWithExprOperatorTest, TestRowNumberPartitionByArrayVarchar)
     auto *expArrayCol = CreateVarcharArrayVector(expArrays, expFlatStrings);
     expectBatch->Append(expArrayCol);
 
-    EXPECT_TRUE(VecBatchMatchIgnoreOrder(outputVecBatch, expectBatch));
+    EXPECT_TRUE(RowsMatchIgnoreOrder(outputVecBatch, expectBatch));
 
     Expr::DeleteExprs(partitionKeys);
     Expr::DeleteExprs(sortKeys);
@@ -937,7 +1041,7 @@ TEST(WindowGroupLimitWithExprOperatorTest, TestRowNumberSortByArrayVarchar)
     auto *expArrayCol = CreateVarcharArrayVector(expArrays, expFlatStrings);
     expectBatch->Append(expArrayCol);
 
-    EXPECT_TRUE(VecBatchMatchIgnoreOrder(outputVecBatch, expectBatch));
+    EXPECT_TRUE(RowsMatchIgnoreOrder(outputVecBatch, expectBatch));
 
     Expr::DeleteExprs(partitionKeys);
     Expr::DeleteExprs(sortKeys);
@@ -1096,7 +1200,7 @@ TEST(WindowGroupLimitWithExprOperatorTest, TestRowNumberPartitionByArrayVarcharC
     expectBatch->Append(expCol5);
 
     // Ten partitions; partition order is undefined (unordered_map), so use IgnoreOrder.
-    EXPECT_TRUE(VecBatchMatchIgnoreOrder(outputVecBatch, expectBatch));
+    EXPECT_TRUE(RowsMatchIgnoreOrder(outputVecBatch, expectBatch));
 
     Expr::DeleteExprs(partitionKeys);
     Expr::DeleteExprs(sortKeys);
@@ -1249,7 +1353,7 @@ TEST(WindowGroupLimitWithExprOperatorTest, TestRowNumberSortByArrayVarcharCase3)
     expectBatch->Append(expCol5);
 
     // Multiple partitions; partition order is undefined (unordered_map), so use IgnoreOrder.
-    EXPECT_TRUE(VecBatchMatchIgnoreOrder(outputVecBatch, expectBatch));
+    EXPECT_TRUE(RowsMatchIgnoreOrder(outputVecBatch, expectBatch));
 
     Expr::DeleteExprs(partitionKeys);
     Expr::DeleteExprs(sortKeys);
@@ -1411,9 +1515,9 @@ TEST(WindowGroupLimitWithExprOperatorTest, TestRowNumberPartitionByNestedStruct)
     constexpr int32_t expectedDataSize = 4;
 
     // Expected sort keys for top 2 from each partition
-    int64_t expSortKeys[expectedDataSize] = {100, 200, 150, 300};
+    int64_t expSortKeys[expectedDataSize] = {150, 300, 100, 200};
 
-    // Expected struct values: first 2 are Alice's struct (identical), last 2 are Bob's struct (identical)
+    // The first two expected rows belong to Bob and the last two to Alice.
     std::vector<std::string> expNames = {"Bob", "Bob", "Alice", "Alice"};
     std::vector<std::vector<int32_t>> expScoresList = {
         {70, 75}, {70, 75}, {85, 90}, {85, 90}
@@ -1433,7 +1537,7 @@ TEST(WindowGroupLimitWithExprOperatorTest, TestRowNumberPartitionByNestedStruct)
     expectBatch->Append(expStructCol);
 
     // Use IgnoreOrder since partition order is undefined
-    EXPECT_TRUE(VecBatchMatchIgnoreOrder(outputVecBatch, expectBatch));
+    EXPECT_TRUE(RowsMatchIgnoreOrder(outputVecBatch, expectBatch));
 
     Expr::DeleteExprs(partitionKeys);
     Expr::DeleteExprs(sortKeyExprs);

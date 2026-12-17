@@ -287,6 +287,7 @@ ErrorCode SpillReader::ReadComplexVector(const DataTypePtr &dataType, BaseVector
             break;
         case OMNI_INT:
         case OMNI_DATE32:
+        case OMNI_INTERVAL_MONTHS:
             result = ReadVector<int32_t>(vector, rowCount);
             break;
         case OMNI_SHORT:
@@ -295,6 +296,7 @@ ErrorCode SpillReader::ReadComplexVector(const DataTypePtr &dataType, BaseVector
         case OMNI_LONG:
         case OMNI_DECIMAL64:
         case OMNI_TIMESTAMP:
+        case OMNI_INTERVAL_DAY_TIME:
             result = ReadVector<int64_t>(vector, rowCount);
             break;
         case OMNI_DOUBLE:
@@ -325,7 +327,7 @@ ErrorCode SpillReader::ReadComplexVector(const DataTypePtr &dataType, BaseVector
             break;
         default:
             result = ErrorCode::READ_FAILED;
-            LogError("ReadComplexVector failed for unsupported typeId=%s", std::to_string(typeId));
+            LogError("ReadComplexVector failed for unsupported typeId=%d", typeId);
             break;
     }
     return result;
@@ -533,6 +535,12 @@ void SpillMerger::SetCompareFunctions(const type::DataTypes &dataTypes, const st
                 break;
             case OMNI_BYTE:
                 SetCompareFunction<int8_t>(isAscending, isNullsFirst, sortCompareFuncs);
+                break;
+            case OMNI_ARRAY:
+                SetCompareFunction<ArrayType>(isAscending, isNullsFirst, sortCompareFuncs);
+                break;
+            case OMNI_ROW:
+                SetCompareFunction<RowType>(isAscending, isNullsFirst, sortCompareFuncs);
                 break;
             default:
                 std::string errStr = "Do not support the data type" + std::to_string(typeId) +

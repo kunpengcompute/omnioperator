@@ -13,6 +13,7 @@
 #define OMNI_RUNTIME_OPERATOR_CONFIG_H
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <nlohmann/json.hpp>
 #include "memory/memory_manager.h"
@@ -41,18 +42,20 @@ public:
     {}
 
     SpillConfig(SpillConfigId id, bool enabled, const std::string &spillPath, uint64_t maxSpillBytes,
-        uint64_t writeBufferSize, bool isCompressEnabled)
+        uint64_t writeBufferSize, bool isCompressEnabled, std::optional<uint64_t> diskReserveBytes = std::nullopt)
         : spillConfigId(id),
           spillEnabled(enabled),
           spillPath(spillPath),
           maxSpillBytes(maxSpillBytes),
           writeBufferSize(writeBufferSize),
-          spillCompressEnabled(isCompressEnabled)
+          spillCompressEnabled(isCompressEnabled),
+          diskReserveBytes(diskReserveBytes)
     {}
 
     SpillConfig(const SpillConfig &spillConfig)
         : SpillConfig(spillConfig.spillConfigId, spillConfig.spillEnabled, spillConfig.spillPath,
-        spillConfig.maxSpillBytes, spillConfig.writeBufferSize, spillConfig.spillCompressEnabled)
+        spillConfig.maxSpillBytes, spillConfig.writeBufferSize, spillConfig.spillCompressEnabled,
+        spillConfig.diskReserveBytes)
     {}
 
     virtual ~SpillConfig() = default;
@@ -87,6 +90,11 @@ public:
         return maxSpillBytes;
     }
 
+    uint64_t GetDiskReserveBytes() const
+    {
+        return diskReserveBytes.value_or(maxSpillBytes);
+    }
+
     void SetMaxSpillBytes(uint64_t maxSpillSize)
     {
         this->maxSpillBytes = maxSpillSize;
@@ -111,6 +119,7 @@ protected:
     uint64_t maxSpillBytes;
     uint64_t writeBufferSize;
     bool spillCompressEnabled;
+    std::optional<uint64_t> diskReserveBytes;
 };
 
 class OLKSpillConfig : public SpillConfig {
@@ -129,8 +138,10 @@ public:
 class SparkSpillConfig : public SpillConfig {
 public:
     SparkSpillConfig(bool enabled, const std::string &spillPath, uint64_t maxSpillBytes, int32_t numElementsThreshold,
-        double memUsageFraction, uint64_t writeBufferSize, bool isCompressEnabled)
-        : SpillConfig(SPILL_CONFIG_SPARK, enabled, spillPath, maxSpillBytes, writeBufferSize, isCompressEnabled),
+        double memUsageFraction, uint64_t writeBufferSize, bool isCompressEnabled,
+        std::optional<uint64_t> diskReserveBytes = std::nullopt)
+        : SpillConfig(SPILL_CONFIG_SPARK, enabled, spillPath, maxSpillBytes, writeBufferSize, isCompressEnabled,
+            diskReserveBytes),
           numElementsForSpillThreshold(numElementsThreshold)
     {
         OMNI_CHECK(memUsageFraction > 0.0 && memUsageFraction <= 1.0,

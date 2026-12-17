@@ -56,9 +56,10 @@ SortOperatorFactory *SortOperatorFactory::CreateSortOperatorFactory(const DataTy
 SortOperatorFactory *SortOperatorFactory::CreateSortOperatorFactory(std::shared_ptr<const OrderByNode> planNode,
     const config::QueryConfig &queryConfig)
 {
-    auto spillConfig =  SparkSpillConfig(planNode->CanSpill(queryConfig) & queryConfig.orderBySpillEnabled(),
-        queryConfig.SpillDir(), queryConfig.SpillDirDiskReserveSize(), queryConfig.SpillSortRowThreshold(),
-        queryConfig.SpillMemFraction(), queryConfig.SpillWriteBufferSize(), queryConfig.SpillEnableCompress());
+    const auto enableSpill = planNode->CanSpill(queryConfig) && queryConfig.orderBySpillEnabled();
+    auto spillConfig = SparkSpillConfig(enableSpill, queryConfig.SpillDir(), queryConfig.maxSpillBytes(),
+        queryConfig.SpillSortRowThreshold(), queryConfig.SpillMemFraction(), queryConfig.SpillWriteBufferSize(),
+        queryConfig.SpillEnableCompress(), queryConfig.SpillDirDiskReserveSize());
     auto dataTypes = planNode->GetSourceTypes();
     auto outputCols = planNode->GetOutputCols();
     auto sortCols = planNode->GetSortCols();
@@ -444,7 +445,8 @@ void SortOperator::SetSpillOutputVecBatch(VectorBatch *outputVecBatch, int32_t &
                 SetSpillOutputVector<int8_t>(outputVector, offset, rowCount, outputCol);
                 break;
             case OMNI_ARRAY:
-                SetSpillOutputArrayVector(outputVector, offset, rowCount, outputCol);
+            case OMNI_ROW:
+                SetSpillOutputComplexVector(outputVector, offset, rowCount, outputCol);
                 break;
             default:
                 std::string errStr = "Do not support the data type" + std::to_string(outputTypeId) + " in SetSpillOutputVecBatch.";
@@ -483,19 +485,11 @@ void SortOperator::SetSpillOutputVector(BaseVector *outputVector, int32_t output
     }
 }
 
-void SortOperator::SetSpillOutputArrayVector(BaseVector *outputVector, int32_t outputRowIdx, int32_t outputRowCount,
+void SortOperator::SetSpillOutputComplexVector(BaseVector *outputVector, int32_t outputRowIdx, int32_t outputRowCount,
     int32_t outputCol)
 {
     for (int32_t i = 0; i < outputRowCount; i++) {
-        auto batch = batches[i];
-        auto inputRowIdx = rowIdxes[i];
-        auto inputVector = static_cast<ArrayVector *>(batch->Get(outputCol));
-        if (inputVector->IsNull(inputRowIdx)) {
-            static_cast<ArrayVector *>(outputVector)->SetNull(outputRowIdx);
-        } else {
-            static_cast<ArrayVector *>(outputVector)->SetValue(outputRowIdx, inputVector->GetValue(inputRowIdx));
-        }
-        outputRowIdx++;
+        VectorHelper::CopyValue(batches[i]->Get(outputCol), rowIdxes[i], outputVector, outputRowIdx + i);
     }
 }
 } // end of namespace op
