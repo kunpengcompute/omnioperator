@@ -106,6 +106,8 @@ TextFormatOptions TextFormatOptions::FromJson(const std::shared_ptr<nlohmann::js
             json->value("text.emit_header", std::string("false")) == "true";
         lazy.lastColumnTakesRest =
             json->value("text.last_column_takes_rest", std::string("false")) == "true";
+        lazy.binaryExtendedWhitespace =
+            json->value("text.lazy_simple_binary_extended_whitespace", std::string("false")) == "true";
         const auto collection = json->value("text.collection_delimiter", std::string{});
         const auto mapKey = json->value("text.map_key_delimiter", std::string{});
         lazy.collectionDelimiter = collection.size() == 1 ? collection.front() : '\0';

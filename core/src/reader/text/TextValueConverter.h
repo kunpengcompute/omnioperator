@@ -17,7 +17,7 @@ namespace omniruntime::reader::text {
 
 class TextValueConverter {
 public:
-    explicit TextValueConverter(std::string sessionTimezone);
+    explicit TextValueConverter(std::string sessionTimezone, bool binaryExtendedWhitespace = false);
 
     std::unique_ptr<vec::BaseVector> DecodeColumn(
         std::unique_ptr<vec::BaseVector> strings,
@@ -29,6 +29,10 @@ public:
         std::unique_ptr<vec::BaseVector> strings,
         const type::DataTypePtr& targetType,
         const std::vector<std::string>& timestampFormats) const;
+
+    std::unique_ptr<vec::BaseVector> EncodeLazySimpleValueColumn(
+        vec::BaseVector* source, const type::DataTypePtr& sourceType,
+        int64_t start, int64_t end) const;
 
     std::unique_ptr<vec::BaseVector> EncodeColumn(
         vec::BaseVector* source,
@@ -57,6 +61,7 @@ private:
         bool tryDefaultFormat = false) const;
 
     config::QueryConfig queryConfig_;
+    const bool binaryExtendedWhitespace_;
 };
 
 } // namespace omniruntime::reader::text

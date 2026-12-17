@@ -187,7 +187,7 @@ TextRowReader::TextRowReader(TextReader& reader)
             throw std::runtime_error("LazySimple reader requires projected and full file schemas.");
         }
         valueConverter_ = std::make_unique<TextValueConverter>(
-            reader.GetTextOptions().common.sessionTimezone);
+            format.common.sessionTimezone, format.IsLazySimple() && format.LazySimple().binaryExtendedWhitespace);
         std::vector<int32_t> projectedFieldIndices;
         projectedFieldIndices.reserve(rowType_->size());
         for (const auto& name : rowType_->names()) {
@@ -197,18 +197,21 @@ TextRowReader::TextRowReader(TextReader& reader)
             }
             projectedFieldIndices.push_back(static_cast<int32_t>(*index));
         }
+        const auto fileFieldCount = static_cast<size_t>(fileRowType_->size());
         if (format.IsLazySimple()) {
+            ValidateLazySimpleSeparators(*rowType_, format.LazySimple());
+            std::vector<bool> rawProjectedFields;
+            rawProjectedFields.reserve(rowType_->size());
             for (int32_t column = 0; column < rowType_->size(); ++column) {
-                complexColumns_.push_back(IsLazySimpleComplexType(rowType_->childAt(column)->GetId()));
+                const auto typeId = rowType_->childAt(column)->GetId();
+                complexColumns_.push_back(IsLazySimpleComplexType(typeId));
+                rawProjectedFields.push_back(!IsLazySimpleStringType(typeId));
             }
             if (std::none_of(complexColumns_.begin(), complexColumns_.end(), [](bool value) { return value; })) {
                 complexColumns_.clear();
             }
-        }
-        const auto fileFieldCount = static_cast<size_t>(fileRowType_->size());
-        if (!complexColumns_.empty()) {
             codec_ = std::make_unique<LazySimpleSerdeCodec>(
-                format.LazySimple(), projectedFieldIndices, fileFieldCount, complexColumns_);
+                format.LazySimple(), projectedFieldIndices, fileFieldCount, std::move(rawProjectedFields));
         } else {
             codec_ = CreateTextCodec(format, projectedFieldIndices, fileFieldCount);
         }

@@ -316,14 +316,32 @@ public:
 
     void Write(const uint8_t* data, int64_t size) override
     {
-        CheckStatus(output_->Write(data, size));
+        if (closed_ || size < 0 || (size > 0 && data == nullptr)) {
+            throw std::runtime_error("Invalid write to plain Text stream.");
+        }
+        if (size > static_cast<int64_t>(buffer_.size() - used_)) {
+            Finish();
+        }
+        if (size >= static_cast<int64_t>(buffer_.size())) {
+            CheckStatus(output_->Write(data, size));
+        } else if (size > 0) {
+            std::memcpy(buffer_.data() + used_, data, size);
+            used_ += size;
+        }
     }
 
-    void Finish() override {}
+    void Finish() override
+    {
+        if (used_ != 0) {
+            CheckStatus(output_->Write(buffer_.data(), used_));
+            used_ = 0;
+        }
+    }
 
     void Close() override
     {
         if (!closed_) {
+            Finish();
             CheckStatus(output_->Close());
             closed_ = true;
         }
@@ -331,6 +349,8 @@ public:
 
 private:
     std::shared_ptr<arrow::io::OutputStream> output_;
+    std::array<uint8_t, STREAM_BUFFER_SIZE> buffer_;
+    size_t used_ = 0;
     bool closed_ = false;
 };
 

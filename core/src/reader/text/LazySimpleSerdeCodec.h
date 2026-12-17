@@ -10,8 +10,19 @@
 #include <vector>
 
 #include "reader/text/TextCodec.h"
+#include "type/data_type.h"
 
 namespace omniruntime::reader::text {
+
+inline bool IsLazySimpleStringType(type::DataTypeId id)
+{
+    return id == type::OMNI_VARCHAR || id == type::OMNI_CHAR;
+}
+
+std::string_view UnescapeLazySimpleString(
+    std::string_view value, const DelimitedOptions& options, std::string& storage);
+void AppendLazySimpleField(std::string_view value, bool escape,
+    const LazySimpleOptions& options, std::string& output);
 
 class LazySimpleSerdeCodec final : public TextCodec {
 public:

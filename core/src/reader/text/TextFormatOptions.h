@@ -69,6 +69,7 @@ struct LazySimpleOptions {
     char mapKeyDelimiter = '\0';
     std::string separators;
     bool lastColumnTakesRest = false;
+    bool binaryExtendedWhitespace = false;
 };
 
 struct CsvOptions {

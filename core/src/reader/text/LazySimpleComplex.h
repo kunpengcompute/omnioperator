@@ -12,6 +12,7 @@
 namespace omniruntime::reader::text {
 
 bool IsLazySimpleComplexType(type::DataTypeId type);
+void ValidateLazySimpleSeparators(const type::RowType& schema, const LazySimpleOptions& options);
 
 std::unique_ptr<vec::BaseVector> DecodeLazySimpleColumn(
     const std::vector<std::optional<std::string>>& raw,
