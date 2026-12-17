@@ -3,9 +3,11 @@
  * Description: In expression implementation for SimpleFunction framework
  */
 
+#include <algorithm>
 #include "vectorization/SimpleFunction.h"
 #include "./vectorization/VectorReaders.h"
 #include "type/data_type.h"
+#include "type/floating_point_util.h"
 #include "../SimpleFunctionMetadata.h"
 #include "../registration/SimpleFunctionRegistry.h"
 
@@ -27,7 +29,21 @@ struct InFunctionOuter {
                     hasNull_ = true;
                     continue;
                 }
-                elements_.insert(entry.value());
+                // NaN violates std::less's strict weak ordering. Keep it out of the sorted list.
+                if constexpr (std::is_floating_point_v<TInput>) {
+                    if (type::FloatingPointUtil::IsNaN(entry.value())) {
+                        hasNaN_ = true;
+                        continue;
+                    }
+                }
+                if constexpr (std::is_floating_point_v<TInput>) {
+                    elements_.push_back(entry.value());
+                } else {
+                    elements_.insert(entry.value());
+                }
+            }
+            if constexpr (std::is_floating_point_v<TInput>) {
+                std::sort(elements_.begin(), elements_.end());
             }
         }
 
@@ -37,7 +53,28 @@ struct InFunctionOuter {
                 return false;
             }
 
-            result = elements_.find(*searchTerm) != elements_.end();
+            if constexpr (std::is_floating_point_v<TInput>) {
+                if (type::FloatingPointUtil::IsNaN(*searchTerm)) {
+                    result = hasNaN_;
+                    return result || !hasNull_;
+                }
+                // Contiguous storage avoids tree traversal for short literal lists.
+                size_t count = elements_.size();
+                const auto *first = elements_.data();
+                if (count <= 8) {
+                    result = std::find(elements_.begin(), elements_.end(), *searchTerm) != elements_.end();
+                } else {
+                    // Keep the last candidate <= the probe. Both halves use the same next width.
+                    while (count > 1) {
+                        const size_t half = count / 2;
+                        first = first[half] <= *searchTerm ? first + half : first;
+                        count -= half;
+                    }
+                    result = *first == *searchTerm;
+                }
+            } else {
+                result = elements_.find(*searchTerm) != elements_.end();
+            }
             if (hasNull_ && !result) {
                 return false;
             }
@@ -45,8 +82,9 @@ struct InFunctionOuter {
         }
 
     private:
-        std::set<TInput> elements_;
+        std::conditional_t<std::is_floating_point_v<TInput>, std::vector<TInput>, std::set<TInput>> elements_;
         bool hasNull_{false};
+        bool hasNaN_{false};
     };
 
     template <typename T>

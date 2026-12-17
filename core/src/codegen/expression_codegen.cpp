@@ -2212,15 +2212,17 @@ void ExpressionCodeGen::InExprStringHelper(CodeGenValuePtr &valueToCompare, Code
 void ExpressionCodeGen::InExprDoubleHelper(CodeGenValuePtr &valueToCompare, CodeGenValuePtr &argiValue,
     Value *&tmpCmpData, Value *&tmpCmpNull)
 {
-    tmpCmpData = builder->CreateFCmpOEQ(valueToCompare->data, argiValue->data);
+    auto *lhs = valueToCompare->data;
+    auto *rhs = argiValue->data;
+    auto *bothNaN = builder->CreateAnd(builder->CreateFCmpUNO(lhs, lhs), builder->CreateFCmpUNO(rhs, rhs));
+    tmpCmpData = builder->CreateOr(builder->CreateFCmpOEQ(lhs, rhs), bothNaN);
     tmpCmpNull = builder->CreateOr(valueToCompare->isNull, argiValue->isNull);
 }
 
 void ExpressionCodeGen::InExprFloatHelper(CodeGenValuePtr &valueToCompare, CodeGenValuePtr &argiValue,
     Value *&tmpCmpData, Value *&tmpCmpNull)
 {
-    tmpCmpData = builder->CreateFCmpOEQ(valueToCompare->data, argiValue->data);
-    tmpCmpNull = builder->CreateOr(valueToCompare->isNull, argiValue->isNull);
+    InExprDoubleHelper(valueToCompare, argiValue, tmpCmpData, tmpCmpNull);
 }
 
 bool ExpressionCodeGen::VisitBetweenExprHelper(BetweenExpr &bExpr, const std::shared_ptr<CodeGenValue> &val,
