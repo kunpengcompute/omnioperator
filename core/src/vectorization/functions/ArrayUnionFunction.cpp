@@ -4,6 +4,7 @@
  */
 
 #include "ArrayUnionFunction.h"
+#include "type/floating_point_util.h"
 #include "vector/vector_helper.h"
 #include "type/string_Impl.h"
 #include <unordered_set>
@@ -14,50 +15,6 @@ namespace omniruntime::vectorization {
 using namespace omniruntime::type;
 using namespace omniruntime::vec;
 using namespace omniruntime::op;
-
-namespace {
-
-struct FloatHash {
-    size_t operator()(float val) const
-    {
-        if (std::isnan(val)) {
-            return std::hash<float>{}(std::numeric_limits<float>::quiet_NaN());
-        }
-        return std::hash<float>{}(val);
-    }
-};
-
-struct FloatEqual {
-    bool operator()(float a, float b) const
-    {
-        if (std::isnan(a) && std::isnan(b)) {
-            return true;
-        }
-        return a == b;
-    }
-};
-
-struct DoubleHash {
-    size_t operator()(double val) const
-    {
-        if (std::isnan(val)) {
-            return std::hash<double>{}(std::numeric_limits<double>::quiet_NaN());
-        }
-        return std::hash<double>{}(val);
-    }
-};
-
-struct DoubleEqual {
-    bool operator()(double a, double b) const
-    {
-        if (std::isnan(a) && std::isnan(b)) {
-            return true;
-        }
-        return a == b;
-    }
-};
-
-} // anonymous namespace
 
 template <typename T>
 void ArrayUnionFunction::ProcessTyped(ArrayVector *leftArray, ArrayVector *rightArray,
@@ -160,7 +117,7 @@ void ArrayUnionFunction::ProcessTyped<float>(ArrayVector *leftArray, ArrayVector
 
         resultArray->SetNotNull(row);
 
-        std::unordered_set<float, FloatHash, FloatEqual> uniqueSet;
+        std::unordered_set<float, FloatingPointUtil::ArrayHash<float>, FloatingPointUtil::ArrayEqual<float>> uniqueSet;
         bool nullAdded = false;
 
         auto addItems = [&](const std::shared_ptr<BaseVector> &elemVector, Vector<float> *typedVec,
@@ -174,8 +131,7 @@ void ArrayUnionFunction::ProcessTyped<float>(ArrayVector *leftArray, ArrayVector
                     }
                 } else {
                     float val = typedVec->GetValue(static_cast<int32_t>(i));
-                    if (uniqueSet.find(val) == uniqueSet.end()) {
-                        uniqueSet.insert(val);
+                    if (uniqueSet.insert(val).second) {
                         newElementVector->SetNotNull(newElementIndex);
                         newElementVector->SetValue(newElementIndex, val);
                         newElementIndex++;
@@ -229,7 +185,7 @@ void ArrayUnionFunction::ProcessTyped<double>(ArrayVector *leftArray, ArrayVecto
 
         resultArray->SetNotNull(row);
 
-        std::unordered_set<double, DoubleHash, DoubleEqual> uniqueSet;
+        std::unordered_set<double, FloatingPointUtil::ArrayHash<double>, FloatingPointUtil::ArrayEqual<double>> uniqueSet;
         bool nullAdded = false;
 
         auto addItems = [&](const std::shared_ptr<BaseVector> &elemVector, Vector<double> *typedVec,
@@ -243,8 +199,7 @@ void ArrayUnionFunction::ProcessTyped<double>(ArrayVector *leftArray, ArrayVecto
                     }
                 } else {
                     double val = typedVec->GetValue(static_cast<int32_t>(i));
-                    if (uniqueSet.find(val) == uniqueSet.end()) {
-                        uniqueSet.insert(val);
+                    if (uniqueSet.insert(val).second) {
                         newElementVector->SetNotNull(newElementIndex);
                         newElementVector->SetValue(newElementIndex, val);
                         newElementIndex++;
