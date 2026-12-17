@@ -17,13 +17,22 @@ namespace omniruntime::reader::text {
 
 class TextValueConverter {
 public:
-    explicit TextValueConverter(std::string sessionTimezone);
+    explicit TextValueConverter(std::string sessionTimezone, bool binaryExtendedWhitespace = false);
 
     std::unique_ptr<vec::BaseVector> DecodeColumn(
         std::unique_ptr<vec::BaseVector> strings,
         const type::DataTypePtr& targetType,
         const std::string& dateFormat = {},
         const std::vector<std::string>& timestampFormats = {}) const;
+
+    std::unique_ptr<vec::BaseVector> DecodeLazySimpleValueColumn(
+        std::unique_ptr<vec::BaseVector> strings,
+        const type::DataTypePtr& targetType,
+        const std::vector<std::string>& timestampFormats) const;
+
+    std::unique_ptr<vec::BaseVector> EncodeLazySimpleValueColumn(
+        vec::BaseVector* source, const type::DataTypePtr& sourceType,
+        int64_t start, int64_t end) const;
 
     std::unique_ptr<vec::BaseVector> EncodeColumn(
         vec::BaseVector* source,
@@ -48,9 +57,11 @@ private:
 
     std::unique_ptr<vec::BaseVector> DecodeTimestampFormats(
         std::unique_ptr<vec::BaseVector> strings,
-        const std::vector<std::string>& formats) const;
+        const std::vector<std::string>& formats,
+        bool tryDefaultFormat = false) const;
 
     config::QueryConfig queryConfig_;
+    const bool binaryExtendedWhitespace_;
 };
 
 } // namespace omniruntime::reader::text
