@@ -67,8 +67,10 @@ OperatorConfig::OperatorConfig(const OperatorConfig &operatorConfig)
         }
     }
     this->overflowConfig = std::make_shared<OverflowConfig>(operatorConfig.GetOverflowConfig()->GetOverflowConfigId());
+    this->isSkipVerify = operatorConfig.IsSkipVerify();
     this->adaptivityThreshold = operatorConfig.GetAdaptivityThreshold();
     this->isRowOutput = operatorConfig.IsRowOutput();
+    this->isStatisticalAggregate = operatorConfig.IsStatisticalAggregate();
 }
 
 OperatorConfig OperatorConfig::DeserializeOperatorConfig(const std::string &configString)

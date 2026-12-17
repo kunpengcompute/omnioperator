@@ -287,7 +287,8 @@ public:
         std::vector<uint32_t> &maskColsVector, std::vector<bool> inputRaws, std::vector<bool> outputPartials,
         bool overflowAsNull = false, bool isStatisticalAggregate = false,
         const config::QueryConfig &queryConfig = config::QueryConfig{})
-        : AggregationCommonOperatorFactory(inputRaws, outputPartials, maskColsVector, overflowAsNull),
+        : AggregationCommonOperatorFactory(inputRaws, outputPartials, maskColsVector, overflowAsNull,
+              isStatisticalAggregate),
           groupByColsVector(groupByCol),
           groupByTypes(groupInputTypes),
           aggsInputColsVector(aggsCols),
