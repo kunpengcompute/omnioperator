@@ -220,7 +220,7 @@ namespace omniruntime::vectorization {
                if (std::isnan(a)) {
                    result = std::numeric_limits<TInput>::quiet_NaN();
                } else {
-                   result = (a == 0.0) ? 0.0 : (a > 0.0) ? 1.0 : -1.0;
+                   result = (a == 0.0) ? a : std::copysign(TInput(1), a);
                }
             } else {
                result = (a == 0) ? 0 : (a > 0) ? 1 : -1;

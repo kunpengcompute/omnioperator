@@ -557,8 +557,19 @@ TEST(MathFunctionsTest, CeilLong) {
 // Test sign function
 TEST(MathFunctionsTest, SignDouble) {
     std::vector<double> inputData = {0.0, -0.0, 10.1, -10.1, 0.5, -0.5};
-    std::vector<double> expectedResults = {0.0, 0.0, 1.0, -1.0, 1.0, -1.0};
+    std::vector<double> expectedResults = {0.0, -0.0, 1.0, -1.0, 1.0, -1.0};
     TestUnaryMathOperation<double, OMNI_DOUBLE, OMNI_DOUBLE>("sign", inputData, expectedResults);
+}
+
+TEST(MathFunctionsTest, SignPreservesZeroSignBit)
+{
+    SignFunction<double> sign;
+    for (double value : {0.0, -0.0}) {
+        double result = 1.0;
+        sign.call(result, value);
+        EXPECT_EQ(result, 0.0);
+        EXPECT_EQ(std::signbit(result), std::signbit(value));
+    }
 }
 
 // Test sign function with edge cases (NULL, NaN, Infinity, zero)
