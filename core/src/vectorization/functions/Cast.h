@@ -19,7 +19,8 @@ class CastFunction : public VectorFunction {
 public:
     explicit CastFunction() {}
 
-    CastFunction(const DataTypePtr& fromType, const DataTypePtr& toType): fromType_(fromType), toType_(toType) {}
+    CastFunction(const DataTypePtr& fromType, const DataTypePtr& toType, bool throwOnFailure = false)
+        : fromType_(fromType), toType_(toType), throwOnFailure_(throwOnFailure) {}
  
     void Apply(std::stack<BaseVector *> &args, const DataTypePtr &outputType, BaseVector *&result, ExecutionContext *context) const override;
 
@@ -42,6 +43,7 @@ private:
     void CastToDouble(BaseVector* input, BaseVector*& result, ExecutionContext* context) const;
     // cast(Xxx as string)
     void CastToString(BaseVector* input, BaseVector*& result, ExecutionContext* context) const;
+    void CastMapToString(BaseVector *input, BaseVector *&result) const;
     template <typename T>
     void CastNumericToString(BaseVector* input, BaseVector*& result, ExecutionContext* context) const;
     void CastDateToString(BaseVector* input, BaseVector*& result, ExecutionContext* context) const;
@@ -83,6 +85,7 @@ private:
 
     DataTypePtr fromType_;
     DataTypePtr toType_;
+    bool throwOnFailure_ = false;
     std::shared_ptr<CastHooks> hooks_;
  };
  }
