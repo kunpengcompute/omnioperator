@@ -111,7 +111,7 @@ TEST(SplitTest, RegexLimitKeepsRemainderAndNonPositiveLimitKeepsTrailingEmptyFie
         {Parts{"1", "2,3,4"}, Parts{"a,b,c"}, Parts{"", "one", "", ""}, Parts{"x", "", "", ""}, Parts{""}});
 }
 
-TEST(SplitTest, EmptyPatternSplitsUtf8CharactersAndLimitTruncates)
+TEST(SplitTest, EmptyPatternKeepsUtf8BoundariesAndRemainder)
 {
     auto *limits = new Vector<int32_t>(6);
     limits->SetValue(0, -1);
@@ -122,8 +122,25 @@ TEST(SplitTest, EmptyPatternSplitsUtf8CharactersAndLimitTruncates)
     limits->SetValue(5, -1);
     CheckResult(ApplySplit(Strings({u8"中😀文", u8"中😀文", u8"中😀文", u8"中😀文", "", "a\xed\xa0@"}),
         new ConstVector<std::string_view>("", OMNI_VARCHAR, 6), limits),
-        {Parts{u8"中", u8"😀", u8"文"}, Parts{u8"中", u8"😀"}, Parts{u8"中"}, Parts{u8"中", u8"😀", u8"文"},
-         Parts{""}, Parts{"a", "\xed\xa0", "@"}});
+        {Parts{u8"中", u8"😀", u8"文", ""}, Parts{u8"中", u8"😀文"}, Parts{u8"中😀文"},
+         Parts{u8"中", u8"😀", u8"文", ""}, Parts{""}, Parts{"a", "\xed\xa0", "@", ""}});
+}
+
+TEST(SplitTest, EmptyPatternLimitBoundariesAndDefault)
+{
+    CheckResult(ApplySplit(Strings({"", "a", "ab", std::nullopt, u8"中文"}),
+        new ConstVector<std::string_view>("", OMNI_VARCHAR, 5)),
+        {Parts{""}, Parts{"a", ""}, Parts{"a", "b", ""}, std::nullopt, Parts{u8"中", u8"文", ""}});
+
+    auto *limits = new Vector<int32_t>(6);
+    const int32_t values[] = {1, 2, 3, 4, 0, -7};
+    for (int32_t i = 0; i < 6; ++i) {
+        limits->SetValue(i, values[i]);
+    }
+    CheckResult(ApplySplit(Strings({"abc", "abc", "abc", "abc", "abc", "abc"}),
+        new ConstVector<std::string_view>("", OMNI_VARCHAR, 6), limits),
+        {Parts{"abc"}, Parts{"a", "bc"}, Parts{"a", "b", "c"}, Parts{"a", "b", "c", ""},
+         Parts{"a", "b", "c", ""}, Parts{"a", "b", "c", ""}});
 }
 
 TEST(SplitTest, PositiveLimitKeepsRemainderWithEscapedRegexDelimiter)
