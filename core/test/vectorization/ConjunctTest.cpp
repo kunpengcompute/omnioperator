@@ -171,6 +171,20 @@ void ExpectLazyMatchesEager(const char* name, Expr* expr, VectorBatch* batch, in
 
 // ---- three-valued logic (Kleene) -------------------------------------------
 
+TEST(ConjunctTest, UnaryNotReleasesOutputVector)
+{
+    constexpr int32_t rowCount = 3;
+    VectorBatch input(rowCount);
+    input.Append(CreateTriBoolVector({0, 1, -1}));
+    const auto boolType = BoolType();
+    const UnaryExpr expression(exprs::Operator::NOT, new FieldExpr(0, boolType), boolType);
+
+    // With LeakSanitizer enabled, this also checks that NOT releases its temporary output.
+    std::unique_ptr<BaseVector> actual(EvalConjunctExpr(&expression, &input, rowCount));
+    std::unique_ptr<BaseVector> expected(CreateTriBoolVector({1, 0, -1}));
+    ExpectBoolVecEqual(actual.get(), expected.get(), rowCount);
+}
+
 TEST(ConjunctTest, KleeneAndTruthTable)
 {
     // Columns take the three values in a fixed 3x3 pattern.
