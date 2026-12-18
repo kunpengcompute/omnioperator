@@ -4874,3 +4874,35 @@ TEST(FilterTest, StringViewFilterOutputThenSlice)
 #endif
 
 }
+
+// Zero-match vectorized filter: ProcessFilterAndProject must release the
+// filter result vector when it returns early because no rows match.
+namespace FilterTest {
+TEST(FilterTest, VectorizedIntZeroMatchReleasesFilterVector)
+{
+    constexpr int32_t numRows = 11;
+    constexpr int32_t missingValue = -1;
+    auto intType = IntType();
+    DataTypes inputTypes(std::vector<DataTypePtr>({ intType }));
+
+    VectorBatch vecBatch(numRows);
+    auto col = std::make_unique<Vector<int32_t>>(numRows);
+    for (int32_t i = 0; i < numRows; ++i) {
+        col->SetValue(i, i);
+    }
+    vecBatch.Append(col.release());
+
+    auto *filterExpr = new BinaryExpr(omniruntime::expressions::Operator::EQ,
+        new FieldExpr(0, intType), new LiteralExpr(missingValue, intType), BooleanType());
+    std::vector<Expr *> projections = { new FieldExpr(0, intType) };
+    OverflowConfig overflowConfig;
+    ExpressionEvaluator exprEvaluator(filterExpr, projections, inputTypes, &overflowConfig, true);
+    exprEvaluator.FilterFuncGeneration();
+    ASSERT_TRUE(exprEvaluator.GetProjections().empty());
+
+    omniruntime::mem::AlignedBuffer<int32_t> selectedRowsBuffer(numRows);
+    ExecutionContext execContext(4096, nullptr);
+    const std::unique_ptr<VectorBatch> out(exprEvaluator.Evaluate(&vecBatch, &execContext, &selectedRowsBuffer));
+    EXPECT_EQ(out, nullptr);
+}
+}  // namespace FilterTest
