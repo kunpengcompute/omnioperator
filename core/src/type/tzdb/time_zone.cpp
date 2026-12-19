@@ -804,6 +804,43 @@ __next_rule(date::sys_seconds __time, std::chrono::seconds __stdoff, std::chrono
 //                           Public API
 //===----------------------------------------------------------------------===//
 
+// A slim TZif file can stop at the first recurring transition. Use the
+// matching tzdata.zi rules only beyond the explicit table, never inside it.
+static void BindRecurringRules(__continuation &zone, const __rules_storage_type &db, date::sys_seconds last)
+{
+    const auto *name = std::get_if<std::string>(&zone.__rules);
+    if (!name || zone.__year != date::year::min()) {
+        return;
+    }
+    auto entry = __binary_find(db, *name);
+    if (entry == db.end()) {
+        return;
+    }
+    const auto &rules = entry->second;
+    const auto year = date::year_month_day{std::chrono::floor<date::days>(last)}.year();
+    auto first = rules.end();
+    auto second = rules.end();
+    for (auto it = rules.begin(); it != rules.end(); ++it) {
+        if (it->__to != date::year::max()) {
+            if (it->__to > year) {
+                return; // Future exceptions cannot be described by a pair of rules.
+            }
+            continue;
+        }
+        if (first == rules.end()) {
+            first = it;
+        } else if (second == rules.end()) {
+            second = it;
+        } else {
+            return;
+        }
+    }
+    if (second != rules.end() && first->__save.__time != second->__save.__time) {
+        zone.__forever_rules = {first, second};
+        zone.__has_forever_rules = true;
+    }
+}
+
 [[nodiscard]] time_zone time_zone::__create(std::unique_ptr<time_zone::__impl> &&__p)
 {
     if (__p == nullptr) {
@@ -821,6 +858,13 @@ __next_rule(date::sys_seconds __time, std::chrono::seconds __stdoff, std::chrono
     const auto &continuations = result.__impl_->__continuations();
     auto &transitions = result.__impl_->transitions();
     auto &ttinfos = result.__impl_->ttinfos();
+    // Recurring rules cover the tail directly. Extending ttinfos here would
+    // invalidate the pointers held by historical TZif transitions on reallocation.
+    BindRecurringRules(result.__impl_->__continuations().back(), result.__impl_->__rules_db(),
+        transitions.back().timepoint);
+    if (continuations.back().__has_forever_rules) {
+        return result;
+    }
     if (continuations.size() > 1 && (std::holds_alternative<
         std::string>(continuations[continuations.size() - 2].__rules) || std::holds_alternative<std::string>(
         continuations[continuations.size() - 1].__rules))) {
@@ -829,23 +873,6 @@ __next_rule(date::sys_seconds __time, std::chrono::seconds __stdoff, std::chrono
             auto sys_info = result.__get_info_to_populate_transition(transitions.back().timepoint);
             auto max = date::sys_seconds::max();
             while ((sys_info.end < max) && (endTime > transitions.back().timepoint)) {
-                sys_info = result.__get_info_to_populate_transition(sys_info.end);
-                ttinfos.emplace_back(sys_info.offset, sys_info.abbrev, sys_info.save > std::chrono::minutes(0));
-                transitions.emplace_back(sys_info.end, &ttinfos.back());
-            }
-        }
-    }
-
-    // If the last continuation uses forever rules (rules that alternate every year,
-    // like daylight savings time) make sure we have all the transitions populated for
-    // at least 2 years after the start of the forever rules.
-    if (continuations.back().__has_forever_rules) {
-        const auto &foreverRules = continuations.back().__forever_rules;
-        const auto endTime = __from_to_sys_seconds(continuations.back().__stdoff, *std::get<1>(foreverRules),
-            std::get<0>(foreverRules)->__from + date::years(2));
-        if (transitions.back().timepoint < endTime) {
-            auto sys_info = result.__get_info_to_populate_transition(transitions.back().timepoint);
-            while (transitions.back().timepoint < endTime) {
                 sys_info = result.__get_info_to_populate_transition(sys_info.end);
                 ttinfos.emplace_back(sys_info.offset, sys_info.abbrev, sys_info.save > std::chrono::minutes(0));
                 transitions.emplace_back(sys_info.end, &ttinfos.back());
@@ -1085,54 +1112,47 @@ time_zone::load_sys_info(std::vector<date::transition>::const_iterator i) const
         };
     }
 
-    if (iter == transitions.end() && __impl_->__continuations().back().__has_forever_rules) {
-        const auto &continuation = __impl_->__continuations().back();
-        const auto &foreverRules = continuation.__forever_rules;
-        date::year transitionYear = date::year_month_day{std::chrono::floor<date::days>(__time)}.year() -
-            date::years(1);
-        date::sys_seconds firstTransition = __rule_to_sys_seconds(continuation.__stdoff,
-            std::get<1>(foreverRules)->__save.__time, *std::get<0>(foreverRules), transitionYear);
-        date::sys_seconds secondTransition = __rule_to_sys_seconds(continuation.__stdoff,
-            std::get<0>(foreverRules)->__save.__time, *std::get<1>(foreverRules), transitionYear);
-
-        const std::vector<__rule>::const_iterator *currentRule;
-        const std::vector<__rule>::const_iterator *nextRule;
-        date::sys_seconds currentTransition;
-        date::sys_seconds nextTransition;
-
-        if (firstTransition < secondTransition) {
-            currentRule = &std::get<0>(foreverRules);
-            nextRule = &std::get<1>(foreverRules);
-            currentTransition = firstTransition;
-            nextTransition = secondTransition;
-        } else {
-            currentRule = &std::get<1>(foreverRules);
-            nextRule = &std::get<0>(foreverRules);
-            currentTransition = secondTransition;
-            nextTransition = firstTransition;
-        }
-
-        while (__time >= nextTransition) {
-            transitionYear++;
-
-            for (int i = 0; i < 2 && __time >= nextTransition; i++) {
-                currentTransition = nextTransition;
-                nextTransition = __rule_to_sys_seconds(continuation.__stdoff, (*nextRule)->__save.__time,
-                    *(*currentRule), transitionYear);
-                std::swap(currentRule, nextRule);
-            }
-        }
-
-        return sys_info{
-            currentTransition,
-            nextTransition,
-            continuation.__stdoff + (*currentRule)->__save.__time,
-            std::chrono::duration_cast<std::chrono::minutes>((*currentRule)->__save.__time),
-            __format(continuation, (*currentRule)->__letters, (*currentRule)->__save.__time)
-        };
+    if (iter != transitions.end() || !__impl_->__continuations().back().__has_forever_rules) {
+        return load_sys_info(iter);
     }
 
-    return load_sys_info(iter);
+    const auto &zone = __impl_->__continuations().back();
+    const auto &[first, second] = zone.__forever_rules;
+    const auto year = date::year_month_day{std::chrono::floor<date::days>(__time)}.year();
+    auto begin = transitions.back().timepoint;
+    auto end = date::sys_seconds(date::sys_days(date::year::max() / date::December / 31));
+    const __rule *active = nullptr;
+    // The wall clock at each change still uses the previous rule's saving.
+    // Consider both hemispheres and retain the last explicit offset until
+    // the first subsequent transition. Intervals are half-open [begin, end).
+    auto consider = [&](const __rule &rule, const __rule &previous, date::year y) {
+        if (y < rule.__from) {
+            return;
+        }
+        const auto t = __rule_to_sys_seconds(zone.__stdoff, previous.__save.__time, rule, y);
+        if (t > __time) {
+            end = std::min(end, t);
+        } else if (t > begin) {
+            begin = t;
+            active = &rule;
+        }
+    };
+    for (int delta = -1; delta <= 1; ++delta) {
+        if ((delta < 0 && year == date::year::min()) || (delta > 0 && year == date::year::max())) {
+            continue;
+        }
+        const auto y = year + date::years(delta);
+        consider(*first, *second, y);
+        consider(*second, *first, y);
+    }
+    if (!active) {
+        auto info = load_sys_info(iter);
+        info.end = end;
+        return info;
+    }
+    const auto save = active->__save.__time;
+    return sys_info{begin, end, zone.__stdoff + save, std::chrono::duration_cast<std::chrono::minutes>(save),
+        __format(zone, active->__letters, save)};
 }
 
 // Is the "__local_time" present in "__first" and "__second". If so the

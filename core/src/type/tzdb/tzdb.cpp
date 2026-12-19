@@ -626,7 +626,9 @@ static void __parse_rule(tzdb &__tzdb, __rules_storage_type &__rules, std::istre
     __skip_line(__input);
 }
 
-static void __parse_zone(tzdb &__tzdb, __rules_storage_type &__rules, std::istream &__input)
+using PendingZones = std::vector<std::unique_ptr<time_zone::__impl>>;
+
+static void __parse_zone(PendingZones &zones, __rules_storage_type &__rules, std::istream &__input)
 {
     __skip_mandatory_whitespace(__input);
     auto __p = std::make_unique<time_zone::__impl>(__parse_string(__input), __rules);
@@ -648,7 +650,7 @@ static void __parse_zone(tzdb &__tzdb, __rules_storage_type &__rules, std::istre
     std::ifstream zone_file{__root / __p->__name()};
     date::populate_transitions(__p->transitions(), __p->ttinfos(), zone_file);
 
-    __tzdb.zones.emplace_back(time_zone::__create(std::move(__p)));
+    zones.push_back(std::move(__p));
 }
 
 static void __parse_link(tzdb &__tzdb, std::istream &__input)
@@ -662,7 +664,7 @@ static void __parse_link(tzdb &__tzdb, std::istream &__input)
     __tzdb.links.emplace_back(std::move(__name), std::move(__target));
 }
 
-static void __parse_tzdata(tzdb &__db, __rules_storage_type &__rules, std::istream &__input)
+static void __parse_tzdata(tzdb &__db, __rules_storage_type &__rules, std::istream &__input, PendingZones &zones)
 {
     while (true) {
         int __c = std::tolower(__input.get());
@@ -688,7 +690,7 @@ static void __parse_tzdata(tzdb &__db, __rules_storage_type &__rules, std::istre
 
             case 'z':
                 __skip(__input, "one");
-                __parse_zone(__db, __rules, __input);
+                __parse_zone(zones, __rules, __input);
                 break;
 
             case 'l':
@@ -764,13 +766,21 @@ void __init_tzdb(tzdb &__tzdb, __rules_storage_type &__rules)
     std::ifstream __tzdata{__root / "tzdata.zi"};
 
     __tzdb.version = __parse_version(__tzdata);
-    __parse_tzdata(__tzdb, __rules, __tzdata);
-    std::sort(__tzdb.zones.begin(), __tzdb.zones.end());
+    PendingZones zones;
+    __parse_tzdata(__tzdb, __rules, __tzdata, zones);
     std::sort(__tzdb.links.begin(), __tzdb.links.end());
     std::sort(__rules.begin(), __rules.end(), [](const auto &__left, const auto &__right) {
         return __left.first < __right.first;
     });
 
+
+    // Zone construction looks up named rules by binary search and retains iterators.
+    // Finish reading even interleaved rule sets and sort them before binding any zone.
+    __tzdb.zones.reserve(zones.size());
+    for (auto &zone : zones) {
+        __tzdb.zones.emplace_back(time_zone::__create(std::move(zone)));
+    }
+    std::sort(__tzdb.zones.begin(), __tzdb.zones.end());
 
     // There are two files with the leap second information
     // - leapseconds as specified by zic

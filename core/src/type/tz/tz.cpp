@@ -331,6 +331,11 @@ void populate_transitions(std::vector<transition> &transitions, std::vector<expa
     auto i = transitions.end();
     if (i != b) {
         for (--i; i != b; --i) {
+            // The final TZif record marks the handoff to recurring rules even
+            // when its offset is unchanged (e.g. Norfolk Island in July 2019).
+            if (i + 1 == transitions.end()) {
+                continue;
+            }
             if (i->info->offset == i[-1].info->offset && i->info->abbrev == i[-1].info->abbrev && i->info->is_dst == i[-
                 1].info->is_dst) {
                 i = transitions.erase(i);
