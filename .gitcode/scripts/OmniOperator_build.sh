@@ -127,6 +127,7 @@ function build_OmniOperatorJIT_compile_debug() {
 
 function build_OmniOperatorJIT_cpp_coverage() {
     config_env
+    export OMNI_COMPILER_THREAD_COUNT=28
     pushd "${SOURCE_ROOT}"
     sh build.sh coverage-c++
 }
@@ -137,12 +138,6 @@ function BoostKit_OmniOperatorJIT_Version_info(){
     echo "Product Version: ${Product_Version}" >> version.txt
     echo "Component Name: BoostKit-omniop" >> version.txt
     echo "Component Version: ${OmniOperatorJIT_Version}" >> version.txt
-}
-
-function clone_sourcecode_rely(){
-    git clone --depth 1 --branch v1.1.16 https://gitcode.com/openeuler/libboundscheck.git
-    git clone --depth 1 --branch v1.1.0 https://gitcode.com/GitHub_Trending/ra/rapidjson.git
-    git clone --depth 1 --branch v3.11.3 https://gitee.com/mirrors/nlohmann-json.git json
 }
 
 function do_package(){
@@ -162,20 +157,16 @@ function OmniOperator_build(){
     parameter="$1"
     case ${parameter} in
         "compile")
-            clone_sourcecode_rely
             compile_operator
             ;;
         "package")
-            clone_sourcecode_rely
             compile_operator
             do_package
             ;;
         "coverages_cpp")
-            clone_sourcecode_rely
             build_OmniOperatorJIT_cpp_coverage
             ;;
         "debug")
-            clone_sourcecode_rely
             build_OmniOperatorJIT_compile_debug
             do_package
             ;;
