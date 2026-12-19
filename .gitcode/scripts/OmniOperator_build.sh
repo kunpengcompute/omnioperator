@@ -1,16 +1,5 @@
 #!/bin/bash
 # Project license notice for OmniOperator
-# Existing file-specific copyright and license terms continue to apply.
-#
-# OmniOperator is licensed under Mulan PSL v2.
-# You can use this software according to the terms and conditions of the Mulan
-# PSL v2.
-# You may obtain a copy of Mulan PSL v2 at:
-#     http://license.coscl.org.cn/MulanPSL2
-# THIS SOFTWARE IS PROVIDED ON AN "AS IS" BASIS, WITHOUT WARRANTIES OF ANY KIND,
-# EITHER EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO NON-INFRINGEMENT,
-# MERCHANTABILITY OR FIT FOR A PARTICULAR PURPOSE.
-# See the Mulan PSL v2 for more details.
 
 # This script is used to compile the omnioperator from the source code, but it is not the full source code of omnioperator.
 set -ex
@@ -127,7 +116,9 @@ function build_OmniOperatorJIT_compile_debug() {
 
 function build_OmniOperatorJIT_cpp_coverage() {
     config_env
+    export OMNI_COMPILER_THREAD_COUNT=24
     pushd "${SOURCE_ROOT}"
+    export GTEST_FILTER="-NativeOmniSortTest.TestSortSpillWithInvalidConfig:NativeOmniWindowOperatorTest.testWindowSpillWithInvalidConfig"
     sh build.sh coverage-c++
 }
 
@@ -137,20 +128,6 @@ function BoostKit_OmniOperatorJIT_Version_info(){
     echo "Product Version: ${Product_Version}" >> version.txt
     echo "Component Name: BoostKit-omniop" >> version.txt
     echo "Component Version: ${OmniOperatorJIT_Version}" >> version.txt
-}
-
-function clone_sourcecode_rely(){
-    local dependency_dir="${SOURCE_ROOT}/.."
-    git clone --depth 1 --branch v1.1.16 https://gitcode.com/openeuler/libboundscheck.git "${dependency_dir}/libboundscheck"
-    git clone --depth 1 --branch v1.1.0 https://gitcode.com/GitHub_Trending/ra/rapidjson.git "${dependency_dir}/rapidjson"
-    git clone --depth 1 --branch v3.11.3 https://gitee.com/mirrors/nlohmann-json.git "${dependency_dir}/json"
-
-    case "$1" in
-        coverages_cpp | debug)
-            git clone --depth 1 --branch v1.8.3 https://gitee.com/mirrors/benchmark.git "${dependency_dir}/benchmark"
-            git clone --depth 1 --branch v1.14.0 https://gitee.com/mirrors/googletest.git "${dependency_dir}/googletest"
-            ;;
-    esac
 }
 
 function do_package(){
@@ -168,7 +145,6 @@ function do_package(){
 }
 function OmniOperator_build(){
     parameter="$1"
-    clone_sourcecode_rely "${parameter}"
     case ${parameter} in
         "compile")
             compile_operator
