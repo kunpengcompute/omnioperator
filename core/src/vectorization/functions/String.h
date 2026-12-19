@@ -897,8 +897,7 @@ private:
 };
 
 /// base64(binary) -> varchar
-/// Encodes binary data to Base64 MIME string (CRLF every 76 chars).
-/// Aligned with Spark SQL base64 semantics (MIME encoding per RFC 2045).
+/// Spark 3.2 returns a single padded Base64 string without MIME line wrapping.
 /// Empty input returns empty string. NULL input yields NULL via framework propagation.
 template <typename T>
 struct Base64Function {
@@ -907,9 +906,9 @@ struct Base64Function {
             result.clear();
             return;
         }
-        size_t encodedSize = Base64MimeEncodedSize(input.size());
+        size_t encodedSize = Base64EncodedSize(input.size());
         result.resize(encodedSize);
-        Base64EncodeMime(input.data(), input.size(), &result[0]);
+        Base64Encode(input.data(), input.size(), result.data());
     }
 };
 
