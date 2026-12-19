@@ -3,17 +3,18 @@
  */
 #ifndef OMNI_RUNTIME_LARGE_STRING_CONTAINER_H
 #define OMNI_RUNTIME_LARGE_STRING_CONTAINER_H
-#include "type_utils.h"
 #include "string_utils.h"
-#include "util/omni_exception.h"
+#include "type_utils.h"
 #include "util/compiler_util.h"
+#include "util/omni_exception.h"
 
 namespace omniruntime::vec::unsafe {
 class UnsafeStringContainer;
 }
 
 namespace omniruntime::vec {
-template <typename RAW_DATA_TYPE> class LargeStringContainer {
+template <typename RAW_DATA_TYPE>
+class LargeStringContainer {
 public:
     explicit LargeStringContainer(int valueSize, int capacityInBytes = INITIAL_STRING_SIZE);
 
@@ -21,12 +22,12 @@ public:
 
     ALWAYS_INLINE std::string_view GetValue(int index) const
     {
-        char *valuePtr = bufferSupplier->Data() + offsets[index];
+        char* valuePtr = bufferSupplier->Data() + offsets[index];
         size_t valueLen = offsets[index + 1] - offsets[index];
         return std::string_view(valuePtr, valueLen);
     }
 
-    void SetValue(int index, const std::string_view &value);
+    void SetValue(int index, const std::string_view& value);
 
     /* *
      * set the element at the index position to null
@@ -52,19 +53,10 @@ public:
     /** Reset internal offsets so that the next SetValue(0, ...) starts from offset 0. Used when reusing vector for spill. */
     void ResetForReuse(int32_t rowCount);
 
-    /**
-     * Set the last written offset slot.
-     * Batch writers that update `offsets` directly (e.g. the OmniSubOperator
-     * strings-batch micro-operator adapter) must call this with their last
-     * result index so later FillSlots() calls from SetValue/SetNull see a
-     * consistent cursor and do not overwrite the written offsets chain.
-     */
-    void SetLastOffsetPosition(int32_t index) { lastOffsetPosition = index; }
-
 private:
-    char *GetBufferWithSpace(uint32_t needCapacityInBytes);
+    char* GetBufferWithSpace(uint32_t needCapacityInBytes);
 
-    char *ExpandBufferToCapacity(size_t toCapacityInBytes);
+    char* ExpandBufferToCapacity(size_t toCapacityInBytes);
 
     friend class unsafe::UnsafeStringContainer;
 
@@ -76,5 +68,5 @@ private:
     uint32_t lastOffsetPosition = -1;
     std::unique_ptr<LargeStringBuffer> bufferSupplier;
 };
-}
+} // namespace omniruntime::vec
 #endif // OMNI_RUNTIME_LARGE_STRING_CONTAINER_H
