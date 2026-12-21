@@ -4,6 +4,9 @@
 
 set -e
 
+# 版本号只维护仓库根目录的 build.ini。
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/load_version.sh"
+
 print_gcc_lib() {
   gcc -print-search-dirs | sed '/^lib/b 1;d;:1;s,/[^/.][^/]*/\.\./,/,;t 1;s,:[^=]*=,:;,;s,;,;  ,g' | tr \; \\012
 }

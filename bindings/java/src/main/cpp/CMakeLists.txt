@@ -4,6 +4,9 @@ if(CMAKE_HOST_SYSTEM_PROCESSOR STREQUAL "aarch64")
     set(BINDING_TARGET boostkit-omniop-java-binding-${OMNI_RUNTIME_VERSION}-${OS_ARCHITECTURES})
 
     add_library(${BINDING_TARGET} SHARED ${JNI_LIBS_SOURCE})
+    target_compile_definitions(${BINDING_TARGET} PRIVATE
+            OMNI_PRODUCT_VERSION="${OMNI_PRODUCT_VERSION}"
+            OMNI_RUNTIME_VERSION="${OMNI_RUNTIME_VERSION}")
 
     # dependent include
     target_include_directories(${BINDING_TARGET} PUBLIC $ENV{JAVA_HOME}/include)

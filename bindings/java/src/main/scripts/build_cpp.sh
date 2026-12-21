@@ -11,6 +11,26 @@ fi
 
 test -d $OMNI_HOME/java-binding && JAVA_BINDING=$(find $OMNI_HOME/java-binding -name '*.so')
 
+# 库名和版本串跟 build.ini 走，打进 bindings jar，Java 侧不再写死版本号。
+REPO_ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../../../.." && pwd)
+# build_cpp.sh is launched with working directory at the repository root.
+if [ -f ./build_scripts/load_version.sh ]; then
+  # shellcheck source=/dev/null
+  source ./build_scripts/load_version.sh
+elif [ -f "${REPO_ROOT}/build_scripts/load_version.sh" ]; then
+  # shellcheck source=/dev/null
+  source "${REPO_ROOT}/build_scripts/load_version.sh"
+else
+  echo "[ERROR] build_scripts/load_version.sh not found." >&2
+  exit 1
+fi
+mkdir -p "$OMNI_HOME/java-binding"
+cat > "$OMNI_HOME/java-binding/omni-version.properties" <<EOF
+omni.product.version=${OMNI_PRODUCT_VERSION}
+omni.runtime.version=${OMNI_RUNTIME_VERSION}
+omni.library.name=boostkit-omniop-java-binding-${OMNI_RUNTIME_VERSION}-aarch64
+EOF
+
 build_params=($1)
 
 if [ ! -z "${build_params}" ] && [ "${build_params}" != 'NONE' ]

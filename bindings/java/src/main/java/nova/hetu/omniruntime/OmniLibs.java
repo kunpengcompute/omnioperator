@@ -27,6 +27,7 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.Properties;
 
 /**
  * load libomni_runtime.so.
@@ -36,11 +37,28 @@ import java.io.InputStream;
 public class OmniLibs {
     private static volatile OmniLibs instance;
 
-    private static final String LIBRARY_NAME = "boostkit-omniop-java-binding-2.2.0-aarch64";
+    private static final String LIBRARY_NAME = loadLibraryName();
 
     private static final Logger LOG = LoggerFactory.getLogger(OmniLibs.class);
 
     private static final int BUFFER_SIZE = 1024;
+
+    private static String loadLibraryName() {
+        Properties properties = new Properties();
+        try (InputStream in = OmniLibs.class.getResourceAsStream("/omni-version.properties")) {
+            if (in == null) {
+                throw new IOException("omni-version.properties is missing from the bindings jar");
+            }
+            properties.load(in);
+        } catch (IOException e) {
+            throw new ExceptionInInitializerError(e);
+        }
+        String libraryName = properties.getProperty("omni.library.name");
+        if (libraryName == null || libraryName.isEmpty()) {
+            throw new ExceptionInInitializerError("omni.library.name is empty");
+        }
+        return libraryName;
+    }
 
     private OmniLibs() {
         File tempFile = null;

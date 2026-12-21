@@ -16,6 +16,10 @@ import nova.hetu.omniruntime.constants.Status;
 
 import org.testng.annotations.Test;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.Properties;
+
 /**
  * The type Constant load test.
  *
@@ -53,9 +57,19 @@ public class ConstantLoadTest {
     @Test
     public void testGetVersion() {
         String version = OmniLibs.getVersion();
+        Properties properties = new Properties();
+        try (InputStream in = ConstantLoadTest.class.getResourceAsStream("/omni-version.properties")) {
+            if (in == null) {
+                throw new AssertionError("omni-version.properties is missing");
+            }
+            properties.load(in);
+        } catch (IOException e) {
+            throw new AssertionError("omni-version.properties is missing", e);
+        }
         String expected = "Product Name: Kunpeng BoostKit" + System.lineSeparator()
-                + "Product Version: 26.1.0" + System.lineSeparator() + "Component Name: BoostKit-omniop"
-                + System.lineSeparator() + "Component Version: 2.2.0";
+                + "Product Version: " + properties.getProperty("omni.product.version")
+                + System.lineSeparator() + "Component Name: BoostKit-omniop"
+                + System.lineSeparator() + "Component Version: " + properties.getProperty("omni.runtime.version");
         assertEquals(version, expected);
     }
 }
