@@ -15,6 +15,7 @@
 #include "vectorization/functions/Base64Util.h"
 #include "vectorization/functions/LowerCase.h"
 #include "vectorization/functions/UpperCase.h"
+#include "vectorization/functions/UnicodeTitle.h"
 #include "type/string_Impl.h"
 #include "folly/ssl/OpenSSLHash.h"
 #include "codegen/functions/md5.h"
@@ -1223,9 +1224,7 @@ private:
 /// initcap function
 /// initcap(string) -> string
 /// Converts the first letter of each word to uppercase and the rest to lowercase.
-/// Word boundaries are determined by whitespace characters (space, tab, newline,
-/// carriage return, form feed, vertical tab) following Spark SQL semantics.
-/// Non-whitespace characters like hyphens, dots, and @ are NOT word separators.
+/// Spark uses only U+0020 to separate words after lowercasing the input.
 /// Examples:
 ///   initcap("hello world") = "Hello World"
 ///   initcap("HELLO WORLD") = "Hello World"
@@ -1236,24 +1235,39 @@ template <typename T>
 struct InitCapFunction {
     ALWAYS_INLINE bool call(std::string &result, const std::string_view &input)
     {
-        if (input.empty()) {
-            result.clear();
+        bool start = true;
+        if (IsAsciiString(input)) {
+            result.resize(input.size());
+            for (size_t i = 0; i < input.size(); ++i) {
+                const char c = input[i];
+                const char lower = c >= 'A' && c <= 'Z' ? c + 32 : c;
+                result[i] = start && lower >= 'a' && lower <= 'z' ? lower - 32 : lower;
+                start = c == ' ';
+            }
             return true;
         }
 
-        result.resize(input.size());
-        bool isStartOfWord = true;
-        for (size_t i = 0; i < input.size(); ++i) {
-            unsigned char c = static_cast<unsigned char>(input[i]);
-            if (c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v') {
-                isStartOfWord = true;
-                result[i] = input[i];
-            } else if (isStartOfWord) {
-                result[i] = static_cast<char>(std::toupper(c));
-                isStartOfWord = false;
-            } else {
-                result[i] = static_cast<char>(std::tolower(c));
+        std::string lower;
+        LowerFunction<T>().call(lower, input);
+        result.clear();
+        result.reserve(lower.size());
+        for (size_t pos = 0; pos < lower.size();) {
+            int width = 0;
+            int32_t cp = Utf8FirstCodepoint(lower.data() + pos, lower.size() - pos, width);
+            if (cp < 0 || width <= 0) {
+                result.append(lower, pos, std::string::npos);
+                break;
             }
+            if (start) {
+                // Java's Character.toTitleCase uses a single character, never an expansion.
+                const int32_t upper = cp < 128 ? (cp >= 'a' && cp <= 'z' ? cp - 32 : cp)
+                                               : unicode::Map(cp, unicode::Upper, cp);
+                AppendUtf8Codepoint(result, cp < 128 ? upper : unicode::Map(cp, unicode::Title, upper));
+            } else {
+                result.append(lower, pos, width);
+            }
+            start = cp == ' ';
+            pos += width;
         }
         return true;
     }
