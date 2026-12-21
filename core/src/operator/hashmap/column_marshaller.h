@@ -18,6 +18,9 @@
 #include "type/data_type.h"
 #include "operator/hashmap/base_hash_map.h"
 #include "operator/hashmap/taper_hashtable.h"
+#ifdef OMNI_SUBOP_TAPER_HASHAGG
+#include "adapters/omniruntime/TaperHashTable.h"
+#endif
 #include "operator/omni_id_type_vector_traits.h"
 #include "operator/execution_context.h"
 #include "vector_marshaller.h"
@@ -34,6 +37,15 @@
 namespace omniruntime {
 namespace op {
 using namespace vec;
+
+#ifdef OMNI_SUBOP_TAPER_HASHAGG
+template <typename Key, bool KeyScattered = false>
+using TaperAggHashTable = ::omni::subop::omniruntime::TaperHashTable<Key, KeyScattered>;
+#else
+template <typename Key, bool KeyScattered = false>
+using TaperAggHashTable = TaperFlatHashTable<Key, KeyScattered>;
+#endif
+
 enum class HandleType {
     serialize,
     fixedInt16,
@@ -258,7 +270,7 @@ private:
 class TaperColumnSerializeHandler {
 public:
     static constexpr bool HasSpecialNullFunc = false;
-    using HashTable = TaperFlatHashTable<int64_t, true>;
+    using HashTable = TaperAggHashTable<int64_t, true>;
     int32_t totalAggValueSize = 0;
     int32_t totalAggStatesSize = 0;
     std::unique_ptr<HashTable> table;
@@ -602,7 +614,7 @@ public:
             auto rowIdx = workingUpdateIndices[i];
             table->Emplace(
                 workingHashVals[rowIdx],
-                [&](auto, TaperHashTableChunk& chunk, uint8_t slot) {
+                [&](auto, auto& chunk, uint8_t slot) {
                     auto* row = GetRowPtr(table->GetChunkValue(chunk, slot).buf);
                     return CompareKeysWithDecode(row, groupColNum, rowIdx);
                 },
@@ -3203,7 +3215,7 @@ public:
                 auto rowIdx = workingUpdateIndices[i];
                 table->Emplace(
                         workingHashVals[rowIdx],
-                        [&](auto, TaperHashTableChunk& chunk, uint8_t slot) {
+                    [&](auto, auto& chunk, uint8_t slot) {
                             auto* row = GetRowPtr(table->GetChunkValue(chunk, slot).buf);
                             auto* seg = mixedBatch->GetRow(rowIdx);
                             return CompareKeyFromRow(seg->data, numNullBytes, seg->keyLength,
@@ -3235,7 +3247,7 @@ template <typename T, bool isPacked = false>
 class TaperGroupbySingleFixHandler {
 public:
     static constexpr bool HasSpecialNullFunc = true;
-    using HashTable = TaperFlatHashTable<T, true>;
+    using HashTable = TaperAggHashTable<T, true>;
     int32_t totalAggValueSize = 0;
     std::unique_ptr<HashTable> table;
     bool shouldExtractNull = false;
@@ -3272,6 +3284,13 @@ public:
         if constexpr (isPacked) {
             InitPlan(std::move(typeIds), std::move(bitWidths));
         }
+    }
+
+    uint8_t* RowFromData(const char* data) const
+    {
+        uint8_t* row;
+        std::memcpy(&row, data, sizeof(uint8_t*));
+        return row;
     }
 
     uint8_t*& RowFromData(char* data)
@@ -3679,7 +3698,7 @@ class TaperFixedKeyMap {
 public:
     using Keys = Key;
     using Values = Value;
-    using HashTable = TaperFlatHashTable<Key, false>;
+    using HashTable = TaperAggHashTable<Key, false>;
     static constexpr bool StoresValues = true;
     static constexpr uint32_t ROW_PTR_SIZE = 6;
 
@@ -3754,7 +3773,7 @@ class TaperFixedKeySet {
 public:
     using Keys = Key;
     using Values = uint8_t *;
-    using HashTable = TaperFlatHashTable<Key, false>;
+    using HashTable = TaperAggHashTable<Key, false>;
     static constexpr bool StoresValues = false;
 
     void Init(mem::SimpleArenaAllocator &pool)
