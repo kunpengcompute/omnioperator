@@ -2,6 +2,8 @@
  * Copyright (c) Huawei Technologies Co., Ltd. 2022-2024. All rights reserved.
  * Description: batch string functions implementation
  */
+#include "codegen/functions/case_conversion.h"
+#include "vectorization/functions/LowerCase.h"
 #include "batch_stringfunctions.h"
 #include <iostream>
 #include <regex>
@@ -725,24 +727,14 @@ extern "C" DLLEXPORT void BatchToUpperChar(int64_t contextPtr, uint8_t **str, in
 extern "C" DLLEXPORT void BatchToLowerStr(int64_t contextPtr, uint8_t **str, int32_t *strLen, bool *isAnyNull,
     uint8_t **output, int32_t *outLen, int32_t rowCnt)
 {
-    char *ret;
-    char currItem;
     for (int j = 0; j < rowCnt; ++j) {
         if (isAnyNull[j]) {
             outLen[j] = 0;
             output[j] = nullptr;
             continue;
         }
-        ret = ArenaAllocatorMalloc(contextPtr, strLen[j]);
-        for (int32_t i = 0; i < strLen[j]; i++) {
-            currItem = *(reinterpret_cast<char *>(str[j]) + i);
-            if (currItem >= static_cast<int>('A') && currItem <= static_cast<int>('Z')) {
-                *(ret + i) = static_cast<char>(currItem + STEP);
-            } else {
-                *(ret + i) = currItem;
-            }
-        }
-        outLen[j] = strLen[j];
+        auto *ret = ConvertCase<vectorization::LowerFunction<void>, 'A', 'a'>(
+            contextPtr, reinterpret_cast<const char *>(str[j]), strLen[j], &outLen[j]);
         output[j] = reinterpret_cast<uint8_t *>(ret);
     }
 }

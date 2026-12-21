@@ -9,6 +9,7 @@
 #include "gtest/gtest.h"
 #include "expression/expressions.h"
 #include "codegen/functions/stringfunctions.h"
+#include "codegen/batch_functions/batch_stringfunctions.h"
 #include "codegen/functions/mathfunctions.h"
 #include "codegen/functions/murmur3_hash.h"
 #include "codegen/functions/xxhash64_hash.h"
@@ -4280,4 +4281,23 @@ TEST(FunctionTest, GetJsonObject)
 
     delete context;
 }
+
+TEST(FunctionTest, UnicodeLowerScalarAndBatch)
+{
+    ExecutionContext context;
+    const int64_t ptr = reinterpret_cast<int64_t>(&context);
+    std::string value = u8"ŁŹĀ ẞ İ";
+    const std::string expected = u8"łźā ß i\u0307";
+    int32_t lengths[] = {static_cast<int32_t>(value.size()), 0};
+    int32_t sizes[] = {0, 0};
+    const char *scalar = ToLowerStr(ptr, value.data(), lengths[0], false, &sizes[0]);
+    EXPECT_EQ(std::string(scalar, sizes[0]), expected);
+    uint8_t *input[] = {reinterpret_cast<uint8_t *>(value.data()), nullptr};
+    uint8_t *output[2] = {};
+    bool nulls[] = {false, true};
+    BatchToLowerStr(ptr, input, lengths, nulls, output, sizes, 2);
+    EXPECT_EQ(std::string(reinterpret_cast<char *>(output[0]), sizes[0]), expected);
+    EXPECT_EQ(output[1], nullptr);
+    EXPECT_EQ(sizes[1], 0);
 }
+} // namespace omniruntime

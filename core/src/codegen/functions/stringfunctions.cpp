@@ -11,6 +11,8 @@
 #include <unordered_map>
 #include <re2/re2.h>
 #include <shared_mutex>
+#include "codegen/functions/case_conversion.h"
+#include "vectorization/functions/LowerCase.h"
 #include "stringfunctions.h"
 #include "md5.h"
 #include "dtoa.h"
@@ -865,17 +867,7 @@ extern "C" DLLEXPORT const char *ToLowerStr(int64_t contextPtr, const char *str,
     if (isNull) {
         return nullptr;
     }
-    auto ret = ArenaAllocatorMalloc(contextPtr, strLen);
-    for (int32_t i = 0; i < strLen; i++) {
-        auto currItem = *(str + i);
-        if (currItem >= static_cast<int>('A') && currItem <= static_cast<int>('Z')) {
-            *(ret + i) = static_cast<char>(currItem + STEP);
-        } else {
-            *(ret + i) = currItem;
-        }
-    }
-    *outLen = strLen;
-    return ret;
+    return ConvertCase<vectorization::LowerFunction<void>, 'A', 'a'>(contextPtr, str, strLen, outLen);
 }
 
 extern "C" DLLEXPORT const char *ToLowerChar(int64_t contextPtr, const char *str, int32_t width, int32_t strLen,
@@ -2245,4 +2237,3 @@ extern "C" DLLEXPORT int64_t CastStringToTimestampReturnNull(bool *isNull, const
     return omniruntime::type::util::fromParsedTimestampWithTimeZone(conversionResult.value(), sessionTimezone).toMicros();
 }
 }
-
