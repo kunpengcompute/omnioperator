@@ -4,6 +4,8 @@
  */
 #include <thread>
 #include <ctime>
+#include <cmath>
+#include <limits>
 #include <vector>
 #include <iostream>
 #include <chrono>
@@ -34,6 +36,120 @@ using namespace std;
 using namespace TestUtil;
 
 namespace SortTest {
+
+template <typename T>
+static void CheckFloatingSort(DataTypePtr type, int32_t ascending, bool inplace)
+{
+    const T nan = std::numeric_limits<T>::quiet_NaN();
+    const T inf = std::numeric_limits<T>::infinity();
+    const T input[] = {nan, T(0), -inf, T(1), -nan, -T(0), inf, std::nextafter(T(1), inf), T(0)};
+    // The id breaks ties between NaNs and opposite zeros. Row 8 is NULL.
+    const int32_t asc[] = {2, 1, 5, 3, 7, 6, 0, 4, 8};
+    const int32_t desc[] = {0, 4, 6, 7, 3, 1, 5, 2, 8};
+    const auto *expected = ascending ? asc : desc;
+    std::vector<DataTypePtr> columns{type};
+    if (!inplace) {
+        columns.push_back(IntType());
+    }
+    DataTypes types(columns);
+    int32_t keys[] = {0, 1};
+    int32_t directions[] = {ascending, 1};
+    int32_t nullsFirst[] = {0, 0};
+    const int32_t width = inplace ? 1 : 2;
+    SortOperatorFactory factory(types, keys, width, keys, directions, nullsFirst, width, OperatorConfig());
+    using Op = omniruntime::op::Operator;
+    std::unique_ptr<Op, decltype(&Op::DeleteOperator)> op(CreateTestOperator(&factory), &Op::DeleteOperator);
+    ASSERT_NE(op, nullptr);
+    auto *batch = new VectorBatch(9);
+    auto *values = new Vector<T>(9);
+    batch->Append(values);
+    for (int32_t i = 0; i < 9; ++i) {
+        values->SetValue(i, input[i]);
+    }
+    values->SetNull(8);
+    if (!inplace) {
+        auto *ids = new Vector<int32_t>(9);
+        batch->Append(ids);
+        for (int32_t i = 0; i < 9; ++i) {
+            ids->SetValue(i, i);
+        }
+    }
+    op->AddInput(batch);
+    op->noMoreInput();
+    VectorBatch *output = nullptr;
+    op->GetOutput(&output);
+    ASSERT_NE(output, nullptr);
+    ASSERT_EQ(output->GetRowCount(), 9);
+    auto *keysOut = static_cast<Vector<T> *>(output->Get(0));
+    EXPECT_TRUE(keysOut->IsNull(8));
+    for (int32_t i = 0; i < 8; ++i) {
+        const T key = input[expected[i]];
+        EXPECT_FALSE(keysOut->IsNull(i));
+        if (std::isnan(key)) {
+            EXPECT_TRUE(std::isnan(keysOut->GetValue(i)));
+        } else {
+            EXPECT_EQ(keysOut->GetValue(i), key);
+        }
+    }
+    if (!inplace) {
+        auto *idsOut = static_cast<Vector<int32_t> *>(output->Get(1));
+        for (int32_t i = 0; i < 9; ++i) {
+            EXPECT_EQ(idsOut->GetValue(i), expected[i]);
+        }
+    }
+    VectorHelper::FreeVecBatch(output);
+}
+
+TEST(NativeOmniSortOperatorTest, FloatingSparkOrder)
+{
+    for (int32_t ascending : {0, 1}) {
+        for (bool inplace : {false, true}) {
+            CheckFloatingSort<float>(FloatType(), ascending, inplace);
+            CheckFloatingSort<double>(DoubleType(), ascending, inplace);
+        }
+    }
+}
+
+TEST(NativeOmniSortOperatorTest, FloatingSpillMerge)
+{
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const double inf = std::numeric_limits<double>::infinity();
+    const double input[] = {nan, -0.0, inf, -inf, -nan, 0.0};
+    const int32_t expected[] = {3, 1, 5, 2, 0, 4};
+    DataTypes types(std::vector<DataTypePtr>{DoubleType(), IntType()});
+    int32_t keys[] = {0, 1};
+    int32_t ascending[] = {1, 1};
+    int32_t nullsFirst[] = {0, 0};
+    SparkSpillConfig spill(GenerateSpillPath(), 5L << 20, 1);
+    SortOperatorFactory factory(types, keys, 2, keys, ascending, nullsFirst, 2, OperatorConfig(spill));
+    using Op = omniruntime::op::Operator;
+    std::unique_ptr<Op, decltype(&Op::DeleteOperator)> op(CreateTestOperator(&factory), &Op::DeleteOperator);
+    ASSERT_NE(op, nullptr);
+    for (int32_t start : {0, 3}) {
+        auto *batch = new VectorBatch(3);
+        auto *values = new Vector<double>(3);
+        auto *ids = new Vector<int32_t>(3);
+        batch->Append(values);
+        batch->Append(ids);
+        for (int32_t i = 0; i < 3; ++i) {
+            values->SetValue(i, input[start + i]);
+            ids->SetValue(i, start + i);
+        }
+        op->AddInput(batch);
+        ASSERT_EQ(static_cast<SortOperator *>(op.get())->GetPagesIndex()->GetRowCount(), 0);
+    }
+    op->noMoreInput();
+    VectorBatch *output = nullptr;
+    op->GetOutput(&output);
+    ASSERT_NE(output, nullptr);
+    ASSERT_EQ(output->GetRowCount(), 6);
+    auto *ids = static_cast<Vector<int32_t> *>(output->Get(1));
+    for (int32_t i = 0; i < 6; ++i) {
+        EXPECT_EQ(ids->GetValue(i), expected[i]);
+    }
+    VectorHelper::FreeVecBatch(output);
+}
+
 const int32_t VEC_BATCH_COUNT = 10;
 const int32_t DISTINCT_VALUE_COUNT = 4;
 const int32_t REPEAT_COUNT = 25000;

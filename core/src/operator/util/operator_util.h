@@ -8,6 +8,7 @@
 #include "operator/projection/projection.h"
 #include "vector/vector.h"
 #include "vector/unsafe_vector.h"
+#include "type/floating_point_util.h"
 #include "type/data_type.h"
 #include "type/decimal128.h"
 #include "vector/array_vector.h"
@@ -580,8 +581,13 @@ public:
         } else {
             T left = static_cast<omniruntime::vec::Vector<T> *>(leftVector)->GetValue(leftPosition);
             T right = static_cast<omniruntime::vec::Vector<T> *>(rightVector)->GetValue(rightPosition);
-            result = left > right ? COMPARE_STATUS_GREATER_THAN :
-                (left < right ? COMPARE_STATUS_LESS_THAN : COMPARE_STATUS_EQUAL);
+            if constexpr (std::is_floating_point_v<T>) {
+                // Spill runs must merge in the same order as in-memory sort keys.
+                result = type::FloatingPointUtil::Compare(left, right);
+            } else {
+                result = left > right ? COMPARE_STATUS_GREATER_THAN :
+                    (left < right ? COMPARE_STATUS_LESS_THAN : COMPARE_STATUS_EQUAL);
+            }
         }
         if constexpr (IsAscending) {
             return result;
