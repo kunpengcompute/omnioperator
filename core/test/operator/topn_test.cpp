@@ -2,6 +2,8 @@
  * Copyright (c) Huawei Technologies Co., Ltd. 2020-2020. All rights reserved.
  */
 
+#include <cmath>
+#include <limits>
 #include <vector>
 #include <iostream>
 #include <chrono>
@@ -19,6 +21,90 @@ using namespace std;
 using namespace omniruntime::TestUtil;
 
 namespace TopnTest {
+
+template <typename T>
+static void CheckFloatingTopN(DataTypePtr type, int32_t ascending)
+{
+    const T nan = std::numeric_limits<T>::quiet_NaN();
+    const T inf = std::numeric_limits<T>::infinity();
+    const T input[] = {nan, T(0), -inf, T(1), -nan, -T(0), inf, std::nextafter(T(1), inf), T(0)};
+    // The id breaks ties between NaNs and opposite zeros. Row 8 is NULL.
+    const int32_t asc[] = {2, 1, 5, 3, 7, 6, 0, 4, 8};
+    const int32_t desc[] = {0, 4, 6, 7, 3, 1, 5, 2, 8};
+    const auto *expected = ascending ? asc : desc;
+    std::vector<DataTypePtr> columns{type, IntType()};
+    DataTypes types(columns);
+    TopNOperatorFactory factory(types, 7, 0, std::vector<int32_t>{0, 1}, {ascending, 1}, {0, 0}, 2);
+    using Op = omniruntime::op::Operator;
+    std::unique_ptr<Op, decltype(&Op::DeleteOperator)> op(CreateTestOperator(&factory), &Op::DeleteOperator);
+    ASSERT_NE(op, nullptr);
+    auto *batch = new VectorBatch(9);
+    auto *values = new Vector<T>(9);
+    batch->Append(values);
+    for (int32_t i = 0; i < 9; ++i) {
+        values->SetValue(i, input[i]);
+    }
+    values->SetNull(8);
+    auto *ids = new Vector<int32_t>(9);
+    batch->Append(ids);
+    for (int32_t i = 0; i < 9; ++i) {
+        ids->SetValue(i, i);
+    }
+    op->AddInput(batch);
+    op->noMoreInput();
+    VectorBatch *output = nullptr;
+    op->GetOutput(&output);
+    ASSERT_NE(output, nullptr);
+    ASSERT_EQ(output->GetRowCount(), 7);
+    auto *idsOut = static_cast<Vector<int32_t> *>(output->Get(1));
+    for (int32_t i = 0; i < 7; ++i) {
+        EXPECT_EQ(idsOut->GetValue(i), expected[i]);
+    }
+    VectorHelper::FreeVecBatch(output);
+}
+
+TEST(NativeOmniTopNOperatorTest, FloatingSparkOrder)
+{
+    for (int32_t ascending : {0, 1}) {
+        CheckFloatingTopN<float>(FloatType(), ascending);
+        CheckFloatingTopN<double>(DoubleType(), ascending);
+    }
+}
+
+TEST(NativeOmniTopNOperatorTest, FloatingCutoffAcrossBatches)
+{
+    DataTypes types(std::vector<DataTypePtr>{DoubleType(), IntType()});
+    TopNOperatorFactory factory(types, 3, 0, std::vector<int32_t>{0, 1}, {0, 1}, {0, 0}, 2);
+    using Op = omniruntime::op::Operator;
+    std::unique_ptr<Op, decltype(&Op::DeleteOperator)> op(CreateTestOperator(&factory), &Op::DeleteOperator);
+    ASSERT_NE(op, nullptr);
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    // A later NaN outranks all numbers. Ties at the cutoff still need the id.
+    const double input[] = {3, 2, 2, 1, 2, nan};
+    for (int32_t start : {0, 3}) {
+        auto *batch = new VectorBatch(3);
+        auto *values = new Vector<double>(3);
+        auto *ids = new Vector<int32_t>(3);
+        batch->Append(values);
+        batch->Append(ids);
+        for (int32_t i = 0; i < 3; ++i) {
+            values->SetValue(i, input[start + i]);
+            ids->SetValue(i, 5 - start - i);
+        }
+        op->AddInput(batch);
+    }
+    op->noMoreInput();
+    VectorBatch *output = nullptr;
+    op->GetOutput(&output);
+    ASSERT_NE(output, nullptr);
+    ASSERT_EQ(output->GetRowCount(), 3);
+    auto *ids = static_cast<Vector<int32_t> *>(output->Get(1));
+    EXPECT_EQ(ids->GetValue(0), 0);
+    EXPECT_EQ(ids->GetValue(1), 5);
+    EXPECT_EQ(ids->GetValue(2), 1);
+    VectorHelper::FreeVecBatch(output);
+}
+
 using IntVector = NativeAndVectorType<DataTypeId::OMNI_INT>::vector;
 using LongVector = NativeAndVectorType<DataTypeId::OMNI_LONG>::vector;
 using DoubleVector = NativeAndVectorType<DataTypeId::OMNI_DOUBLE>::vector;
