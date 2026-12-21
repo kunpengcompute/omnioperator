@@ -13,6 +13,7 @@
 #include <shared_mutex>
 #include "codegen/functions/case_conversion.h"
 #include "vectorization/functions/LowerCase.h"
+#include "vectorization/functions/UpperCase.h"
 #include "stringfunctions.h"
 #include "md5.h"
 #include "dtoa.h"
@@ -839,17 +840,7 @@ extern "C" DLLEXPORT const char *ToUpperStr(int64_t contextPtr, const char *str,
     if (isNull) {
         return nullptr;
     }
-    auto ret = ArenaAllocatorMalloc(contextPtr, strLen);
-    for (int32_t i = 0; i < strLen; i++) {
-        auto currItem = *(str + i);
-        if (currItem >= static_cast<int>('a') && currItem <= static_cast<int>('z')) {
-            *(ret + i) = static_cast<char>(currItem - STEP);
-        } else {
-            *(ret + i) = currItem;
-        }
-    }
-    *outLen = strLen;
-    return ret;
+    return ConvertCase<vectorization::UpperFunction<void>, 'a', 'A'>(contextPtr, str, strLen, outLen);
 }
 
 extern "C" DLLEXPORT const char *ToUpperChar(int64_t contextPtr, const char *str, int32_t width, int32_t strLen,

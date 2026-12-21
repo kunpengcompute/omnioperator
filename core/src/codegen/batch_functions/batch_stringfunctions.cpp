@@ -4,6 +4,7 @@
  */
 #include "codegen/functions/case_conversion.h"
 #include "vectorization/functions/LowerCase.h"
+#include "vectorization/functions/UpperCase.h"
 #include "batch_stringfunctions.h"
 #include <iostream>
 #include <regex>
@@ -698,22 +699,14 @@ extern "C" DLLEXPORT void BatchCastStringToDoubleRetNull(bool *isNull, uint8_t *
 extern "C" DLLEXPORT void BatchToUpperStr(int64_t contextPtr, uint8_t **str, int32_t *strLen, bool *isAnyNull,
     uint8_t **output, int32_t *outLen, int32_t rowCnt)
 {
-    char *ret;
     for (int j = 0; j < rowCnt; ++j) {
         if (isAnyNull[j]) {
             outLen[j] = 0;
             output[j] = nullptr;
             continue;
         }
-        ret = ArenaAllocatorMalloc(contextPtr, strLen[j]);
-        for (int i = 0; i < strLen[j]; i++) {
-            if (*(str[j] + i) >= static_cast<int>('a') && *(str[j] + i) <= static_cast<int>('z')) {
-                *(ret + i) = *(str[j] + i) - STEP;
-            } else {
-                *(ret + i) = *(str[j] + i);
-            }
-        }
-        outLen[j] = strLen[j];
+        auto *ret = ConvertCase<vectorization::UpperFunction<void>, 'a', 'A'>(
+            contextPtr, reinterpret_cast<const char *>(str[j]), strLen[j], &outLen[j]);
         output[j] = reinterpret_cast<uint8_t *>(ret);
     }
 }

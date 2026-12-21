@@ -4300,4 +4300,22 @@ TEST(FunctionTest, UnicodeLowerScalarAndBatch)
     EXPECT_EQ(output[1], nullptr);
     EXPECT_EQ(sizes[1], 0);
 }
+TEST(FunctionTest, UnicodeUpperScalarAndBatch)
+{
+    ExecutionContext context;
+    const int64_t ptr = reinterpret_cast<int64_t>(&context);
+    std::string value = u8"éß ﬃ ǆ";
+    const std::string expected = u8"ÉSS FFI Ǆ";
+    int32_t lengths[] = {static_cast<int32_t>(value.size()), 0};
+    int32_t sizes[] = {0, 0};
+    const char *scalar = ToUpperStr(ptr, value.data(), lengths[0], false, &sizes[0]);
+    EXPECT_EQ(std::string(scalar, sizes[0]), expected);
+    uint8_t *input[] = {reinterpret_cast<uint8_t *>(value.data()), nullptr};
+    uint8_t *output[2] = {};
+    bool nulls[] = {false, true};
+    BatchToUpperStr(ptr, input, lengths, nulls, output, sizes, 2);
+    EXPECT_EQ(std::string(reinterpret_cast<char *>(output[0]), sizes[0]), expected);
+    EXPECT_EQ(output[1], nullptr);
+    EXPECT_EQ(sizes[1], 0);
+}
 } // namespace omniruntime
