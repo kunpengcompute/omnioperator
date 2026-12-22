@@ -5,6 +5,8 @@
 #pragma once
 
 #include <cmath>
+#include <cstdint>
+#include <cstring>
 #include <limits>
 #include <type_traits>
 
@@ -29,6 +31,26 @@ public:
             return std::numeric_limits<T>::quiet_NaN();
         }
         return value == T(0) ? T(0) : value;
+    }
+
+    template <typename T>
+    static auto HashBits(T value) noexcept
+    {
+        using Bits = std::conditional_t<sizeof(T) == 4, uint32_t, uint64_t>;
+        static_assert((std::is_same_v<T, float> || std::is_same_v<T, double>) &&
+            std::numeric_limits<T>::is_iec559);
+        Bits bits;
+        std::memcpy(&bits, &value, sizeof(bits));
+        // An ordered comparison excludes both zeros and NaNs from the common path.
+        if (__builtin_expect(std::fabs(value) > T(0), true)) {
+            return bits;
+        }
+        if (value == T(0)) {
+            return Bits{0};
+        }
+        constexpr T nan = std::numeric_limits<T>::quiet_NaN();
+        std::memcpy(&bits, &nan, sizeof(bits));
+        return bits;
     }
 
     // Returns -1, 0 or 1 in ascending order. All NaNs compare equal and sort

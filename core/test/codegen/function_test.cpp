@@ -109,6 +109,16 @@ TEST(FunctionTest, Mm3Int64)
     EXPECT_EQ(Mm3Int64(static_cast<int64_t>(-2147483648), false, 42, false), -1889108749);
 }
 
+TEST(FunctionTest, Mm3FloatingKeys)
+{
+    EXPECT_EQ(Mm3Float(-0.0f, false, 42, false), 933211791);
+    EXPECT_EQ(Mm3Double(-0.0, false, 42, false), -1670924195);
+    EXPECT_EQ(Mm3Double(-0.0, false, 7, false), Mm3Double(0.0, false, 7, false));
+    EXPECT_EQ(Mm3Double(-NAN, false, 42, false), -1281358385);
+    EXPECT_EQ(Mm3Float(-NAN, false, 42, false), -349261430);
+    EXPECT_EQ(Mm3Double(-0.0, true, 7, false), 7);
+}
+
 TEST(FunctionTest, Mm3Double)
 {
     EXPECT_EQ(Mm3Double(123.456, false, 42, false), -39269148);
@@ -194,6 +204,16 @@ TEST(FunctionTest, XxH64Boolean)
 TEST(FunctionTest, XxH64String)
 {
     EXPECT_EQ(XxH64String("hello world", 11, false, 42, false), 7620854247404556961);
+}
+
+TEST(FunctionTest, Mm3Decimal128SignedBytes)
+{
+    EXPECT_EQ(Mm3Decimal128(-1, -1ULL, 38, 0, false, 42, false), 1398487324);
+    EXPECT_EQ(Mm3Decimal128(-1, -128ULL, 38, 0, false, 42, false), 775851899);
+    EXPECT_EQ(Mm3Decimal128(-1, -129ULL, 38, 0, false, 42, false), -771458971);
+    EXPECT_EQ(Mm3Decimal128(-1, 0, 38, 0, false, 42, false), -1195937909);
+    EXPECT_EQ(Mm3Decimal128(0, 0, 38, 0, false, 42, false), -783713497);
+    EXPECT_EQ(Mm3Decimal128(0, 128, 38, 0, false, 42, false), -544401882);
 }
 
 TEST(FunctionTest, XxH64Decimal64)
