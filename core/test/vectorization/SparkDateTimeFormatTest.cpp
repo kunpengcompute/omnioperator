@@ -11,6 +11,8 @@
 
 #include <gtest/gtest.h>
 
+#include "type/tzdb/date.h"
+#include "util/omni_exception.h"
 #include "vectorization/functions/DateTimeZoneConversion.h"
 #include "vectorization/functions/SparkDateTimeFormat.h"
 
@@ -176,6 +178,40 @@ TEST(SparkDateTimeFormatTest, ReusesStateAndRefreshesAtDaylightSavingTransition)
     EXPECT_NE(before.offsetSeconds, after.offsetSeconds);
     ASSERT_TRUE(ToCalendar(1'710'064'801, 0, losAngeles, afterAgain, false, &state));
     EXPECT_EQ(state.transitionLookupCount, 2);
+}
+
+TEST(SparkDateTimeFormatTest, ReusesFirstLocalToUtcRule)
+{
+    for (const auto name : {"UTC", "Asia/Shanghai", "GMT+08:00"}) {
+        SCOPED_TRACE(name);
+        const auto zone = ResolveTimeZone(name).timeZone;
+        ASSERT_NE(zone, nullptr);
+        LocalToUtcState state;
+        const auto start = ParseLocalSeconds("1800-01-01 00:00:00");
+        for (const auto local : {start, start + std::chrono::hours{24}}) {
+            EXPECT_EQ(ConvertLocalToUtc(local, zone, &state),
+                zone->to_sys(local, tz::TimeZone::TChoose::kEarliest));
+        }
+        EXPECT_TRUE(state.valid);
+        EXPECT_EQ(state.transitionLookupCount, 1);
+    }
+}
+
+TEST(SparkDateTimeFormatTest, FixedOffsetCachesRejectUnsupportedYears)
+{
+    const auto zone = ResolveTimeZone("GMT+08:00");
+    LocalToUtcState local;
+    UtcToLocalState utc;
+    CalendarTime calendar;
+    ConvertLocalToUtc(std::chrono::seconds{0}, zone.timeZone, &local);
+    ASSERT_TRUE(ToCalendar(0, 0, zone, calendar, false, &utc));
+    ASSERT_TRUE(local.valid && utc.valid);
+    const date::sys_seconds first = date::sys_days(date::year::min() / date::January / 1);
+    const date::sys_seconds end = date::sys_days(date::year::max() / date::December / 31) + date::days{1};
+    for (const auto instant : {first.time_since_epoch() - std::chrono::seconds{1}, end.time_since_epoch()}) {
+        EXPECT_THROW(ConvertLocalToUtc(instant, zone.timeZone, &local), exception::OmniException);
+        EXPECT_THROW(ToCalendar(instant.count(), 0, zone, calendar, false, &utc), exception::OmniException);
+    }
 }
 
 TEST(SparkDateTimeFormatTest, LocalToUtcStateDoesNotCoverDaylightSavingGap)

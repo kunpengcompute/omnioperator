@@ -5,15 +5,24 @@
 
 #include "DateTimeZoneConversion.h"
 
+#include <algorithm>
 #include <limits>
 #include <utility>
 
 #include "type/Timestamp.h"
+#include "type/tzdb/date.h"
 #include "util/omni_exception.h"
 
 namespace omniruntime::vectorization::datetime {
 
 namespace {
+
+// tz::validateRange accepts whole calendar years. Fixed-offset rules can
+// extend beyond both ends of this range.
+constexpr std::chrono::seconds kFirstSupportedSecond =
+    date::sys_days(date::year::min() / date::January / 1).time_since_epoch();
+constexpr std::chrono::seconds kSupportedEnd =
+    date::sys_days(date::year::max() / date::December / 31).time_since_epoch() + date::days{1};
 
 bool TrySubtract(
     std::chrono::seconds value,
@@ -108,7 +117,9 @@ std::chrono::seconds ConvertLocalToUtc(
 
         auto localBegin = SaturatingAdd(info.begin, info.offset);
         const auto localEnd = SaturatingAdd(info.end, info.offset);
-        if (info.begin != std::chrono::seconds::min()) {
+        // The first tzdb rule starts at the minimum calendar year, so it
+        // has no queryable predecessor even when begin is not seconds::min().
+        if (info.begin > kFirstSupportedSecond) {
             const auto previousInfo =
                 timeZone->getInfo(info.begin - std::chrono::seconds(1), false);
             const auto previousLocalEnd =
@@ -174,8 +185,8 @@ bool ToCalendar(
             }
             if (state != nullptr) {
                 state->timeZone = timeZone.timeZone;
-                state->begin = info.begin;
-                state->end = info.end;
+                state->begin = std::max(info.begin, kFirstSupportedSecond);
+                state->end = std::min(info.end, kSupportedEnd);
                 state->offset = info.offset;
                 state->abbreviation = abbreviation;
                 state->hasAbbreviation = requiresZoneName;
