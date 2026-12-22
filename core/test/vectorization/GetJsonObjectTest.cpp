@@ -426,3 +426,45 @@ TEST(GetJsonObjectTest, SparkNumbersAndWildcard)
     Helper::ValidateStringResult(result, 7, R"("x")");
     delete result;
 }
+
+TEST(GetJsonObjectTest, NumericKeysAreNotArrayIndices)
+{
+    using Helper = GetJsonObjectTestHelper;
+    for (std::string_view path : {"$[0]", "$['0']", "$.0"}) {
+        auto *json = Helper::CreateStringVector({R"({"0":"object"})", R"(["array"])", R"({"0":null})", "[]"});
+        BaseVector *result = nullptr;
+        Helper::ExecuteGetJsonObject(json, new ConstVector<std::string_view>(path, OMNI_VARCHAR, 4), result);
+        ASSERT_NE(result, nullptr);
+        if (path == "$[0]") {
+            Helper::ValidateNullResult(result, 0);
+            Helper::ValidateStringResult(result, 1, "array");
+        } else {
+            Helper::ValidateStringResult(result, 0, "object");
+            Helper::ValidateNullResult(result, 1);
+        }
+        Helper::ValidateNullResult(result, 2);
+        Helper::ValidateNullResult(result, 3);
+        delete result;
+    }
+}
+
+TEST(GetJsonObjectTest, DynamicNumericPaths)
+{
+    using Helper = GetJsonObjectTestHelper;
+    auto *json = Helper::CreateStringVector({R"({"a":{"0":1}})", R"({"a":[7]})", R"({"a":[7]})",
+        R"([{"0":2},{"0":3}])", R"({"01":{"with.dot":4}})", "[1,2]", "[1]", R"({"0":0})"});
+    auto *paths = Helper::CreateStringVector({"$.a[0]", "$.a['0']", "$.a[0]", "$[*]['0']",
+        "$['01']['with.dot']", "$['*']", "$[4294967296]", "$['0']"});
+    BaseVector *result = nullptr;
+    Helper::ExecuteGetJsonObject(json, paths, result);
+    ASSERT_NE(result, nullptr);
+    Helper::ValidateNullResult(result, 0);
+    Helper::ValidateNullResult(result, 1);
+    Helper::ValidateStringResult(result, 2, "7");
+    Helper::ValidateStringResult(result, 3, "[2,3]");
+    Helper::ValidateStringResult(result, 4, "4");
+    Helper::ValidateStringResult(result, 5, "[1,2]");
+    Helper::ValidateNullResult(result, 6);
+    Helper::ValidateStringResult(result, 7, "0");
+    delete result;
+}

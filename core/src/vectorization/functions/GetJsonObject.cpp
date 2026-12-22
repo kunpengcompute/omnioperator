@@ -147,7 +147,7 @@ public:
             auto key = path.substr(0, end);
             path.remove_prefix(key.size() + (bracket ? 1 : 0));
             if (bracket && node->IsArray()) {
-                if (key == "*") {
+                if (key == "*" || key == "'*'") {
                     return Wildcard(*node, path, out, depth);
                 }
                 unsigned index = 0;
@@ -157,6 +157,13 @@ public:
                 }
                 node = &(*node)[index];
             } else if (node->IsObject()) {
+                if (bracket) {
+                    if (key.size() >= 2 && key.front() == '\'' && key.back() == '\'') {
+                        key = key.substr(1, key.size() - 2);
+                    } else if (!key.empty() && key.find_first_not_of("0123456789") == key.npos) {
+                        return false; // An array index cannot select an object member.
+                    }
+                }
                 rapidjson::Value name(rapidjson::StringRef(key.data(), key.size()));
                 auto member = node->FindMember(name);
                 if (member == node->MemberEnd() || member->value.IsNull()) {
@@ -292,17 +299,9 @@ void GetJsonObjectFunction::ProcessJsonPathWithNormalizedPath(const std::string_
          return "-1";
      }
  
-     // Dot paths can be read directly from the input vector.
-     std::string unquoted;
-     std::string_view path = pathStr;
-     if (pathStr.find('[') != pathStr.npos) {
-         unquoted = RemoveSingleQuotes(std::string(pathStr));
-         if (unquoted == "-1") {
-             return "-1";
-         }
-         path = unquoted;
-     }
- 
+     // Retain quotes until extraction so [0] and ['0'] remain distinct.
+     const auto path = pathStr;
+
      std::string result;
      result.reserve(path.length());
  
@@ -375,58 +374,12 @@ void GetJsonObjectFunction::ProcessJsonPathWithNormalizedPath(const std::string_
          }
      }
  
-     // Trailing dot is invalid
-     if (state == State::kAfterDot) {
+     // Reject incomplete paths before parsing any JSON rows.
+     if (state == State::kAfterDot || state == State::kInBracket) {
          return "-1";
      }
  
      // If result is empty (just "$"), return empty string
-     return result;
- }
- 
- // Remove single quotes from bracket notation like $['a']['b'] -> $[a][b]
- std::string GetJsonObjectFunction::RemoveSingleQuotes(const std::string &path) const
- {
-     std::string result;
-     result.reserve(path.size());
- 
-     for (size_t i = 0; i < path.size(); ++i) {
-         // Skip single quotes inside brackets
-         if (path[i] == '[' && i + 1 < path.size()) {
-             size_t bracketEnd = path.find(']', i);
-             if (bracketEnd == std::string::npos) {
-                 return "-1";  // Missing closing bracket
-             }
- 
-             // Copy the opening bracket
-             result.push_back('[');
-             i++;
- 
-             // Skip opening quote if present
-             if (i < path.size() && path[i] == 0x27) {  // Single quote character
-                 i++;
-             }
- 
-             // Copy content until closing quote or bracket
-             while (i < bracketEnd) {
-                 if (path[i] == 0x27) {  // Skip closing quote
-                     i++;
-                     break;
-                 }
-                 result.push_back(path[i]);
-                 i++;
-             }
- 
-             // Copy closing bracket
-             if (i <= bracketEnd) {
-                 result.push_back(']');
-                 i = bracketEnd;
-             }
-         } else {
-             result.push_back(path[i]);
-         }
-     }
- 
      return result;
  }
  

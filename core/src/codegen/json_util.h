@@ -5,6 +5,7 @@
 #ifndef JSON_UTIL_H
 #define JSON_UTIL_H
 
+#include <charconv>
 #include <iostream>
 #include <string>
 #include <optional>
@@ -42,19 +43,28 @@ public:
         return index_ < path_.size();
     }
 
-    std::optional<std::string> next()
+    std::optional<std::string> nextObjectKey()
     {
         if (match(DOT)) {
             return matchDotKey();
         }
         if (match(OPEN_BRACKET)) {
-            if (peek() == QUOTE) {
-                return matchQuotedSubscriptKey();
-            } else {
-                return matchUnquotedSubscriptKey();
-            }
+            return matchQuotedSubscriptKey();
         }
         return std::nullopt;
+    }
+
+    std::optional<rapidjson::SizeType> nextArrayIndex()
+    {
+        if (!match(OPEN_BRACKET)) return std::nullopt;
+        rapidjson::SizeType index = 0;
+        const auto *end = path_.data() + path_.size();
+        const auto parsed = std::from_chars(path_.data() + index_, end, index);
+        if (parsed.ec != std::errc() || parsed.ptr == end || *parsed.ptr != CLOSE_BRACKET) {
+            return std::nullopt;
+        }
+        index_ = static_cast<int32_t>(parsed.ptr - path_.data()) + 1;
+        return index;
     }
 private:
     std::string_view path_;
@@ -69,11 +79,6 @@ private:
         return false;
     }
 
-    char peek() const
-    {
-        return index_ < path_.size() ? path_[index_] : '\0';
-    }
-
     std::optional<std::string> matchDotKey()
     {
         size_t start = index_;
@@ -81,16 +86,6 @@ private:
             index_++;
         }
         if (start == index_) return std::nullopt;
-        return std::string(path_.substr(start, index_ - start));
-    }
-
-    std::optional<std::string> matchUnquotedSubscriptKey()
-    {
-        size_t start = index_;
-        while (index_ < path_.size() && (std::isalnum(path_[index_]) || path_[index_] == UNDER_SCORE)) {
-            index_++;
-        }
-        if (!match(CLOSE_BRACKET)) return std::nullopt;
         return std::string(path_.substr(start, index_ - start));
     }
 
@@ -119,25 +114,16 @@ inline std::optional<std::string> traverse_and_extract(const std::string_view js
 
     rapidjson::Value* current = &doc;
     while (tok.hasNext()) {
-        auto tokenOpt = tok.next();
-        if (!tokenOpt || tokenOpt->empty()) {
-            return std::nullopt;
-        }
-        const std::string_view& token = *tokenOpt;
-
-        const char* token_cstr = token.data();
         if (current->IsObject()) {
-            if (!current->HasMember(token_cstr)) {
-                return std::nullopt;
-            }
-            current = &(*current)[token_cstr];
+            auto key = tok.nextObjectKey();
+            if (!key || key->empty()) return std::nullopt;
+            const auto member = current->FindMember(key->c_str());
+            if (member == current->MemberEnd()) return std::nullopt;
+            current = &member->value;
         } else if (current->IsArray()) {
-            char* end = nullptr;
-            size_t idx = strtoul(token_cstr, &end, 10);
-            if (end == token_cstr || idx >= current->Size()) {
-                return std::nullopt;
-            }
-            current = &(*current)[static_cast<rapidjson::SizeType>(idx)];
+            const auto index = tok.nextArrayIndex();
+            if (!index || *index >= current->Size()) return std::nullopt;
+            current = &(*current)[*index];
         } else {
             return std::nullopt;
         }

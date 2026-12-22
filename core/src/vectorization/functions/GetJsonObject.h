@@ -33,8 +33,6 @@
  
          std::string NormalizeJsonPath(std::string_view pathStr) const;
  
-         std::string RemoveSingleQuotes(const std::string &path) const;
- 
          std::string_view GetStringValue(BaseVector *vector, int32_t row) const;
      };
  }
