@@ -4,7 +4,8 @@
  */
 #include "xxhash64_hash.h"
 #include "operator/hash_util.h"
-#include "type/decimal128_utils.h"
+#include "decimal_hash_bytes.h"
+#include "type/floating_point_util.h"
 
 using namespace std;
 using namespace omniruntime::op;
@@ -84,7 +85,7 @@ extern "C" DLLEXPORT int64_t XxH64Float(float val, bool isValNull, int64_t seed,
         return seed;
     }
 
-    return HashInt(HashUtil::FloatToIntBits(val), seed);
+    return HashInt(type::FloatingPointUtil::HashBits(val), seed);
 }
 
 extern "C" DLLEXPORT int64_t XxH64Double(double val, bool isValNull, int64_t seed, bool isSeedNull)
@@ -96,7 +97,7 @@ extern "C" DLLEXPORT int64_t XxH64Double(double val, bool isValNull, int64_t see
         return seed;
     }
 
-    return HashLong(HashUtil::DoubleToLongBits(val), seed);
+    return HashLong(type::FloatingPointUtil::HashBits(val), seed);
 }
 
 extern "C" DLLEXPORT int64_t XxH64Decimal64(int64_t val, int32_t precision, int32_t scale, bool isValNull, int64_t seed,
@@ -118,12 +119,8 @@ extern "C" DLLEXPORT int64_t XxH64Decimal128(int64_t xHigh, uint64_t xLow, int32
         return seed;
     }
 
-    int32_t byteLen = 0;
-    auto bytes = omniruntime::type::Decimal128Utils::Decimal128ToBytes(xHigh, xLow, byteLen);
-    auto result = op::HashUtil::XxHash64Hash(seed, bytes, 0, byteLen);
-    delete[] bytes;
-    bytes = nullptr;
-    return result;
+    DecimalHashBytes bytes(xHigh, xLow);
+    return op::HashUtil::XxHash64Hash(seed, bytes.data, 0, bytes.size);
 }
 
 extern "C" DLLEXPORT int64_t XxH64Boolean(bool val, bool isValNull, int64_t seed, bool isSeedNull)

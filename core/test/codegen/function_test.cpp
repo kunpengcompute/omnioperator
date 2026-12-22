@@ -186,6 +186,16 @@ TEST(FunctionTest, XxH64Long)
     EXPECT_EQ(XxH64Int64(123L, false, 42, false), -3178482946328430151);
 }
 
+TEST(FunctionTest, XxH64FloatingKeys)
+{
+    EXPECT_EQ(XxH64Float(-0.0f, false, 42, false), 3614696996920510707LL);
+    EXPECT_EQ(XxH64Double(-0.0, false, 42, false), -5252525462095825812LL);
+    EXPECT_EQ(XxH64Double(-0.0, false, 7, false), XxH64Double(0.0, false, 7, false));
+    EXPECT_EQ(XxH64Double(-NAN, false, 42, false), -3127944061524951246LL);
+    EXPECT_EQ(XxH64Float(-NAN, false, 42, false), 2692338816207849720LL);
+    EXPECT_EQ(XxH64Float(-0.0f, true, 17, false), 17);
+}
+
 TEST(FunctionTest, XxH64Float)
 {
     float v = -1.47579571e9f;
@@ -223,12 +233,18 @@ TEST(FunctionTest, XxH64Decimal64)
 
 TEST(FunctionTest, XxH64Decimal128)
 {
-    auto value1 = Decimal128(0x80111e8f827844e5, 0x7c03905da66c0000);
+    // Construct the negative unscaled values with Decimal128's two's complement representation.
+    auto value1 = Decimal128("-88888888888888888888000000000000000");
     auto value2 = Decimal128(0x00002bd35ae79a49, 0xf98f65489dd30001);
     EXPECT_EQ(XxH64Decimal128(value1.HighBits(), value1.LowBits(), 38, 16, false, 42, false), -216624505269361667);
     EXPECT_EQ(XxH64Decimal128(value2.HighBits(), value2.LowBits(), 38, 16, false, 42, false), 8484287969139273592);
     auto value3 = Decimal128(0x0, 0x29a2241af62bffff);
-    auto value4 = Decimal128(0x8000000000000000, 0x0de0b6b3a763ffff);
+    auto value4 = Decimal128("-999999999999999999");
+    EXPECT_EQ(XxH64Decimal128(-1, -1ULL, 38, 0, false, 42, false), -4006032525457443936LL);
+    EXPECT_EQ(XxH64Decimal128(-1, -128ULL, 38, 0, false, 42, false), -7898411661632158123LL);
+    EXPECT_EQ(XxH64Decimal128(-1, -129ULL, 38, 0, false, 42, false), -6459515886037897956LL);
+    EXPECT_EQ(XxH64Decimal128(-1, 0, 38, 0, false, 42, false), 7132231096690614062LL);
+    EXPECT_EQ(XxH64Decimal128(0, 0, 38, 0, false, 42, false), -8959994473701255385LL);
     EXPECT_EQ(XxH64Decimal128(value3.HighBits(), value3.LowBits(), 38, 18, false, 42, false), -5056633277332826927);
     EXPECT_EQ(XxH64Decimal128(value4.HighBits(), value4.LowBits(), 38, 18, false, 42, false), -6640857474798889004);
 }
