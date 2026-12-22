@@ -102,7 +102,8 @@ inline int StringToDouble(const std::string &s, double &result)
     return status;
 }
 
-inline Status ConvertStringToDouble(double &result, const char *bytes, int32_t length)
+template <typename T, typename ConvertDigits>
+inline Status ParseFloatingLiteral(T &result, const char *bytes, int32_t length, ConvertDigits convert)
 {
     const int kMaxSignificantDigits = 772;
     int offset = 0;
@@ -276,9 +277,14 @@ inline Status ConvertStringToDouble(double &result, const char *bytes, int32_t l
     buffer[bufferPos] = '\0';
     std::string_view chars(buffer, bufferPos);
     exponent += bufferPos - chars.length();
-    double converted = StrtodTrimmed(chars, exponent);
+    const T converted = convert(chars, exponent);
     result = sign ? -converted : converted;
     return Status::CONVERT_SUCCESS;
+}
+
+inline Status ConvertStringToDouble(double &result, const char *bytes, int32_t length)
+{
+    return ParseFloatingLiteral(result, bytes, length, StrtodTrimmed);
 }
 
 inline Status ConvertStringToDouble(double &result, std::string s)

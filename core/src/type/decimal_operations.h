@@ -24,6 +24,8 @@
 #include "codegen/functions/dtoa.h"
 #include "vectorization/Status.h"
 
+#include "type/spark_decimal_cast.h"
+
 namespace omniruntime {
 namespace type {
 namespace {
@@ -2012,68 +2014,9 @@ public:
     template <typename TInput, typename TOutput>
     inline static vectorization::Status rescaleFloatingPoint(TInput value, int precision, int scale, TOutput &output)
     {
-        if (!std::isfinite(value)) {
-            return vectorization::Status::UserError("The input value should be finite.");
+        if (!SparkFloatingToDecimal(value, precision, scale, output)) {
+            return vectorization::Status::UserError("Floating point value cannot fit in Decimal({}, {}).", precision, scale);
         }
-
-        TInput maxValue;
-        if constexpr (std::is_same_v<TOutput, int64_t>) {
-            maxValue = kMaxDoubleBelowInt64Max;
-        } else {
-            maxValue = kMaxDoubleBelowInt128Max;
-        }
-
-        if (value <= std::numeric_limits<TOutput>::min() || value > maxValue) {
-            return vectorization::Status::UserError("Result overflows.");
-        }
-
-        uint8_t digits;
-        if constexpr (std::is_same_v<TInput, float>) {
-            // A float provides between 6 and 7 decimal digits, so at least 6 digits
-            // are precise.
-            digits = 6;
-        } else {
-            // A double provides from 15 to 17 decimal digits, so at least 15 digits
-            // are precise.
-            digits = 15;
-        }
-
-        // Calculate the precise fractional digits.
-        const auto integralValue = static_cast<uint128_t>(std::abs(value));
-        const uint32_t integralDigits = integralValue == 0 ? 0 : CountDigits(integralValue);
-        const uint32_t digitBudget = static_cast<uint32_t>(digits);
-        const uint32_t fractionDigits =
-            digitBudget > integralDigits ? digitBudget - integralDigits : 0U;
-
-        // Scales up the input value with all the precise fractional digits kept.
-        // Convert value as long double type because 1) double * int128_t returns
-        // int128_t and fractional digits are lost. 2) we could also convert the
-        // int128_t value as double to avoid 'double * int128_t', but double
-        // multiplication gives inaccurate result on large numbers. For example,
-        // -3333030000000000000 * 1e3 = -3333030000000000065536. No need to
-        // consider the result becoming infinite as DOUBLE_MAX * 10^38 <
-        // LONG_DOUBLE_MAX.
-        long double scaledValue = std::round((long double) value * TenOfScaleMultipliers[fractionDigits]);
-        const auto result = folly::tryTo<TOutput>(scaledValue);
-        if (result.hasError()) {
-            return vectorization::Status::UserError("Result overflows.");
-        }
-        TOutput rescaledValue = result.value();
-        if (scale > fractionDigits) {
-            bool isOverflow = __builtin_mul_overflow(rescaledValue, TenOfScaleMultipliers[scale - fractionDigits],
-                &rescaledValue);
-            if (isOverflow) {
-                return vectorization::Status::UserError("Result overflows.");
-            }
-        } else {
-            const auto scalingFactor = TenOfScaleMultipliers[fractionDigits - scale];
-            DivideWithRoundUp<TOutput, TOutput, int128_t>(rescaledValue, rescaledValue, scalingFactor, false, 0, 0);
-        }
-
-        if (!valueInPrecisionRange<TOutput>(rescaledValue, precision)) {
-            return vectorization::Status::UserError("Result cannot fit in the given precision {}.", precision);
-        }
-        output = rescaledValue;
         return vectorization::Status::OK();
     }
 };

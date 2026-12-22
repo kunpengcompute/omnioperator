@@ -17,6 +17,9 @@
  */
 
 #include "dtoa.h"
+#include <charconv>
+#include <cmath>
+#include <fmt/format.h>
 
 namespace omniruntime::codegen::function {
 template<class Dest, class Source>
@@ -1228,64 +1231,25 @@ std::string DoubleToString::DoubleToStringConverter(double d)
     return std::string{result, length};
 }
 
-namespace {
-constexpr int FLOAT_EXP_SHIFT = 23; // IEEE754 binary32 explicit fraction bits
-constexpr int64_t FLOAT_FRACT_HOB = (INT64_C(1) << FLOAT_EXP_SHIFT);
-} // namespace
-
 std::size_t DoubleToString::FloatToStringConverter(float f, char *result)
 {
-    const int32_t fBits = BitCast<int32_t>(f);
-    const bool isNeg = (fBits & FloatConsts::SIGN_BIT_MASK) != 0;
-    int64_t fractBits =
-        static_cast<int64_t>(static_cast<uint32_t>(fBits) & static_cast<uint32_t>(FloatConsts::SIGNIF_BIT_MASK));
-    int binExp = (static_cast<uint32_t>(fBits) & static_cast<uint32_t>(FloatConsts::EXP_BIT_MASK)) >> FLOAT_EXP_SHIFT;
-
-    auto setValueAndGetSize = [&result](const std::string &inputString) -> std::size_t {
-        auto size = inputString.size();
-        memcpy(result, inputString.c_str(), size);
-        return size;
-    };
-
-    if (binExp == static_cast<int>(static_cast<uint32_t>(FloatConsts::EXP_BIT_MASK) >> FLOAT_EXP_SHIFT)) {
-        if (fractBits == 0L) {
-            if (isNeg) {
-                return setValueAndGetSize("-Infinity");
-            }
-            return setValueAndGetSize("Infinity");
-        }
-        return setValueAndGetSize("NaN");
+    if (f == 0.0f || !std::isfinite(f)) {
+        return DoubleToStringConverter(f, result);
     }
-
-    int nSignificantBits = 0;
-    if (binExp == 0) {
-        if (fractBits == 0L) {
-            if (isNeg) {
-                return setValueAndGetSize("-0.0");
-            }
-            return setValueAndGetSize("0.0");
-        }
-        const int leadingZeros = NumberOfLeadingZeros(static_cast<int64_t>(fractBits));
-        const int shift = leadingZeros - (63 - FLOAT_EXP_SHIFT);
-        fractBits <<= shift;
-        binExp = 1 - shift;
-        nSignificantBits = 64 - leadingZeros;
-    } else {
-        fractBits |= FLOAT_FRACT_HOB;
-        nSignificantBits = FLOAT_EXP_SHIFT + 1; // 24
+    // Select digits in binary32 precision, then reuse the Spark decimal/exponent layout.
+    const float magnitude = std::abs(f);
+    const auto decimal = fmt::detail::dragonbox::to_decimal(magnitude);
+    if (decimal.significand < 10 && decimal.exponent <= -44) {
+        // Spark requires two significant digits even for the smallest subnormals.
+        return fmt::format_to(result, "{:.1E}", f) - result;
     }
-    binExp -= FloatConsts::EXP_BIAS;
-
-    // Reuse double Dtoa: align float significand to double mantissa position (shift by EXP_SHIFT - 23).
-    const int fractShiftToDouble = EXP_SHIFT - FLOAT_EXP_SHIFT;
-    const long fractPromoted = static_cast<long>(fractBits << fractShiftToDouble);
-    // const int binExpForDtoa = binExp - fractShiftToDouble;
-
-    DoubleToString buf = DoubleToString();
-    buf.setSign(isNeg);
-    // buf.Dtoa(binExpForDtoa, fractPromoted, nSignificantBits, true);
-    buf.Dtoa(binExp, fractPromoted, nSignificantBits, true);
-    return buf.ToString(result);
+    DoubleToString buf;
+    buf.setSign(std::signbit(f));
+    buf.firstDigitIndex = 0;
+    auto end = std::to_chars(buf.digits, buf.digits + MAX_DIGIT_INDEX, decimal.significand).ptr;
+    buf.nDigits = static_cast<int>(end - buf.digits);
+    buf.decExponent = buf.nDigits + decimal.exponent;
+    return buf.GetChars(result);
 }
 
 std::string DoubleToString::FloatToStringConverter(float f)

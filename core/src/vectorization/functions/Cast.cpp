@@ -4,8 +4,10 @@
  */
 
 #include "Cast.h"
+#include "type/decimal_parse.h"
 #include "vector/vector.h"
 #include <algorithm>
+#include <double-conversion/strtod.h>
 #include <limits>
 #include <cstring>
 #include <type/Conversions.h>
@@ -17,6 +19,25 @@ namespace omniruntime::vectorization {
     using namespace omniruntime::vec;
 
 namespace {
+float ParseFloatDigits(std::string_view digits, int exponent)
+{
+    // Both operands are exact floats, so a single float operation rounds once.
+    if (digits.size() <= 7 && exponent >= -10 && exponent <= 10) {
+        constexpr float powers[] = {1, 10, 100, 1000, 10000, 1e5f, 1e6f, 1e7f, 1e8f, 1e9f, 1e10f};
+        uint32_t value = 0;
+        for (char digit : digits) {
+            value = value * 10 + (digit - '0');
+        }
+        return exponent < 0 ? value / powers[-exponent] : value * powers[exponent];
+    }
+    return double_conversion::Strtof({digits.data(), static_cast<int>(digits.size())}, exponent);
+}
+
+bool ParseSparkFloat(std::string_view text, float &result)
+{
+    return ParseFloatingLiteral(result, text.data(), text.size(), ParseFloatDigits) == type::Status::CONVERT_SUCCESS;
+}
+
 const tz::TimeZone *GetTimeZoneFromConfig(const config::QueryConfig &config)
 {
     if (!config.AdjustTimestampToTimezone()) {
@@ -711,14 +732,11 @@ void CastFunction::CastToFloat(BaseVector* input, BaseVector*& result, Execution
             case OMNI_CHAR:
             case OMNI_VARCHAR:
             {
-                double temp;
                 auto str = static_cast<ConstVector<std::string_view> *>(input)->GetConstValue();
-                type::Status status = ConvertStringToDouble(temp, str.data(), str.size());
-                if (status == type::Status::IS_NOT_A_NUMBER || status == type::Status::CONVERT_OVERFLOW) {
+                if (!ParseSparkFloat(str, floatValue)) {
                     result->SetNulls(0, true, size);
                     return;
                 }
-                floatValue = static_cast<float>(temp);
                 break;
             }
             case OMNI_DECIMAL64:
@@ -773,14 +791,11 @@ void CastFunction::CastToFloat(BaseVector* input, BaseVector*& result, Execution
                 case OMNI_CHAR:
                 case OMNI_VARCHAR:
                 {
-                    double temp;
                     auto str = VectorHelper::GetStringValueFromVector(input, row);
-                    type::Status status = ConvertStringToDouble(temp, str.data(), str.size());
-                    if (status == type::Status::IS_NOT_A_NUMBER || status == type::Status::CONVERT_OVERFLOW) {
+                    if (!ParseSparkFloat(str, floatValue)) {
                         result->SetNull(row);
                         continue;
                     }
-                    floatValue = static_cast<float>(temp);
                     break;
                 }
                 case OMNI_DECIMAL64:
@@ -1342,9 +1357,7 @@ void CastFunction::CastToDecimal64(BaseVector* input, BaseVector*& result, Execu
             case OMNI_VARCHAR:
             {
                 auto str = static_cast<ConstVector<std::string_view> *>(input)->GetConstValue();
-                bool isNull = false;
-                decimal64Value = StringToDecimal64(std::string(str), &isNull, toPrecision, toScale);
-                if (isNull) {
+                if (ParseDecimalRoundUp(str, toPrecision, toScale, decimal64Value) != OpStatus::SUCCESS) {
                     result->SetNulls(0, true, size);
                     return;
                 }
@@ -1465,9 +1478,7 @@ void CastFunction::CastToDecimal64(BaseVector* input, BaseVector*& result, Execu
                 case OMNI_VARCHAR:
                 {
                     auto str = VectorHelper::GetStringValueFromVector(input, row);
-                    bool isNull = false;
-                    decimal64Value = StringToDecimal64(std::string(str), &isNull, toPrecision, toScale);
-                    if (isNull) {
+                    if (ParseDecimalRoundUp(str, toPrecision, toScale, decimal64Value) != OpStatus::SUCCESS) {
                         result->SetNull(row);
                         continue;
                     }
@@ -1503,23 +1514,6 @@ void CastFunction::CastToDecimal64(BaseVector* input, BaseVector*& result, Execu
             dynamic_cast<Vector<int64_t> *>(result)->SetValue(row, decimal64Value);
         }
     }
-}
-
-int64_t CastFunction::StringToDecimal64(std::string str, bool *isNull, int32_t outPrecision, int32_t outScale) const{
-    str.erase(0, str.find_first_not_of(' '));
-    str.erase(str.find_last_not_of(' ') + 1);
-    if (str.empty() || (str.size() == 1 && !isdigit(str[0]))) {
-        *isNull = true;
-        return 0;
-    }
-    fixDecimalStringInPlace(str);
-    Decimal64<true> result(str);
-    result.ReScale(outScale);
-    if (result.IsOverflow(outPrecision) != OpStatus::SUCCESS) {
-        *isNull = true;
-        return 0;
-    }
-    return result.GetValue();
 }
 
 void CastFunction::CastToDecimal128(BaseVector* input, BaseVector*& result, ExecutionContext* context) const {
@@ -1608,9 +1602,7 @@ void CastFunction::CastToDecimal128(BaseVector* input, BaseVector*& result, Exec
             case OMNI_VARCHAR:
             {
                 auto str = static_cast<ConstVector<std::string_view> *>(input)->GetConstValue();
-                bool isNull = false;
-                decimal128Value = StringToDecimal128(std::string(str), &isNull, toPrecision, toScale);
-                if (isNull) {
+                if (ParseDecimalRoundUp(str, toPrecision, toScale, decimal128Value) != OpStatus::SUCCESS) {
                     result->SetNulls(0, true, size);
                     return;
                 }
@@ -1731,9 +1723,7 @@ void CastFunction::CastToDecimal128(BaseVector* input, BaseVector*& result, Exec
                 case OMNI_VARCHAR:
                 {
                     auto str = VectorHelper::GetStringValueFromVector(input, row);
-                    bool isNull = false;
-                    decimal128Value = StringToDecimal128(std::string(str), &isNull, toPrecision, toScale);
-                    if (isNull) {
+                    if (ParseDecimalRoundUp(str, toPrecision, toScale, decimal128Value) != OpStatus::SUCCESS) {
                         result->SetNull(row);
                         continue;
                     }
@@ -1769,27 +1759,6 @@ void CastFunction::CastToDecimal128(BaseVector* input, BaseVector*& result, Exec
             dynamic_cast<Vector<Decimal128> *>(result)->SetValue(row, Decimal128(decimal128Value));
         }
     }
-}
-
-int128_t CastFunction::StringToDecimal128(std::string str, bool *isNull, int32_t outPrecision, int32_t outScale) const {
-    str.erase(0, str.find_first_not_of(' '));
-    str.erase(str.find_last_not_of(' ') + 1);
-    if (str.empty() || (str.size() == 1 && !isdigit(str[0]))) {
-        *isNull = true;
-        return 0;
-    }
-    fixDecimalStringInPlace(str);
-    if (!regex_match(str, g_decimalRegex)) {
-        *isNull = true;
-        return 0;
-    }
-    Decimal128Wrapper<true> result(str.c_str());
-    result.ReScale(outScale);
-    if (result.IsOverflow(outPrecision) != OpStatus::SUCCESS) {
-        *isNull = true;
-        return 0;
-    }
-    return result.ToInt128();
 }
 
 void CastFunction::CastToBinary(BaseVector* input, BaseVector*& result, ExecutionContext* context) const {
@@ -1861,205 +1830,4 @@ template void CastFunction::CastIntegerToBinary<int8_t>(BaseVector*, BaseVector*
 template void CastFunction::CastIntegerToBinary<int16_t>(BaseVector*, BaseVector*&, ExecutionContext*) const;
 template void CastFunction::CastIntegerToBinary<int32_t>(BaseVector*, BaseVector*&, ExecutionContext*) const;
 template void CastFunction::CastIntegerToBinary<int64_t>(BaseVector*, BaseVector*&, ExecutionContext*) const;
-
-void CastFunction::fixDecimalStringInPlace(std::string& str) const{
-    if (!str.empty()) {
-        if (str.front() == '.') {
-            str.insert(str.begin(), '0');
-        }
-        if (str.back() == '.') {
-            str.push_back('0');
-        }
-    }
-}
-
-std::string_view CastFunction::extractDigits(const char *s, size_t start, size_t size) const
-{
-    size_t pos = start;
-    for (; pos < size; ++pos) {
-        if (!std::isdigit(s[pos])) {
-            break;
-        }
-    }
-    return std::string_view(s + start, pos - start);
-}
-
-Status CastFunction::parseDecimalComponents(const char *s, size_t size, DecimalComponents &out) const
-{
-    if (size == 0) {
-        return Status::UserError("Input is empty.");
-    }
-
-    size_t pos = 0;
-
-    // Sign of the number.
-    if (s[pos] == '-') {
-        out.sign = -1;
-        ++pos;
-    } else if (s[pos] == '+') {
-        out.sign = 1;
-        ++pos;
-    }
-
-    // Extract the whole digits.
-    out.wholeDigits = extractDigits(s, pos, size);
-    pos += out.wholeDigits.size();
-    if (pos == size) {
-        return out.wholeDigits.empty() ? Status::UserError("Extracted digits are empty.") : Status::OK();
-    }
-
-    // Optional dot (if given in fractional form).
-    if (s[pos] == '.') {
-        // Extract the fractional digits.
-        ++pos;
-        out.fractionalDigits = extractDigits(s, pos, size);
-        pos += out.fractionalDigits.size();
-    }
-
-    if (out.wholeDigits.empty() && out.fractionalDigits.empty()) {
-        return Status::UserError("Extracted digits are empty.");
-    }
-    if (pos == size) {
-        return Status::OK();
-    }
-    // Optional exponent.
-    if (s[pos] == 'e' || s[pos] == 'E') {
-        ++pos;
-        bool withSign = pos < size && (s[pos] == '+' || s[pos] == '-');
-        if (withSign && pos == size - 1) {
-            return Status::UserError("The exponent part only contains sign.");
-        }
-        // Make sure all chars after sign are digits, as as folly::tryTo allows
-        // leading and trailing whitespaces.
-        for (auto i = static_cast<size_t>(withSign); i < size - pos; ++i) {
-            if (!std::isdigit(s[pos + i])) {
-                return Status::UserError("Non-digit character '{}' is not allowed in the exponent part.", s[pos + i]);
-            }
-        }
-        out.exponent = folly::to<int32_t>(folly::StringPiece(s + pos, size - pos));
-        return Status::OK();
-    }
-    return pos == size ? Status::OK() : Status::UserError("Chars '{}' are invalid.", std::string(s + pos, size - pos));
-}
-
-Status CastFunction::parseHugeInt(const DecimalComponents &decimalComponents, int128_t &out) const
-{
-    // Parse the whole digits.
-    if (decimalComponents.wholeDigits.size() > 0) {
-        const auto tryValue = folly::tryTo<int128_t>(folly::StringPiece(decimalComponents.wholeDigits.data(),
-            decimalComponents.wholeDigits.size()));
-        if (tryValue.hasError()) {
-            return Status::UserError("Value too large.");
-        }
-        out = tryValue.value();
-    }
-
-    // Parse the fractional digits.
-    if (decimalComponents.fractionalDigits.size() > 0) {
-        const auto length = decimalComponents.fractionalDigits.size();
-        bool overflow = __builtin_mul_overflow(out, TenOfScaleMultipliers[length], &out);
-        if (overflow) {
-            return Status::UserError("Value too large.");
-        }
-        const auto tryValue = folly::tryTo<int128_t>(folly::StringPiece(decimalComponents.fractionalDigits.data(),
-            length));
-        if (tryValue.hasError()) {
-            return Status::UserError("Value too large.");
-        }
-        overflow = __builtin_add_overflow(out, tryValue.value(), &out);
-    }
-    return Status::OK();
-}
-
-
-
-template <typename T>
-Status CastFunction::toDecimalValue(const std::string_view s, int toPrecision, int toScale, T &decimalValue) const
-{
-    DecimalComponents decimalComponents;
-    auto checkStatus = parseDecimalComponents(s.data(), s.size(), decimalComponents);
-    if ( !checkStatus.ok() || !regex_match(s.data(), g_decimalRegex)) {
-        return Status::UserError("Value is not a number. " + std::string(s.data(), s.size()));
-    }
-
-    // Count number of significant digits (without leading zeros).
-    const size_t firstNonZero = decimalComponents.wholeDigits.find_first_not_of('0');
-    size_t significantDigits = decimalComponents.fractionalDigits.size();
-    if (firstNonZero != std::string::npos) {
-        significantDigits += decimalComponents.wholeDigits.size() - firstNonZero;
-    }
-    int32_t parsedPrecision = static_cast<int32_t>(significantDigits);
-
-    int32_t parsedScale = 0;
-    bool roundUp = false;
-    const int32_t fractionSize = decimalComponents.fractionalDigits.size();
-    if (!decimalComponents.exponent.has_value()) {
-        if (fractionSize > toScale) {
-            if (decimalComponents.fractionalDigits[toScale] >= '5') {
-                roundUp = true;
-            }
-            parsedScale = toScale;
-            decimalComponents.fractionalDigits = std::string_view(decimalComponents.fractionalDigits.data(), toScale);
-        } else {
-            parsedScale = fractionSize;
-        }
-    } else {
-        const auto exponent = decimalComponents.exponent.value();
-        parsedScale = -exponent + fractionSize;
-        // Truncate the fractionalDigits.
-        if (parsedScale > toScale) {
-            if (-exponent >= toScale) {
-                // The fractional digits could be dropped.
-                if (fractionSize > 0 && decimalComponents.fractionalDigits[0] >= '5') {
-                    roundUp = true;
-                }
-                decimalComponents.fractionalDigits = "";
-                parsedScale -= fractionSize;
-            } else {
-                const auto reduceDigits = exponent + toScale;
-                if (fractionSize > reduceDigits && decimalComponents.fractionalDigits[reduceDigits] >= '5') {
-                    roundUp = true;
-                }
-                decimalComponents.fractionalDigits = std::string_view(decimalComponents.fractionalDigits.data(),
-                    std::min(reduceDigits, fractionSize));
-                parsedScale -= fractionSize - decimalComponents.fractionalDigits.size();
-            }
-        }
-    }
-
-    int128_t out = 0;
-    if (auto status = parseHugeInt(decimalComponents, out); !status.ok()) {
-        return status;
-    }
-
-    if (roundUp) {
-        bool overflow = __builtin_add_overflow(out, 1, &out);
-        if (UNLIKELY(overflow)) {
-            return Status::UserError("Value too large.");
-        }
-    }
-    out *= decimalComponents.sign;
-
-    if (parsedScale < 0) {
-        /// Force the scale to be zero, to avoid negative scales (due to
-        /// compatibility issues with external systems such as databases).
-        if (-parsedScale + toScale > Decimal128Wrapper<>::kMaxPrecision) {
-            return Status::UserError("Value too large.");
-        }
-
-        bool overflow = __builtin_mul_overflow(out, kPowersOfTen[-parsedScale + toScale], &out);
-        if (UNLIKELY(overflow)) {
-            return Status::UserError("Value too large.");
-        }
-        parsedPrecision -= parsedScale;
-        parsedScale = toScale;
-    }
-    const auto status = DecimalOperations::rescaleWithRoundUp<int128_t, T>(out,
-        std::min(static_cast<uint8_t>(parsedPrecision), Decimal128Wrapper<>::kMaxPrecision), parsedScale, toPrecision,
-        toScale, decimalValue);
-    if (!status.ok()) {
-        return Status::UserError("Value too large.");
-    }
-    return status;
-}
 }

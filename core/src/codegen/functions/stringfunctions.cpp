@@ -15,6 +15,7 @@
 #include "md5.h"
 #include "dtoa.h"
 #include "type/string_Impl.h"
+#include "type/decimal_parse.h"
 #include "type/regexp_replace.h"
 #include "type/rlike.h"
 #include "type/TimestampConversion.h"
@@ -1227,30 +1228,25 @@ extern "C" DLLEXPORT int64_t CastStringToDecimal64(int64_t contextPtr, const cha
     return result.GetValue();
 }
 
+namespace {
+template <typename T>
+T CastRoundedDecimal(int64_t contextPtr, const char *str, int32_t length, int32_t precision, int32_t scale)
+{
+    T value = 0;
+    const auto status = ParseDecimalRoundUp(std::string_view(str, length), precision, scale, value);
+    if (status != OpStatus::SUCCESS) {
+        constexpr auto target = sizeof(T) == sizeof(int64_t) ? OMNI_DECIMAL64 : OMNI_DECIMAL128;
+        SetError(contextPtr, CastErrorMessage(OMNI_VARCHAR, target, std::string(str, length).c_str(), status,
+            precision, scale));
+    }
+    return value;
+}
+} // namespace
+
 extern "C" DLLEXPORT int64_t CastStringToDecimal64RoundUp(int64_t contextPtr, const char *str, int32_t strLen,
     bool isNull, int32_t outPrecision, int32_t outScale)
 {
-    if (isNull) {
-        return 0;
-    }
-    std::string s = std::string(str, strLen);
-    Decimal64<true> result(s);
-    result.ReScale(outScale);
-    if (result.IsOverflow(outPrecision) == OpStatus::OP_OVERFLOW) {
-        std::ostringstream errorMessage;
-        errorMessage << "Cannot cast VARCHAR '" << std::string(str, strLen) << "' to DECIMAL(" << outPrecision <<
-            ", " << outScale << "). Value too large.";
-        SetError(contextPtr, errorMessage.str());
-        return 0;
-    }
-    if (result.IsOverflow(outPrecision) == OpStatus::FAIL) {
-        std::ostringstream errorMessage;
-        errorMessage << "Cannot cast VARCHAR '" << s << "' to DECIMAL(" << outPrecision << ", " << outScale <<
-            "). Value is not a number.";
-        SetError(contextPtr, errorMessage.str());
-        return 0;
-    }
-    return result.GetValue();
+    return isNull ? 0 : CastRoundedDecimal<int64_t>(contextPtr, str, strLen, outPrecision, outScale);
 }
 
 extern "C" DLLEXPORT void CastStringToDecimal128(int64_t contextPtr, const char *str, int32_t strLen, bool isNull,
@@ -1286,23 +1282,7 @@ extern "C" DLLEXPORT void CastStringToDecimal128RoundUp(int64_t contextPtr, cons
     if (isNull) {
         return;
     }
-    std::string s = std::string(str, strLen);
-    StringUtil::TrimString(s);
-    if (!regex_match(s, g_decimalRegex)) {
-        std::ostringstream errorMessage;
-        errorMessage << "Cannot cast VARCHAR '" << s << "' to DECIMAL(" << outPrecision << ", " << outScale <<
-            "). Value is not a number.";
-        SetError(contextPtr, errorMessage.str());
-        return;
-    }
-    Decimal128Wrapper<true> result(s.c_str());
-    result.ReScale(outScale);
-    OpStatus status = result.IsOverflow(outPrecision);
-    if (status != OpStatus::SUCCESS) {
-        SetError(contextPtr, CastErrorMessage(OMNI_VARCHAR, OMNI_DECIMAL128, std::string(str, strLen).c_str(), status,
-            outPrecision, outScale));
-        return;
-    }
+    const Decimal128 result(CastRoundedDecimal<int128_t>(contextPtr, str, strLen, outPrecision, outScale));
     *outHighPtr = result.HighBits();
     *outLowPtr = result.LowBits();
 }
@@ -1494,14 +1474,11 @@ extern "C" DLLEXPORT int64_t CastStringToDecimal64RetNull(bool *isNull, const ch
 extern "C" DLLEXPORT int64_t CastStringToDecimal64RoundUpRetNull(bool *isNull, const char *str, int32_t strLen,
     int32_t outPrecision, int32_t outScale)
 {
-    std::string s = std::string(str, strLen);
-    Decimal64<true> result(std::string(str, strLen));
-    result.ReScale(outScale);
-    if (result.IsOverflow(outPrecision) != OpStatus::SUCCESS) {
+    int64_t value = 0;
+    if (ParseDecimalRoundUp(std::string_view(str, strLen), outPrecision, outScale, value) != OpStatus::SUCCESS) {
         *isNull = true;
-        return 0;
     }
-    return result.GetValue();
+    return value;
 }
 
 extern "C" DLLEXPORT void CastStringToDecimal128RetNull(bool *isNull, const char *str, int32_t strLen,
@@ -1526,18 +1503,12 @@ extern "C" DLLEXPORT void CastStringToDecimal128RetNull(bool *isNull, const char
 extern "C" DLLEXPORT void CastStringToDecimal128RoundUpRetNull(bool *isNull, const char *str, int32_t strLen,
     int32_t outPrecision, int32_t outScale, int64_t *outHighPtr, uint64_t *outLowPtr)
 {
-    std::string s = std::string(str, strLen);
-    StringUtil::TrimString(s);
-    if (!regex_match(s, g_decimalRegex)) {
+    int128_t value = 0;
+    if (ParseDecimalRoundUp(std::string_view(str, strLen), outPrecision, outScale, value) != OpStatus::SUCCESS) {
         *isNull = true;
         return;
     }
-    Decimal128Wrapper<true> result(s.c_str());
-    result.ReScale(outScale);
-    if (result.IsOverflow(outPrecision) != OpStatus::SUCCESS) {
-        *isNull = true;
-        return;
-    }
+    const Decimal128 result(value);
     *outHighPtr = result.HighBits();
     *outLowPtr = result.LowBits();
 }

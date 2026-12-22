@@ -15,6 +15,7 @@
 #include "vectorization/registration/Register.h"
 #include "vectorization/ExprEval.h"
 #include "vectorization/functions/MathFunctions.h"
+#include "vectorization/functions/Cast.h"
 #include "expression/expressions.h"
 #include "type/data_type.h"
 #include "vector/vector_helper.h"
@@ -1017,6 +1018,48 @@ TEST(MathFunctionsExtendedTest, RintDoubleEdgeCases) {
 }
 
 // Test round function for double
+TEST(MathFunctionsExtendedTest, CastFloatWithoutDoubleRounding)
+{
+    auto type = std::make_shared<DataType>(OMNI_FLOAT);
+    CastFunction fn(std::make_shared<DataType>(OMNI_VARCHAR), type);
+    const std::vector<std::string_view> inputs = {
+        "3.4028235677973366e38", "-3.4028235677973366e38", "1.0000000596046448", "1.4e-45", "-12.34567", "bad"};
+    auto *values = new Vector<LargeStringContainer<std::string_view>>(inputs.size());
+    for (size_t i = 0; i < inputs.size(); ++i) {
+        auto value = inputs[i];
+        values->SetValue(i, value);
+    }
+    ExecutionContext context;
+    context.SetResultRowSize(inputs.size());
+    std::stack<BaseVector *> args;
+    args.push(values);
+    BaseVector *out = nullptr;
+    fn.Apply(args, type, out, &context);
+    std::unique_ptr<BaseVector> guard(out);
+    ASSERT_NE(out, nullptr);
+    auto *result = static_cast<Vector<float> *>(out);
+    EXPECT_EQ(result->GetValue(0), std::numeric_limits<float>::max());
+    EXPECT_EQ(result->GetValue(1), -std::numeric_limits<float>::max());
+    EXPECT_EQ(result->GetValue(2), std::nextafter(1.0f, 2.0f));
+    EXPECT_EQ(result->GetValue(3), std::numeric_limits<float>::denorm_min());
+    EXPECT_EQ(result->GetValue(4), -12.34567f);
+    EXPECT_TRUE(result->IsNull(5));
+}
+
+TEST(MathFunctionsExtendedTest, SparkDecimalTargetScale)
+{
+    int64_t small = 0;
+    __int128 large = 0;
+    ASSERT_TRUE(SparkFloatingToDecimal(12.34567f, 18, 9, small));
+    EXPECT_EQ(small, 12345669746LL);
+    ASSERT_TRUE(SparkFloatingToDecimal(5e-19, 38, 18, large));
+    EXPECT_TRUE(large == 1);
+    ASSERT_TRUE(SparkFloatingToDecimal(3.141592653589793, 38, 18, large));
+    EXPECT_TRUE(large == 3141592653589793000LL);
+    EXPECT_FALSE(SparkFloatingToDecimal(9.995, 3, 2, small));
+    EXPECT_FALSE(SparkFloatingToDecimal(INFINITY, 38, 18, large));
+}
+
 TEST(MathFunctionsExtendedTest, RoundDouble) {
     std::vector<double> inputData = {1.5, 2.5, -1.5, -2.5, 0.5, -0.5, 0.0, 3.7};
     std::vector<double> expectedResults;

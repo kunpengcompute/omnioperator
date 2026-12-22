@@ -169,13 +169,13 @@ enum class StringToDecimalRule {
 
 class Policy {
 public:
-    // Default policy is spark policy
+    // Spark rounds the original string at the target scale before testing precision.
     Policy()
         : Policy(RoundingRule::DOWN, CheckReScaleRule::CHECK_RESCALE, EmptySearchStrReplaceRule::NOT_REPLACE,
         CastDecimalToDoubleRule::CONVERT_WITH_STRING, NegativeStartIndexOutOfBoundsRule::INTERCEPT_FROM_BEYOND,
         ZeroStartIndexSupportRule::IS_SUPPORT, SupportContainerVecRule::NOT_SUPPORT,
         StringToDateFormatRule::ALLOW_REDUCED_PRECISION, SupportDecimalPrecisionImprovementRule::IS_NOT_SUPPORT,
-        StringToDecimalRule::OVERFLOW_AS_NULL, AggHashTableRule::NORMAL, IsComplexTypeWithCodegen::FALSE) {};
+        StringToDecimalRule::OVERFLOW_AS_ROUND_UP, AggHashTableRule::NORMAL, IsComplexTypeWithCodegen::FALSE) {};
 
     Policy(RoundingRule roundingRule, CheckReScaleRule checkReScaleRule,
         EmptySearchStrReplaceRule emptySearchStrReplaceRule, CastDecimalToDoubleRule castDecimalToDoubleRule,
