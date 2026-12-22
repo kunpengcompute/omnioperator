@@ -296,7 +296,7 @@ Clone code from the preceding repositories to the local host. The compilation se
 ### Compile OmniOperatorJit bindings
 
 - Run command `cd /OmniOperatorJIT/bindings/java `to go to the directory
-- Run command `mvn clean install -DskipTests -T 1C ` to compile code,and the compiled target jar package is stored in the directory `/OmniOperatorJIT/bindings/java/target/ `
+- Run command `source ../../build_scripts/load_version.sh && mvn clean install -DskipTests -T 1C ` to compile code,and the compiled target jar package is stored in the directory `/OmniOperatorJIT/bindings/java/target/ `. The jar version comes from `build.ini`.
 
 ### Compile omni-openlookeng-extension 
 

@@ -5,8 +5,16 @@
 
 #include "jni_constants.h"
 
+#ifndef OMNI_PRODUCT_VERSION
+#error "OMNI_PRODUCT_VERSION must be provided by CMake from build.ini"
+#endif
+#ifndef OMNI_RUNTIME_VERSION
+#error "OMNI_RUNTIME_VERSION must be provided by CMake from build.ini"
+#endif
+
 JNIEXPORT jstring JNICALL Java_nova_hetu_omniruntime_OmniLibs_getVersion(JNIEnv *env, jclass ignore)
 {
     return (*env).NewStringUTF(
-        "Product Name: Kunpeng BoostKit\nProduct Version: 26.1.0\nComponent Name: BoostKit-omniop\nComponent Version: 2.2.0");
+        "Product Name: Kunpeng BoostKit\nProduct Version: " OMNI_PRODUCT_VERSION
+        "\nComponent Name: BoostKit-omniop\nComponent Version: " OMNI_RUNTIME_VERSION);
 }

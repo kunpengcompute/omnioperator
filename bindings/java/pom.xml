@@ -8,7 +8,8 @@
     <groupId>com.huawei.boostkit</groupId>
     <artifactId>boostkit-omniop-bindings</artifactId>
     <packaging>jar</packaging>
-    <version>2.2.0</version>
+    <!-- Resolved from build.ini by build scripts: OMNI_RUNTIME_VERSION. -->
+    <version>${env.OMNI_RUNTIME_VERSION}</version>
 
     <properties>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
@@ -131,6 +132,7 @@
                 <directory>${omni.home}/java-binding</directory>
                 <includes>
                     <include>*.so</include>
+                    <include>omni-version.properties</include>
                 </includes>
             </resource>
         </resources>

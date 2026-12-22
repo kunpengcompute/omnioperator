@@ -4,6 +4,9 @@
 
 set -e
 
+# 版本号只维护 build.ini。这里导出给 Maven 和打包脚本。
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/build_scripts/load_version.sh"
+
 # print_usage
 print_usage() {
   echo "
