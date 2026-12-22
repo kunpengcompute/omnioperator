@@ -7,6 +7,7 @@
 #include <memory>
 #include <vector>
 #include <gtest/gtest.h>
+#include <limits>
 #include "operator/aggregation/aggregator/aggregator_factory.h"
 #include "operator/aggregation/aggregator/aggregator_util.h"
 #include "operator/aggregation/aggregator/aggregator.h"
@@ -29,6 +30,66 @@ static std::unique_ptr<AggregateState[]> NewAndInitState(Aggregator *agg, int32_
     agg->SetStateOffset(off);
     agg->InitState(state.get());
     return state;
+}
+
+template <typename T> static void CheckMinByFloatingKeys(DataTypePtr keyType)
+{
+    MinByAggregatorFactory factory;
+    DataTypes input(std::vector<DataTypePtr>{IntType(), keyType});
+    DataTypes output(std::vector<DataTypePtr>{IntType()});
+    std::vector<int32_t> channels{0, 1};
+    ExecutionContext context;
+    auto agg = factory.CreateAggregator(input, output, channels, true, false, false);
+    ASSERT_NE(agg, nullptr);
+    agg->SetExecutionContext(&context);
+    const T nan = std::numeric_limits<T>::quiet_NaN();
+    const T inf = std::numeric_limits<T>::infinity();
+    int32_t values[] = {1, 2, 3, 4, 5, 6, 7, 8, 9};
+    T keys[] = {nan, nan, inf, -inf, nan, -T(0), T(0), nan, -inf};
+    for (int mode = 0; mode < 3; ++mode) {
+        auto state = NewAndInitState(agg.get());
+        auto check = [&](int offset, int count, int expected) {
+            auto *batch = CreateVectorBatch(input, count, values + offset, keys + offset);
+            if (offset == 5) {
+                batch->Get(1)->SetNull(2);
+            } else if (offset == 8) {
+                batch->Get(0)->SetNull(0);
+            }
+            if (mode == 0) {
+                agg->ProcessGroup(state.get(), batch, 0, count);
+            } else if (mode == 1) {
+                std::vector<AggregateState *> rows(count, state.get());
+                agg->ProcessGroup(rows, batch, 0);
+            } else {
+                std::vector<UnspillRowInfo> rows;
+                for (int i = 0; i < count; ++i) {
+                    rows.push_back(UnspillRowInfo{state.get(), batch, i});
+                }
+                int32_t index = 0;
+                agg->ProcessGroupUnspill(rows, count, index);
+            }
+            VectorHelper::FreeVecBatch(batch);
+            Vector<int32_t> result(1);
+            std::vector<BaseVector *> out{&result};
+            agg->ExtractValues(state.get(), out, 0);
+            ASSERT_EQ(result.IsNull(0), expected == 0) << mode << "/" << offset;
+            if (expected != 0) {
+                EXPECT_EQ(result.GetValue(0), expected) << mode << "/" << offset;
+            }
+        };
+        check(0, 1, 1);
+        check(1, 1, 2);
+        check(2, 3, 4);
+        state = NewAndInitState(agg.get());
+        check(5, 3, 7);
+        check(8, 1, 0);
+    }
+}
+
+TEST(MinByAggregatorTest, FloatingKeyOrdering)
+{
+    CheckMinByFloatingKeys<float>(FloatType());
+    CheckMinByFloatingKeys<double>(DoubleType());
 }
 
 // ---- Factory: create for each supported (col1, col2) scalar pair ----
