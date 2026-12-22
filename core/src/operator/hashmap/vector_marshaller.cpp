@@ -45,8 +45,12 @@ namespace op {
                 throw OmniException("DESERIALIZED FAILED", "Invalid String Length");
             }
             pos = pos + sizeof(uint8_t) + rowLenSize;
-            std::string_view strView(pos, stringLen);
-            realVector->SetValue(rowIdx, strView);
+            if constexpr (std::is_same_v<typename NativeAndVectorType<id>::type, vec::StringView>) {
+                realVector->SetValue(rowIdx, vec::StringView(pos, static_cast<int32_t>(stringLen)));
+            } else {
+                std::string_view strView(pos, stringLen);
+                realVector->SetValue(rowIdx, strView);
+            }
             return pos + stringLen;
         } else {
             realVector->SetNull(rowIdx);
@@ -83,25 +87,28 @@ ALWAYS_INLINE bool DoVariableTypeCompare(const std::string_view &inValue, uint8_
 
 template <DataTypeId id> bool VariableTypeComparator(BaseVector &baseVector, size_t rowIdx, uint8_t *&pos)
 {
+    using RawDataType = typename NativeAndVectorType<id>::type;
     using RealVector = typename NativeAndVectorType<id>::vector;
     auto realVector = static_cast<RealVector *>(&baseVector);
-    std::string_view value = realVector->GetValue(rowIdx);
     uint8_t rowLenSize = *pos;
     if (rowLenSize == 0) {
         pos += sizeof(uint8_t);
         return baseVector.IsNull(rowIdx);
     }
-    return DoVariableTypeCompare(value, pos);
+    auto value = realVector->GetValue(rowIdx);
+    if constexpr (std::is_same_v<RawDataType, vec::StringView>) {
+        return DoVariableTypeCompare(std::string_view(value.data(), value.size()), pos);
+    } else {
+        return DoVariableTypeCompare(value, pos);
+    }
 }
 
 ALWAYS_INLINE void VariableTypeSerializer(const std::string_view &inValue, mem::SimpleArenaAllocator &arenaAllocator,
     StringRef &result)
 {
     auto stringLen = static_cast<int32_t>(inValue.size());
-    // __builtin_clzll is a built-in function of gcc and clang compiler
-    uint8_t rowLenSize = (BIT_64 - __builtin_clzll(stringLen)) / BIT_8;
-    // find the value of the closest PowerOfTwo for rowDataSize
-    rowLenSize = BYTE_1 << (BIT_32 - __builtin_clz(rowLenSize));
+    // Keep the length prefix compact without invoking __builtin_clz(0) for empty or short strings.
+    uint8_t rowLenSize = stringLen <= UINT8_MAX ? BYTE_1 : stringLen <= UINT16_MAX ? BYTE_2 : BYTE_4;
 
     auto resLen = sizeof(uint8_t) + rowLenSize + stringLen;
     auto *&data = result.data;
@@ -639,6 +646,9 @@ void SerializeValueIntoArena(BaseVector *baseVector, int32_t rowIdx, mem::Simple
         if constexpr (std::is_same_v<RawDataType, std::string_view>) {
             auto value = rawVector->GetValue(rowIdx);
             VariableTypeSerializer(value, arenaAllocator, result);
+        } else if constexpr (std::is_same_v<RawDataType, vec::StringView>) {
+            auto value = rawVector->GetValue(rowIdx);
+            VariableTypeSerializer(std::string_view(value.data(), value.size()), arenaAllocator, result);
         } else if constexpr (std::is_same_v<RawDataType, Decimal128>) {
             auto value = rawVector->GetValue(rowIdx);
             Decimal128Serializer(value, arenaAllocator, result);
@@ -654,7 +664,8 @@ void SerializeValueIntoArena(BaseVector *baseVector, int32_t rowIdx, mem::Simple
             FixedLenTypeSerializer<RawDataType>(value, arenaAllocator, result);
         }
     } else {
-        if constexpr (std::is_same_v<RawDataType, std::string_view>) {
+        if constexpr (std::is_same_v<RawDataType, std::string_view> ||
+                      std::is_same_v<RawDataType, vec::StringView>) {
             NullVariableTypeSerializer(arenaAllocator, result);
         } else if constexpr (std::is_same_v<RawDataType, Decimal128>) {
             NullDecimal128Serializer(arenaAllocator, result);
@@ -681,13 +692,16 @@ void SerializeConstValueIntoArena(BaseVector *baseVector, int32_t rowIdx,
 
         if constexpr (std::is_same_v<RawDataType, std::string_view>) {
             VariableTypeSerializer(value, arenaAllocator, result);
+        } else if constexpr (std::is_same_v<RawDataType, vec::StringView>) {
+            VariableTypeSerializer(std::string_view(value.data(), value.size()), arenaAllocator, result);
         } else if constexpr (std::is_same_v<RawDataType, Decimal128>) {
             Decimal128Serializer(value, arenaAllocator, result);
         } else {
             FixedLenTypeSerializer<RawDataType>(value, arenaAllocator, result);
         }
     } else {
-        if constexpr (std::is_same_v<RawDataType, std::string_view>) {
+        if constexpr (std::is_same_v<RawDataType, std::string_view> ||
+                      std::is_same_v<RawDataType, vec::StringView>) {
             NullVariableTypeSerializer(arenaAllocator, result);
         } else if constexpr (std::is_same_v<RawDataType, Decimal128>) {
             NullDecimal128Serializer(arenaAllocator, result);
@@ -709,6 +723,8 @@ void SerializeDictionaryValueIntoArena(BaseVector *baseVector, int32_t rowIdx,
         // the analysis of const expr  will be in compile stage
         if constexpr (std::is_same_v<RawDataType, std::string_view>) {
             VariableTypeSerializer(value, arenaAllocator, result);
+        } else if constexpr (std::is_same_v<RawDataType, vec::StringView>) {
+            VariableTypeSerializer(std::string_view(value.data(), value.size()), arenaAllocator, result);
         } else if constexpr (std::is_same_v<RawDataType, Decimal128>) {
             Decimal128Serializer(value, arenaAllocator, result);
         } else {
@@ -717,7 +733,8 @@ void SerializeDictionaryValueIntoArena(BaseVector *baseVector, int32_t rowIdx,
         return;
     }
 
-    if constexpr (std::is_same_v<RawDataType, std::string_view>) {
+    if constexpr (std::is_same_v<RawDataType, std::string_view> ||
+                  std::is_same_v<RawDataType, vec::StringView>) {
         NullVariableTypeSerializer(arenaAllocator, result);
     } else if constexpr (std::is_same_v<RawDataType, Decimal128>) {
         NullDecimal128Serializer(arenaAllocator, result);
@@ -731,7 +748,8 @@ const char *DeserializeFromPointer(BaseVector *baseVector, int32_t rowIdx, const
 {
     using RawDataType = typename NativeAndVectorType<id>::type;
     // the analysis of const expr  will be in compile stage
-    if constexpr (std::is_same_v<RawDataType, std::string_view>) {
+    if constexpr (std::is_same_v<RawDataType, std::string_view> ||
+                  std::is_same_v<RawDataType, vec::StringView>) {
         return VariableTypeDeserializer<id>(baseVector, rowIdx, begin);
     } else if constexpr (std::is_same_v<RawDataType, Decimal128>) {
         return Decimal128Deserializer(baseVector, rowIdx, begin);
@@ -756,6 +774,8 @@ const bool DictionaryComparator(BaseVector &baseVector, int32_t rowIdx, uint8_t 
         // the analysis of const expr  will be in compile stage
         if constexpr (std::is_same_v<RawDataType, std::string_view>) {
             return DoVariableTypeCompare(value, pos);
+        } else if constexpr (std::is_same_v<RawDataType, vec::StringView>) {
+            return DoVariableTypeCompare(std::string_view(value.data(), value.size()), pos);
         } else if constexpr (std::is_same_v<RawDataType, Decimal128>) {
             // Decimal128Serializer(value, arenaAllocator, result);
         } else {
@@ -777,6 +797,8 @@ const bool ConstComparator(BaseVector &baseVector, int32_t rowIdx, uint8_t *&pos
         // the analysis of const expr  will be in compile stage
         if constexpr (std::is_same_v<RawDataType, std::string_view>) {
             return DoVariableTypeCompare(value, pos);
+        } else if constexpr (std::is_same_v<RawDataType, vec::StringView>) {
+            return DoVariableTypeCompare(std::string_view(value.data(), value.size()), pos);
         } else if constexpr (std::is_same_v<RawDataType, Decimal128>) {
             //Decimal128Serializer(value, arenaAllocator, result);
         } else {
@@ -793,7 +815,8 @@ const bool ComparatorFromPointer(BaseVector &baseVector, int32_t rowIdx, uint8_t
 {
     using RawDataType = typename NativeAndVectorType<id>::type;
     // the analysis of const expr  will be in compile stage
-    if constexpr (std::is_same_v<RawDataType, std::string_view>) {
+    if constexpr (std::is_same_v<RawDataType, std::string_view> ||
+                  std::is_same_v<RawDataType, vec::StringView>) {
         return VariableTypeComparator<id>(baseVector, rowIdx, row);
     } else if constexpr (std::is_same_v<RawDataType, Decimal128>) {
         //return Decimal128Deserializer(baseVector, rowIdx, begin);
@@ -844,7 +867,7 @@ std::vector<VectorSerializer> vectorSerializerCenter = {
     nullptr,                                        // OMNI_TIMESTAMP_WITH_TIME_ZONE, 23
     nullptr,                                        // OMNI_TIMESTAMP_WITH_LOCAL_TIME_ZONE, 24
     nullptr,                                        // OMNI_MULTISET, 25
-    nullptr,                                        // 26
+    SerializeValueIntoArena<type::OMNI_STRING_VIEW>, // OMNI_STRING_VIEW, 26
     nullptr,                                        // 27
     nullptr,                                        // 28
     nullptr,                                        // 29
@@ -884,7 +907,7 @@ std::vector<VectorSerializer> dicVectorSerializerCenter = {
     nullptr,                                                  // OMNI_TIMESTAMP_WITH_TIME_ZONE, 23
     nullptr,                                                  // OMNI_TIMESTAMP_WITH_LOCAL_TIME_ZONE, 24
     nullptr,                                                  // OMNI_MULTISET, 25
-    nullptr,                                                  // 26
+    SerializeDictionaryValueIntoArena<type::OMNI_STRING_VIEW>, // OMNI_STRING_VIEW, 26
     nullptr,                                                  // 27
     nullptr,                                                  // 28
     nullptr,                                                  // 29
@@ -924,7 +947,7 @@ std::vector<VectorComparator> dicVectorComparatorCenter = {
     nullptr,                                                  // OMNI_TIMESTAMP_WITH_TIME_ZONE, 23
     nullptr,                                                  // OMNI_TIMESTAMP_WITH_LOCAL_TIME_ZONE, 24
     nullptr,                                                  // OMNI_MULTISET, 25
-    nullptr,                                                  // 26
+    DictionaryComparator<type::OMNI_STRING_VIEW>,             // OMNI_STRING_VIEW, 26
     nullptr,                                                  // 27
     nullptr,                                                  // 28
     nullptr,                                                  // 29
@@ -964,7 +987,7 @@ std::vector<VectorSerializer> constVectorSerializerCenter = {
     nullptr,                                                 // OMNI_TIMESTAMP_WITH_TIME_ZONE, 23
     nullptr,                                                 // OMNI_TIMESTAMP_WITH_LOCAL_TIME_ZONE, 24
     nullptr,                                                 // OMNI_MULTISET, 25
-    nullptr,                                                 // 26
+    SerializeConstValueIntoArena<type::OMNI_STRING_VIEW>,    // OMNI_STRING_VIEW, 26
     nullptr,                                                 // 27
     nullptr,                                                 // 28
     nullptr,                                                 // 29
@@ -1004,7 +1027,7 @@ std::vector<VectorComparator> constVectorComparatorCenter = {
     nullptr,                                                 // OMNI_TIMESTAMP_WITH_TIME_ZONE, 23
     nullptr,                                                 // OMNI_TIMESTAMP_WITH_LOCAL_TIME_ZONE, 24
     nullptr,                                                 // OMNI_MULTISET, 25
-    nullptr,                                                 // 26
+    ConstComparator<type::OMNI_STRING_VIEW>,                 // OMNI_STRING_VIEW, 26
     nullptr,                                                 // 27
     nullptr,                                                 // 28
     nullptr,                                                 // 29
@@ -1044,7 +1067,7 @@ std::vector<VectorDeSerializer> vectorDeSerializerCenter = {
     nullptr,                                       // OMNI_TIMESTAMP_WITH_TIME_ZONE, 23
     nullptr,                                       // OMNI_TIMESTAMP_WITH_LOCAL_TIME_ZONE, 24
     nullptr,                                       // OMNI_MULTISET, 25
-    nullptr,                                       // 26
+    DeserializeFromPointer<type::OMNI_STRING_VIEW>, // OMNI_STRING_VIEW, 26
     nullptr,                                       // 27
     nullptr,                                       // 28
     nullptr,                                       // 29
@@ -1084,7 +1107,7 @@ std::vector<VectorComparator> vectorComparatorCenter = {
     nullptr,                                       // OMNI_TIMESTAMP_WITH_TIME_ZONE, 23
     nullptr,                                       // OMNI_TIMESTAMP_WITH_LOCAL_TIME_ZONE, 24
     nullptr,                                       // OMNI_MULTISET, 25
-    nullptr,                                       // 26
+    ComparatorFromPointer<type::OMNI_STRING_VIEW>, // OMNI_STRING_VIEW, 26
     nullptr,                                       // 27
     nullptr,                                       // 28
     nullptr,                                       // 29
@@ -1131,6 +1154,10 @@ bool SerializeValueIgnoreNullIntoArena(BaseVector *baseVector, int32_t rowIdx,
 
         if constexpr (std::is_same_v<RawDataType, std::string_view>) {
             VariableTypeSerializer(value, arenaAllocator, result);
+        } else if constexpr (std::is_same_v<RawDataType, vec::StringView>) {
+            // hash-join key: serialize by CONTENT (same StringRef bytes as VARCHAR) so non-inline SVs
+            // with equal content but different pointers collide correctly.
+            VariableTypeSerializer(std::string_view(value.data(), value.size()), arenaAllocator, result);
         } else if constexpr (std::is_same_v<RawDataType, Decimal128>) {
             Decimal128SerializerForJoin(value, arenaAllocator, result);
         } else if constexpr (std::is_same_v<RawDataType, ArrayType>) {
@@ -1171,6 +1198,8 @@ bool SerializeDictionaryValueIgnoreNullIntoArena(BaseVector *baseVector, int32_t
             auto value = dictionaryVector->GetValue(rowIdx);
             if constexpr (std::is_same_v<RawDataType, std::string_view>) {
                 VariableTypeSerializer(value, arenaAllocator, result);
+            } else if constexpr (std::is_same_v<RawDataType, vec::StringView>) {
+                VariableTypeSerializer(std::string_view(value.data(), value.size()), arenaAllocator, result);
             } else if constexpr (std::is_same_v<RawDataType, Decimal128>) {
                 Decimal128SerializerForJoin(value, arenaAllocator, result);
             } else {
@@ -1204,6 +1233,8 @@ bool SerializeConstValueIgnoreNullIntoArena(BaseVector *baseVector, int32_t rowI
             auto value = constVector->GetConstValue();
             if constexpr (std::is_same_v<RawDataType, std::string_view>) {
                 VariableTypeSerializer(value, arenaAllocator, result);
+            } else if constexpr (std::is_same_v<RawDataType, vec::StringView>) {
+                VariableTypeSerializer(std::string_view(value.data(), value.size()), arenaAllocator, result);
             } else if constexpr (std::is_same_v<RawDataType, Decimal128>) {
                 Decimal128SerializerForJoin(value, arenaAllocator, result);
             } else {
@@ -1264,7 +1295,7 @@ std::vector<VectorSerializerIgnoreNull> vectorSerializerIgnoreNullCenter = {
     nullptr,                                                  // OMNI_TIMESTAMP_WITH_TIME_ZONE, 23
     nullptr,                                                  // OMNI_TIMESTAMP_WITH_LOCAL_TIME_ZONE, 24
     nullptr,                                                  // OMNI_MULTISET, 25
-    nullptr,                                                  // 26
+    SerializeValueIgnoreNullIntoArena<type::OMNI_STRING_VIEW>, // OMNI_STRING_VIEW, 26 (hash-join SV key)
     nullptr,                                                  // 27
     nullptr,                                                  // 28
     nullptr,                                                  // 29
@@ -1304,7 +1335,7 @@ std::vector<VectorSerializerIgnoreNull> dicVectorSerializerIgnoreNullCenter = {
     nullptr,                                                            // OMNI_TIMESTAMP_WITH_TIME_ZONE, 23
     nullptr,                                                            // OMNI_TIMESTAMP_WITH_LOCAL_TIME_ZONE, 24
     nullptr,                                                            // OMNI_MULTISET, 25
-    nullptr,                                                            // 26
+    SerializeDictionaryValueIgnoreNullIntoArena<type::OMNI_STRING_VIEW>, // OMNI_STRING_VIEW, 26
     nullptr,                                                            // 27
     nullptr,                                                            // 28
     nullptr,                                                            // 29
@@ -1344,7 +1375,7 @@ std::vector<VectorSerializerIgnoreNull> constVectorSerializerIgnoreNullCenter = 
     nullptr,                                                            // OMNI_TIMESTAMP_WITH_TIME_ZONE, 23
     nullptr,                                                            // OMNI_TIMESTAMP_WITH_LOCAL_TIME_ZONE, 24
     nullptr,                                                            // OMNI_MULTISET, 25
-    nullptr,                                                            // 26
+    SerializeConstValueIgnoreNullIntoArena<type::OMNI_STRING_VIEW>,      // OMNI_STRING_VIEW, 26
     nullptr,                                                            // 27
     nullptr,                                                            // 28
     nullptr,                                                            // 29

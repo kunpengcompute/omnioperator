@@ -70,13 +70,17 @@ void LogInner(T logLevel, const char *fileName, const char *funcName, int line, 
         va_list argPtr;
         char logBuf[GLOBAL_LOG_BUF_SIZE];
 
-        auto ret1 = snprintf(logBuf, GLOBAL_LOG_BUF_SIZE - 1, "[%s][%s][%d]:", fileName,
+        // snprintf/vsnprintf return the untruncated length, so a long message (e.g. an exception text
+        // with its stack) must not move the write position or the terminator past logBuf.
+        int len = snprintf(logBuf, GLOBAL_LOG_BUF_SIZE - 1, "[%s][%s][%d]:", fileName,
             funcName, line);
+        len = len < 0 ? 0 : (len > GLOBAL_LOG_BUF_SIZE - 1 ? GLOBAL_LOG_BUF_SIZE - 1 : len);
         va_start(argPtr, format);
         auto ret2 =
-            vsnprintf(logBuf + ret1, GLOBAL_LOG_BUF_SIZE - 1 - ret1, format, argPtr);
+            vsnprintf(logBuf + len, GLOBAL_LOG_BUF_SIZE - 1 - len, format, argPtr);
         va_end(argPtr);
-        logBuf[ret1 + ret2 + 1] = '\0';
+        len += ret2 < 0 ? 0 : ret2;
+        logBuf[len > GLOBAL_LOG_BUF_SIZE - 1 ? GLOBAL_LOG_BUF_SIZE - 1 : len] = '\0';
 
         Log(logBuf, logLevel);
         return;

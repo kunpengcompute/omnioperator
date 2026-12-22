@@ -27,7 +27,7 @@ public:
         ExecutionContext *context) const override;
 
 private:
-    static std::string_view GetStringValueFromVector(BaseVector *vec, int32_t row);
+    static std::string_view GetStringValueFromVector(BaseVector *vec, int32_t row, StringView &dictionaryValue);
 
     static void ApplyConcat(const std::vector<BaseVector *> &argVectors, BaseVector *&result,
         ExecutionContext *context);

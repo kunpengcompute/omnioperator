@@ -37,6 +37,64 @@ namespace omniruntime::writer {
     namespace {
         // Avoid emitting one activation warning for every writer/task in the process.
         std::once_flag gOmniOrcParallelSerializeCtorParallelOnce;
+
+        // The column writers read flat and dictionary vectors only. A CONST-encoded column (for
+        // example a lazy IF/CASE whose condition picked the literal branch for every row of the
+        // batch, or a partition-derived constant) is materialized into a flat vector owned by
+        // `holder`; any other vector is returned unchanged. CONST vectors of types without a
+        // materialization here keep the writer's original "Failed to cast" error.
+        omniruntime::vec::BaseVector *FlattenConstForWrite(omniruntime::vec::BaseVector *vec,
+            std::unique_ptr<omniruntime::vec::BaseVector> &holder)
+        {
+            using namespace omniruntime;
+            if (vec == nullptr || vec->GetEncoding() != vec::OMNI_ENCODING_CONST) {
+                return vec;
+            }
+            switch (vec->GetTypeId()) {
+                case type::OMNI_INT:
+                case type::OMNI_DATE32:
+                case type::OMNI_SHORT:
+                case type::OMNI_BYTE:
+                case type::OMNI_LONG:
+                case type::OMNI_TIMESTAMP:
+                case type::OMNI_DATE64:
+                case type::OMNI_DECIMAL64:
+                case type::OMNI_DECIMAL128:
+                case type::OMNI_DOUBLE:
+                case type::OMNI_FLOAT:
+                case type::OMNI_BOOLEAN:
+                case type::OMNI_VARBINARY:
+                case type::OMNI_VARCHAR:
+                case type::OMNI_CHAR:
+                    holder.reset(vec::VectorHelper::DecodeConstVector(vec));
+                    return holder.get();
+                case type::OMNI_STRING_VIEW: {
+                    // The string writers take VARCHAR flat vectors, so a StringView constant is
+                    // copied into one VARCHAR column.
+                    using VarcharVector = vec::Vector<vec::LargeStringContainer<std::string_view>>;
+                    const int32_t size = vec->GetSize();
+                    auto *flat = new VarcharVector(size, vec::INITIAL_STRING_SIZE, type::OMNI_VARCHAR);
+                    holder.reset(flat);
+                    if (size <= 0) {
+                        return flat;
+                    }
+                    if (vec->IsNull(0)) {
+                        for (int32_t i = 0; i < size; ++i) {
+                            flat->SetNull(i);
+                        }
+                        return flat;
+                    }
+                    const auto &value = static_cast<vec::ConstVector<vec::StringView> *>(vec)->GetConstValueRef();
+                    const std::string_view bytes(value.data(), value.size());
+                    for (int32_t i = 0; i < size; ++i) {
+                        flat->SetValue(i, bytes);
+                    }
+                    return flat;
+                }
+                default:
+                    return vec;
+            }
+        }
     } // namespace
 
     orc::proto::ColumnEncoding_Kind RleVersionMapper(orc::RleVersion rleVersion) {
@@ -374,14 +432,17 @@ namespace omniruntime::writer {
                 throw orc::InvalidArgument("Struct writer child count mismatch for raw children.");
             }
             for (uint32_t i = 0; i < children.size(); ++i) {
-                children[i]->add(childrenVec[i], curNullsBuffer, offset, numValues);
+                std::unique_ptr<omniruntime::vec::BaseVector> flattened;
+                children[i]->add(FlattenConstForWrite(childrenVec[i], flattened), curNullsBuffer, offset, numValues);
             }
         } else {
             if (rowVec->ChildSize() < static_cast<int32_t>(children.size())) {
                 throw orc::InvalidArgument("Struct writer child count mismatch for children.");
             }
             for (uint32_t i = 0; i < children.size(); ++i) {
-                children[i]->add(rowVec->ChildAt(i).get(), curNullsBuffer, offset, numValues);
+                std::unique_ptr<omniruntime::vec::BaseVector> flattened;
+                children[i]->add(FlattenConstForWrite(rowVec->ChildAt(i).get(), flattened), curNullsBuffer, offset,
+                    numValues);
             }
         }
 
@@ -1470,6 +1531,65 @@ namespace omniruntime::writer {
         dict.clear();
     }
 
+    // Read-only access to a string column for the string/char/varchar writers: VARCHAR or
+    // StringView, flat or dictionary vectors. A StringView column is written straight from its
+    // descriptors, without a VARCHAR copy first.
+    // The view returned by Get() stays valid until the next Get() call.
+    class StringColumnAccessor {
+    public:
+        explicit StringColumnAccessor(omniruntime::vec::BaseVector *vec)
+        {
+            const bool dictionary = vec->GetEncoding() == omniruntime::vec::Encoding::OMNI_DICTIONARY;
+            if (vec->GetTypeId() == omniruntime::type::OMNI_STRING_VIEW) {
+                if (dictionary) {
+                    svDict = dynamic_cast<SvDictVector *>(vec);
+                } else {
+                    svFlat = dynamic_cast<SvFlatVector *>(vec);
+                }
+                return;
+            }
+            if (dictionary) {
+                dict = dynamic_cast<StringDictVector *>(vec);
+            } else {
+                flat = dynamic_cast<StringFlatVector *>(vec);
+            }
+        }
+
+        bool Valid() const
+        {
+            if (svFlat != nullptr || svDict != nullptr) {
+                return true;
+            }
+            return flat != nullptr || dict != nullptr;
+        }
+
+        std::string_view Get(uint64_t pos)
+        {
+            const auto index = static_cast<int32_t>(pos);
+            if (flat != nullptr) {
+                return flat->GetValue(index);
+            }
+            if (dict != nullptr) {
+                return dict->GetValue(index);
+            }
+            if (svFlat != nullptr) {
+                const auto &value = svFlat->GetValueRef(index);  // inline bytes live in the vector slot
+                return {value.data(), value.size()};
+            }
+            scratch = svDict->GetValue(index);  // inline bytes live in this copy until the next Get()
+            return {scratch.data(), scratch.size()};
+        }
+
+    private:
+        StringFlatVector *flat = nullptr;
+        StringDictVector *dict = nullptr;
+        using SvFlatVector = omniruntime::vec::Vector<omniruntime::vec::StringView>;
+        using SvDictVector = omniruntime::vec::Vector<omniruntime::vec::DictionaryContainer<omniruntime::vec::StringView>>;
+        SvFlatVector *svFlat = nullptr;
+        SvDictVector *svDict = nullptr;
+        omniruntime::vec::StringView scratch;
+    };
+
     class OmniStringColumnWriter : public OmniColumnWriter {
     public:
         OmniStringColumnWriter(const orc::Type &type,
@@ -1573,15 +1693,8 @@ namespace omniruntime::writer {
                                      omniruntime::vec::NullsBuffer *pNullsBuffer,
                                      uint64_t offset,
                                      uint64_t numValues) {
-        bool dictEncoding = rowBatch->GetEncoding() == omniruntime::vec::Encoding::OMNI_DICTIONARY;
-        StringFlatVector *flatVec = nullptr;
-        StringDictVector *dictVec = nullptr;
-        if (dictEncoding) {
-            dictVec = dynamic_cast<StringDictVector *>(rowBatch);
-        } else {
-            flatVec = dynamic_cast<StringFlatVector *>(rowBatch);
-        }
-        if (flatVec == nullptr && dictVec == nullptr) {
+        StringColumnAccessor values(rowBatch);
+        if (!values.Valid()) {
             throw orc::InvalidArgument("Failed to cast to Vector<String>");
         }
 
@@ -1594,21 +1707,16 @@ namespace omniruntime::writer {
         omniruntime::vec::NullsBuffer *curNullsBuffer = rowBatch->GetNullsBuffer();
         OmniColumnWriter::addNulls(curNullsBuffer, pNullsBuffer, offset, numValues);
 
-        if (!useDictionary) {
-            if (dictEncoding) {
-                directLengthEncoder->add(dictVec, offset, numValues);
-            } else {
-                directLengthEncoder->add(flatVec, offset, numValues);
-            }
-        }
+        std::unique_ptr<int64_t[]> length = std::make_unique<int64_t[]>(numValues);
 
         bool hasNull = curNullsBuffer->HasNull();
         uint64_t count = 0;
         for (uint64_t i = 0; i < numValues; ++i) {
             uint64_t curPos = offset + i;
             if (!hasNull || !curNullsBuffer->IsNull(curPos)) {
-                std::string_view sv = dictEncoding ? dictVec->GetValue(curPos) : flatVec->GetValue(curPos);
+                std::string_view sv = values.Get(curPos);
                 const size_t len = sv.length();
+                length[i] = static_cast<int64_t>(len);
                 if (useDictionary) {
                     size_t index = dictionary.insert(sv.data(), len);
                     dictionary.idxInDictBuffer.push_back(static_cast<int64_t>(index));
@@ -1621,6 +1729,9 @@ namespace omniruntime::writer {
                 strStats->update(sv.data(), len);
                 ++count;
             }
+        }
+        if (!useDictionary) {
+            directLengthEncoder->add(length.get(), offset, numValues, curNullsBuffer);
         }
         strStats->increase(count);
         if (count < numValues) {
@@ -1953,15 +2064,8 @@ namespace omniruntime::writer {
                                    omniruntime::vec::NullsBuffer *pNullsBuffer,
                                    uint64_t offset,
                                    uint64_t numValues) {
-        bool dictEncoding = rowBatch->GetEncoding() == omniruntime::vec::Encoding::OMNI_DICTIONARY;
-        StringFlatVector *flatVec = nullptr;
-        StringDictVector *dictVec = nullptr;
-        if (dictEncoding) {
-            dictVec = dynamic_cast<StringDictVector *>(rowBatch);
-        } else {
-            flatVec = dynamic_cast<StringFlatVector *>(rowBatch);
-        }
-        if (dictVec == nullptr && flatVec == nullptr) {
+        StringColumnAccessor values(rowBatch);
+        if (!values.Valid()) {
             throw orc::InvalidArgument("Failed to cast to CharVectorBatch");
         }
 
@@ -1983,7 +2087,7 @@ namespace omniruntime::writer {
             curPos = offset + i;
             if (!hasNull || !curNullsBuffer->IsNull(curPos)) {
                 const char *charData = nullptr;
-                std::string_view sv = dictEncoding ? dictVec->GetValue(curPos) : flatVec->GetValue(curPos);
+                std::string_view sv = values.Get(curPos);
                 uint64_t originLength = static_cast<uint64_t>(sv.length());
                 uint64_t charLength = Utf8Utils::charLength(sv.data(), originLength);
                 if (charLength >= maxLength) {
@@ -2048,15 +2152,8 @@ namespace omniruntime::writer {
                                       omniruntime::vec::NullsBuffer *pNullsBuffer,
                                       uint64_t offset,
                                       uint64_t numValues) {
-        bool dictEncoding = rowBatch->GetEncoding() == omniruntime::vec::Encoding::OMNI_DICTIONARY;
-        StringFlatVector *flatVec = nullptr;
-        StringDictVector *dictVec = nullptr;
-        if (dictEncoding) {
-            dictVec = dynamic_cast<StringDictVector *>(rowBatch);
-        } else {
-            flatVec = dynamic_cast<StringFlatVector *>(rowBatch);
-        }
-        if (flatVec == nullptr && dictVec == nullptr) {
+        StringColumnAccessor values(rowBatch);
+        if (!values.Valid()) {
             throw orc::InvalidArgument("Failed to cast to Vector<String>");
         }
 
@@ -2076,7 +2173,7 @@ namespace omniruntime::writer {
         for (uint64_t i = 0; i < numValues; ++i) {
             uint64_t curPos = offset + i;
             if (!hasNull || !curNullsBuffer->IsNull(curPos)) {
-                std::string_view sv = dictEncoding ? dictVec->GetValue(curPos) : flatVec->GetValue(curPos);
+                std::string_view sv = values.Get(curPos);
                 uint64_t itemLength = Utf8Utils::truncateBytesTo(
                         maxLength, sv.data(), static_cast<uint64_t>(sv.length()));
                 length[i] = static_cast<int64_t>(itemLength);

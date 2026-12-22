@@ -11,6 +11,7 @@
 #include "operator/operator.h"
 #include "operator/operator_factory.h"
 #include "operator/filter/filter_and_project.h"
+#include "join_filter_vectorized.h"
 #include "type/data_types.h"
 #include "type/data_type.h"
 #include "hash_builder.h"
@@ -39,7 +40,15 @@ public:
     void BuildPassthroughProbeOutput(VectorBatch *probeInput, VectorBatch **outputVecBatch, BuildSide buildSide);
     template <bool isInnerJoin, bool isShuffleExchangeBuildPlan>
     void ConstructBuildColumns(VectorBatch *vectorBatch, int32_t rowCount);
-    template<bool isMatched> void AppendExistenceRow(int32_t probePosition);
+    // Defined in the header so callers outside lookup_join.cpp (e.g. tests) can instantiate it.
+    template <bool isMatched> ALWAYS_INLINE void AppendExistenceRow(int32_t probePosition)
+    {
+        probeRowCount++;
+        if (probeOutputCols.size() > 0) {
+            probeBuildIndex.emplace_back(probePosition, nullptr, 0, 0);
+        }
+        existJoinBuildIndex.emplace_back(isMatched);
+    }
     void ConstructExistenceColumn(VectorBatch *vectorBatch);
     void ApplyOutputColumnOrder(VectorBatch *output, BuildSide buildSide);
 
@@ -99,7 +108,12 @@ private:
         }
         for (size_t j = 0; j < probeOutputColsCount; ++j) {
             auto column = probeOutputColumns[j];
-            auto type = probeOutputTypes[j];
+            // The Substrait/Spark schema can remain logical VARCHAR while an
+            // exchange has materialized this column as physical StringView.
+            // Dictionary construction is layout-sensitive: using VARCHAR here
+            // reinterprets the 16-byte StringView descriptors as Varchar
+            // containers, corrupting chained native broadcast joins.
+            auto type = column->GetTypeId();
             // we want to keep only one level dictionary vector here
             // if the data is non-dictionary, we build dictionary to avoid data copy
             BaseVector *probeColumn = nullptr;
@@ -237,6 +251,14 @@ public:
         std::vector<int32_t> &outputList, bool joinSpillEnabled = false,
         JoinSubPartitionConfig joinSubPartCfg = {}, JoinSpillState *joinSpillState = nullptr,
         bool passiveReclaimEnabled = false);
+
+    std::array<uint64_t, 3> StringViewFilterStats() const override
+    {
+        if (!vectorizedFilter_) return {0, 0, 0};
+        return {vectorizedFilter_->EvaluationCalls(), vectorizedFilter_->EvaluationRows(),
+            static_cast<uint64_t>(vectorizedFilter_->MaxEvaluationRows())};
+    }
+
     LookupJoinOperator(const type::DataTypes &probeTypes, std::vector<int32_t> &probeOutputCols,
         std::vector<int32_t> &probeHashCols, std::vector<int32_t> &probeHashColTypes,
         std::vector<int32_t> &buildOutputCols, const type::DataTypes &buildOutputTypes, HashTableVariants *hashTables,
@@ -372,8 +394,27 @@ private:
     void RefreshHasMoreProbeInput();
     void PopulateProbeHashes();
     void PopulateProbeNulls();
+    /// The simple-key cache stores a non-owning KeyType between probe rows.  A
+    /// StringView probe can be inline, in which case converting a copied
+    /// descriptor to StringRef leaves that cache pointing at a dead stack
+    /// object.  Keep type-26 on the native lookup path, but rebuild its
+    /// serialized key per row instead of retaining that borrowed reference.
+    bool CanCacheSingleProbeKey() const;
     void ProcessProbe();
+    void ProcessVectorizedProbe();
+    struct VectorizedProbeState {
+        int32_t probe;
+        uint32_t partition;
+        std::variant<ForwardIterator<RowRefList>, ForwardIterator<RowRefListWithFlags>> next;
+        bool matched{false};
+        bool finished{false};
+    };
+    std::vector<VectorizedProbeState> vectorizedProbeStates_;
+    int32_t vectorizedProbeEnd_{0};
     uint32_t GetProbePartition(int32_t probePosition) const;
+    // curProbePosition is a logical index into subPartitionProbePermutation_. When the output
+    // batch fills mid-batch, resume from the logical index (tmpProbePosition + 1), never from the
+    // physical row this returns: under join sub-partitioning that would re-probe or skip rows.
     ALWAYS_INLINE int32_t ProbePhysicalRow(int32_t probePosition) const
     {
         if (!subPartitionProbePermutation_.empty()) {
@@ -432,6 +473,14 @@ private:
 
     // this is for join filter
     SimpleFilter *simpleFilter = nullptr;
+    // A physical StringView may reach a join whose logical filter fields are still VARCHAR.
+    // In that case the expression-only scanner cannot select the vectorized evaluator.
+    std::unique_ptr<VectorizedRowFilter> vectorizedFilter_;
+    // Preferred over vectorizedFilter_ when every residual leaf is side-local (see SideLocalJoinFilter).
+    std::unique_ptr<SideLocalJoinFilter> sideLocalFilter_;
+    bool TryEnableSideLocalFilter(int32_t totalColSlots);
+    void EnableVectorizedFilterForPhysicalStringView(int32_t probePosition);
+    int32_t lastFilterProbePosition_ = 0;
     int32_t originalProbeColsCount;
     std::vector<int32_t> probeFilterCols;
     std::vector<int32_t> buildFilterCols;

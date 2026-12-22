@@ -8,7 +8,10 @@
 #include "vector/vector_helper.h"
 #include "vector/string_view.h"
 #include "vector/dictionary_container.h"
+#include "connectors/hive/PartitionVectorUtil.h"
+#include <cstring>
 #include <string>
+#include <vector>
 
 namespace omniruntime::vec::test {
 
@@ -522,6 +525,91 @@ TEST(StringViewVector, setNoCopyMixedInlineAndNonInline)
     StringView srcNonInline = srcVec->GetValue(1);
     EXPECT_FALSE(dstNonInline.isInline());
     EXPECT_EQ(dstNonInline.data(), srcNonInline.data());
+}
+
+TEST(StringViewVector, appendFlatDictionaryAndConst)
+{
+    auto dst = std::make_unique<Vector<StringView>>(10);
+
+    // 1. Flat source (inline, non-inline, null)
+    auto flatSrc = std::make_unique<Vector<StringView>>(3);
+    flatSrc->SetValue(0, StringView("short"));
+    flatSrc->SetValue(1, StringView("flat_non_inline_payload_value"));
+    flatSrc->SetNull(2);
+    dst->Append(flatSrc.get(), 0, 3);
+
+    // 2. Dictionary source (inline, non-inline, null)
+    auto dictValues = std::make_unique<Vector<StringView>>(3);
+    dictValues->SetValue(0, StringView("dict_a"));
+    dictValues->SetValue(1, StringView("dictionary_non_inline_payload_value"));
+    dictValues->SetNull(2);
+    int32_t indices[] = {1, 0, 2};
+    std::unique_ptr<BaseVector> dictSrc(VectorHelper::CreateDictionary(indices, 3, dictValues.get()));
+    dst->Append(dictSrc.get(), 3, 3);
+
+    // 3. Constant non-null (non-inline) source
+    std::string constPayload = "constant_non_inline_payload_value";
+    auto constSrc = std::make_unique<ConstVector<StringView>>(
+        StringView(constPayload.data(), static_cast<int32_t>(constPayload.size())), type::OMNI_STRING_VIEW, 2);
+    dst->Append(constSrc.get(), 6, 2);
+
+    // 4. Constant null source
+    auto constNullSrc = std::make_unique<ConstVector<StringView>>(StringView(), type::OMNI_STRING_VIEW, 2);
+    constNullSrc->SetNull(0);
+    dst->Append(constNullSrc.get(), 8, 2);
+
+    // Release all sources before verifying dst owns its copied non-inline bytes.
+    flatSrc.reset();
+    dictSrc.reset();
+    dictValues.reset();
+    constSrc.reset();
+    constNullSrc.reset();
+
+    EXPECT_FALSE(dst->IsNull(0));
+    EXPECT_EQ(std::string(dst->GetValue(0)), "short");
+    EXPECT_FALSE(dst->IsNull(1));
+    EXPECT_EQ(std::string(dst->GetValue(1)), "flat_non_inline_payload_value");
+    EXPECT_TRUE(dst->IsNull(2));
+
+    EXPECT_FALSE(dst->IsNull(3));
+    EXPECT_EQ(std::string(dst->GetValue(3)), "dictionary_non_inline_payload_value");
+    EXPECT_FALSE(dst->IsNull(4));
+    EXPECT_EQ(std::string(dst->GetValue(4)), "dict_a");
+    EXPECT_TRUE(dst->IsNull(5));
+
+    EXPECT_FALSE(dst->IsNull(6));
+    EXPECT_EQ(std::string(dst->GetValue(6)), constPayload);
+    EXPECT_FALSE(dst->IsNull(7));
+    EXPECT_EQ(std::string(dst->GetValue(7)), constPayload);
+
+    EXPECT_TRUE(dst->IsNull(8));
+    EXPECT_TRUE(dst->IsNull(9));
+}
+
+// ---------------------------------------------------------------------------
+// Hive STRING partition column read as StringView: NULL, empty, inline boundary, long and UTF-8
+// values stay readable after the split's partition string is gone.
+// ---------------------------------------------------------------------------
+
+
+TEST(StringViewPartitionVector, sliceAndCopyKeepLongValue)
+{
+    const int32_t rows = 64;
+    const std::string expected(40, 'p');
+    std::unique_ptr<BaseVector> base(connector::hive::CreateStringViewPartitionVector(rows, &expected));
+    auto *vec = static_cast<Vector<StringView> *>(base.get());
+    const int32_t positions[] = {0, 31, 63};
+    std::unique_ptr<BaseVector> sliced(vec->Slice(10, 20));
+    std::unique_ptr<BaseVector> copied(vec->CopyPositions(positions, 0, 3));
+    base.reset();
+    auto *slicedVec = static_cast<Vector<StringView> *>(sliced.get());
+    auto *copiedVec = static_cast<Vector<StringView> *>(copied.get());
+    for (int32_t i = 0; i < 20; i++) {
+        EXPECT_EQ(std::string(slicedVec->GetValue(i)), expected) << "slice row " << i;
+    }
+    for (int32_t i = 0; i < 3; i++) {
+        EXPECT_EQ(std::string(copiedVec->GetValue(i)), expected) << "copy row " << i;
+    }
 }
 
 } // namespace omniruntime::vec::test

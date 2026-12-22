@@ -335,7 +335,6 @@
  
 // ---------------- StringView (SV-in / VARCHAR-out) variants ----------------
 
-#ifdef STRINGVIEW_ENABLE
 TEST(SubstrTest, SVTwoArgInlineAndNonInline) {
      // "hi" (inline), "my string here" (14B non-inline), "apple" (inline)
      std::vector<std::string> strings = {"hi", "my string here", "apple"};
@@ -470,4 +469,3 @@ TEST(SubstrTest, SVTwoArgInlineAndNonInline) {
     SubstrFunctionTestHelper::ValidateStringViewResult(result, expected, 1);
     delete result;
 }
-#endif

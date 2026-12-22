@@ -7,6 +7,7 @@
 #include "vector/vector_helper.h"
 #include "vector/vector.h"
 #include "vector/nulls_buffer.h"
+#include "vector/string_view.h"
 #include <algorithm>
 
 namespace omniruntime::op {
@@ -48,6 +49,7 @@ CollectListVarcharAggregator::CollectListVarcharAggregator(const DataTypes &inpu
     } else {
         elementTypeId_ = type::OMNI_VARCHAR;
     }
+    isStringViewInput_ = inputTypes.GetType(0)->GetId() == type::OMNI_STRING_VIEW;
 }
 
 CollectListVarcharAggregator::~CollectListVarcharAggregator() {
@@ -167,6 +169,41 @@ static void UpdatePartialStateVarchar(std::vector<std::string> *list, BaseVector
     }
 }
 
+// Mirrors UpdatePartialStateVarchar above, but reads Vector<StringView> directly (StringView's own
+// vector is the direct native representation, no LargeStringContainer wrapper). Bytes are copied into
+// an owned std::string either way, so the state representation and everything downstream is unchanged.
+static void UpdatePartialStateStringView(std::vector<std::string> *list, BaseVector *vector,
+    int32_t rowCount, const std::shared_ptr<NullsHelper> nullMap, bool isDictionary, int32_t baseRowIndex) {
+    if (vector->GetEncoding() == vec::OMNI_ENCODING_CONST) {
+        if (vector->IsNull(0)) {
+            return;
+        }
+        vec::StringView constVal = static_cast<vec::ConstVector<vec::StringView> *>(vector)->GetConstValue();
+        for (int32_t i = 0; i < rowCount; i++) {
+            if ((nullMap == nullptr || !(*nullMap)[baseRowIndex + i]) &&
+                !vector->IsNull(baseRowIndex + i)) {
+                list->push_back(std::string(constVal));
+            }
+        }
+    } else if (isDictionary) {
+        auto *dictVec = reinterpret_cast<Vector<DictionaryContainer<vec::StringView>> *>(vector);
+        for (int32_t i = 0; i < rowCount; i++) {
+            if ((nullMap == nullptr || !(*nullMap)[baseRowIndex + i]) &&
+                !vector->IsNull(baseRowIndex + i)) {
+                list->push_back(std::string(dictVec->GetValue(i)));
+            }
+        }
+    } else {
+        auto *flatVec = reinterpret_cast<Vector<vec::StringView> *>(vector);
+        for (int32_t i = 0; i < rowCount; i++) {
+            if ((nullMap == nullptr || !(*nullMap)[baseRowIndex + i]) &&
+                !vector->IsNull(baseRowIndex + i)) {
+                list->push_back(std::string(flatVec->GetValue(i)));
+            }
+        }
+    }
+}
+
 static void UpdateFinalStateVarchar(std::vector<std::string> *list, ArrayVector *arrayVector,
     int32_t rowCount, const std::shared_ptr<NullsHelper> nullMap, int32_t baseRowIndex) {
     for (int32_t i = 0; i < rowCount; i++) {
@@ -192,7 +229,11 @@ void CollectListVarcharAggregator::ProcessSingleInternal(AggregateState *state, 
     auto *list = reinterpret_cast<std::vector<std::string> *>(s->listAddr);
     bool isDictionary = vector->GetEncoding() == vec::OMNI_DICTIONARY;
     if (IsInputRaw()) {
-        UpdatePartialStateVarchar(list, vector, rowCount, nullMap, isDictionary, rowOffset);
+        if (isStringViewInput_) {
+            UpdatePartialStateStringView(list, vector, rowCount, nullMap, isDictionary, rowOffset);
+        } else {
+            UpdatePartialStateVarchar(list, vector, rowCount, nullMap, isDictionary, rowOffset);
+        }
     } else {
         UpdateFinalStateVarchar(list, static_cast<ArrayVector *>(vector), rowCount, nullMap, rowOffset);
     }
@@ -210,7 +251,11 @@ void CollectListVarcharAggregator::ProcessGroupInternal(std::vector<AggregateSta
         if (IsInputRaw()) {
             BaseVector *sliced = vector->Slice(offset, 1);
             auto rowNullMap = SliceNullMapForSingleRow(nullMap, offset);
-            UpdatePartialStateVarchar(list, sliced, 1, rowNullMap, isDictionary, 0);
+            if (isStringViewInput_) {
+                UpdatePartialStateStringView(list, sliced, 1, rowNullMap, isDictionary, 0);
+            } else {
+                UpdatePartialStateVarchar(list, sliced, 1, rowNullMap, isDictionary, 0);
+            }
             delete sliced;
         } else {
             auto *arrayVector = reinterpret_cast<ArrayVector *>(vector);
@@ -268,7 +313,38 @@ void CollectListVarcharAggregator::ProcessAlignAggSchema(VectorBatch *vecBatch, 
         VectorHelper::CreateVector(this->pool_, OMNI_FLAT, elementTypeId_, nonNullCount));
     int32_t elemIdx = 0;
     bool isDictionary = originVector->GetEncoding() == OMNI_DICTIONARY;
-    if (isDictionary) {
+    if (isStringViewInput_) {
+        // originVector is Vector<StringView> here; elementVector stays VARCHAR-family (elementTypeId_),
+        // so SetValue below goes through Vector<LargeStringContainer<std::string_view>>::SetValue's
+        // implicit std::string_view conversion of the StringView value, same as the non-SV path.
+        if (isDictionary) {
+            auto *dictVec = reinterpret_cast<Vector<DictionaryContainer<vec::StringView>> *>(originVector);
+            for (int32_t i = 0; i < rowCount; i++) {
+                if ((nullMap != nullptr && (*nullMap)[i]) || originVector->IsNull(i)) {
+                    arrayVector->SetNull(i);
+                    arrayVector->SetSize(i, 0);
+                } else {
+                    vec::StringView sv = dictVec->GetValue(i);
+                    elementVector->SetValue(elemIdx, std::string_view(sv));
+                    elemIdx++;
+                    arrayVector->SetSize(i, 1);
+                }
+            }
+        } else {
+            auto *flatVec = reinterpret_cast<Vector<vec::StringView> *>(originVector);
+            for (int32_t i = 0; i < rowCount; i++) {
+                if ((nullMap != nullptr && (*nullMap)[i]) || originVector->IsNull(i)) {
+                    arrayVector->SetNull(i);
+                    arrayVector->SetSize(i, 0);
+                } else {
+                    vec::StringView sv = flatVec->GetValue(i);
+                    elementVector->SetValue(elemIdx, std::string_view(sv));
+                    elemIdx++;
+                    arrayVector->SetSize(i, 1);
+                }
+            }
+        }
+    } else if (isDictionary) {
         auto *dictVec = reinterpret_cast<Vector<DictionaryContainer<std::string_view, LargeStringContainer>> *>(originVector);
         for (int32_t i = 0; i < rowCount; i++) {
             if ((nullMap != nullptr && (*nullMap)[i]) || originVector->IsNull(i)) {

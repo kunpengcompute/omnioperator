@@ -47,6 +47,7 @@ bool SplitReader::partitionValuePassesFilter(
             case omniruntime::type::OMNI_CHAR:
             case omniruntime::type::OMNI_VARCHAR:
             case omniruntime::type::OMNI_VARBINARY:
+            case omniruntime::type::OMNI_STRING_VIEW:
                 return filter->testBytes(val.data(), static_cast<int32_t>(val.size()));
             default:
                 return filter->testInt64(std::stoll(val));

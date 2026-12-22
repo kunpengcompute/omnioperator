@@ -63,6 +63,11 @@ private:
 
 class LookupJoinWithExprOperator : public Operator {
 public:
+    std::array<uint64_t, 3> StringViewFilterStats() const override
+    {
+        return lookupJoinOperator->StringViewFilterStats();
+    }
+
     // Pool-bound ctor chains Operator(pool)
     LookupJoinWithExprOperator(omniruntime::mem::OmniTaskMemoryPool *pool, const type::DataTypes &probeTypes,
         std::vector<std::unique_ptr<Projection>> &projections, LookupJoinOperator *lookupJoinOperator,

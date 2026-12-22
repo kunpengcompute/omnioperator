@@ -36,6 +36,9 @@ void ConfigureBroadcastCacheMemoryFactory(BroadcastEntryMemoryFactory factory);
 void InvalidateBroadcastCachePrefix(const std::string& exchangeKey);
 void RetireAllBroadcastCacheEntries();
 BroadcastCacheStats GetBroadcastCacheStats();
+// Give back Spark storage held by cached tables no task is using, for a task
+// short of execution memory. Returns the bytes released (estimate).
+int64_t EvictIdleBroadcastCacheEntries(int64_t targetBytes);
 
 } // namespace op
 } // namespace omniruntime

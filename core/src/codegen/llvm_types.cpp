@@ -38,6 +38,7 @@ LLVMTypes::LLVMTypes(llvm::LLVMContext &context) : context(context)
         { OMNI_INTERVAL_DAY_TIME, I32Type() },
         { OMNI_VARCHAR, I8PtrType() },
         { OMNI_CHAR, I8PtrType() },
+        { OMNI_STRING_VIEW, I8PtrType() },
         { OMNI_VARBINARY, I8PtrType() },
         { OMNI_ROW, I64Type() }
     };
@@ -212,6 +213,11 @@ llvm::Type *LLVMTypes::ToPointerType(DataTypeId typeId)
             return I8PtrType();
         case OMNI_DECIMAL128:
             return I128PtrType();
+        case OMNI_STRING_VIEW:
+            // StringView is a flat 16-byte struct in the output vector's real buffer (same size/
+            // stride as Decimal128, hence reusing I128PtrType here) -- NOT the StringView** pointer
+            // array the codegen body works with internally. See CopyStringViewToFlat's comment.
+            return I128PtrType();
         default:
             LLVM_DEBUG_LOG("Unsupported column data type %d", typeId);
             return I64PtrType();
@@ -242,6 +248,8 @@ llvm::Type *LLVMTypes::ToBatchDataPointerType(DataTypeId typeId)
         case OMNI_CHAR:
         case OMNI_VARCHAR:
         case OMNI_VARBINARY:
+            return PtrType(I8PtrType());
+        case OMNI_STRING_VIEW:
             return PtrType(I8PtrType());
         case OMNI_DECIMAL128:
             return I128PtrType();

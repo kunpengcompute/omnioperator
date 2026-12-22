@@ -15,6 +15,7 @@
 #include "operator/omni_id_type_vector_traits.h"
 #include "operator/execution_context.h"
 #include "operator/filter/filter_and_project.h"
+#include "expression/expr_verifier.h"
 
 namespace omniruntime {
 namespace op {
@@ -88,6 +89,13 @@ public:
                 const auto width = static_cast<VarcharDataType &>(*dataTypePtr).GetWidth();
                 return width < INT_MAX ? width : DEFAULT_CHAR_LENGTH;
             }
+            case OMNI_STRING_VIEW:
+                // Size a StringView column like an unbounded VARCHAR (the same Spark StringType): the
+                // estimate sizes output batches, and the strings themselves still occupy memory. Using
+                // the 16-byte descriptor width made join/aggregate batches ~7x larger than on VARCHAR
+                // (~8000 vs ~1100 rows in TPC-DS q47/q57/q67), so the HashAgg key-compare working set
+                // no longer fit in cache. Never 0, so a group-key-only aggregate still gets a row size.
+                return DEFAULT_CHAR_LENGTH;
             case OMNI_ARRAY:
             case OMNI_ROW:
                 // Variable-length; use a conservative estimate so GetMaxRowCount gives a reasonable batch size.
@@ -160,6 +168,12 @@ public:
             case OMNI_CHAR:
             case OMNI_VARBINARY:
                 return CompareVarchar(leftColumn, leftColumnPosition, rightColumn, rightColumnPosition);
+            case OMNI_STRING_VIEW:
+                // StringView is a 16-byte value descriptor, not a VARCHAR offset/value pair.
+                // The generic comparator reads its physical type for flat, dictionary and
+                // constant vectors and delegates content ordering to StringView::operator<.
+                return CompareTemplate<vec::StringView>(leftColumn, leftColumnPosition, rightColumn,
+                    rightColumnPosition);
             case OMNI_DECIMAL128:
                 return CompareTemplate<type::Decimal128>(leftColumn, leftColumnPosition, rightColumn,
                     rightColumnPosition);
@@ -739,6 +753,15 @@ public:
                 projectCols.emplace_back(inputTypesCount + projectOutIdx);
                 newInputTypes.emplace_back(projectRetType);
                 projectOutIdx++;
+                if (projectKey->GetReturnTypeId() == OMNI_STRING_VIEW) {
+                    // Vector functions of IF/binary/func nodes are resolved lazily by ExprVerifier.
+                    // ProjectVectors routes a key to ExprEval only when supportVectorized() holds,
+                    // so resolve them here: otherwise a StringView-typed key (e.g. TPC-DS q36's sort
+                    // key CASE WHEN lochierarchy = 0 THEN i_category END) falls to codegen, whose
+                    // StringView results point into evaluation-scoped memory.
+                    omniruntime::expressions::ExprVerifier verifier;
+                    verifier.VisitExpr(*projectKey);
+                }
                 auto proj =
                     std::make_unique<Projection>(*projectKey, false, projectRetType, inputTypes, overflowConfig);
                 projections.emplace_back(std::move(proj));
@@ -760,7 +783,7 @@ public:
     static void CreateRequiredProjections(const DataTypes &inputTypes,
         const std::vector<omniruntime::expressions::Expr *> &projectKeys, std::vector<DataTypePtr> &newInputTypes,
         std::vector<std::unique_ptr<Projection>> &projections, std::vector<int32_t> &allCols,
-        OverflowConfig &overflowConfig)
+        OverflowConfig &overflowConfig, bool preferVectorizationExpression = false)
     {
         omniruntime::vectorization::link_register_functions();
         auto &inputTypeVec = inputTypes.Get();
@@ -770,6 +793,10 @@ public:
         for (size_t i = 0; i < projectKeysCount; i++) {
             auto projectKey = projectKeys[i];
             auto projectRetType = projectKey->GetReturnType();
+            // HashAgg's execution path below calls ProjectVec whenever this configuration is
+            // true and the expression is vectorizable.  Mark the Projection vector-only so its
+            // constructor does not eagerly create LLVM code for an ExprEval-owned expression.
+            const bool vectorOnly = preferVectorizationExpression && projectKey->supportVectorized();
             if (projectKey->GetType() == ExprType::FIELD_E) {
                 auto projectCol = static_cast<const FieldExpr *>(projectKey)->colVal;
                 if (colIdMap.find(projectCol) != colIdMap.end()) {
@@ -780,7 +807,8 @@ public:
                     colIdMap[projectCol] = newProjectCol++;
                     newInputTypes.push_back(inputTypeVec[projectCol]);
                     auto proj =
-                        std::make_unique<Projection>(*projectKey, false, projectRetType, inputTypes, &overflowConfig);
+                        std::make_unique<Projection>(*projectKey, false, projectRetType, inputTypes, &overflowConfig,
+                            vectorOnly);
                     projections.push_back(std::move(proj));
                 }
             } else {
@@ -788,7 +816,8 @@ public:
                 allCols.push_back(newProjectCol++);
                 newInputTypes.push_back(projectRetType);
                 auto proj =
-                    std::make_unique<Projection>(*projectKey, false, projectRetType, inputTypes, &overflowConfig);
+                    std::make_unique<Projection>(*projectKey, false, projectRetType, inputTypes, &overflowConfig,
+                        vectorOnly);
                 projections.push_back(std::move(proj));
             }
         }
@@ -888,6 +917,15 @@ public:
 
     static int64_t GetValuePtrAndLength(vec::BaseVector *vector, int32_t rowIndex, int32_t *length, int32_t typeId)
     {
+        // Join-filter schemas retain their logical VARCHAR type while an
+        // upstream exchange is allowed to preserve the physical StringView
+        // representation.  Dispatching with the logical type would cast a
+        // type-26 vector to VarcharVector/LargeStringContainer.  String
+        // payloads must always be read using the vector's physical type.
+        if ((typeId == type::OMNI_VARCHAR || typeId == type::OMNI_STRING_VIEW) &&
+            (vector->GetTypeId() == type::OMNI_VARCHAR || vector->GetTypeId() == type::OMNI_STRING_VIEW)) {
+            typeId = vector->GetTypeId();
+        }
         if (vector->GetEncoding() != vec::OMNI_DICTIONARY) {
             return DYNAMIC_TYPE_DISPATCH(GetFlatVectorValuePtrAndLength, typeId, vector, rowIndex, length);
         } else {

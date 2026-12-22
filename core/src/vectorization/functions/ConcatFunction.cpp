@@ -72,8 +72,10 @@ void ConcatFunction::ApplyConcat(const std::vector<BaseVector *> &argVectors, Ba
         // Concatenate all string values
         std::string concatenated;
         for (auto *argVec : argVectors) {
-            std::string_view str = GetStringValueFromVector(argVec, row);
-            concatenated.append(str.data(), str.size());
+            // Keep the descriptor alive across the append: an inline (<=12B) payload lives inside
+            // the descriptor itself, so a view of a temporary copy would dangle.
+            const StringView argSv = GetStringValueFromVector(argVec, row);
+            concatenated.append(argSv.data(), argSv.size());
         }
 
         // Set the concatenated result
@@ -82,36 +84,35 @@ void ConcatFunction::ApplyConcat(const std::vector<BaseVector *> &argVectors, Ba
     }
 }
 
-std::string_view ConcatFunction::GetStringValueFromVector(BaseVector *vec, int32_t row) const
+StringView ConcatFunction::GetStringValueFromVector(BaseVector *vec, int32_t row) const
 {
     Encoding encoding = vec->GetEncoding();
 
-    // StringView (16B) input (SV-in / VARCHAR-out): return a view over the referenced StringView stored
-    // in the vector buffer via GetValueRef / GetConstValueRef, so inline (<=12B) data does not dangle
-    // (a temporary StringView's inline bytes would). The caller (ApplyConcat) copies immediately via
-    // append. Type-aware, so any SV/VARCHAR mix of arguments is handled. Mirrors Like.cpp's SV reader.
+    // StringView (16B) input (SV-in / VARCHAR-out): return the descriptor by value so an inline
+    // (<=12B) payload stays alive in the caller across append.
     if (vec->GetTypeId() == OMNI_STRING_VIEW) {
         if (encoding == OMNI_ENCODING_CONST) {
             return static_cast<ConstVector<StringView> *>(vec)->GetConstValueRef();
         } else if (encoding == OMNI_FLAT) {
             return static_cast<Vector<StringView> *>(vec)->GetValueRef(row);
+        } else if (encoding == OMNI_DICTIONARY) {
+            return static_cast<Vector<DictionaryContainer<StringView>> *>(vec)->GetValue(row);
         } else {
             OMNI_THROW("Concat function Error", "Unsupported encoding type for StringView string");
         }
     }
 
+    std::string_view value;
     if (encoding == OMNI_ENCODING_CONST) {
-        auto *constVec = static_cast<ConstVector<std::string_view> *>(vec);
-        return constVec->GetConstValue();
+        value = static_cast<ConstVector<std::string_view> *>(vec)->GetConstValue();
     } else if (encoding == OMNI_FLAT) {
-        auto *flatVec = static_cast<Vector<LargeStringContainer<std::string_view>> *>(vec);
-        return flatVec->GetValue(row);
+        value = static_cast<Vector<LargeStringContainer<std::string_view>> *>(vec)->GetValue(row);
     } else if (encoding == OMNI_DICTIONARY) {
-        auto *dictVec = static_cast<Vector<DictionaryContainer<std::string_view, LargeStringContainer>> *>(vec);
-        return dictVec->GetValue(row);
+        value = static_cast<Vector<DictionaryContainer<std::string_view, LargeStringContainer>> *>(vec)->GetValue(row);
     } else {
         OMNI_THROW("Concat function Error", "Unsupported encoding type for string");
     }
+    return StringView(value.data(), static_cast<int32_t>(value.size()));
 }
 
 void ConcatFunction::SetStringValueToVector(BaseVector *vec, int32_t row, std::string_view &value) const

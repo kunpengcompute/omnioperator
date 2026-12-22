@@ -32,7 +32,7 @@ private:
     int32_t argumentCount_;
 
     /// Get string value from vector (flat / const / dictionary)
-    static std::string_view GetStringValueFromVector(BaseVector* vec, int32_t row);
+    static StringView GetStringValueFromVector(BaseVector* vec, int32_t row);
 
     /// Set boolean value to result vector
     static void SetBooleanValueToVector(BaseVector* vec, int32_t row, bool value);

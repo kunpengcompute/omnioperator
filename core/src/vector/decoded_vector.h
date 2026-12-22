@@ -41,8 +41,17 @@ public:
             this->layout = DVecLayout::Constant;
         } else if (encoding == OMNI_DICTIONARY) {
             this->layout = DVecLayout::Dictionary;
-            this->dictIds = unsafe::UnsafeDictionaryVector::GetIds(
-                static_cast<Vector<DictionaryContainer<int64_t>>*>(vector));
+            // Dictionary vectors normally share the primitive Vector<T> object layout,
+            // so the ids can be read through an arbitrary fixed-width specialization.
+            // Vector<StringView> is explicitly specialized and has a different layout;
+            // using Dictionary<int64_t> for it reads the container from the wrong offset.
+            if (vector->GetTypeId() == type::OMNI_STRING_VIEW) {
+                this->dictIds = unsafe::UnsafeDictionaryVector::GetIds(
+                    static_cast<Vector<DictionaryContainer<StringView>>*>(vector));
+            } else {
+                this->dictIds = unsafe::UnsafeDictionaryVector::GetIds(
+                    static_cast<Vector<DictionaryContainer<int64_t>>*>(vector));
+            }
         } else {
             this->layout = DVecLayout::Flat;
         }
@@ -51,7 +60,8 @@ public:
     /// For fixed-width types: get the raw flat value pointer.
     /// For Flat: returns the vector's values buffer directly.
     /// For Dictionary: returns the dictionary's values buffer (use with ids).
-    ///   For string_view types this returns nullptr; use GetValue() instead.
+    ///   For string-like types this returns nullptr; use GetValue() instead so StringView
+    ///   descriptors are read through their owning DictionaryContainer.
     /// For Constant: returns nullptr, use GetConstValue<T>() instead.
     template <typename T>
     ALWAYS_INLINE const T *FlatValues() const
@@ -61,7 +71,7 @@ public:
                 static_cast<Vector<T> *>(vector));
         }
         if (layout == DVecLayout::Dictionary) {
-            if constexpr (std::is_same_v<T, std::string_view>) {
+            if constexpr (std::is_same_v<T, std::string_view> || std::is_same_v<T, StringView>) {
                 return nullptr;
             } else {
                 return GetDictValues<T>();
@@ -111,8 +121,9 @@ public:
         if (layout == DVecLayout::Constant) {
             return static_cast<ConstVector<T> *>(vector)->GetConstValue();
         }
-        // Dictionary
-        if constexpr (std::is_same_v<T, std::string_view>) {
+        // Dictionary. Read string-like values through DictionaryContainer, which owns the
+        // ids and StringView descriptor storage for the vector's lifetime.
+        if constexpr (std::is_same_v<T, std::string_view> || std::is_same_v<T, StringView>) {
             return static_cast<Vector<DictionaryContainer<T>> *>(vector)->GetValue(idx);
         } else {
             const T *dictVals = GetDictValues<T>();

@@ -12,6 +12,7 @@
 #include <thread>
 #include <atomic>
 #include <exception>
+#include <mutex>
 #include <unordered_map>
 
 #include "memory/omni_task_memory_pool.h"
@@ -83,6 +84,11 @@ public:
     // pool-bound ExecutionContexts inside ~JHTV always sees a live pool — no
     // Detach hook needed.
     void SetPool(omniruntime::mem::OmniTaskMemoryPool *pool);
+
+    // Broadcast cache fallback only: move a build that holds nothing (no input,
+    // table or columns; ReclaimBuildPartition every slot first) from the cache
+    // entry pool to the task pool. The old pool must outlive this table.
+    void RebindEmptyBuildToPool(omniruntime::mem::OmniTaskMemoryPool *pool);
 
     ALWAYS_INLINE uint32_t GetHashTableCount() const
     {
@@ -202,12 +208,14 @@ public:
 
     // POOL-BOUND (A): takes ownership of resident build VectorBatch*; payload must already be
     // (or become) charged to the task pool. Pair with FreeVecBatches in ReclaimBuildPartition.
+    // StringView columns are materialized first so the build side owns its string bytes.
     ALWAYS_INLINE void AddVecBatch(int32_t partitionIndex, omniruntime::vec::VectorBatch *vecBatch)
     {
         if (buildStateReleased) {
             throw omniruntime::exception::OmniException("OPERATOR_RUNTIME_ERROR",
                 "Cannot add build input after releasing join build state");
         }
+        MaterializeStringViewColumns(vecBatch);
         if (distinctBuild_ && !distinctAbandoned_) {
             AddVecBatchDistinct(partitionIndex, vecBatch);
             return;
@@ -484,7 +492,19 @@ public:
         return status;
     }
 
+    /// No-op when the partition's table is already complete, e.g. built by EnsureHashTablesBuilt.
     void BuildHashTable(int32_t partitionIndex);
+
+    /**
+     * Materialize every build partition before lookup starts probing.
+     *
+     * A zero-input build pipeline, or a reused broadcast relation, can reach
+     * LookupJoin without HashBuilderOperator::GetOutput having been driven.
+     * SQL join semantics still require an empty native table in that case; a
+     * null slot is never a valid probe target. This operation is idempotent and
+     * serializes concurrent consumers of a reused broadcast relation.
+     */
+    void EnsureHashTablesBuilt();
 
     /// Velox-style parallel build: single hash table, bucket-range partitioning, no probe-side changes.
     /// Returns true if parallel build was applied; false to fall back to serial BuildHashTable().
@@ -506,6 +526,17 @@ public:
     KeyType keyType;
     RowRefListType valueType;
 private:
+    /// Record a finished table and count it in hashTableSize exactly once per build generation.
+    void MarkTableBuilt(int32_t partitionIndex);
+
+    /// True when the partition's table is finished. Throws if build input was added afterwards.
+    bool IsTableBuilt(int32_t partitionIndex) const;
+
+    // A broadcast hash table outlives the input batch that created it.  StringView
+    // values can point at an Arrow/ORC buffer outside the vector's own arena, so
+    // retain them only after copying their bytes into an owned StringView vector.
+    void MaterializeStringViewColumns(omniruntime::vec::VectorBatch *vecBatch);
+
     template <typename T>
     bool TryToBuildArrayTable(uint32_t colIndex, T &min, T &max, int64_t rangeUpperBound, int32_t partitionIndex);
 
@@ -659,6 +690,7 @@ private:
     JoinType joinType;
     BuildSide buildSide;
     bool isMultiCols;
+    std::mutex hashTableBuildMutex;
     bool isFixedKeys = true;
     size_t fixedKeysSize = 0;
     size_t sizeOfRowRefList = 0;
@@ -676,6 +708,10 @@ private:
     uint64_t distinctKeptRows_ = 0;
     // Per partition: 1 while hashTables[p] was grown by AddVecBatchDistinct and is not yet counted.
     std::vector<uint8_t> incrementalTable_;
+    static constexpr int64_t TABLE_NOT_BUILT = -1;
+    // Per partition: number of input batches the finished table indexes, or TABLE_NOT_BUILT. A non-null
+    // table pointer is not enough: a build that was denied memory midway leaves a partial table behind.
+    std::vector<int64_t> builtBatchCounts_;
     // True only while AddVecBatchDistinct emplaces one batch.
     bool collectDistinct_ = false;
     std::vector<int32_t> distinctRows_;

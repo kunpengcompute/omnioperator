@@ -56,6 +56,12 @@ public:
         void publish(Lease& prepared, HashTableVariants* variants,
             HashBuilderOperatorFactory* pinningFactory);
         void fail();
+        // The entry memory backing pool(); null until pool() first runs.
+        std::shared_ptr<BroadcastEntryMemory> memory() const;
+        // Spark refused storage for this table: end the build like fail(), and
+        // make later acquire() calls for the id build task-local copies until
+        // the broadcast is invalidated.
+        void abandonDenied();
 
     private:
         friend class BroadcastHashTableCache;
@@ -66,10 +72,14 @@ public:
         bool active_{true};
     };
 
+    // At most one of builder / reader is set. With neither, the caller builds a
+    // task-local table; retired, denied or contended says why.
     struct Acquisition {
         std::shared_ptr<BuildTicket> builder;
         Lease reader;
         bool retired{false};
+        bool denied{false};     // Spark refused storage for this table earlier
+        bool contended{false};  // another build is running and mayWait was false
     };
 
     static BroadcastHashTableCache& getInstance();
@@ -78,13 +88,21 @@ public:
     BroadcastHashTableCache& operator=(const BroadcastHashTableCache&) = delete;
 
     // One atomic claim-or-wait operation. There is no raw-pointer handoff.
-    Acquisition acquire(const std::string& id);
+    // mayWait=false never blocks on a build in progress. A caller that holds a
+    // build ticket it redeems only later (a plan being made) must pass false.
+    Acquisition acquire(const std::string& id, bool mayWait = true);
     using MemoryFactory = BroadcastEntryMemoryFactory;
     void configureMemoryFactory(MemoryFactory factory);
     void invalidate(const std::string& id);
     // The broadcast relation owns all table signatures for its exchange key.
     void invalidatePrefix(const std::string& exchangeKey);
     void retireAll();
+    // Spark storage memory that a cached table holds cannot be evicted by
+    // Spark itself (it is a reservation, not a block). When a task runs out of
+    // execution memory, give back READY tables no task holds a lease on.
+    // Leased tables stay. Returns the entry-pool bytes released (an estimate of
+    // the storage given back). A later task rebuilds an evicted table.
+    int64_t evictIdle(int64_t targetBytes);
     size_t size() const;
     using Stats = BroadcastCacheStats;
     Stats stats() const;
@@ -114,11 +132,13 @@ private:
 
     void publish(const std::shared_ptr<Entry>& entry, const Lease& prepared);
     void fail(const std::shared_ptr<Entry>& entry);
+    void abandonDenied(const std::shared_ptr<Entry>& entry);
 
     mutable std::mutex mutex_;
     std::condition_variable cv_;
     std::unordered_map<std::string, std::shared_ptr<Entry>> entries_;
     std::unordered_set<std::string> retiredExchangeKeys_;
+    std::unordered_set<std::string> deniedIds_;
     MemoryFactory memoryFactory_;
     bool draining_{false};
     uint64_t builds_{0};

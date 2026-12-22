@@ -65,3 +65,37 @@ TEST(JoinAdaptiveSeedTest, AdaptiveRestoreGrowsWithoutLosingSparseKeys)
 {
     CheckScalarProbe(true);
 }
+
+// The probe may build a table before the build driver does. The second build must keep the table
+// (and the visited flags set on it) and must not count the partition twice.
+TEST(JoinAdaptiveSeedTest, RepeatedBuildKeepsFinishedTable)
+{
+    omniruntime::mem::OmniTaskMemoryPool pool(nullptr);
+    DataTypes types({LongType()});
+    std::vector<int32_t> hashCols{0};
+    Table table(1, &types, hashCols, OMNI_JOIN_TYPE_INNER, OMNI_BUILD_RIGHT, false);
+    table.SetPool(&pool);
+    constexpr int32_t rows = 100;
+    table.AddVecBatch(0, MakeSparseKeys(&pool, rows));
+    table.EnsureHashTablesBuilt();
+    const auto *built = table.GetHashTable(0).get();
+    ASSERT_NE(built, nullptr);
+
+    table.Prepare(0);
+    table.BuildHashTable(0);
+    table.BuildHashTableAdaptive(0);
+    EXPECT_EQ(table.GetHashTable(0).get(), built);
+    EXPECT_EQ(table.GetHashTableSize(), 1U);
+
+    // Reclaim starts a new generation that has to be built again.
+    table.ReclaimBuildPartition(0);
+    EXPECT_EQ(table.GetHashTableSize(), 0U);
+    table.AddVecBatch(0, MakeSparseKeys(&pool, rows));
+    table.Prepare(0);
+    table.BuildHashTable(0);
+    EXPECT_NE(table.GetHashTable(0).get(), nullptr);
+    EXPECT_EQ(table.GetHashTableSize(), 1U);
+
+    table.AddVecBatch(0, MakeSparseKeys(&pool, rows));
+    EXPECT_ANY_THROW(table.BuildHashTable(0));
+}

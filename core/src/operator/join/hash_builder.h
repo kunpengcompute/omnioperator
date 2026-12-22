@@ -173,6 +173,11 @@ public:
     // Called after build completion; the probe factory retains the lease slot.
     void PublishCachedVariants();
 
+    // Spark refused storage for the cached build. Wake its waiters, make later
+    // tasks build task-local copies, and keep the entry memory alive until this
+    // factory goes, for whatever table bytes are still charged to it.
+    void AbandonCacheBuild();
+
     /**
      * Transfer ownership of hashTablesVariants to the caller (the cache).
      * After this call the factory no longer owns or deletes the variants.
@@ -202,6 +207,8 @@ private:
     bool cachePinned_ = false; // true when cache owns this factory after publish
     std::shared_ptr<BroadcastHashTableCache::BuildTicket> cacheBuildTicket_;
     std::weak_ptr<BroadcastCacheLeaseSlot> cacheLeaseSlot_;
+    // Set by AbandonCacheBuild; the destructor frees the variants before it.
+    std::shared_ptr<BroadcastEntryMemory> retainedCacheMemory_;
     bool dynamicFilterPushdownEnabled_ = false;
     std::shared_ptr<SparkSpillConfig> spillConfig_;
 
@@ -288,6 +295,14 @@ public:
 
 private:
     uint32_t ComputeParallelBuildThreads(uint32_t rowCount, uint64_t estimatedBuildBytes) const;
+    void BuildBroadcastTable(uint32_t rowCount, uint64_t estimatedBuildBytes);
+    // Broadcast cache build: copy the collected input into the cache as merged batches.
+    void FlushPendingCacheInput();
+    void AddCacheInputBatch(omniruntime::vec::VectorBatch *vecBatch);
+    void AddCachedBuildBatch(omniruntime::vec::VectorBatch *vecBatch);
+    // Spark refused storage for the cached build: move the resident input to
+    // the task pool, drop any partial table, and continue as a task-local build.
+    void DegradeCacheBuildToTaskLocal(const char *site);
     void AddLatchedInput(omniruntime::vec::VectorBatch *vecBatch);
     void AddBuildBatch(int32_t slot, omniruntime::vec::VectorBatch *vecBatch);
     void SpillAndClearResidentBuild();
@@ -323,7 +338,12 @@ private:
     const std::string broadcastHashTableId_;
     // Back-pointer to factory so we can release its ownership after cache publish.
     HashBuilderOperatorFactory *ownerFactory_ = nullptr;
-    omniruntime::mem::OmniTaskMemoryPool *cachePool_ = nullptr; // owned by entry memory
+    // Owned by entry memory. Non-null exactly while this operator builds for the cache.
+    omniruntime::mem::OmniTaskMemoryPool *cachePool_ = nullptr;
+    // Task-pool input waiting for one merged copy into the cache (kCacheCoalesceRows rows).
+    static constexpr int64_t kCacheCoalesceRows = 4096;
+    std::vector<omniruntime::vec::VectorBatch *> pendingCacheInput_;
+    int64_t pendingCacheRows_ = 0;
     const bool dynamicFilterPushdownEnabled_ = false;
 };
 

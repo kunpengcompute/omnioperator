@@ -34,6 +34,7 @@ import nova.hetu.omniruntime.vector.DoubleVec;
 import nova.hetu.omniruntime.vector.IntVec;
 import nova.hetu.omniruntime.vector.LongVec;
 import nova.hetu.omniruntime.vector.ShortVec;
+import nova.hetu.omniruntime.vector.StringViewVec;
 import nova.hetu.omniruntime.vector.VarcharVec;
 import nova.hetu.omniruntime.vector.ArrayVec;
 import nova.hetu.omniruntime.vector.MapVec;
@@ -44,6 +45,8 @@ import nova.hetu.omniruntime.vector.VecUtil;
 
 import org.testng.annotations.Test;
 
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 
 /**
@@ -53,6 +56,108 @@ import java.nio.charset.StandardCharsets;
  */
 public class VecBatchSerializerTest {
     private static final int ROW_COUNT = 1024;
+
+    @Test
+    public void testSerializeStringViewVec() {
+        StringViewVec stringViewVec = new StringViewVec(4);
+        stringViewVec.set(0, "short".getBytes(StandardCharsets.UTF_8));
+        stringViewVec.set(1, "a value longer than twelve bytes".getBytes(StandardCharsets.UTF_8));
+        stringViewVec.setNull(2);
+        stringViewVec.set(3, new byte[0]);
+        VecBatch vecBatch = new VecBatch(new Vec[]{stringViewVec});
+
+        VecBatchSerializer serializer = VecBatchSerializerFactory.create();
+        VecBatch restored = serializer.deserialize(serializer.serialize(vecBatch));
+
+        assertTrue(restored.getVectors()[0] instanceof StringViewVec);
+        StringViewVec restoredVec = (StringViewVec) restored.getVectors()[0];
+        assertEquals("short", new String(restoredVec.get(0), StandardCharsets.UTF_8));
+        assertEquals("a value longer than twelve bytes",
+                new String(restoredVec.get(1), StandardCharsets.UTF_8));
+        assertTrue(restoredVec.isNull(2));
+        assertEquals(0, restoredVec.get(3).length);
+
+        freeVecBatch(vecBatch);
+        freeVecBatch(restored);
+    }
+
+    @Test
+    public void testSerializeSlicedStringViewVec() {
+        StringViewVec source = new StringViewVec(4);
+        source.set(0, "skipped".getBytes(StandardCharsets.UTF_8));
+        source.set(1, "a sliced value longer than twelve bytes".getBytes(StandardCharsets.UTF_8));
+        source.set(2, new byte[0]);
+        source.set(3, "tail".getBytes(StandardCharsets.UTF_8));
+        StringViewVec slice = source.slice(1, 3);
+        VecBatch vecBatch = new VecBatch(new Vec[]{slice});
+
+        VecBatchSerializer serializer = VecBatchSerializerFactory.create();
+        VecBatch restored = serializer.deserialize(serializer.serialize(vecBatch));
+        StringViewVec restoredVec = (StringViewVec) restored.getVectors()[0];
+        assertEquals(restoredVec.getSize(), 3);
+        assertEquals(new String(restoredVec.get(0), StandardCharsets.UTF_8),
+                "a sliced value longer than twelve bytes");
+        assertEquals(restoredVec.get(1).length, 0);
+        assertEquals(new String(restoredVec.get(2), StandardCharsets.UTF_8), "tail");
+
+        freeVecBatch(vecBatch);
+        source.close();
+        freeVecBatch(restored);
+    }
+
+    @Test
+    public void testStringViewBatchSetOwnsBytesAndPreservesNulls() {
+        byte[] first = "short".getBytes(StandardCharsets.UTF_8);
+        byte[] second = "a value longer than twelve bytes".getBytes(StandardCharsets.UTF_8);
+        byte[] values = new byte[first.length + second.length];
+        System.arraycopy(first, 0, values, 0, first.length);
+        System.arraycopy(second, 0, values, first.length, second.length);
+        byte[] offsets = ByteBuffer.allocate(5 * Integer.BYTES).order(ByteOrder.LITTLE_ENDIAN)
+                .putInt(0).putInt(first.length).putInt(values.length).putInt(values.length)
+                .putInt(values.length).array();
+        StringViewVec vec = new StringViewVec(4);
+        try {
+            vec.setNull(2);
+            vec.setBatch(offsets, values);
+            java.util.Arrays.fill(values, (byte) 'x');
+            assertEquals(new String(vec.get(0), StandardCharsets.UTF_8), "short");
+            assertEquals(new String(vec.get(1), StandardCharsets.UTF_8),
+                    "a value longer than twelve bytes");
+            assertTrue(vec.isNull(2));
+            assertEquals(vec.get(3).length, 0);
+        } finally {
+            vec.close();
+        }
+    }
+
+    @Test
+    public void testStringViewWirePayloadOwnsBytesAfterSourceRelease() throws Exception {
+        StringViewVec source = new StringViewVec(3);
+        source.set(0, "inline".getBytes(StandardCharsets.UTF_8));
+        source.set(1, "a non-inline StringView payload that cannot retain a source pointer"
+                .getBytes(StandardCharsets.UTF_8));
+        source.setNull(2);
+        VecBatch input = new VecBatch(new Vec[]{source});
+
+        VecBatchSerializer serializer = VecBatchSerializerFactory.create();
+        byte[] wire = serializer.serialize(input);
+        VecBatchSerde.VecBatch decodedWire = VecBatchSerde.VecBatch.parseFrom(wire);
+        assertEquals(decodedWire.getVectors(0).getTypeExt().getId(),
+                VecBatchSerde.DataTypeExt.DataTypeId.OMNI_STRING_VIEW,
+                "StringView wire payload must remain type 26, not a VARCHAR payload");
+
+        // Broadcast serialization releases the producing VecBatch immediately. The bytes in `wire`
+        // must therefore be complete before this point and deserialize into a native-owned vector.
+        freeVecBatch(input);
+        VecBatch restored = serializer.deserialize(wire);
+        assertTrue(restored.getVectors()[0] instanceof StringViewVec);
+        StringViewVec restoredVec = (StringViewVec) restored.getVectors()[0];
+        assertEquals(new String(restoredVec.get(0), StandardCharsets.UTF_8), "inline");
+        assertEquals(new String(restoredVec.get(1), StandardCharsets.UTF_8),
+                "a non-inline StringView payload that cannot retain a source pointer");
+        assertTrue(restoredVec.isNull(2));
+        freeVecBatch(restored);
+    }
 
     @Test
     public void testSerializeCommonTypes() {

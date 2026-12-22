@@ -97,6 +97,13 @@ template <> struct AggNativeAndVectorType<type::DataTypeId::OMNI_VARBINARY> {
     using type = DecimalPartialResult;
     using vector = Vector<LargeStringContainer<std::string_view>>;
 };
+// COUNT(column) only consumes the null bitmap, but its typed implementation still declares an
+// input native/vector type. Keep the StringView mapping local to aggregation so COUNT can accept a
+// type-26 raw input without making arithmetic aggregators instantiate on StringView.
+template <> struct AggNativeAndVectorType<type::DataTypeId::OMNI_STRING_VIEW> {
+    using type = vec::StringView;
+    using vector = Vector<type>;
+};
 template <> struct AggNativeAndVectorType<type::DataTypeId::OMNI_CONTAINER> {
     using type = double;
     using vector = Vector<type>;

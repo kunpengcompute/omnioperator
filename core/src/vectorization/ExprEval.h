@@ -20,6 +20,11 @@ public:
 
     void Reset(vec::VectorBatch *vectorBatch, op::ExecutionContext *ctx);
 
+    // Copies the selected rows of a top-level input column into a new vector of numSelectedRows
+    // (string payloads are copied for VARCHAR; StringView/flat types follow CopyPositions).
+    static vec::BaseVector *CompactColumn(vec::BaseVector *colVec, const int32_t *selectedRows,
+        int32_t numSelectedRows);
+
     void Visit(const expressions::LiteralExpr &e) override;
 
     void Visit(const expressions::FieldExpr &e) override;
@@ -125,11 +130,12 @@ private:
         }
     };
 
+
     std::vector<type::DataTypeId> typeIds;
     op::ExecutionContext *context;
     std::vector<vec::BaseVector *> vecBatch_;
     std::stack<vec::BaseVector *> inputValues_;
-    int32_t rowSize;
+    int32_t rowSize = 0;
     // Allocator bound to the ExecutionContext pool; set in ctors.
     mem::Allocator *allocator = nullptr;
 

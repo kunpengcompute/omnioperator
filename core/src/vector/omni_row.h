@@ -114,7 +114,7 @@ template <type::DataTypeId id> uint8_t *RowToVec(uint8_t *row, BaseVector *vec, 
         nullptr,                                              \
         nullptr,                                              \
         nullptr,                                              \
-        nullptr,                                              \
+        TMP_FUNC_CALL(TMP_FUNC_PTR, type::OMNI_STRING_VIEW),  \
         nullptr,                                              \
         nullptr,                                              \
         nullptr,                                              \
@@ -149,7 +149,7 @@ template <type::DataTypeId id> uint8_t *RowToVec(uint8_t *row, BaseVector *vec, 
         nullptr,                                                                   \
         nullptr,                                                                   \
         nullptr,                                                                   \
-        nullptr,                                                                   \
+        TMP_FUNC_CALL(TMP_FUNC_PTR, type::OMNI_STRING_VIEW, Encoding::OMNI_FLAT),  \
         nullptr,                                                                   \
         nullptr,                                                                   \
         nullptr,                                                                   \
@@ -184,7 +184,7 @@ template <type::DataTypeId id> uint8_t *RowToVec(uint8_t *row, BaseVector *vec, 
         nullptr,                                                                   \
         nullptr,                                                                   \
         nullptr,                                                                   \
-        nullptr,                                                                   \
+        TMP_FUNC_CALL(TMP_FUNC_PTR, type::OMNI_STRING_VIEW, Encoding::OMNI_DICTIONARY), \
         nullptr }
 
 #define FUNC_CENTER_CONST_DEF(CENTER_NAME, FUNC_NAME, TMP_FUNC_PTR)                               \
@@ -214,7 +214,7 @@ template <type::DataTypeId id> uint8_t *RowToVec(uint8_t *row, BaseVector *vec, 
         nullptr,                                                                                  \
         nullptr,                                                                                  \
         nullptr,                                                                                  \
-        nullptr,                                                                                  \
+        TMP_FUNC_CALL(TMP_FUNC_PTR, type::OMNI_STRING_VIEW, Encoding::OMNI_ENCODING_CONST),       \
         nullptr }
 
 using TransFuncPtr = void (*)(BaseVector *vec, int32_t rowIndex, BaseSerialize *value);
@@ -343,6 +343,17 @@ static uint8_t *StringRowSetVecValue(uint8_t *row, Vector<LargeStringContainer<s
     out += ".";
     LogDebug("Row Handle:%s\n", out.c_str());
 #endif
+    return row + strLen;
+}
+
+inline uint8_t *StringViewRowSetVecValue(uint8_t *row, Vector<StringView> *vec, int32_t rowIndex)
+{
+    auto valueLen = (*row) & ENCODING_META_SIZE;
+    ++row;
+    int32_t strLen = 0;
+    std::copy(row, row + valueLen, reinterpret_cast<uint8_t*>(&strLen));
+    row += valueLen;
+    vec->SetValue(rowIndex, StringView(reinterpret_cast<const char*>(row), strLen));
     return row + strLen;
 }
 
@@ -492,6 +503,8 @@ template <type::DataTypeId id> uint8_t *RowToVec(uint8_t *row, BaseVector *vec, 
     } else {
         if constexpr (std::is_same_v<std::string_view, Type>) {
             return StringRowSetVecValue(row, typeVector, rowIndex);
+        } else if constexpr (std::is_same_v<StringView, Type>) {
+            return StringViewRowSetVecValue(row, typeVector, rowIndex);
         } else if constexpr (std::is_same_v<Type, double>) {
             return DoubleRowSetVecValue(row, typeVector, rowIndex);
         } else if constexpr (std::is_same_v<Type, Decimal128>) {
@@ -520,7 +533,7 @@ template <type::DataTypeId id> uint8_t *PrintRow(uint8_t *row)
 #endif
         return row + BaseSerialize::PrefixLen;
     } else {
-        if constexpr (std::is_same_v<std::string_view, Type>) {
+        if constexpr (std::is_same_v<std::string_view, Type> || std::is_same_v<StringView, Type>) {
             return StringRowGetValue(row);
         } else if constexpr (std::is_same_v<Type, double>) {
             return DoubleRowGetValue(row);

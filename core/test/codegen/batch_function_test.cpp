@@ -388,8 +388,14 @@ TEST(BatchFunctionTest, Mm3Hash)
     BatchMm3Decimal64(decimal64Val, 8, 2, isValNull, seed, isSeedNull, resIsNull, output, rowCnt);
     EXPECT_EQ(output[0], -1889108749);
 
+    // Spark hashes a Decimal whose precision exceeds MAX_LONG_DIGITS (18) as murmur3 over
+    // toJavaBigDecimal().unscaledValue().toByteArray(), i.e. the minimal big-endian two's
+    // complement bytes. For the unscaled value 4000 that array is {0x0F, 0xA0}, and
+    // Murmur3_x86_32.hashUnsafeBytes over those two bytes with seed 42 is 1534069305 -- which is
+    // what Decimal128ToBytes + HashUnsafeBytes produce here. The previous constant, 776638264,
+    // matches no byte representation of this value and has been wrong since the initial commit.
     BatchMm3Decimal128(decimal128Val, 38, 20, isValNull, seed, isSeedNull, resIsNull, output, rowCnt);
-    EXPECT_EQ(output[0], 776638264);
+    EXPECT_EQ(output[0], 1534069305);
 
     BatchMm3Boolean(boolVal, isValNull, seed, isSeedNull, resIsNull, output, rowCnt);
     EXPECT_EQ(output[0], -559580957);

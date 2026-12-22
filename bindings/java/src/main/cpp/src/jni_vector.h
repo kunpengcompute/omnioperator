@@ -50,6 +50,24 @@ JNIEXPORT jlong JNICALL Java_nova_hetu_omniruntime_vector_Vec_copyPositionsNativ
 JNIEXPORT void JNICALL Java_nova_hetu_omniruntime_vector_Vec_freeVectorNative(JNIEnv *, jclass, jlong);
 
 /*
+ * Class:     nova_hetu_omniruntime_vector_StringViewVec
+ * Method:    setNative
+ * Signature: (JI[B)V
+ */
+JNIEXPORT void JNICALL Java_nova_hetu_omniruntime_vector_StringViewVec_setNative(JNIEnv *, jclass, jlong, jint,
+    jbyteArray);
+
+JNIEXPORT void JNICALL Java_nova_hetu_omniruntime_vector_StringViewVec_setBatchNative(JNIEnv *, jclass, jlong,
+    jbyteArray, jbyteArray);
+
+/*
+ * Class:     nova_hetu_omniruntime_vector_StringViewVec
+ * Method:    getBatchNative
+ * Signature: (J)[B
+ */
+JNIEXPORT jbyteArray JNICALL Java_nova_hetu_omniruntime_vector_StringViewVec_getBatchNative(JNIEnv *, jclass, jlong);
+
+/*
  * Class:     nova_hetu_omniruntime_vector_Vec
  * Method:    getCapacityInBytesNative
  * Signature: (J)I
@@ -188,9 +206,10 @@ JNIEXPORT void JNICALL Java_nova_hetu_omniruntime_vector_VecBatch_freeVectorBatc
 /*
  * Class:     nova_hetu_omniruntime_vector_DictionaryVec
  * Method:    getDictionaryNative
- * Signature: (J)J
+ * Signature: (JI)J
  */
-JNIEXPORT jlong JNICALL Java_nova_hetu_omniruntime_vector_DictionaryVec_getDictionaryNative(JNIEnv *, jclass, jlong);
+JNIEXPORT jlong JNICALL Java_nova_hetu_omniruntime_vector_DictionaryVec_getDictionaryNative(JNIEnv *, jclass, jlong,
+    jint);
 
 /*
  * Class:     nova_hetu_omniruntime_vector_Vec

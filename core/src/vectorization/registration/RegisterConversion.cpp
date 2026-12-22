@@ -7,6 +7,8 @@
 
 #include "../functions/Cast.h"
 #include "../functions/ArrayCastFunction.h"
+#include "../functions/MakeDecimalFunction.h"
+#include "../functions/UnscaledValueFunction.h"
 #include "RegistrationHelpers.h"
 
 namespace omniruntime::vectorization {
@@ -16,6 +18,8 @@ void RegisterConversionFunctions(const std::string &prefix)
     auto castFunction = std::make_shared<CastFunction>();
     auto arrayCastFunction = std::make_shared<ArrayCastFunction>();
     VectorFunction::RegisterVectorFunction("CAST", {OMNI_ARRAY}, OMNI_ARRAY, arrayCastFunction);
+    VectorFunction::RegisterVectorFunction("CAST", {OMNI_VARCHAR}, OMNI_STRING_VIEW, castFunction);
+    VectorFunction::RegisterVectorFunction("CAST", {OMNI_CHAR}, OMNI_STRING_VIEW, castFunction);
 
     // String to numeric types
     VectorFunction::RegisterVectorFunction("CAST", {OMNI_VARCHAR}, OMNI_BYTE, castFunction);
@@ -151,5 +155,21 @@ void RegisterConversionFunctions(const std::string &prefix)
     VectorFunction::RegisterVectorFunction("CAST", {OMNI_TIMESTAMP}, OMNI_VARCHAR, castFunction);
     VectorFunction::RegisterVectorFunction("CAST", {OMNI_VARCHAR}, OMNI_DATE32, castFunction);
     VectorFunction::RegisterVectorFunction("CAST", {OMNI_VARCHAR}, OMNI_TIMESTAMP, castFunction);
+
+    // Spark MakeDecimal (cast literal/numeric to decimal type) for preferVectorizationExpression path.
+    auto makeDecimalFunction = std::make_shared<MakeDecimalFunction>();
+    VectorFunction::RegisterVectorFunction("MakeDecimal", {OMNI_INT}, OMNI_DECIMAL64, makeDecimalFunction);
+    VectorFunction::RegisterVectorFunction("MakeDecimal", {OMNI_LONG}, OMNI_DECIMAL64, makeDecimalFunction);
+    VectorFunction::RegisterVectorFunction("MakeDecimal", {OMNI_DECIMAL64}, OMNI_DECIMAL64, makeDecimalFunction);
+    VectorFunction::RegisterVectorFunction("MakeDecimal", {OMNI_DECIMAL64}, OMNI_DECIMAL128, makeDecimalFunction);
+    VectorFunction::RegisterVectorFunction("MakeDecimal", {OMNI_DECIMAL128}, OMNI_DECIMAL128, makeDecimalFunction);
+
+    // Spark aggregate plans wrap DECIMAL SUM inputs in UnscaledValue.  Register
+    // the native vector form so a surrounding StringView predicate stays in
+    // ExprEval instead of falling through to LLVM Codegen.
+    auto unscaledValueFunction = std::make_shared<UnscaledValueFunction>();
+    VectorFunction::RegisterVectorFunction("UnscaledValue", {OMNI_DECIMAL64}, OMNI_LONG, unscaledValueFunction);
+    // Partial decimal aggregate state reaches the final aggregate as LONG.
+    VectorFunction::RegisterVectorFunction("UnscaledValue", {OMNI_LONG}, OMNI_LONG, unscaledValueFunction);
 }
 }

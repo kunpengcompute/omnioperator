@@ -81,6 +81,12 @@ public:
     // executor-scoped caches whose lifetime is longer than any Spark task pool.
     static std::unique_ptr<VectorBatch> CopyVectorBatchToPool(
         VectorBatch *src, omniruntime::mem::OmniTaskMemoryPool *pool);
+    // Copy the rows of `srcs`, in order, into one flat batch owned by `pool` (string arenas sized to
+    // the copied bytes when every source of a column is flat). Returns nullptr, copying nothing,
+    // when the sources differ in column count or a column is complex (array/map/row/container):
+    // copy those batch by batch with CopyVectorBatchToPool.
+    static std::unique_ptr<VectorBatch> CopyVectorBatchesToPool(
+        const std::vector<VectorBatch *> &srcs, omniruntime::mem::OmniTaskMemoryPool *pool);
     static BaseVector *CopyPositionsVector(BaseVector *vector, int *positions, int offset, int length);
     // Copy the rows at `positions` into a new flat vector whose buffers belong to `pool`. A null
     // pool builds the copy outside any task pool: spill working memory that is written to disk and
@@ -104,6 +110,9 @@ public:
     template <typename T> static BaseVector *DecodeFlatConstVector(BaseVector *vector,
         omniruntime::mem::OmniTaskMemoryPool *pool = nullptr);
     static BaseVector *DecodeVarcharConstVector(BaseVector *vector,
+        omniruntime::mem::OmniTaskMemoryPool *pool = nullptr);
+
+    static BaseVector *DecodeStringViewConstVector(BaseVector *vector,
         omniruntime::mem::OmniTaskMemoryPool *pool = nullptr);
     static BaseVector *DecodeConstVector(BaseVector *vector,
         omniruntime::mem::OmniTaskMemoryPool *pool = nullptr);
@@ -131,6 +140,16 @@ public:
     static void CreateNullRowVector(int32_t rowSize, const DataTypePtr& dataType, BaseVector*& output);
     static std::string_view GetStringValueFromVector(BaseVector *vec, int32_t row);
 
+    template <typename T> static std::shared_ptr<LargeStringBuffer> GetDictionaryStringBuffer(Vector<T> *)
+    {
+        return nullptr;
+    }
+
+    static std::shared_ptr<LargeStringBuffer> GetDictionaryStringBuffer(Vector<StringView> *vector)
+    {
+        return vector->GetStringBuffer();
+    }
+
     template <typename T> static BaseVector *CreateDictionary(int32_t *values, int32_t valueSize, Vector<T> *vector,
         bool valueAsNullifyIndices = false, omniruntime::mem::OmniTaskMemoryPool *pool = nullptr)
     {
@@ -143,7 +162,8 @@ public:
         }
 
         auto dictionary = std::make_shared<DictionaryContainer<T>>(values, valueSize,
-            unsafe::UnsafeVector::GetValues<T>(vector), vector->GetSize(), vector->GetOffset());
+            unsafe::UnsafeVector::GetValues<T>(vector), vector->GetSize(), vector->GetOffset(),
+            GetDictionaryStringBuffer(vector));
         if (pool != nullptr) {
             return new Vector<DictionaryContainer<T>>(
                 valueSize, dictionary, nullsBuffer.get(), pool, TYPE_ID<T>);

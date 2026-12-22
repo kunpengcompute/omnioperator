@@ -2,8 +2,10 @@
  * @Copyright: Copyright (c) Huawei Technologies Co., Ltd. 2022-2024. All rights reserved.
  * @Description: lookup outer join implementations
  */
-#include <vector>
 #include <memory>
+#include <sstream>
+#include <stdexcept>
+#include <vector>
 #include "hash_builder.h"
 #include "lookup_outer_join.h"
 
@@ -223,6 +225,45 @@ void LookupOuterJoinOperator::BuildVecBatch(VectorBatch *vectorBatch)
         probeOutputTypes.GetSize(), rowCount);
 }
 
+namespace {
+bool IsVarcharLike(int32_t typeId)
+{
+    return typeId == type::OMNI_VARCHAR || typeId == type::OMNI_CHAR || typeId == type::OMNI_VARBINARY;
+}
+
+std::string_view GetVarcharLikeValue(BaseVector *src, uint32_t srcRowIndex)
+{
+    using VarcharVector = Vector<LargeStringContainer<std::string_view>>;
+    using VarcharDictVector = Vector<DictionaryContainer<std::string_view>>;
+    if (src->GetEncoding() == OMNI_ENCODING_CONST) {
+        return static_cast<vec::ConstVector<std::string_view> *>(src)->GetConstValue();
+    }
+    if (src->GetEncoding() == OMNI_DICTIONARY) {
+        return static_cast<VarcharDictVector *>(src)->GetValue(srcRowIndex);
+    }
+    return static_cast<VarcharVector *>(src)->GetValue(srcRowIndex);
+}
+
+StringView GetStringViewValue(BaseVector *src, uint32_t srcRowIndex)
+{
+    if (src->GetEncoding() == OMNI_ENCODING_CONST) {
+        return static_cast<vec::ConstVector<StringView> *>(src)->GetConstValue();
+    }
+    if (src->GetEncoding() == OMNI_DICTIONARY) {
+        return static_cast<Vector<DictionaryContainer<StringView>> *>(src)->GetValue(srcRowIndex);
+    }
+    return static_cast<Vector<StringView> *>(src)->GetValue(srcRowIndex);
+}
+
+void ThrowUnsupportedStringSource(DataTypeId targetTypeId, int32_t sourceTypeId)
+{
+    std::ostringstream oss;
+    oss << "LookupOuterJoin cannot append string source type " << sourceTypeId << " to target type "
+        << static_cast<int32_t>(targetTypeId);
+    throw std::runtime_error(oss.str());
+}
+}
+
 template <DataTypeId typeId>
 void AppendTo(VectorBatch *vectorBatch, int32_t destCol, int32_t destRowIndex, uint32_t srcRowIndex, BaseVector *src)
 {
@@ -236,15 +277,35 @@ void AppendTo(VectorBatch *vectorBatch, int32_t destCol, int32_t destRowIndex, u
         return;
     }
 
-    Type value;
-    if (src->GetEncoding() == OMNI_ENCODING_CONST) {
-        value = static_cast<vec::ConstVector<Type> *>(src)->GetConstValue();
-    } else if (src->GetEncoding() == OMNI_DICTIONARY) {
-        value = static_cast<DictVector *>(src)->GetValue(srcRowIndex);
+    if constexpr (typeId == type::OMNI_STRING_VIEW) {
+        if (src->GetTypeId() == type::OMNI_STRING_VIEW) {
+            destVector->SetValue(destRowIndex, GetStringViewValue(src, srcRowIndex));
+        } else if (IsVarcharLike(src->GetTypeId())) {
+            auto value = GetVarcharLikeValue(src, srcRowIndex);
+            destVector->SetValue(destRowIndex, StringView(value));
+        } else {
+            ThrowUnsupportedStringSource(typeId, src->GetTypeId());
+        }
+    } else if constexpr (
+        typeId == type::OMNI_VARCHAR || typeId == type::OMNI_CHAR || typeId == type::OMNI_VARBINARY) {
+        if (IsVarcharLike(src->GetTypeId())) {
+            destVector->SetValue(destRowIndex, GetVarcharLikeValue(src, srcRowIndex));
+        } else if (src->GetTypeId() == type::OMNI_STRING_VIEW) {
+            destVector->SetValue(destRowIndex, GetStringViewValue(src, srcRowIndex).str());
+        } else {
+            ThrowUnsupportedStringSource(typeId, src->GetTypeId());
+        }
     } else {
-        value = static_cast<Vector *>(src)->GetValue(srcRowIndex);
+        Type value;
+        if (src->GetEncoding() == OMNI_ENCODING_CONST) {
+            value = static_cast<vec::ConstVector<Type> *>(src)->GetConstValue();
+        } else if (src->GetEncoding() == OMNI_DICTIONARY) {
+            value = static_cast<DictVector *>(src)->GetValue(srcRowIndex);
+        } else {
+            value = static_cast<Vector *>(src)->GetValue(srcRowIndex);
+        }
+        destVector->SetValue(destRowIndex, value);
     }
-    destVector->SetValue(destRowIndex, value);
 }
 
 void LookupOuterJoinOperator::AppendAllUnvisitedRows(VectorBatch *vectorBatch, const int32_t *buildOutputIds,

@@ -2,6 +2,8 @@
  * Copyright (c) Huawei Technologies Co., Ltd. 2020-2024. All rights reserved.
  */
 
+#include <map>
+#include <unordered_map>
 #include <gtest/gtest.h>
 #include "operator/aggregation/aggregation.h"
 #include "operator/aggregation/aggregator/aggregator_util.h"
@@ -3739,5 +3741,130 @@ TEST(HashAggregationWithExprOperatorTest, skewness)
     VectorHelper::FreeVecBatch(outputVecBatchFinal);
 
     ConfigUtil::SetSupportContainerVecRule(SupportContainerVecRule::SUPPORT);
+}
+namespace {
+std::string ReadGroupKey(BaseVector *vec, int32_t row)
+{
+    if (vec->GetTypeId() == OMNI_STRING_VIEW) {
+        StringView value = vec->GetEncoding() == OMNI_DICTIONARY ?
+            static_cast<Vector<DictionaryContainer<StringView>> *>(vec)->GetValue(row) :
+            static_cast<Vector<StringView> *>(vec)->GetValue(row);
+        return std::string(value.data(), value.size());
+    }
+    const std::string_view value = VectorHelper::GetStringValueFromVector(vec, row);
+    return std::string(value.data(), value.size());
+}
+
+// Runs sum(sales / CAST(sq_ft AS Decimal64(10, 0))) GROUP BY sv_key over the q66-shaped batch and
+// returns the output batch (nullptr if AddInput threw; the exception text goes to *error).
+VectorBatch *RunStringViewKeyDecimalDivideAgg(bool preferVectorization, const std::string &keyA,
+    const std::string &keyB, std::string *error)
+{
+    const int32_t dataSize = 4;
+    auto svType = std::make_shared<DataType>(OMNI_STRING_VIEW);
+    DataTypes sourceTypes(std::vector<DataTypePtr>({ svType, Decimal128Type(28, 2), IntType() }));
+    auto *keys = new Vector<StringView>(dataSize);
+    auto *sales = new Vector<Decimal128>(dataSize);
+    auto *sqFt = new Vector<int32_t>(dataSize);
+    const std::string keyValues[] = { keyA, keyA, keyB, keyB };
+    const int64_t salesUnscaled[] = { 10000, 5000, 3000, 0 }; // 100.00, 50.00, 30.00, null
+    const int32_t sqFtValues[] = { 4, 5, 3, 7 };
+    for (int32_t i = 0; i < dataSize; ++i) {
+        keys->SetValue(i, StringView(keyValues[i]));
+        sales->SetValue(i, Decimal128(salesUnscaled[i]));
+        sqFt->SetValue(i, sqFtValues[i]);
+    }
+    sales->SetNull(3);
+    auto *vecBatch = new VectorBatch(dataSize);
+    vecBatch->Append(keys);
+    vecBatch->Append(sales);
+    vecBatch->Append(sqFt);
+
+    std::vector<Expr *> groupByKeys = { new FieldExpr(0, svType) };
+    auto *castExpr = GetFuncExpr("CAST", { new FieldExpr(2, IntType()) }, Decimal64Type(10, 0));
+    auto *divExpr = new BinaryExpr(omniruntime::expressions::Operator::DIV, new FieldExpr(1, Decimal128Type(28, 2)),
+        castExpr, Decimal128Type(38, 12));
+    // The case under test is the LLVM projection; if a vectorized divide is registered for this
+    // signature later, this test no longer covers the guard and should pick another expression.
+    EXPECT_FALSE(divExpr->supportVectorized());
+    std::vector<std::vector<Expr *>> aggAllKeys = { { divExpr } };
+
+    DataTypes aggOutputTypes(std::vector<DataTypePtr>({ Decimal128Type(38, 12) }));
+    std::vector<uint32_t> aggFuncTypes = { OMNI_AGGREGATION_TYPE_SUM };
+    std::vector<uint32_t> maskCols = { static_cast<uint32_t>(-1) };
+    auto aggOutputTypesWrap = AggregatorUtil::WrapWithVector(aggOutputTypes);
+    auto inputRawWrap = std::vector<bool>(aggFuncTypes.size(), true);
+    auto outputPartialWrap = std::vector<bool>(aggFuncTypes.size(), false);
+    std::vector<Expr *> aggFilters;
+
+    // Spark sets preferVectorizationExpression for these plans: the type-26 key projection then
+    // runs vectorized and only the division takes the LLVM path.
+    config::QueryConfig queryConfig(std::unordered_map<std::string, std::string>{
+        {config::QueryConfig::KPreferVectorizationExpression, preferVectorization ? "true" : "false"}});
+    auto *factory = new HashAggregationWithExprOperatorFactory(groupByKeys, 1, aggAllKeys, aggFilters, sourceTypes,
+        aggOutputTypesWrap, aggFuncTypes, maskCols, inputRawWrap, outputPartialWrap, OperatorConfig(), queryConfig);
+    auto *op = dynamic_cast<HashAggregationWithExprOperator *>(CreateTestOperator(factory));
+    VectorBatch *output = nullptr;
+    // Same contract as OmniOperator.addInputNative: when AddInput throws, the caller frees the batch
+    // the operator has not consumed yet.
+    op->SetInputVecBatch(vecBatch);
+    try {
+        op->AddInput(vecBatch);
+        op->GetOutput(&output);
+    } catch (const std::exception &e) {
+        *error = e.what();
+        VectorHelper::FreeVecBatch(op->GetInputVecBatch());
+        op->ResetInputVecBatch();
+    }
+    Expr::DeleteExprs(groupByKeys);
+    Expr::DeleteExprs(aggAllKeys);
+    omniruntime::op::Operator::DeleteOperator(op);
+    delete factory;
+    return output;
+}
+} // namespace
+
+// TPC-DS q66 shape: after a StringView-preserving UNION ALL, the outer HashAggregate is keyed by
+// StringView warehouse columns and projects sum(jan_sales / w_warehouse_sq_ft), i.e.
+// Decimal128(28, 2) / CAST(Int32 AS Decimal64(10, 0)).  That division has no vectorized
+// implementation, so it runs through the LLVM projection, which never reads the type-26 key.
+// It must aggregate correctly instead of failing with HASH_AGG_STRINGVIEW_VECTORIZATION_REQUIRED.
+TEST(HashAggregationWithExprOperatorTest, StringViewGroupKeyWithNonVectorizedDecimalDivide)
+{
+    // Longer than StringView's 12-byte inline prefix, so the key bytes live out of line.
+    const std::string keyA = "warehouse-name-alpha-0001";
+    const std::string keyB = "warehouse-name-bravo-0002";
+    std::string error;
+    VectorBatch *output = RunStringViewKeyDecimalDivideAgg(true, keyA, keyB, &error);
+    ASSERT_TRUE(error.empty()) << error;
+    ASSERT_NE(output, nullptr);
+    ASSERT_EQ(output->GetRowCount(), 2);
+
+    // 100.00 / 4 + 50.00 / 5 = 35, and 30.00 / 3 = 10 (the null sale is skipped), at scale 12.
+    std::map<std::string, Decimal128> expected = {
+        { keyA, Decimal128(static_cast<int64_t>(35000000000000LL)) },
+        { keyB, Decimal128(static_cast<int64_t>(10000000000000LL)) } };
+    auto *sums = static_cast<Vector<Decimal128> *>(output->Get(1));
+    for (int32_t row = 0; row < output->GetRowCount(); ++row) {
+        const std::string key = ReadGroupKey(output->Get(0), row);
+        ASSERT_EQ(expected.count(key), 1U) << key;
+        EXPECT_FALSE(sums->IsNull(row)) << key;
+        EXPECT_EQ(sums->GetValue(row), expected[key]) << key << " got " << sums->GetValue(row).ToString();
+    }
+    VectorHelper::FreeVecBatch(output);
+}
+
+// Without preferVectorizationExpression the type-26 key projection itself would take the LLVM path,
+// which reads the StringView column: the guard must still reject that loudly.
+TEST(HashAggregationWithExprOperatorTest, StringViewGroupKeyLlvmProjectionStillRejected)
+{
+    std::string error;
+    VectorBatch *output =
+        RunStringViewKeyDecimalDivideAgg(false, "warehouse-name-alpha-0001", "warehouse-name-bravo-0002", &error);
+    EXPECT_EQ(output, nullptr);
+    EXPECT_NE(error.find("HASH_AGG_STRINGVIEW_VECTORIZATION_REQUIRED"), std::string::npos) << error;
+    if (output != nullptr) {
+        VectorHelper::FreeVecBatch(output);
+    }
 }
 }

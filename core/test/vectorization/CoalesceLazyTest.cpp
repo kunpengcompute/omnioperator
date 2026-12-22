@@ -427,3 +427,139 @@ TEST(CoalesceLazyTest, PropertyRandomMatchesManual)
         delete batch;
     }
 }
+
+namespace {
+/// StringView vector; marker "-" = null. SetValue copies non-inline bytes into the vector's arena.
+BaseVector* CreateTriSvVector(const std::vector<std::string>& vals)
+{
+    auto* vec = new Vector<StringView>(static_cast<int32_t>(vals.size()));
+    for (size_t i = 0; i < vals.size(); ++i) {
+        if (vals[i] == "-") {
+            vec->SetNull(static_cast<int32_t>(i));
+        } else {
+            vec->SetValue(static_cast<int32_t>(i), StringView(vals[i]));
+        }
+    }
+    return vec;
+}
+
+DataTypePtr TestSvType()
+{
+    return std::make_shared<DataType>(OMNI_STRING_VIEW);
+}
+
+/// Reads row i of a StringView or VARCHAR result as std::string.
+std::string ReadString(BaseVector* vec, int32_t i)
+{
+    if (vec->GetTypeId() == OMNI_STRING_VIEW) {
+        StringView value = static_cast<Vector<StringView>*>(vec)->GetValue(i);
+        return std::string(value.data(), value.size());
+    }
+    return std::string(static_cast<Vector<LargeStringContainer<std::string_view>>*>(vec)->GetValue(i));
+}
+} // namespace
+
+// coalesce over StringView columns, as in TPC-DS q84 `coalesce(c_last_name, '')`. The lazy path
+// merges through MergeSwitchBranches; long values check the result owns its payload.
+TEST(CoalesceLazyTest, StringViewCoalesceWithNulls)
+{
+    const int32_t n = 4;
+    const std::string longA = "first-value-longer-than-12";
+    const std::string longB = "second-value-longer-than-12";
+    auto* batch = new VectorBatch(n);
+    batch->Append(CreateTriSvVector({longA, "-", "cc", "-"}));
+    batch->Append(CreateTriSvVector({"-", longB, "-", "-"}));
+    auto* expr = new CoalesceExpr(new FieldExpr(0, TestSvType()), new FieldExpr(1, TestSvType()));
+
+    BaseVector* result = EvalLazyCoalesce(expr, batch, n);
+    ASSERT_EQ(result->GetTypeId(), OMNI_STRING_VIEW);
+    const std::string expected[3] = {longA, longB, "cc"};
+    for (int32_t i = 0; i < 3; ++i) {
+        ASSERT_FALSE(result->IsNull(i)) << "row " << i;
+        EXPECT_EQ(ReadString(result, i), expected[i]) << "row " << i;
+    }
+    EXPECT_TRUE(result->IsNull(3));
+    delete result;
+    delete expr;
+    delete batch;
+}
+
+// TPC-DS q8: Spark rewrites INTERSECT into a null-safe semi join keyed on coalesce(ca_zip, ''),
+// where ca_zip is StringView and '' is a VARCHAR constant. The constant branch must be read as
+// VARCHAR, not reinterpreted as ConstVector<StringView>.
+TEST(CoalesceLazyTest, StringViewCoalesceVarcharLiteral)
+{
+    const int32_t n = 4;
+    const std::string longA = "zip-value-longer-than-12";
+    auto* batch = new VectorBatch(n);
+    batch->Append(CreateTriSvVector({longA, "-", "12345", "-"}));
+    auto* expr = new CoalesceExpr(new FieldExpr(0, TestSvType()),
+        new LiteralExpr(new std::string(""), VarcharType(1)));
+
+    BaseVector* result = EvalLazyCoalesce(expr, batch, n);
+    ASSERT_EQ(result->GetTypeId(), OMNI_STRING_VIEW);
+    const std::string expected[4] = {longA, "", "12345", ""};
+    for (int32_t i = 0; i < n; ++i) {
+        ASSERT_FALSE(result->IsNull(i)) << "row " << i;
+        EXPECT_EQ(ReadString(result, i), expected[i]) << "row " << i;
+    }
+    delete result;
+    delete expr;
+    delete batch;
+}
+
+// A StringView result with a VARCHAR argument that decides only part of the remaining rows:
+// the branch rows are gathered by the argument's own type (VARCHAR), not the result type.
+TEST(CoalesceLazyTest, StringViewResultVarcharPartialDecide)
+{
+    const int32_t n = 6;
+    const std::string longA = "first-value-longer-than-12";
+    const std::string longB = "second-value-longer-than-12";
+    auto* batch = new VectorBatch(n);
+    // Rows 0 and 2 decided by the StringView column; rows 1, 3, 4, 5 remain.
+    batch->Append(CreateTriSvVector({longA, "-", "bb", "-", "-", "-"}));
+    // On the remaining rows the non-cheap IF branch is non-null at 1 and 4, null at 3 and 5.
+    batch->Append(CreateTriStrVector({"x", longB, "x", "-", "cc", "-"}));
+    auto* branch = new IfExpr(new LiteralExpr(true, std::make_shared<DataType>(OMNI_BOOLEAN)),
+        new FieldExpr(1, TestStrType()), new FieldExpr(1, TestStrType()));
+    auto* expr = new CoalesceExpr(new FieldExpr(0, TestSvType()), branch);
+
+    BaseVector* result = EvalLazyCoalesce(expr, batch, n);
+    ASSERT_EQ(result->GetTypeId(), OMNI_STRING_VIEW);
+    EXPECT_EQ(ReadString(result, 0), longA);
+    EXPECT_EQ(ReadString(result, 1), longB);
+    EXPECT_EQ(ReadString(result, 2), "bb");
+    EXPECT_TRUE(result->IsNull(3));
+    EXPECT_EQ(ReadString(result, 4), "cc");
+    EXPECT_TRUE(result->IsNull(5));
+    delete result;
+    delete expr;
+    delete batch;
+}
+
+// The mirror case: a VARCHAR result with a StringView argument. MergeSwitchString must read the
+// StringView branch as type 26 instead of through the VARCHAR reader.
+TEST(CoalesceLazyTest, VarcharResultStringViewPartialDecide)
+{
+    const int32_t n = 6;
+    const std::string longA = "first-value-longer-than-12";
+    const std::string longB = "second-value-longer-than-12";
+    auto* batch = new VectorBatch(n);
+    batch->Append(CreateTriStrVector({longA, "-", "bb", "-", "-", "-"}));
+    batch->Append(CreateTriSvVector({"x", longB, "x", "-", "cc", "-"}));
+    auto* branch = new IfExpr(new LiteralExpr(true, std::make_shared<DataType>(OMNI_BOOLEAN)),
+        new FieldExpr(1, TestSvType()), new FieldExpr(1, TestSvType()));
+    auto* expr = new CoalesceExpr(new FieldExpr(0, TestStrType()), branch);
+
+    BaseVector* result = EvalLazyCoalesce(expr, batch, n);
+    ASSERT_EQ(result->GetTypeId(), OMNI_VARCHAR);
+    EXPECT_EQ(ReadString(result, 0), longA);
+    EXPECT_EQ(ReadString(result, 1), longB);
+    EXPECT_EQ(ReadString(result, 2), "bb");
+    EXPECT_TRUE(result->IsNull(3));
+    EXPECT_EQ(ReadString(result, 4), "cc");
+    EXPECT_TRUE(result->IsNull(5));
+    delete result;
+    delete expr;
+    delete batch;
+}

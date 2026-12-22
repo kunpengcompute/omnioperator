@@ -315,7 +315,6 @@ TEST(LowerTest, InvalidUtf8PreservesRemainingBytes) {
 
 // ---------------- StringView (SV-in / VARCHAR-out) variants ----------------
 
-#ifdef STRINGVIEW_ENABLE
 TEST(LowerTest, SVBasicAsciiInline) {
     // all values <= 12 bytes -> stored inline in the 16B StringView
     std::vector<std::string> strings = {"ABCDEFG", "HELLO", "WORLD"};
@@ -369,4 +368,36 @@ TEST(LowerTest, SVGreekUnicodeNonInline) {
     delete strVec;
     delete result;
 }
-#endif
+
+TEST(LowerTest, SVOutDictionaryEncoded) {
+    const std::vector<std::string> dictValues = {"JAPAN", "UNITED STATES", "CANADA"};
+    auto* source = new Vector<StringView>(dictValues.size());
+    for (size_t i = 0; i < dictValues.size(); ++i) {
+        source->SetValue(i, StringView(dictValues[i]));
+    }
+    int32_t ids[] = {2, 0, 1, 0};
+    BaseVector* dictVec = VectorHelper::CreateDictionary<StringView>(ids, 4, source);
+    ASSERT_EQ(dictVec->GetTypeId(), OMNI_STRING_VIEW);
+    ASSERT_EQ(dictVec->GetEncoding(), OMNI_DICTIONARY);
+
+    auto sig = std::make_shared<FunctionSignature>("lower", std::vector<DataTypeId>{OMNI_STRING_VIEW}, OMNI_STRING_VIEW);
+    auto fn = VectorFunction::Find(sig);
+    ASSERT_NE(fn, nullptr);
+    auto outputType = std::make_shared<DataType>(OMNI_STRING_VIEW);
+    ExecutionContext ctx(4096, nullptr);
+    ctx.SetResultRowSize(4);
+    std::stack<BaseVector*> args;
+    args.push(dictVec);
+    BaseVector* result = nullptr;
+    ASSERT_NO_THROW(fn->Apply(args, outputType, result, &ctx));
+    delete source;
+
+    auto* resultVec = dynamic_cast<Vector<StringView>*>(result);
+    ASSERT_NE(resultVec, nullptr);
+    const std::vector<std::string> expected = {"canada", "japan", "united states", "japan"};
+    for (size_t i = 0; i < expected.size(); ++i) {
+        StringView val = resultVec->GetValue(static_cast<int32_t>(i));
+        EXPECT_EQ(std::string(val.data(), val.size()), expected[i]);
+    }
+    delete result;
+}

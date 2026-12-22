@@ -145,8 +145,15 @@ void LikeFunction::ApplyLike(BaseVector* strVec, BaseVector* patternVec, BaseVec
                              omniruntime::mem::OmniTaskMemoryPool *pool) const {
     int32_t size = strVec->GetSize();
     result = VectorHelper::CreateFlatVector(pool, outputType->GetId(), size);
+    const bool strConst = (strVec->GetEncoding() == OMNI_ENCODING_CONST);
 
     if (patternVec->GetEncoding() == OMNI_ENCODING_CONST) {
+        if (patternVec->IsNull(0)) {
+            for (int32_t row = 0; row < size; ++row) {
+                result->SetNull(row);
+            }
+            return;
+        }
         std::string_view patternSv;
         if (patternVec->GetTypeId() == OMNI_STRING_VIEW) {
             const StringView& pattern = static_cast<ConstVector<StringView>*>(patternVec)->GetConstValueRef();
@@ -155,22 +162,25 @@ void LikeFunction::ApplyLike(BaseVector* strVec, BaseVector* patternVec, BaseVec
             patternSv = reinterpret_cast<ConstVector<std::string_view>*>(patternVec)->GetConstValue();
         }
         for (int32_t row = 0; row < size; ++row) {
-            if (strVec->IsNull(row)) {
+            if (strVec->IsNull(strConst ? 0 : row)) {
                 result->SetNull(row);
                 continue;
             }
-            std::string_view str = GetStringValueFromVector(strVec, row);
+            const StringView strSv = GetStringValueFromVector(strVec, row);
+            const std::string_view str(strSv.data(), strSv.size());
             bool matches = MatchLike(str, patternSv);
             SetBooleanValueToVector(result, row, matches);
         }
     } else {
         for (int32_t row = 0; row < size; ++row) {
-            if (strVec->IsNull(row) || patternVec->IsNull(row)) {
+            if (strVec->IsNull(strConst ? 0 : row) || patternVec->IsNull(row)) {
                 result->SetNull(row);
                 continue;
             }
-            std::string_view str = GetStringValueFromVector(strVec, row);
-            std::string_view patternSv = GetStringValueFromVector(patternVec, row);
+            const StringView strSv = GetStringValueFromVector(strVec, row);
+            const StringView patternDesc = GetStringValueFromVector(patternVec, row);
+            const std::string_view str(strSv.data(), strSv.size());
+            const std::string_view patternSv(patternDesc.data(), patternDesc.size());
             bool matches = MatchLike(str, patternSv);
             SetBooleanValueToVector(result, row, matches);
         }
@@ -182,6 +192,7 @@ void LikeFunction::ApplyLikeWithEscape(BaseVector* strVec, BaseVector* patternVe
                                        omniruntime::mem::OmniTaskMemoryPool *pool) const {
     int32_t size = strVec->GetSize();
     result = VectorHelper::CreateFlatVector(pool, outputType->GetId(), size);
+    const bool strConst = (strVec->GetEncoding() == OMNI_ENCODING_CONST);
 
     if (patternVec->GetEncoding() == OMNI_ENCODING_CONST && patternVec->IsNull(0)) {
         for (int32_t row = 0; row < size; ++row) {
@@ -221,11 +232,13 @@ void LikeFunction::ApplyLikeWithEscape(BaseVector* strVec, BaseVector* patternVe
             patternSv = reinterpret_cast<ConstVector<std::string_view>*>(patternVec)->GetConstValue();
         }
         for (int32_t row = 0; row < size; ++row) {
-            if (strVec->IsNull(row) || patternVec->IsNull(row)) {
+            if (strVec->IsNull(strConst ? 0 : row)) {
                 result->SetNull(row);
                 continue;
             }
-            std::string_view str = GetStringValueFromVector(strVec, row);
+            const StringView strSv = GetStringValueFromVector(strVec, row);
+            const std::string_view str(strSv.data(), strSv.size());
+            StringView escSv;
             std::string_view escSeq;
             if (constEscape.has_value()) {
                 escSeq = *constEscape;
@@ -234,8 +247,8 @@ void LikeFunction::ApplyLikeWithEscape(BaseVector* strVec, BaseVector* patternVe
                     result->SetNull(row);
                     continue;
                 }
-                std::string_view esc = GetStringValueFromVector(escapeVec, row);
-                if (!ValidateSingleCharEscape(esc, escSeq)) {
+                escSv = GetStringValueFromVector(escapeVec, row);
+                if (!ValidateSingleCharEscape(std::string_view(escSv.data(), escSv.size()), escSeq)) {
                     OMNI_THROW("Like function Error", "Escape string must be a single character");
                 }
             }
@@ -244,10 +257,11 @@ void LikeFunction::ApplyLikeWithEscape(BaseVector* strVec, BaseVector* patternVe
         }
     } else {
         for (int32_t row = 0; row < size; ++row) {
-            if (strVec->IsNull(row) || patternVec->IsNull(row)) {
+            if (strVec->IsNull(strConst ? 0 : row) || patternVec->IsNull(row)) {
                 result->SetNull(row);
                 continue;
             }
+            StringView escSv;
             std::string_view escSeq;
             if (constEscape.has_value()) {
                 escSeq = *constEscape;
@@ -256,13 +270,15 @@ void LikeFunction::ApplyLikeWithEscape(BaseVector* strVec, BaseVector* patternVe
                     result->SetNull(row);
                     continue;
                 }
-                std::string_view esc = GetStringValueFromVector(escapeVec, row);
-                if (!ValidateSingleCharEscape(esc, escSeq)) {
+                escSv = GetStringValueFromVector(escapeVec, row);
+                if (!ValidateSingleCharEscape(std::string_view(escSv.data(), escSv.size()), escSeq)) {
                     OMNI_THROW("Like function Error", "Escape string must be a single character");
                 }
             }
-            std::string_view str = GetStringValueFromVector(strVec, row);
-            std::string_view patternSv = GetStringValueFromVector(patternVec, row);
+            const StringView strSv = GetStringValueFromVector(strVec, row);
+            const StringView patternDesc = GetStringValueFromVector(patternVec, row);
+            const std::string_view str(strSv.data(), strSv.size());
+            const std::string_view patternSv(patternDesc.data(), patternDesc.size());
             bool matches = MatchLike(str, patternSv, escSeq);
             SetBooleanValueToVector(result, row, matches);
         }
@@ -287,33 +303,32 @@ bool LikeFunction::MatchLike(const std::string_view& str, const std::string_view
     }
 }
 
-std::string_view LikeFunction::GetStringValueFromVector(BaseVector* vec, int32_t row) {
+StringView LikeFunction::GetStringValueFromVector(BaseVector* vec, int32_t row) {
     Encoding encoding = vec->GetEncoding();
     if (vec->GetTypeId() == OMNI_STRING_VIEW) {
-        // StringView column/constant: a 16B fixed-width value type. Take a reference into the buffer/const and then
-        // convert to std::string_view — converting a copy (GetValue/GetConstValue) would leave the string_view of an
-        // inline (<=12B) string dangling.
+        // Return the descriptor by value so an inline (<=12B) payload stays alive in the caller.
         if (encoding == OMNI_ENCODING_CONST) {
             return static_cast<ConstVector<StringView>*>(vec)->GetConstValueRef();
         }
         if (encoding == OMNI_FLAT) {
             return static_cast<Vector<StringView>*>(vec)->GetValueRef(row);
         }
+        if (encoding == OMNI_DICTIONARY) {
+            return static_cast<Vector<DictionaryContainer<StringView>>*>(vec)->GetValue(row);
+        }
         OMNI_THROW("Like function Error", "Unsupported encoding for OMNI_STRING_VIEW string");
     }
+    std::string_view value;
     if (encoding == OMNI_ENCODING_CONST) {
-        auto* constVec = static_cast<ConstVector<std::string_view>*>(vec);
-        return constVec->GetConstValue();
+        value = static_cast<ConstVector<std::string_view>*>(vec)->GetConstValue();
+    } else if (encoding == OMNI_FLAT) {
+        value = static_cast<Vector<LargeStringContainer<std::string_view>>*>(vec)->GetValue(row);
+    } else if (encoding == OMNI_DICTIONARY) {
+        value = static_cast<Vector<DictionaryContainer<std::string_view, LargeStringContainer>>*>(vec)->GetValue(row);
+    } else {
+        OMNI_THROW("Like function Error", "Unsupported encoding type for string");
     }
-    if (encoding == OMNI_FLAT) {
-        auto* flatVec = static_cast<Vector<LargeStringContainer<std::string_view>>*>(vec);
-        return flatVec->GetValue(row);
-    }
-    if (encoding == OMNI_DICTIONARY) {
-        auto* dictVec = static_cast<Vector<DictionaryContainer<std::string_view, LargeStringContainer>>*>(vec);
-        return dictVec->GetValue(row);
-    }
-    OMNI_THROW("Like function Error", "Unsupported encoding type for string");
+    return StringView(value.data(), static_cast<int32_t>(value.size()));
 }
 
 void LikeFunction::SetBooleanValueToVector(BaseVector* vec, int32_t row, bool value) {

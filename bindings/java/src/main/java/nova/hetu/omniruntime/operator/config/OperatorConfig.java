@@ -43,6 +43,8 @@ public class OperatorConfig {
 
     private boolean isRowOutput = false;
 
+    private boolean preferVectorizationExpression = false;
+
     /**
      * Operator config default constructor.
      */
@@ -227,6 +229,14 @@ public class OperatorConfig {
         return isRowOutput;
     }
 
+    public boolean isPreferVectorizationExpression() {
+        return preferVectorizationExpression;
+    }
+
+    public void setPreferVectorizationExpression(boolean preferVectorizationExpression) {
+        this.preferVectorizationExpression = preferVectorizationExpression;
+    }
+
     /**
      * Serialize operator config to string.
      *
@@ -267,12 +277,13 @@ public class OperatorConfig {
         return Objects.equals(spillConfig, that.spillConfig) && Objects.equals(overflowConfig, that.overflowConfig)
                 && isSkipExpressionVerify == that.isSkipExpressionVerify
                 && isStatisticalAggregate == that.isStatisticalAggregate
-                && adaptivityThreshold == that.adaptivityThreshold && isRowOutput == that.isRowOutput;
+                && adaptivityThreshold == that.adaptivityThreshold && isRowOutput == that.isRowOutput
+                && preferVectorizationExpression == that.preferVectorizationExpression;
     }
 
     @Override
     public int hashCode() {
         return Objects.hash(spillConfig, overflowConfig, isSkipExpressionVerify, isStatisticalAggregate,
-                adaptivityThreshold, isRowOutput);
+                adaptivityThreshold, isRowOutput, preferVectorizationExpression);
     }
 }

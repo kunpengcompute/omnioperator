@@ -33,6 +33,9 @@ private:
     std::vector<int32_t> sortCols;
     std::vector<std::unique_ptr<Projection>> projections;
     std::unique_ptr<TopNOperatorFactory> topNOperatorFactory;
+    // PlanNode output excludes private computed sort keys. The legacy direct
+    // factory API keeps its historical expanded output unless explicitly planned.
+    int32_t outputColumnCount_{-1};
 };
 
 class TopNWithExprOperator : public Operator {
@@ -40,7 +43,7 @@ public:
     // Pool-bound ctor chains Operator(pool)
     TopNWithExprOperator(omniruntime::mem::OmniTaskMemoryPool *pool, const type::DataTypes &sourceTypes,
         std::vector<std::unique_ptr<Projection>> &projections, TopNOperator *topNOperator,
-        const config::QueryConfig &queryConfig);
+        const config::QueryConfig &queryConfig, int32_t outputColumnCount = -1);
 
     ~TopNWithExprOperator() override;
 
@@ -66,6 +69,7 @@ private:
     omniruntime::type::DataTypes sourceTypes;
     std::vector<std::unique_ptr<Projection>> &projections;
     TopNOperator *topNOperator;
+    int32_t outputColumnCount_{-1};
 };
 }
 #endif // OMNI_RUNTIME_TOPN_EXPR_H

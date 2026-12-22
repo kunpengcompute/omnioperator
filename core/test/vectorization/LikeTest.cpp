@@ -411,3 +411,33 @@ TEST(LikeTest, EscapeThreeArg_InvalidEscapeLength) {
     delete patternVec;
     delete escapeVec;
 }
+
+TEST(LikeTest, StringViewDictionaryEncoded) {
+    const std::vector<std::string> dictValues = {"cat", "caterpillar_long_value", "dog"};
+    auto* source = new Vector<StringView>(dictValues.size());
+    for (size_t i = 0; i < dictValues.size(); ++i) {
+        source->SetValue(i, StringView(dictValues[i]));
+    }
+    int32_t ids[] = {0, 1, 2, 0};
+    BaseVector* dictVec = VectorHelper::CreateDictionary<StringView>(ids, 4, source);
+    BaseVector* patternVec = new ConstVector<StringView>(StringView("cat%"), OMNI_STRING_VIEW, 4);
+
+    auto sig = std::make_shared<FunctionSignature>("LIKE",
+        std::vector<DataTypeId>{OMNI_STRING_VIEW, OMNI_STRING_VIEW}, OMNI_BOOLEAN);
+    auto fn = VectorFunction::Find(sig);
+    ASSERT_NE(fn, nullptr);
+
+    BaseVector* resultVec = nullptr;
+    auto outputType = std::make_shared<DataType>(OMNI_BOOLEAN);
+    ExecutionContext ctx(4096, nullptr);
+    ctx.SetResultRowSize(4);
+    std::stack<BaseVector*> args;
+    args.push(dictVec);
+    args.push(patternVec);
+    ASSERT_NO_THROW(fn->Apply(args, outputType, resultVec, &ctx));
+    delete source;
+
+    std::vector<bool> expected = {true, true, false, true};
+    LikeFunctionTestHelper::ValidateBooleanResult(resultVec, expected, 4);
+    delete resultVec;
+}

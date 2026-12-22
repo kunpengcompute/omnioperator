@@ -5,6 +5,7 @@
 #include "operator/util/operator_util.h"
 #include "type/data_type.h"
 #include "vector/vector_helper.h"
+#include "util/omni_exception.h"
 
 using namespace omniruntime::op;
 using namespace omniruntime::type;
@@ -428,6 +429,22 @@ TopNSortOperator::TopNSortOperator(omniruntime::mem::OmniTaskMemoryPool *pool, c
     InitFromCtor();
 }
 
+// The dispatch tables above are indexed directly by DataTypeId, but they only cover ids
+// 0..OMNI_BYTE (18). OMNI_FLOAT (19), OMNI_VARBINARY (20) and OMNI_STRING_VIEW (26) all fall
+// outside them, and std::vector::operator[] does not range-check, so an out-of-range id read a
+// wild function pointer and called it. Fail loudly instead: TopNSort has no StringView support
+// yet, so a StringView column reaching here is a routing bug that must be visible.
+template <typename FuncTable>
+static typename FuncTable::value_type LookupTypedFunc(const FuncTable &table, int32_t typeId,
+    const char *tableName)
+{
+    if (typeId < 0 || static_cast<size_t>(typeId) >= table.size() || table[typeId] == nullptr) {
+        throw omniruntime::exception::OmniException("UNSUPPORTED_ERROR",
+            std::string("TopNSort: no ") + tableName + " for input type " + std::to_string(typeId));
+    }
+    return table[typeId];
+}
+
 void TopNSortOperator::InitFromCtor()
 {
     auto sourceTypeIds = sourceTypes.GetIds();
@@ -448,7 +465,8 @@ void TopNSortOperator::InitFromCtor()
     createVectorFuncs.resize(inputColNum);
     setOutputValueFuncs.resize(inputColNum);
     for (int32_t i = 0; i < inputColNum; i++) {
-        setOutputValueFuncs[i] = setValueFromFlatFuncs[sourceTypeIds[i]];
+        setOutputValueFuncs[i] =
+            LookupTypedFunc(setValueFromFlatFuncs, sourceTypeIds[i], "set-value function");
     }
 
     int32_t eachRowSize = OperatorUtil::GetRowSize(sourceTypes.Get());
@@ -507,23 +525,24 @@ void TopNSortOperator::Prepare(BaseVector **inputVectors)
     for (int32_t i = 0; i < partitionColNum; ++i) {
         auto partitionCol = partitionCols[i];
         auto curTypeId = sourceTypeIds[partitionCol];
-        serializers[i] = vectorSerializerCenter[curTypeId];
+        serializers[i] = LookupTypedFunc(vectorSerializerCenter, curTypeId, "serializer");
     }
 
     if (sortColNum == 1) {
         auto sortCol = sortCols[0];
         auto curTypeId = sourceTypeIds[sortCol];
-        sortGetValueFuncs[0] = getValueFromFlatFuncs[curTypeId];
-        sortCompareOptimizeFuncs[0] = compareOptimizeFromFlatFuncs[curTypeId];
-        equalFuncs[0] = equalFromFlatFuncs[curTypeId];
+        sortGetValueFuncs[0] = LookupTypedFunc(getValueFromFlatFuncs, curTypeId, "get-value function");
+        sortCompareOptimizeFuncs[0] =
+            LookupTypedFunc(compareOptimizeFromFlatFuncs, curTypeId, "compare function");
+        equalFuncs[0] = LookupTypedFunc(equalFromFlatFuncs, curTypeId, "equal function");
         return;
     }
 
     for (int32_t i = 0; i < sortColNum; i++) {
         auto sortCol = sortCols[i];
         auto curTypeId = sourceTypeIds[sortCol];
-        sortCompareFuncs[i] = compareFromFlatFuncs[curTypeId];
-        equalFuncs[i] = equalFromFlatFuncs[curTypeId];
+        sortCompareFuncs[i] = LookupTypedFunc(compareFromFlatFuncs, curTypeId, "compare function");
+        equalFuncs[i] = LookupTypedFunc(equalFromFlatFuncs, curTypeId, "equal function");
     }
 }
 

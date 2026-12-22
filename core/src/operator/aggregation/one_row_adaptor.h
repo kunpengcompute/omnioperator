@@ -45,6 +45,21 @@ void SetValueIntoVector<uint8_t *>(VectorBatch *vecBatch, int32_t columnIndex, u
     vec->SetNotNull(0);
 }
 
+// StringView key/value materialization: build a StringView over the content bytes
+// (dataPtr/len come from the deserialized arena key), into a Vector<StringView>.
+template <>
+void SetValueIntoVector<omniruntime::vec::StringView>(VectorBatch *vecBatch, int32_t columnIndex,
+    uintptr_t dataPtr, int32_t len)
+{
+    auto *vec = reinterpret_cast<Vector<omniruntime::vec::StringView> *>(vecBatch->Get(columnIndex));
+    if (len == -1) {
+        vec->SetNull(0);
+        return;
+    }
+    vec->SetValue(0, omniruntime::vec::StringView(reinterpret_cast<const char *>(dataPtr), len));
+    vec->SetNotNull(0);
+}
+
 static std::vector<SetValueFunction> setValueFunctions{
     nullptr,                        // OMNI_NONE = 0
     SetValueIntoVector<int32_t>,    // OMNI_INT = 1
@@ -72,7 +87,7 @@ static std::vector<SetValueFunction> setValueFunctions{
     nullptr,                        // 23
     nullptr,                        // 24
     nullptr,                        // 25
-    nullptr,                        // 26
+    SetValueIntoVector<omniruntime::vec::StringView>,                        // 26
     nullptr,                        // 27
     nullptr,                        // 28
     nullptr,                        // 29

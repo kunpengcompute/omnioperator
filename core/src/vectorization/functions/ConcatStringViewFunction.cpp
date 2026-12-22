@@ -6,6 +6,7 @@
 #include "ConcatStringViewFunction.h"
 
 #include <string>
+#include <memory>
 
 #include "util/debug.h"
 
@@ -20,23 +21,21 @@ void ConcatStringViewFunction::Apply(std::stack<BaseVector *> &args, const DataT
         OMNI_THROW("Concat function Error", "Concat requires at least 2 arguments");
     }
 
-    BaseVector *arg2 = args.top();
+    std::unique_ptr<BaseVector> arg2(args.top());
     args.pop();
-    BaseVector *arg1 = args.top();
+    std::unique_ptr<BaseVector> arg1(args.top());
     args.pop();
 
-    std::vector<BaseVector *> argVectors = {arg1, arg2};
+    std::vector<BaseVector *> argVectors = {arg1.get(), arg2.get()};
     ApplyConcat(argVectors, result, context);
 
-    delete arg1;
-    delete arg2;
 }
 
 void ConcatStringViewFunction::ApplyConcat(const std::vector<BaseVector *> &argVectors, BaseVector *&result,
     ExecutionContext *context)
 {
     const int32_t size = context->GetResultRowSize();
-    auto *out = new Vector<StringView>(size, context->GetPool());
+    auto out = std::make_unique<Vector<StringView>>(size, context->GetPool());
 
     for (int32_t row = 0; row < size; ++row) {
         bool hasNull = false;
@@ -55,16 +54,17 @@ void ConcatStringViewFunction::ApplyConcat(const std::vector<BaseVector *> &argV
 
         std::string concatenated;
         for (auto *argVec : argVectors) {
-            const std::string_view str = GetStringValueFromVector(argVec, row);
+            StringView dictionaryValue;
+            const std::string_view str = GetStringValueFromVector(argVec, row, dictionaryValue);
             concatenated.append(str.data(), str.size());
         }
         out->SetValue(row, StringView(concatenated));
     }
 
-    result = out;
+    result = out.release();
 }
 
-std::string_view ConcatStringViewFunction::GetStringValueFromVector(BaseVector *vec, int32_t row)
+std::string_view ConcatStringViewFunction::GetStringValueFromVector(BaseVector *vec, int32_t row, StringView &dictionaryValue)
 {
     const Encoding encoding = vec->GetEncoding();
 
@@ -74,6 +74,12 @@ std::string_view ConcatStringViewFunction::GetStringValueFromVector(BaseVector *
         }
         if (encoding == OMNI_FLAT) {
             return static_cast<Vector<StringView> *>(vec)->GetValueRef(row);
+        }
+        if (encoding == OMNI_DICTIONARY) {
+            // Keep inline descriptor bytes alive until the caller has appended them. Returning
+            // std::string_view from a by-value GetValue() temporary would dangle for short strings.
+            dictionaryValue = static_cast<Vector<DictionaryContainer<StringView>> *>(vec)->GetValue(row);
+            return std::string_view(dictionaryValue.data(), dictionaryValue.size());
         }
         OMNI_THROW("Concat function Error", "Unsupported encoding type for StringView string");
     }

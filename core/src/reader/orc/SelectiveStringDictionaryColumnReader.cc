@@ -87,9 +87,11 @@ void SelectiveStringDictionaryColumnReader::ReadProjectionDense(uint64_t rowsToR
         return;
     }
 
-    // Full-batch projection: nextAsDictionary is fine; publish kDense for zero-copy getValues.
+    // Full-batch projection keeps the dictionary representation for either VARCHAR or StringView.
     if (projectOut() && activeRows.size() == rowsToRead) {
-        decoded_.reset(dictInner_->nextAsDictionary(rowsToRead, nullptr, omniTypeId));
+        decoded_.reset(omniTypeId == omniruntime::type::OMNI_STRING_VIEW
+            ? dictInner_->nextAsStringView(rowsToRead, nullptr)
+            : dictInner_->nextAsDictionary(rowsToRead, nullptr, omniTypeId));
         mat_ = Materialization::kDense;
         visitedRows_ = activeRows;
         return;
@@ -132,10 +134,19 @@ void SelectiveStringDictionaryColumnReader::ReadProjectionDense(uint64_t rowsToR
         }
     }
 
-    auto container = std::make_shared<DictionaryContainer<std::string_view>>(
-        indices, n, dictInner_->GetOmniDict(), dictSize);
-    decoded_.reset(new Vector<DictionaryContainer<std::string_view>>(
-        n, container, nullsBuf.get(), static_cast<omniruntime::type::DataTypeId>(omniTypeId)));
+    if (omniTypeId == omniruntime::type::OMNI_STRING_VIEW) {
+        auto dictionary = dictInner_->GetOrCreateOmniDictSV();
+        auto container = std::make_shared<DictionaryContainer<omniruntime::vec::StringView>>(
+            indices, n, vec::unsafe::UnsafeVector::GetValues(dictionary.get()), dictSize, 0,
+            dictionary->GetStringBuffer());
+        decoded_.reset(new Vector<DictionaryContainer<omniruntime::vec::StringView>>(
+            n, container, nullsBuf.get(), omniruntime::type::OMNI_STRING_VIEW));
+    } else {
+        auto container = std::make_shared<DictionaryContainer<std::string_view>>(
+            indices, n, dictInner_->GetOmniDict(), dictSize);
+        decoded_.reset(new Vector<DictionaryContainer<std::string_view>>(
+            n, container, nullsBuf.get(), static_cast<omniruntime::type::DataTypeId>(omniTypeId)));
+    }
     mat_ = Materialization::kDense;
     visitedRows_ = activeRows;
 }
@@ -149,9 +160,11 @@ void SelectiveStringDictionaryColumnReader::read(uint64_t rowsToRead, common::Ro
         return;
     }
 
-    // Null-only / Always* filters: full-batch nextAsDictionary + post-filter
+    // Null-only / Always* filters: full-batch dictionary + post-filter
     // (Gluten may still push IS NULL onto string cols).
-    decoded_.reset(dictInner_->nextAsDictionary(rowsToRead, nullptr, omniTypeId));
+    decoded_.reset(omniTypeId == omniruntime::type::OMNI_STRING_VIEW
+        ? dictInner_->nextAsStringView(rowsToRead, nullptr)
+        : dictInner_->nextAsDictionary(rowsToRead, nullptr, omniTypeId));
     decodedBase_ = 0;
     mat_ = Materialization::kBatchIndexed;
 
@@ -163,8 +176,14 @@ void SelectiveStringDictionaryColumnReader::read(uint64_t rowsToRead, common::Ro
         acceptedForFilter_ = filter;
     }
 
-    auto *dv = static_cast<Vector<DictionaryContainer<std::string_view>> *>(decoded_.get());
-    const int *ids = nullOnly ? nullptr : vec::unsafe::UnsafeDictionaryVector::GetIds(dv);
+    const int *ids = nullptr;
+    if (!nullOnly) {
+        ids = omniTypeId == omniruntime::type::OMNI_STRING_VIEW
+            ? vec::unsafe::UnsafeDictionaryVector::GetIds(
+                  static_cast<Vector<DictionaryContainer<omniruntime::vec::StringView>> *>(decoded_.get()))
+            : vec::unsafe::UnsafeDictionaryVector::GetIds(
+                  static_cast<Vector<DictionaryContainer<std::string_view>> *>(decoded_.get()));
+    }
 
     outputRows_.clear();
     outputRows_.reserve(activeRows.size());

@@ -12,6 +12,8 @@
 #include "util/config_util.h"
 #include "vector/unsafe_vector.h"
 #include "vector/string_view.h"
+#include "vector/vector.h"
+#include "expression/expr_verifier.h"
 #include "expression/jsonparser/jsonparser.h"
 #include "type/data_type_serializer.h"
 
@@ -3688,7 +3690,6 @@ void RunStringViewFilterTest(bool batchMode, const std::string& filterValue, int
     delete overflowConfig;
 }
 
-#ifdef STRINGVIEW_ENABLE
 TEST(FilterTest, StringViewShortEqualityFilterRowByRow)
 {
     RunStringViewFilterTest(false, "hello", 5);
@@ -4692,6 +4693,7 @@ TEST(FilterTest, StringViewRuntimeValidationRejectsLiteralTypeMismatch)
     EXPECT_THROW(
         ValidateStringViewFilterForRuntime(filterExpr, inputTypes),
         omniruntime::exception::OmniException);
+    delete filterExpr;
 }
 
 TEST(FilterTest, StringViewRuntimeValidationRejectsSourceTypeMismatch)
@@ -4704,6 +4706,7 @@ TEST(FilterTest, StringViewRuntimeValidationRejectsSourceTypeMismatch)
     EXPECT_THROW(
         ValidateStringViewFilterForRuntime(filterExpr, inputTypes),
         omniruntime::exception::OmniException);
+    delete filterExpr;
 }
 
 TEST(FilterTest, StringViewRuntimeValidationRejectsMissingStringViewPredicate)
@@ -4716,6 +4719,7 @@ TEST(FilterTest, StringViewRuntimeValidationRejectsMissingStringViewPredicate)
     EXPECT_THROW(
         ValidateStringViewFilterForRuntime(filterExpr, inputTypes),
         omniruntime::exception::OmniException);
+    delete filterExpr;
 }
 
 TEST(FilterTest, StringViewRuntimeValidationUsesVectorizedRouteWithoutPreference)
@@ -4871,7 +4875,86 @@ TEST(FilterTest, StringViewFilterOutputThenSlice)
     delete factory;
     delete overflowConfig;
 }
-#endif
+
+
+// Fused Filter+Project with a computed StringView IF, beside either a bare column or a codegen-only
+// CASE (mixed): flat/dictionary/constant input, none/partial/all rows selected, and the first
+// output must stay readable after a second batch and after the operator is destroyed.
+TEST(FilterTest, FusedStringViewProjectionSelectionEncodingAndLifetimeMatrix)
+{
+    for (bool mixed : {false, true}) {
+        for (int threshold : {-1, 1, 10}) {
+            for (int encoding : {0, 1, 2}) {
+                SCOPED_TRACE(std::to_string(mixed) + "/" + std::to_string(threshold) + "/" + std::to_string(encoding));
+                auto sv = StringViewType();
+                DataTypes types(std::vector<DataTypePtr>{IntType(), sv});
+                auto *filter = new BinaryExpr(omniruntime::expressions::Operator::GT,
+                    new FieldExpr(0, IntType()), new LiteralExpr(threshold, IntType()), BooleanType());
+                auto *stringResult = new IfExpr(new BinaryExpr(omniruntime::expressions::Operator::LT,
+                    new FieldExpr(0, IntType()), new LiteralExpr(4, IntType()), BooleanType()),
+                    new FieldExpr(1, sv), new LiteralExpr(new std::string("replacement_value_long"), sv));
+                Expr *number = mixed ? static_cast<Expr *>(new SwitchExpr(
+                    {{new BinaryExpr(omniruntime::expressions::Operator::GT,
+                        new FieldExpr(0, IntType()), new LiteralExpr(3, IntType()), BooleanType()),
+                        new FieldExpr(0, IntType())}}, new LiteralExpr(-1, IntType()))) : new FieldExpr(0, IntType());
+                OverflowConfig overflow;
+                auto evaluator = std::make_shared<ExpressionEvaluator>(filter,
+                    std::vector<Expr *>{stringResult, number}, types, &overflow, true);
+                auto factory = std::make_unique<FilterAndProjectOperatorFactory>(std::move(evaluator));
+                auto *op = factory->CreateOperator(nullptr);
+                op->setNoMoreInput(false);
+                std::unique_ptr<VectorBatch> first;
+                std::vector<std::pair<bool, std::string>> expectedFirst;
+                auto verify = [](VectorBatch *batch, const auto &expected) {
+                    if (expected.empty()) { EXPECT_EQ(batch, nullptr); return; }
+                    ASSERT_NE(batch, nullptr);
+                    ASSERT_EQ(batch->GetRowCount(), expected.size());
+                    ASSERT_EQ(batch->Get(0)->GetTypeId(), type::OMNI_STRING_VIEW);
+                    auto *values = static_cast<Vector<StringView> *>(batch->Get(0));
+                    for (size_t i = 0; i < expected.size(); ++i) {
+                        EXPECT_EQ(values->IsNull(i), expected[i].first);
+                        if (!expected[i].first) EXPECT_EQ(std::string(values->GetValue(i)), expected[i].second);
+                    }
+                };
+                for (int turn = 0; turn < 2; ++turn) {
+                    auto input = std::make_unique<VectorBatch>(6);
+                    auto *ids = new Vector<int32_t>(6);
+                    auto *strings = new Vector<StringView>(6);
+                    std::vector<std::pair<bool, std::string>> expected;
+                    for (int row = 0; row < 6; ++row) {
+                        ids->SetValue(row, row);
+                        const auto text = row % 2 ? "long_selected_value_" + std::to_string(turn) : "short";
+                        strings->SetValue(row, StringView(text));
+                        if (row == 3) strings->SetNull(row);
+                        if (row > threshold) expected.emplace_back(row == 3 && encoding != 2,
+                            row < 4 ? (encoding == 2 ? "constant_owned_long_string" : text) : "replacement_value_long");
+                    }
+                    input->Append(ids);
+                    if (encoding == 1) {
+                        int32_t indices[] = {0, 1, 2, 3, 4, 5};
+                        input->Append(VectorHelper::CreateDictionary(indices, 6, strings));
+                        delete strings; // the dictionary shares the values and the string buffer
+                    } else if (encoding == 2) {
+                        delete strings;
+                        input->Append(new ConstVector<StringView>(StringView("constant_owned_long_string"),
+                            type::OMNI_STRING_VIEW, 6));
+                    } else input->Append(strings);
+                    op->AddInput(input.release()); // the operator frees its input before returning
+                    VectorBatch *out = nullptr;
+                    op->GetOutput(&out);
+                    std::unique_ptr<VectorBatch> ownedOutput(out);
+                    verify(out, expected);
+                    if (turn == 0) {
+                        first = std::move(ownedOutput);
+                        expectedFirst = expected;
+                    } else verify(first.get(), expectedFirst);
+                }
+                omniruntime::op::Operator::DeleteOperator(op);
+                verify(first.get(), expectedFirst);
+            }
+        }
+    }
+}
 
 }
 

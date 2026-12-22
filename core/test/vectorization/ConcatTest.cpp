@@ -360,7 +360,6 @@ TEST(ConcatTest, ConcatFunctionMultipleArgsTest) {
 
 // ---------------- StringView (SV-in / VARCHAR-out) variants ----------------
 
-#ifdef STRINGVIEW_ENABLE
 TEST(ConcatTest, ConcatSVBothStringView) {
     int rowSize = 4;
     // mix of inline (<=12B) and non-inline (>12B) StringView values
@@ -552,4 +551,40 @@ TEST(ConcatTest, ConcatSVOutResultOwnsBuffer) {
     ConcatFunctionTestHelper::ValidateStringViewResult(resultSvVec, expectedStrs, rowSize);
     delete resultVector;
 }
-#endif
+
+TEST(ConcatTest, ConcatSVDictionaryEncodedToVarchar) {
+    const std::vector<std::string> dict1 = {"hi", "long_dictionary_prefix_"};
+    const std::vector<std::string> dict2 = {"!", "long_dictionary_suffix"};
+    auto* src1 = new Vector<StringView>(dict1.size());
+    auto* src2 = new Vector<StringView>(dict2.size());
+    for (size_t i = 0; i < dict1.size(); ++i) {
+        src1->SetValue(i, StringView(dict1[i]));
+        src2->SetValue(i, StringView(dict2[i]));
+    }
+    int32_t ids1[] = {0, 1, 0};
+    int32_t ids2[] = {0, 1, 1};
+    BaseVector* vec1 = VectorHelper::CreateDictionary<StringView>(ids1, 3, src1);
+    BaseVector* vec2 = VectorHelper::CreateDictionary<StringView>(ids2, 3, src2);
+
+    auto signature = std::make_shared<FunctionSignature>("concat",
+        std::vector<DataTypeId>{OMNI_STRING_VIEW, OMNI_STRING_VIEW}, OMNI_VARCHAR);
+    auto function = VectorFunction::Find(signature);
+    ASSERT_NE(function, nullptr);
+
+    vec::BaseVector* resultVector = nullptr;
+    auto varcharType = std::make_shared<DataType>(OMNI_VARCHAR);
+    op::ExecutionContext context(4096, nullptr);
+    context.SetResultRowSize(3);
+    std::stack<vec::BaseVector*> args;
+    args.push(vec1);
+    args.push(vec2);
+    ASSERT_NO_THROW(function->Apply(args, varcharType, resultVector, &context));
+    delete src1;
+    delete src2;
+
+    auto* resultStrVec = dynamic_cast<Vector<LargeStringContainer<std::string_view>>*>(resultVector);
+    ASSERT_NE(resultStrVec, nullptr);
+    std::vector<std::string> expected = {"hi!", "long_dictionary_prefix_long_dictionary_suffix", "hilong_dictionary_suffix"};
+    ConcatFunctionTestHelper::ValidateResult(resultStrVec, expected, 3);
+    delete resultVector;
+}

@@ -75,6 +75,15 @@ struct StringView {
     // Deleted rvalue overload — prevents dangling pointer from a temporary StringView
     const char* data() const&& = delete;
 
+    // The first min(size(), kPrefixSize) bytes, held inside the descriptor itself for inline and
+    // non-inline values alike: reading them never dereferences a non-inline payload.
+    const char* prefixData() const&
+    {
+        return prefix_;
+    }
+
+    const char* prefixData() const&& = delete;
+
     size_t size() const
     {
         return size_;

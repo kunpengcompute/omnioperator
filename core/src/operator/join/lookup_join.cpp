@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <sstream>
 #include <utility>
+#include <cstring>
 #include <limits>
 #include "operator/spill/spiller.h"
 #include "operator/reclaim_context.h"
@@ -345,6 +346,11 @@ LookupJoinOperator::LookupJoinOperator(mem::OmniTaskMemoryPool *pool, const type
         auto buildTypeIds = std::visit([&](auto &&arg) { return arg.GetBuildDataTypes()->GetIds(); }, *hashTables);
         for (size_t i = 0; i < buildFilterColsCount; i++) {
             this->buildFilterTypeIds[i] = buildTypeIds[this->buildFilterCols[i] - originalProbeColsCount];
+        }
+
+        if (simpleFilter->UsesVectorizedStringViewFilter() && !TryEnableSideLocalFilter(allColsCount)) {
+            this->vectorizedFilter_ =
+                std::make_unique<VectorizedRowFilter>(simpleFilter->GetExpression(), allColsCount);
         }
     }
     InitIdentityProjections({});
@@ -1210,6 +1216,7 @@ bool LookupJoinOperator::needsInput()
 
 void LookupJoinOperator::PrepareCurrentProbe()
 {
+    vectorizedProbeStates_.clear();
     int32_t columnCount = probeTypes.GetSize();
     BaseVector *probeAllColumns[columnCount];
     for (int32_t columnIdx = 0; columnIdx < columnCount; columnIdx++) {
@@ -1221,8 +1228,14 @@ void LookupJoinOperator::PrepareCurrentProbe()
     for (size_t j = 0; j < probeOutputCols.size(); ++j) {
         probeOutputColumns[j] = probeAllColumns[probeOutputCols[j]];
     }
+    // The array-table SIMD path reads the raw KeyType selected from the logical
+    // join schema. A VARCHAR logical key can arrive as a type-26 StringView
+    // after an exchange, so it must use the type-aware scalar probe path.
+    const bool hasStringViewProbeKey = std::any_of(
+        probeHashColumns, probeHashColumns + probeHashCols.size(),
+        [](BaseVector* vector) { return vector->GetTypeId() == type::OMNI_STRING_VIEW; });
     probeSimd =
-        isSingleHT &&
+        !hasStringViewProbeKey && isSingleHT &&
         std::visit([&](auto&& arg) { return arg.CanProbeSIMD(probeHashColumns, probeHashCols.size(), partitionMask); },
                    *hashTables);
     if (isSingleHT && !probeSimd) {
@@ -1242,10 +1255,25 @@ void LookupJoinOperator::PrepareCurrentProbe()
         for (const auto &col : probeFilterCols) {
             probeFilterColumns[index++] = probeAllColumns[col];
         }
+        if (!vectorizedFilter_ && !sideLocalFilter_ && std::any_of(probeFilterColumns,
+            probeFilterColumns + probeFilterCols.size(),
+            [](BaseVector *vector) { return vector->GetTypeId() == type::OMNI_STRING_VIEW; })) {
+            EnableVectorizedFilterForPhysicalStringView(-1);
+        }
+        if (sideLocalFilter_) {
+            sideLocalFilter_->BindProbeColumns(probeFilterCols, probeFilterColumns);
+        }
     }
 
     subPartitionProbePermutation_.clear();
     curProbeSubPartitions.clear();
+}
+
+bool LookupJoinOperator::CanCacheSingleProbeKey() const
+{
+    return std::none_of(
+        probeHashColumns, probeHashColumns + probeHashCols.size(),
+        [](BaseVector* vector) { return vector->GetTypeId() == type::OMNI_STRING_VIEW; });
 }
 
 uint32_t LookupJoinOperator::GetProbePartition(int32_t probePosition) const
@@ -1283,6 +1311,10 @@ void LookupJoinOperator::PrepareSerializers()
 
 void LookupJoinOperator::ProcessProbe()
 {
+    if (vectorizedFilter_) {
+        ProcessVectorizedProbe();
+        return;
+    }
     bool hasFilter = simpleFilter != nullptr;
     switch (joinType) {
         case OMNI_JOIN_TYPE_INNER:
@@ -1549,6 +1581,15 @@ OmniStatus LookupJoinOperator::Close()
 
 void LookupJoinOperator::InitFirst()
 {
+    // A build side with zero batches, or a reused broadcast relation, may not
+    // have driven HashBuilderOperator::GetOutput before this probe pipeline
+    // starts. BuildHashTable represents zero rows as an empty native table;
+    // materialize every missing partition before vectorized probing. Under join
+    // spill the build driver owns table lifetimes (spilled partitions have no
+    // table and are restored one at a time into slot 0), so leave them alone.
+    if (joinSpillState_ == nullptr) {
+        std::visit([&](auto &&arg) { arg.EnsureHashTablesBuilt(); }, *hashTables);
+    }
     joinType = std::visit([&](auto &&arg) { return arg.GetJoinType(); }, *hashTables);
     buildSide = std::visit([&](auto &&arg) { return arg.GetBuildSide(); }, *hashTables);
     auto hashTableCount = std::visit([&](auto &&arg) { return arg.GetHashTableCount(); }, *hashTables);
@@ -1711,7 +1752,7 @@ void LookupJoinOperator::ArrayJoinProbe(BaseVector*** buildColumns, size_t probe
             }
         }
         if (outputBuilder->IsFull()) {
-            curProbePosition = probePosition + 1;
+            curProbePosition = tmpProbePosition + 1;
             return;
         }
     }
@@ -2076,7 +2117,8 @@ template <bool hasJoinFilter, bool singleHT> void LookupJoinOperator::ProbeBatch
                     return;
                 }
             }
-            if (std::remove_reference_t<decltype(arg)>::IS_SIMPLE_KEY && !arg.GetIsMultiCols()) {
+            if (std::remove_reference_t<decltype(arg)>::IS_SIMPLE_KEY && !arg.GetIsMultiCols() &&
+                CanCacheSingleProbeKey()) {
                 for (; tmpProbePosition < inputRowCount; tmpProbePosition++) {
                     int32_t probePosition = ProbePhysicalRow(tmpProbePosition);
                     if (curProbeNulls[probePosition]) {
@@ -2112,7 +2154,8 @@ template <bool hasJoinFilter, bool singleHT> void LookupJoinOperator::ProbeBatch
                     InitForProbe<hasJoinFilter>(partition, false);
                 }
                 // only support single probe column
-                if (std::remove_reference_t<decltype(arg)>::IS_SIMPLE_KEY && !arg.GetIsMultiCols()) {
+                if (std::remove_reference_t<decltype(arg)>::IS_SIMPLE_KEY && !arg.GetIsMultiCols() &&
+                    CanCacheSingleProbeKey()) {
                     auto keyValue = arg.GetKeyValue(probeHashColumns, probePosition);
                     if (keyValue != cacheKeyValue) {
                         cacheKeyValue = keyValue;
@@ -2156,7 +2199,7 @@ template <bool hasJoinFilter, bool singleHT> void LookupJoinOperator::ProbeBatch
                 }
 
                 if (outputBuilder->IsFull()) {
-                    curProbePosition = probePosition + 1;
+                    curProbePosition = tmpProbePosition + 1;
                     return;
                 }
             }
@@ -2227,7 +2270,7 @@ template <bool hasJoinFilter, bool singleHT> void LookupJoinOperator::ProbeBatch
                     outputBuilder->AppendRow(probePosition, nullptr, 0);
                 }
                 if (outputBuilder->IsFull()) {
-                    curProbePosition = probePosition + 1;
+                    curProbePosition = tmpProbePosition + 1;
                     return;
                 }
             }
@@ -2296,7 +2339,7 @@ template <bool hasJoinFilter, bool singleHT> void LookupJoinOperator::ProbeBatch
                         }
                     }
                     if (outputBuilder->IsFull()) {
-                        curProbePosition = probePosition + 1;
+                        curProbePosition = tmpProbePosition + 1;
                         return;
                     }
                 }
@@ -2368,7 +2411,7 @@ template <bool hasJoinFilter, bool singleHT> void LookupJoinOperator::ProbeBatch
                     }
 
                     if (outputBuilder->IsFull()) {
-                        curProbePosition = probePosition + 1;
+                        curProbePosition = tmpProbePosition + 1;
                         return;
                     }
                 }
@@ -2436,7 +2479,7 @@ template <bool hasJoinFilter, bool singleHT> void LookupJoinOperator::ProbeBatch
                 }
 
                 if (outputBuilder->IsFull()) {
-                    curProbePosition = probePosition + 1;
+                    curProbePosition = tmpProbePosition + 1;
                     return;
                 }
             }
@@ -2505,7 +2548,7 @@ template <bool hasJoinFilter, bool singleHT> void LookupJoinOperator::ProbeBatch
                 }
 
                 if (outputBuilder->IsFull()) {
-                    curProbePosition = probePosition + 1;
+                    curProbePosition = tmpProbePosition + 1;
                     return;
                 }
             }
@@ -2565,7 +2608,7 @@ template <bool hasJoinFilter, bool singleHT> void LookupJoinOperator::ProbeBatch
                 // then construct output to avoid probeIndex and buildIndex
                 // consume excessive memory
                 if (outputBuilder->IsFull()) {
-                    curProbePosition = probePosition + 1;
+                    curProbePosition = tmpProbePosition + 1;
                     return;
                 }
             }
@@ -2574,13 +2617,111 @@ template <bool hasJoinFilter, bool singleHT> void LookupJoinOperator::ProbeBatch
         *hashTables);
 }
 
+void LookupJoinOperator::ProcessVectorizedProbe()
+{
+    constexpr int32_t batchSize = 1024;
+    const bool shortCircuit = joinType == OMNI_JOIN_TYPE_LEFT_SEMI ||
+        joinType == OMNI_JOIN_TYPE_LEFT_ANTI || joinType == OMNI_JOIN_TYPE_EXISTENCE;
+    // Same side resolution as ProcessProbe: a LEFT/RIGHT join preserves the build side only when the
+    // build is on the preserved side; otherwise (including OMNI_BUILD_UNKNOWN) it preserves the probe.
+    const bool buildIsPreservedSide = (joinType == OMNI_JOIN_TYPE_LEFT && buildSide == OMNI_BUILD_LEFT) ||
+        (joinType == OMNI_JOIN_TYPE_RIGHT && buildSide == OMNI_BUILD_RIGHT);
+    const bool preserveBuild = joinType == OMNI_JOIN_TYPE_FULL || buildIsPreservedSide;
+    const bool preserveProbe = joinType == OMNI_JOIN_TYPE_FULL || joinType == OMNI_JOIN_TYPE_LEFT_ANTI ||
+        ((joinType == OMNI_JOIN_TYPE_LEFT || joinType == OMNI_JOIN_TYPE_RIGHT) && !buildIsPreservedSide);
+    std::visit([&](auto &table) {
+        using Iterator = ForwardIterator<typename std::decay_t<decltype(table)>::Mapped>;
+        while (curProbePosition < curInputBatch->GetRowCount() && !outputBuilder->IsFull()) {
+            if (vectorizedProbeStates_.empty()) {
+                vectorizedProbeEnd_ = std::min(curProbePosition + batchSize, curInputBatch->GetRowCount());
+                for (int32_t logical = curProbePosition; logical < vectorizedProbeEnd_; ++logical) {
+                    const int32_t probe = ProbePhysicalRow(logical);
+                    const uint32_t partition = isSingleHT ? partitionMask : GetProbePartition(probe);
+                    Iterator next;
+                    if (!curProbeNulls[probe]) {
+                        auto found = table.Find(probeSerializers, executionContext.get(), probeHashColumns,
+                            probeHashCols.size(), probe, partition);
+                        if (found.IsInsert()) next = found.GetValue()->Begin();
+                    }
+                    vectorizedProbeStates_.push_back({probe, partition, next, false, false});
+                }
+            }
+            std::vector<std::pair<size_t, Iterator>> candidates;
+            candidates.reserve(batchSize);
+            for (size_t i = 0; i < vectorizedProbeStates_.size() && candidates.size() < batchSize; ++i) {
+                auto &state = vectorizedProbeStates_[i];
+                if (state.finished) continue;
+                auto &next = std::get<Iterator>(state.next);
+                while (next.IsOk() && candidates.size() < batchSize) {
+                    candidates.emplace_back(i, next);
+                    ++next;
+                    if (shortCircuit) break;
+                }
+            }
+            vectorizedFilter_->BeginBatch(static_cast<int32_t>(candidates.size()));
+            for (size_t row = 0; row < candidates.size(); ++row) {
+                auto &state = vectorizedProbeStates_[candidates[row].first];
+                auto it = candidates[row].second;
+                for (size_t c = 0; c < probeFilterCols.size(); ++c) {
+                    vectorizedFilter_->SetBatchColumnRow(probeFilterCols[c], row, probeFilterColumns[c], state.probe);
+                }
+                const auto &columns = tableBuildFilterColPtrs[state.partition];
+                for (size_t c = 0; c < buildFilterCols.size(); ++c) {
+                    vectorizedFilter_->SetBatchColumnRow(buildFilterCols[c], row, columns[c][it->vecBatchIdx], it->rowIdx);
+                }
+            }
+            const auto mask = vectorizedFilter_->EvaluateBatch(executionContext.get());
+            for (size_t row = 0; row < candidates.size(); ++row) {
+                if (!mask[row]) continue;
+                auto &state = vectorizedProbeStates_[candidates[row].first];
+                auto it = candidates[row].second;
+                state.matched = true;
+                if (joinType == OMNI_JOIN_TYPE_EXISTENCE) {
+                    outputBuilder->AppendExistenceRow<true>(state.probe);
+                } else if (joinType != OMNI_JOIN_TYPE_LEFT_ANTI) {
+                    outputBuilder->AppendRow(state.probe, table.GetColumns(state.partition),
+                        LookupJoinOutputBuilder::EncodeAddress(it->rowIdx, it->vecBatchIdx));
+                }
+                if (preserveBuild) table.PositionVisited(it);
+                if (shortCircuit) std::get<Iterator>(state.next) = Iterator();
+            }
+            bool allFinished = true;
+            for (auto &state : vectorizedProbeStates_) {
+                if (state.finished) continue;
+                if (std::get<Iterator>(state.next).IsOk()) {
+                    allFinished = false;
+                    continue;
+                }
+                if (!state.matched) {
+                    if (joinType == OMNI_JOIN_TYPE_EXISTENCE) outputBuilder->AppendExistenceRow<false>(state.probe);
+                    else if (preserveProbe) outputBuilder->AppendRow(state.probe, nullptr, 0);
+                }
+                state.finished = true;
+            }
+            if (allFinished) {
+                curProbePosition = vectorizedProbeEnd_;
+                vectorizedProbeStates_.clear();
+            }
+        }
+    }, *hashTables);
+}
+
 template <bool hasJoinFilter>
 void ALWAYS_INLINE LookupJoinOperator::ProbeJoinPosition(int32_t probePosition)
 {
     if constexpr (hasJoinFilter) {
+        lastFilterProbePosition_ = probePosition;
+        if (sideLocalFilter_) {
+            // Probe leaves are evaluated per batch; BuildJoinPosition reads lastFilterProbePosition_.
+            return;
+        }
         for (size_t j = 0; j < probeFilterColsSize; ++j) {
             uint32_t colIdx = probeFilterCols[j];
             auto probeVec = probeFilterColumns[j];
+            if (vectorizedFilter_) {
+                vectorizedFilter_->SetColumnRow(colIdx, probeVec, probePosition);
+                continue;
+            }
             nulls[colIdx] = probeVec->IsNull(probePosition);
             values[colIdx] =
                 OperatorUtil::GetValuePtrAndLength(probeVec,
@@ -2592,14 +2733,71 @@ void ALWAYS_INLINE LookupJoinOperator::ProbeJoinPosition(int32_t probePosition)
 bool ALWAYS_INLINE LookupJoinOperator::BuildJoinPosition(
     uint32_t partition, uint32_t buildRowIdx, uint32_t buildBatchIdx, ExecutionContext *contextPtr)
 {
+    if (!vectorizedFilter_ && !sideLocalFilter_) {
+        for (size_t j = 0; j < buildFilterColsSize; ++j) {
+            if ((*buildFilterColPtrs)[j][buildBatchIdx]->GetTypeId() == type::OMNI_STRING_VIEW) {
+                EnableVectorizedFilterForPhysicalStringView(lastFilterProbePosition_);
+                break;
+            }
+        }
+    }
+    if (sideLocalFilter_) {
+        // `partition` is not reliable on every probe path (the SIMD paths pass partitionMask);
+        // derive the real partition from the build filter column table selected by InitForProbe.
+        auto buildPartition = static_cast<uint32_t>(buildFilterColPtrs - tableBuildFilterColPtrs.data());
+        sideLocalFilter_->SetProbeRow(lastFilterProbePosition_, contextPtr);
+        return sideLocalFilter_->Evaluate(buildPartition, buildBatchIdx, buildRowIdx, buildFilterCols,
+            *buildFilterColPtrs, contextPtr);
+    }
     for (size_t j = 0; j < buildFilterColsSize; ++j) {
         uint32_t colIdx = buildFilterCols[j];
         auto buildVec = (*buildFilterColPtrs)[j][buildBatchIdx];
+        if (vectorizedFilter_) {
+            vectorizedFilter_->SetColumnRow(colIdx, buildVec, buildRowIdx);
+            continue;
+        }
         nulls[colIdx] = buildVec->IsNull(buildRowIdx);
         values[colIdx] =
             OperatorUtil::GetValuePtrAndLength(buildVec, buildRowIdx, lengths + colIdx, buildFilterTypeIds[j]);
     }
+    if (vectorizedFilter_) {
+        return vectorizedFilter_->Evaluate(contextPtr);
+    }
     return simpleFilter->Evaluate(values, nulls, lengths, reinterpret_cast<int64_t>(contextPtr));
+}
+
+bool LookupJoinOperator::TryEnableSideLocalFilter(int32_t totalColSlots)
+{
+    sideLocalFilter_ = SideLocalJoinFilter::TryCreate(simpleFilter->GetExpression(), originalProbeColsCount,
+        totalColSlots);
+    if (sideLocalFilter_ == nullptr) {
+        return false;
+    }
+    // probeFilterColumns may still be unbound here; PrepareCurrentProbe rebinds it for every probe batch.
+    sideLocalFilter_->BindProbeColumns(probeFilterCols, probeFilterColumns);
+    return true;
+}
+
+void LookupJoinOperator::EnableVectorizedFilterForPhysicalStringView(int32_t probePosition)
+{
+    if (vectorizedFilter_ || sideLocalFilter_) {
+        return;
+    }
+    if (!simpleFilter->GetExpression()->supportVectorized()) {
+        OMNI_THROW("EXPRESSION_NOT_SUPPORT", "StringView join residual has no vectorized evaluator");
+    }
+    const auto buildColsCount = std::visit(
+        [](auto &&arg) { return arg.GetBuildDataTypes()->GetSize(); }, *hashTables);
+    if (TryEnableSideLocalFilter(originalProbeColsCount + buildColsCount)) {
+        return;
+    }
+    vectorizedFilter_ = std::make_unique<VectorizedRowFilter>(
+        simpleFilter->GetExpression(), originalProbeColsCount + buildColsCount);
+    if (probePosition >= 0) {
+        for (size_t j = 0; j < probeFilterCols.size(); ++j) {
+            vectorizedFilter_->SetColumnRow(probeFilterCols[j], probeFilterColumns[j], probePosition);
+        }
+    }
 }
 
 template <typename T>
@@ -2755,6 +2953,43 @@ void CalculateColVarcharHashes(BaseVector *vec, int32_t rowCount, int64_t *hashe
     }
 }
 
+void CalculateColStringViewHashes(BaseVector *vec, int32_t rowCount, int64_t *hashes,
+    std::vector<int8_t> &nulls)
+{
+    auto hashValue = [](const StringView& value) {
+        return HashUtil::HashValue(reinterpret_cast<int8_t *>(const_cast<char *>(value.data())), value.size());
+    };
+    if (vec->GetEncoding() == OMNI_ENCODING_CONST) {
+        if (vec->IsNull(0)) {
+            std::fill(nulls.begin(), nulls.begin() + rowCount, 1);
+            return;
+        }
+        const auto value = static_cast<ConstVector<StringView> *>(vec)->GetConstValue();
+        const auto hash = hashValue(value);
+        for (int32_t i = 0; i < rowCount; ++i) {
+            hashes[i] = HashUtil::CombineHash(hashes[i], hash);
+        }
+    } else if (vec->GetEncoding() == OMNI_DICTIONARY) {
+        auto* values = static_cast<Vector<DictionaryContainer<StringView>> *>(vec);
+        for (int32_t i = 0; i < rowCount; ++i) {
+            if (vec->IsNull(i)) {
+                nulls[i] = 1;
+            } else {
+                hashes[i] = HashUtil::CombineHash(hashes[i], hashValue(values->GetValue(i)));
+            }
+        }
+    } else {
+        auto* values = static_cast<Vector<StringView> *>(vec);
+        for (int32_t i = 0; i < rowCount; ++i) {
+            if (vec->IsNull(i)) {
+                nulls[i] = 1;
+            } else {
+                hashes[i] = HashUtil::CombineHash(hashes[i], hashValue(values->GetValue(i)));
+            }
+        }
+    }
+}
+
 static int64_t HashArrayElementByType(BaseVector *elementVec, type::DataTypeId elementType, int64_t index);
 
 static int64_t HashArrayVectorRow(ArrayVector *arrayVec, int64_t rowIdx)
@@ -2836,7 +3071,9 @@ void ALWAYS_INLINE LookupJoinOperator::PopulateProbeHashes()
 
     for (size_t j = 0; j < probeHashColsCount; ++j) {
         BaseVector *hashCol = probeHashColumns[j];
-        switch (probeHashColTypes[j]) {
+        // Use the physical vector type. The plan's probeHashColTypes is a
+        // logical schema and may still say VARCHAR when the batch is StringView.
+        switch (hashCol->GetTypeId()) {
             case omniruntime::type::OMNI_INT:
             case omniruntime::type::OMNI_DATE32:
                 CalculateColHashes<int32_t>(hashCol, rowCount, hashes, curProbeNulls);
@@ -2867,6 +3104,9 @@ void ALWAYS_INLINE LookupJoinOperator::PopulateProbeHashes()
             case omniruntime::type::OMNI_VARCHAR:
             case omniruntime::type::OMNI_CHAR:
                 CalculateColVarcharHashes(hashCol, rowCount, hashes, curProbeNulls);
+                break;
+            case omniruntime::type::OMNI_STRING_VIEW:
+                CalculateColStringViewHashes(hashCol, rowCount, hashes, curProbeNulls);
                 break;
             case omniruntime::type::OMNI_ARRAY:
                 CalculateColArrayHashes(hashCol, rowCount, hashes, curProbeNulls);
@@ -3107,12 +3347,46 @@ static NO_INLINE BaseVector *ConstructBuildVarcharColumn(
             continue;
         }
         std::string_view value;
-        if (buildVector->GetEncoding() == OMNI_ENCODING_CONST) {
-            value = static_cast<ConstVector<std::string_view> *>(buildVector)->GetConstValue();
-        } else if (buildVector->GetEncoding() == OMNI_DICTIONARY) {
-            value = static_cast<DictionaryVector *>(buildVector)->GetValue(buildRowIdx);
-        } else {
-            value = static_cast<VarcharVector *>(buildVector)->GetValue(buildRowIdx);
+        switch (buildVector->GetTypeId()) {
+            case OMNI_VARBINARY:
+            case OMNI_VARCHAR:
+            case OMNI_CHAR:
+                // A shuffle build plan may now retain Dictionary<StringView>/VARCHAR from
+                // the ORC reader.  `isShuffleExchangeBuildPlan` describes the relation
+                // lifecycle, not the vector encoding; selecting the flat container merely
+                // because it is true dereferences Vector::values (null for a dictionary).
+                if (buildVector->GetEncoding() == OMNI_ENCODING_CONST) {
+                    value = static_cast<ConstVector<std::string_view> *>(buildVector)->GetConstValue();
+                } else if (buildVector->GetEncoding() == OMNI_DICTIONARY) {
+                    value = static_cast<DictionaryVector *>(buildVector)->GetValue(buildRowIdx);
+                } else {
+                    value = static_cast<VarcharVector *>(buildVector)->GetValue(buildRowIdx);
+                }
+                break;
+            case OMNI_STRING_VIEW:
+            {
+                StringView stringView;
+                if (buildVector->GetEncoding() == OMNI_ENCODING_CONST) {
+                    stringView = static_cast<ConstVector<StringView> *>(buildVector)->GetConstValue();
+                } else if (buildVector->GetEncoding() == OMNI_DICTIONARY) {
+                    stringView = static_cast<Vector<DictionaryContainer<StringView>> *>(buildVector)->GetValue(
+                        buildRowIdx);
+                } else {
+                    stringView = static_cast<Vector<StringView> *>(buildVector)->GetValue(buildRowIdx);
+                }
+                value = stringView;
+                break;
+            }
+            default: {
+                std::stringstream message;
+                message << "Unsupported build string source type in LookupJoinOutputBuilder"
+                        << ", outputCol=" << outputCol
+                        << ", row=" << i
+                        << ", buildRowIdx=" << buildRowIdx
+                        << ", sourceType=" << buildVector->GetTypeId()
+                        << ", targetType=VARCHAR";
+                throw OmniException("UNSUPPORTED_ERROR", message.str());
+            }
         }
         values[i] = value;
         totalBytes += static_cast<int64_t>(value.size());
@@ -3126,6 +3400,101 @@ static NO_INLINE BaseVector *ConstructBuildVarcharColumn(
         } else {
             ret->SetValue(i, values[i]);
         }
+    }
+    return ret;
+}
+
+template<bool isInnerJoin, bool isShuffleExchangeBuildPlan>
+static NO_INLINE BaseVector *ConstructBuildStringViewColumn(
+    const std::tuple<int32_t, BaseVector ***, uint32_t, uint32_t> *buildTemp, uint32_t outputCol, int32_t numRows,
+    mem::OmniTaskMemoryPool *pool)
+{
+    using VarcharVector = Vector<LargeStringContainer<std::string_view>>;
+    using DictionaryVector = Vector<DictionaryContainer<std::string_view>>;
+    auto *ret = new Vector<StringView>(numRows, pool);
+    // Two passes instead of per-row SetValue: pass 1 stores each descriptor still pointing at the
+    // build-side payload (SetNoCopy) and sums the non-inline bytes; pass 2 reserves that total
+    // once and copies the payloads in. Per-row SetValue grows the 32KB arena by doubling, and
+    // every growth re-copies the bytes already written and rebases every descriptor.
+    uint64_t nonInlineBytes = 0;
+    for (int32_t i = 0; i < numRows; ++i) {
+        BaseVector ***array = std::get<1>(buildTemp[i]);
+        if constexpr (!isInnerJoin) {
+            if (array == nullptr) {
+                ret->SetNull(i);
+                continue;
+            }
+        }
+        auto vecBatchIndex = std::get<2>(buildTemp[i]);
+        auto buildRowIdx = std::get<3>(buildTemp[i]);
+        auto buildVector = array[outputCol][vecBatchIndex];
+        if (buildVector->IsNull(buildRowIdx)) {
+            ret->SetNull(i);
+            continue;
+        }
+
+        switch (buildVector->GetTypeId()) {
+            case OMNI_STRING_VIEW: {
+                StringView value;
+                if (buildVector->GetEncoding() == OMNI_ENCODING_CONST) {
+                    value = static_cast<ConstVector<StringView> *>(buildVector)->GetConstValue();
+                } else if (buildVector->GetEncoding() == OMNI_DICTIONARY) {
+                    value = static_cast<Vector<DictionaryContainer<StringView>> *>(buildVector)->GetValue(buildRowIdx);
+                } else {
+                    value = static_cast<Vector<StringView> *>(buildVector)->GetValue(buildRowIdx);
+                }
+                if (!value.isInline()) {
+                    nonInlineBytes += value.size();
+                }
+                ret->SetNoCopy(i, value);
+                break;
+            }
+            case OMNI_VARBINARY:
+            case OMNI_VARCHAR:
+            case OMNI_CHAR: {
+                std::string_view value;
+                if (buildVector->GetEncoding() == OMNI_ENCODING_CONST) {
+                    value = static_cast<ConstVector<std::string_view> *>(buildVector)->GetConstValue();
+                } else if (buildVector->GetEncoding() == OMNI_DICTIONARY) {
+                    value = static_cast<DictionaryVector *>(buildVector)->GetValue(buildRowIdx);
+                } else {
+                    value = static_cast<VarcharVector *>(buildVector)->GetValue(buildRowIdx);
+                }
+                StringView view(value);
+                if (!view.isInline()) {
+                    nonInlineBytes += view.size();
+                }
+                ret->SetNoCopy(i, view);
+                break;
+            }
+            default: {
+                std::stringstream message;
+                message << "Unsupported build string source type in LookupJoinOutputBuilder"
+                        << ", outputCol=" << outputCol
+                        << ", row=" << i
+                        << ", buildRowIdx=" << buildRowIdx
+                        << ", sourceType=" << buildVector->GetTypeId()
+                        << ", targetType=STRING_VIEW";
+                throw OmniException("UNSUPPORTED_ERROR", message.str());
+            }
+        }
+    }
+    if (nonInlineBytes == 0) {
+        return ret;
+    }
+    char *dest = ret->AllocateStringBytes(nonInlineBytes);
+    for (int32_t i = 0; i < numRows; ++i) {
+        if (ret->IsNull(i)) {
+            continue;
+        }
+        StringView value = ret->GetValue(i);
+        if (value.isInline()) {
+            continue;
+        }
+        const auto len = value.size();
+        std::memcpy(dest, value.data(), len);
+        ret->SetNoCopy(i, StringView(dest, static_cast<int32_t>(len)));
+        dest += len;
     }
     return ret;
 }
@@ -3295,7 +3664,20 @@ void NO_INLINE LookupJoinOutputBuilder::ConstructBuildColumns(VectorBatch *vecto
     for (size_t j = 0; j < buildOutputCols.size(); j++) {
         uint32_t outputCol = buildOutputCols[j];
         BaseVector *buildColumn = nullptr;
-        switch (buildOutputTypes.GetIds()[j]) {
+        // Preserve the vector's physical string representation across chained
+        // joins. Spark's logical output schema can still say VARCHAR after an
+        // exchange, while the retained native build batch is type-26. Selecting
+        // ConstructBuildVarcharColumn from that stale logical id silently
+        // downgrades the output and makes the next native join reinterpret it.
+        auto outputType = static_cast<DataTypeId>(buildOutputTypes.GetIds()[j]);
+        for (int32_t row = 0; row < rowCount; ++row) {
+            BaseVector ***array = std::get<1>(buildTemp[row]);
+            if (array != nullptr) {
+                outputType = static_cast<DataTypeId>(array[outputCol][std::get<2>(buildTemp[row])]->GetTypeId());
+                break;
+            }
+        }
+        switch (outputType) {
             case OMNI_LONG:
             case OMNI_TIMESTAMP:
             case OMNI_DECIMAL64:
@@ -3313,6 +3695,14 @@ void NO_INLINE LookupJoinOutputBuilder::ConstructBuildColumns(VectorBatch *vecto
                 break;
             case OMNI_DECIMAL128:
                 buildColumn = ConstructBuildColumn<Decimal128, isInnerJoin, isShuffleExchangeBuildPlan>(buildTemp, outputCol, rowCount);
+                break;
+            case OMNI_STRING_VIEW:
+                // Read the build vector by its actual physical string type. During
+                // SV rollout, planner output type and retained build-vector type can
+                // temporarily disagree at a BHJ boundary; blindly reinterpreting
+                // VARCHAR as STRING_VIEW (or the reverse) corrupts memory.
+                buildColumn = ConstructBuildStringViewColumn<isInnerJoin, isShuffleExchangeBuildPlan>(
+                    buildTemp, outputCol, rowCount, pool_);
                 break;
             case OMNI_SHORT:
                 buildColumn = ConstructBuildColumn<int16_t, isInnerJoin, isShuffleExchangeBuildPlan>(buildTemp, outputCol, rowCount);
@@ -3466,19 +3856,9 @@ void LookupJoinOutputBuilder::ApplyOutputColumnOrder(VectorBatch *output, BuildS
     }
 }
 
-template<bool isMatched>
-void ALWAYS_INLINE LookupJoinOutputBuilder::AppendExistenceRow(int32_t probePosition)
-{
-    probeRowCount++;
-    if (probeOutputCols.size() > 0) {
-        probeBuildIndex.emplace_back(probePosition, nullptr, 0, 0);
-    }
-    existJoinBuildIndex.emplace_back(isMatched);
-}
-
 void NO_INLINE LookupJoinOutputBuilder::ConstructExistenceColumn(VectorBatch *vectorBatch)
 {
-    auto numRows = probeRowCount;
+    auto numRows = vectorBatch->GetRowCount();
     
     // Safety check: ensure the slice range is within bounds
     if (probeRowOffset + numRows > existJoinBuildIndex.size()) {

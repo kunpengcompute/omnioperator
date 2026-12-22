@@ -9,6 +9,7 @@
 #include <optional>
 #include <unordered_map>
 #include <vector>
+#include <array>
 
 #include "execution_context.h"
 #include "status.h"
@@ -35,6 +36,10 @@ struct IdentityProjection {
 
 class Operator {
 public:
+    // Generic StringView residual filter stats of this operator: calls, candidate rows, largest
+    // ExprEval batch; zero means no observed generic SV residual.
+    virtual std::array<uint64_t, 3> StringViewFilterStats() const { return {0, 0, 0}; }
+
     // Pool-bound primary constructor. pool may be nullptr (test/no-pool path) — accounting
     // is then skipped throughout the Operator's ExecutionContext, and the OMNI_DEBUG gate
     // flags any allocation taken on this path. Production callers always supply a real

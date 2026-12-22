@@ -315,7 +315,24 @@ void OmniTaskMemoryPool::SubMemory(int64_t bytes)
     // pattern as the ~OmniTaskMemoryPool drain above. Accounting math is
     // unchanged; only the up-call is guarded.
     const int64_t reserved = reservedBytes_.load(std::memory_order_acquire);
-    const int64_t listenerDelta = std::min(accountedDrop, std::max<int64_t>(0, prev - reserved));
+    int64_t listenerDelta = std::min(accountedDrop, std::max<int64_t>(0, prev - reserved));
+    const int64_t retainLimit = freeRetainBytes_.load(std::memory_order_relaxed);
+    if (listener_ != nullptr && listenerDelta > 0 && retainLimit > 0) {
+        // Keep up to retainLimit of the bytes being repaid as reservation headroom: the
+        // next allocation then uses it without an up-call. Without it, alloc/free churn above
+        // the reservation (a broadcast build side decoded and dropped batch by batch, ~74K
+        // batches per task on SF1000 q24b) borrowed and repaid on every batch, and 200 tasks
+        // serialized on Spark's global MemoryManager lock (q24b -30% with the broadcast hash
+        // table cache on). reclaim() hands this headroom back (billableBefore > used), and
+        // releaseUnusedReservation()/teardown return it like any other headroom.
+        const int64_t baseAfter = std::max(prev - accountedDrop, reserved);
+        const int64_t headroomAfter = baseAfter - (prev - accountedDrop);
+        const int64_t keep = std::min(listenerDelta, std::max<int64_t>(0, retainLimit - headroomAfter));
+        if (keep > 0) {
+            reservedBytes_.store(baseAfter + keep, std::memory_order_release);
+            listenerDelta -= keep;
+        }
+    }
     if (listener_ != nullptr && listenerDelta != 0) {
         try {
             listener_->allocationChanged(-listenerDelta);

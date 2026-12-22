@@ -36,6 +36,14 @@ inline void TrimTrailingSpaces(char *chars, int64_t &len)
 
 std::string_view ReadString(BaseVector *v, int32_t row)
 {
+    // VARCHAR-family layout only. A StringView vector is 16-byte descriptors with no shared offset
+    // buffer, so this cast would mis-read it; see the note on the filtered path below for why a
+    // StringView column cannot reach here today.
+    if (v->GetTypeId() == omniruntime::type::OMNI_STRING_VIEW) {
+        throw omniruntime::exception::OmniException("UNSUPPORTED_ERROR",
+            "SelectiveStringDirectColumnReader: STRING_VIEW is not supported on the filtered "
+            "read path");
+    }
     return static_cast<Vector<LargeStringContainer<std::string_view>> *>(v)->GetValue(row);
 }
 
@@ -121,6 +129,18 @@ void SelectiveStringDirectColumnReader::ReadProjectionDense(uint64_t rowsToRead,
     const int32_t outSize = static_cast<int32_t>(activeRows.size());
     decoded_ = makeNewVector(static_cast<uint64_t>(outSize), orcType_,
                              static_cast<omniruntime::type::DataTypeId>(omniTypeId), taskPool_);
+    // This filtered/sparse path materialises into the VARCHAR family unconditionally. It is only
+    // reachable when filter-while-decode is active, and ScanSpecBuilder's
+    // allSelectedColumnsAreSupported() currently reports false for any projection containing an
+    // OMNI_STRING_VIEW column, which turns filter-while-decode off for the whole scan -- so a
+    // StringView column never gets here. Enabling StringView in that gate therefore requires
+    // teaching this path the StringView layout first; until then, fail loudly rather than
+    // mis-reading 16-byte descriptors as offsets.
+    if (decoded_->GetTypeId() == omniruntime::type::OMNI_STRING_VIEW) {
+        throw omniruntime::exception::OmniException("UNSUPPORTED_ERROR",
+            "SelectiveStringDirectColumnReader: STRING_VIEW is not supported on the filtered "
+            "read path");
+    }
     auto *varcharVector = static_cast<Vector<LargeStringContainer<std::string_view>> *>(decoded_.get());
 
     const common::vector_size_t lastActive = activeRows.back();

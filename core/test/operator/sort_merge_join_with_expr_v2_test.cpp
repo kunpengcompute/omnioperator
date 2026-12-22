@@ -7,6 +7,7 @@
 #include "vector/vector_helper.h"
 #include "operator/join/sortmergejoin/sort_merge_join_expr_v2.h"
 #include "util/test_util.h"
+#include "vectorization/registration/Register.h"
 
 using namespace omniruntime::op;
 using namespace omniruntime::expressions;
@@ -284,5 +285,74 @@ TEST(SMJ_JOIN_OPERATOR_WITH_EXPR_V2_TESTCASE, TestInnerEqualityJoinWithOneBuildO
     omniruntime::op::Operator::DeleteOperator(streamedTblWithExprOperator);
     omniruntime::op::Operator::DeleteOperator(bufferedTblWithExprOperator);
     DeleteSMJOperatorFactory(streamedTableWithExprOperatorFactoryV2, bufferedTableWithExprOperatorFactoryV2);
+}
+
+TEST(SMJ_JOIN_OPERATOR_WITH_EXPR_V2_TESTCASE, StringViewCrossSideResidualBatchesProductionV2)
+{
+    using namespace omniruntime::vectorization;
+    RegisterFunctions::RegisterAllFunctions("");
+    constexpr int rows = 64;
+    DataTypes types(std::vector<DataTypePtr>{IntType(), StringViewType()});
+    std::vector<Expr *> leftKeys{new FieldExpr(0, IntType())};
+    std::vector<Expr *> rightKeys{new FieldExpr(0, IntType())};
+    int32_t output[] = {1};
+    auto filter = std::make_unique<BinaryExpr>(omniruntime::expressions::Operator::EQ,
+        new FuncExpr("upper", {new FieldExpr(1, StringViewType())}, StringViewType()),
+        new FieldExpr(3, StringViewType()), BooleanType());
+    OverflowConfig overflow;
+    auto *leftFactory = new StreamedTableWithExprOperatorFactoryV2(types, leftKeys, 1, output, 1,
+        OMNI_JOIN_TYPE_INNER, filter.get(), &overflow);
+    auto *left = CreateTestOperator(leftFactory);
+    auto *rightFactory = new BufferedTableWithExprOperatorFactoryV2(
+        types, rightKeys, 1, output, 1, reinterpret_cast<int64_t>(leftFactory), &overflow, false);
+    auto *right = CreateTestOperator(rightFactory);
+    auto makeBatch = [](bool build) {
+        auto *batch = new VectorBatch(rows);
+        auto *keys = new Vector<int32_t>(rows);
+        auto *values = new Vector<StringView>(rows);
+        for (int row = 0; row < rows; ++row) {
+            keys->SetValue(row, 0);
+            const auto value = std::string(64, build ? 'X' : 'x');
+            values->SetValue(row, StringView(value));
+            if (row % 4 == 0) values->SetNull(row);
+        }
+        batch->Append(keys); batch->Append(values);
+        return batch;
+    };
+    left->setNoMoreInput(false); right->setNoMoreInput(false);
+    SetOpStatus(left, right);
+    left->AddInput(makeBatch(false));
+    SetOpStatus(left, right);
+    right->AddInput(makeBatch(true));
+    SetOpStatus(left, right);
+    left->noMoreInput(); right->noMoreInput();
+    int count = 0;
+    for (int attempts = 0; attempts < rows * rows; ++attempts) {
+        SetOpStatus(left, right);
+        if (left->GetStatus() == OMNI_STATUS_FINISHED) break;
+        VectorBatch *batch = nullptr;
+        left->GetOutput(&batch);
+        if (!batch) continue;
+        ASSERT_EQ(batch->GetVectorCount(), 2);
+        for (int column = 0; column < 2; ++column) {
+            EXPECT_EQ(batch->Get(column)->GetTypeId(), OMNI_STRING_VIEW);
+            for (int row = 0; row < batch->GetRowCount(); ++row) {
+                EXPECT_FALSE(batch->Get(column)->IsNull(row));
+                EXPECT_EQ(VectorHelper::GetFlatValue<OMNI_STRING_VIEW>(batch->Get(column), row).str(),
+                    std::string(64, column == 0 ? 'x' : 'X'));
+            }
+        }
+        count += batch->GetRowCount();
+        VectorHelper::FreeVecBatch(batch);
+    }
+    EXPECT_EQ(left->GetStatus(), OMNI_STATUS_FINISHED);
+    EXPECT_EQ(count, 48 * 48);
+    const auto stats = left->StringViewFilterStats();
+    EXPECT_EQ(stats[1], rows * rows);
+    EXPECT_GT(stats[2], 1); EXPECT_LE(stats[2], 1024);
+    omniruntime::op::Operator::DeleteOperator(right);
+    omniruntime::op::Operator::DeleteOperator(left);
+    delete rightFactory; delete leftFactory;
+    Expr::DeleteExprs(rightKeys); Expr::DeleteExprs(leftKeys);
 }
 }

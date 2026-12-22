@@ -668,6 +668,12 @@ void SortOperator::SetSpillOutputVecBatch(VectorBatch *outputVecBatch, int32_t &
             case OMNI_VARBINARY:
                 SetSpillOutputVector<std::string_view>(outputVector, offset, rowCount, outputCol);
                 break;
+            case OMNI_STRING_VIEW:
+                // SpillReader restores StringView payloads into its own vector buffer.
+                // Copy into the output vector before the merge stream advances and
+                // releases that input batch.
+                SetSpillOutputVector<StringView>(outputVector, offset, rowCount, outputCol);
+                break;
             case OMNI_BYTE:
                 SetSpillOutputVector<int8_t>(outputVector, offset, rowCount, outputCol);
                 break;

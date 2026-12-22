@@ -1,6 +1,6 @@
 /*
  * Copyright (c) Huawei Technologies Co., Ltd. 2025-2026. All rights reserved.
- * Description: CollectList aggregation for VARCHAR/CHAR/VARBINARY (state: std::vector<std::string>*).
+ * Description: CollectList aggregation for VARCHAR/CHAR/VARBINARY/STRING_VIEW (state: std::vector<std::string>*).
  */
 
 #ifndef OMNI_RUNTIME_COLLECT_LIST_VARCHAR_AGGREGATOR_H
@@ -13,7 +13,9 @@ namespace omniruntime::op {
 
 /**
  * CollectList for string/binary types. State holds std::vector<std::string>* (order and duplicates preserved).
- * Input: flat or dictionary Vector<LargeStringContainer<std::string_view>> (VARCHAR/CHAR/VARBINARY).
+ * Raw input: flat/dictionary/const Vector<LargeStringContainer<std::string_view>> (VARCHAR/CHAR/VARBINARY) or
+ * Vector<StringView> (STRING_VIEW) -- either way the bytes are copied into the owned std::string state, so
+ * the intermediate/final output element type stays VARCHAR-family regardless of raw input type.
  * Output: ArrayVector with element vector LargeStringContainer<std::string_view>.
  */
 class CollectListVarcharAggregator : public TypedAggregator {
@@ -45,6 +47,7 @@ protected:
 private:
     std::vector<int64_t> allocatedListAddrs_;
     type::DataTypeId elementTypeId_;  // OMNI_VARCHAR, OMNI_CHAR, or OMNI_VARBINARY for output element vector
+    bool isStringViewInput_ = false;  // true when the raw input column's runtime type is OMNI_STRING_VIEW
 };
 
 }  // namespace omniruntime::op

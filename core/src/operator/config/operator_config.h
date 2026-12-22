@@ -213,7 +213,8 @@ public:
     OperatorConfig(const OperatorConfig &operatorConfig);
 
     OperatorConfig(SpillConfig *spillConfig, OverflowConfig *overflowConfig, bool isSkipVerify,
-        int adaptivityThreshold = -1, bool isRowOutput = false, bool isStatisticalAggregate = false)
+        int adaptivityThreshold = -1, bool isRowOutput = false, bool isStatisticalAggregate = false,
+        bool preferVectorizationExpression = false)
         : spillConfig((spillConfig != nullptr)
                       ? std::shared_ptr<SpillConfig>(spillConfig)
                       : std::make_shared<SpillConfig>()),
@@ -221,7 +222,7 @@ public:
                        ? std::shared_ptr<OverflowConfig>(overflowConfig)
                        : std::make_shared<OverflowConfig>()), isSkipVerify(isSkipVerify),
         adaptivityThreshold(adaptivityThreshold), isRowOutput(isRowOutput),
-        isStatisticalAggregate(isStatisticalAggregate)
+        isStatisticalAggregate(isStatisticalAggregate), preferVectorizationExpression(preferVectorizationExpression)
     {}
 
     OperatorConfig(SpillConfig *spillConfig, OverflowConfig *overflowConfig)
@@ -291,6 +292,11 @@ public:
         return isStatisticalAggregate;
     }
 
+    bool PreferVectorizationExpression() const
+    {
+        return preferVectorizationExpression;
+    }
+
     bool PdqSortEnabled() const
     {
 #ifdef OMNI_ENABLE_EXPERIMENTAL_SORT
@@ -342,6 +348,7 @@ private:
     int adaptivityThreshold = -1;
     bool isRowOutput = false;
     bool isStatisticalAggregate = false;
+    bool preferVectorizationExpression = false;
     bool pdqSortEnabled = false;
     bool inplacePdqSortEnabled = false;
     bool timSortEnabled = false;

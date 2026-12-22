@@ -104,14 +104,14 @@ static constexpr SetVector GROUP_AGG_FUNCTIONS[DATA_TYPE_MAX_COUNT] = {
     SetContainerVector,
     SetVectorImpl<Vector<int8_t>>,  // OMNI_BYTE (tinyint), e.g. approx_percentile(byte_col,...) with GROUP BY
     SetVectorImpl<Vector<float>>,
-    SetVarcharVector,
-    nullptr,
-    nullptr,
-    nullptr,
-    nullptr,
-    nullptr,
-    nullptr,
-    nullptr
+    SetVarcharVector,                   // OMNI_VARBINARY, 20
+    nullptr,                            // 21
+    nullptr,                            // 22
+    nullptr,                            // 23
+    nullptr,                            // 24
+    nullptr,                            // 25
+    SetVectorImpl<Vector<StringView>>,  // OMNI_STRING_VIEW, 26 (group-key output vector)
+    nullptr                             // 27
 };
 
 OmniStatus HashAggregationOperatorFactory::Init()
@@ -655,7 +655,10 @@ OmniStatus HashAggregationOperator::Init()
         for (size_t i = 0; i < groupByCols.size(); ++i) {
             auto typeId = groupByCols[i].input->GetId();
             typeIds[i] = typeId;
-            if (typeId == type::OMNI_CHAR || typeId == type::OMNI_VARCHAR || typeId == type::OMNI_VARBINARY) {
+            if (typeId == type::OMNI_CHAR || typeId == type::OMNI_VARCHAR || typeId == type::OMNI_VARBINARY ||
+                typeId == type::OMNI_STRING_VIEW) {
+                // StringView group keys use the same arena-serialized VARCHAR row layout. Mixed
+                // VARCHAR/SV plan metadata must share one merge/compare path (q89).
                 varcharColIndices.push_back(i);
                 isVariableLen[i] = true;
                 keySizes[i] = sizeof(char*);
@@ -1274,7 +1277,14 @@ void HashAggregationOperator::SetVectors(VectorBatch *output, const std::vector<
         const DataTypePtr &type = types[colIndex];
         auto typeId = type->GetId();
         if (typeId < DATA_TYPE_MAX_COUNT) {
-            GROUP_AGG_FUNCTIONS[type->GetId()](output, rowCount, pool);
+            auto setVector = GROUP_AGG_FUNCTIONS[typeId];
+            if (UNLIKELY(setVector == nullptr)) {
+                throw OmniException("UNSUPPORTED_HASH_AGG_OUTPUT_TYPE",
+                    "HashAggregate cannot construct output vector (operator=" + operatorType() +
+                    ", plan node=" + planNodeId() + ", column=" + std::to_string(colIndex) +
+                    ", type=" + std::to_string(typeId) + ")");
+            }
+            setVector(output, rowCount, pool);
         } else if (typeId == OMNI_ARRAY) {
             auto arrayType = std::static_pointer_cast<ArrayType>(type);
             DataTypePtr elementType = arrayType->ElementType();

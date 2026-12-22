@@ -167,6 +167,9 @@ public:
             case OMNI_VARBINARY:
                 ApplyString(boolVec, trueVec, falseVec, result, size, anyNull, condHasNull);
                 break;
+            case OMNI_STRING_VIEW:
+                ApplyStringView(boolVec, trueVec, falseVec, result, size, condHasNull);
+                break;
             case OMNI_DECIMAL128:
                 ApplyTyped<Decimal128>(boolVec, trueVec, falseVec, result, size, anyNull, condHasNull);
                 break;
@@ -272,6 +275,42 @@ private:
 
             auto res = VectorHelper::GetStringValueFromVector(temp, row);
             resVec->SetValue(row, res);
+        }
+    }
+
+    // StringView cannot reuse ApplyString: its physical vector is a fixed-width
+    // Vector<StringView>, not LargeStringContainer.  SetValue copies non-inline
+    // bytes into the result-owned backing buffer, so the selected result remains
+    // valid after IfFunction releases its two branch vectors.
+    void ApplyStringView(Vector<bool> *boolVec, BaseVector *trueVec, BaseVector *falseVec,
+        BaseVector *result, int32_t size, bool condHasNull) const
+    {
+        auto *resVec = static_cast<Vector<StringView> *>(result);
+        for (int32_t row = 0; row < size; ++row) {
+            BaseVector *selected = (condHasNull && boolVec->IsNull(row)) || !boolVec->GetValue(row)
+                ? falseVec
+                : trueVec;
+            const int32_t nullIdx = (selected->GetEncoding() == OMNI_ENCODING_CONST) ? 0 : row;
+            if (selected->IsNull(nullIdx)) {
+                resVec->SetNull(row);
+                continue;
+            }
+
+            StringView value;
+            switch (selected->GetEncoding()) {
+                case OMNI_ENCODING_CONST:
+                    value = static_cast<ConstVector<StringView> *>(selected)->GetConstValueRef();
+                    break;
+                case OMNI_FLAT:
+                    value = static_cast<Vector<StringView> *>(selected)->GetValue(row);
+                    break;
+                case OMNI_DICTIONARY:
+                    value = static_cast<Vector<DictionaryContainer<StringView>> *>(selected)->GetValue(row);
+                    break;
+                default:
+                    OMNI_THROW("If expr Error", "Unsupported StringView encoding");
+            }
+            resVec->SetValue(row, value);
         }
     }
 

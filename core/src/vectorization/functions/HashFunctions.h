@@ -11,6 +11,7 @@
 #include "type/decimal128.h"
 #include "../registration/SimpleFunctionRegistry.h"
 #include "codegen/functions/xxhash64_hash.h"
+#include "util/omni_exception.h"
 #include "operator/util/mm3_util.h"
 
 namespace omniruntime::vectorization {
@@ -67,6 +68,22 @@ public:
                 case OMNI_VARBINARY:
                     resultVector->SetValue(i, codegen::function::Mm3String1(VectorHelper::GetStringValueFromVector(valVec, i), false, VectorHelper::GetValueFromVector<int32_t>(seedVec, i), false));
                     break;
+                case OMNI_STRING_VIEW: {
+                    // Read the StringView directly: GetStringValueFromVector assumes a VARCHAR
+                    // (LargeStringContainer) flat layout and would mis-read a Vector<StringView>. Content
+                    // bytes are identical to VARCHAR, so Mm3String1 yields the same hash, keeping shuffle
+                    // partitioning consistent between StringView and VARCHAR columns.
+                    vec::StringView sv;
+                    if (valVec->GetEncoding() == OMNI_ENCODING_CONST) {
+                        sv = static_cast<ConstVector<vec::StringView> *>(valVec)->GetConstValue();
+                    } else if (valVec->GetEncoding() == OMNI_DICTIONARY) {
+                        sv = static_cast<Vector<DictionaryContainer<vec::StringView>> *>(valVec)->GetValue(i);
+                    } else {
+                        sv = static_cast<Vector<vec::StringView> *>(valVec)->GetValue(i);
+                    }
+                    resultVector->SetValue(i, codegen::function::Mm3String1(std::string_view(sv.data(), sv.size()), false, VectorHelper::GetValueFromVector<int32_t>(seedVec, i), false));
+                    break;
+                }
                 case OMNI_DECIMAL128: {
                     Decimal128 val = VectorHelper::GetValueFromVector<Decimal128>(valVec, i);
                     resultVector->SetValue(i, codegen::function::Mm3Decimal128(val.HighBits(), val.LowBits(), 0, 0, false, VectorHelper::GetValueFromVector<int32_t>(seedVec, i), false));
@@ -107,6 +124,7 @@ void RegisterMurMur3HashFunction(const std::string &name)
     VectorFunction::RegisterVectorFunction(name, {OMNI_DECIMAL64, OMNI_INT}, OMNI_INT, std::make_shared<MurMur3HashFunction>());
     VectorFunction::RegisterVectorFunction(name, {OMNI_DECIMAL128, OMNI_INT}, OMNI_INT, std::make_shared<MurMur3HashFunction>());
     VectorFunction::RegisterVectorFunction(name, {OMNI_VARBINARY, OMNI_INT}, OMNI_INT, std::make_shared<MurMur3HashFunction>());
+    VectorFunction::RegisterVectorFunction(name, {OMNI_STRING_VIEW, OMNI_INT}, OMNI_INT, std::make_shared<MurMur3HashFunction>());
     VectorFunction::RegisterVectorFunction(name, {OMNI_ARRAY, OMNI_INT}, OMNI_INT, std::make_shared<MurMur3HashFunction>());
     VectorFunction::RegisterVectorFunction(name, {OMNI_ROW, OMNI_INT}, OMNI_INT, std::make_shared<MurMur3HashFunction>());
 }
@@ -165,11 +183,33 @@ public:
                     resultVector->SetValue(i, codegen::function::XxH64String(valString.data(), valString.size(), false, VectorHelper::GetValueFromVector<int64_t>(seedVec, i), false));
                     break;
                 }
+                case OMNI_STRING_VIEW: {
+                    // Read the StringView directly: GetStringValueFromVector assumes a VARCHAR
+                    // (LargeStringContainer) flat layout and would mis-read a Vector<StringView>.
+                    // Content bytes are identical to VARCHAR, so XxH64String yields the same hash,
+                    // keeping runtime-bloom-filter probes consistent between StringView and VARCHAR
+                    // columns. Mirrors the OMNI_STRING_VIEW case of MurMur3HashFunction above.
+                    vec::StringView sv;
+                    if (valVec->GetEncoding() == OMNI_ENCODING_CONST) {
+                        sv = static_cast<ConstVector<vec::StringView> *>(valVec)->GetConstValue();
+                    } else if (valVec->GetEncoding() == OMNI_DICTIONARY) {
+                        sv = static_cast<Vector<DictionaryContainer<vec::StringView>> *>(valVec)->GetValue(i);
+                    } else {
+                        sv = static_cast<Vector<vec::StringView> *>(valVec)->GetValue(i);
+                    }
+                    resultVector->SetValue(i, codegen::function::XxH64String(sv.data(), sv.size(), false, VectorHelper::GetValueFromVector<int64_t>(seedVec, i), false));
+                    break;
+                }
                 case OMNI_DECIMAL128: {
                     Decimal128 val = VectorHelper::GetValueFromVector<Decimal128>(valVec, i);
                     resultVector->SetValue(i, codegen::function::XxH64Decimal128(val.HighBits(), val.LowBits(), 0, 0, false, VectorHelper::GetValueFromVector<int64_t>(seedVec, i), false));
                     break;
                 }
+                default:
+                    // Without this the switch fell through after SetNotNull(i) above, leaving the
+                    // result slot uninitialised -- a silently wrong hash rather than a failure.
+                    OMNI_THROW("xxhash64 function Error",
+                        "Unsupported input type " + std::to_string(static_cast<int32_t>(valTypeId)));
             }
         }
         delete seedVec;
@@ -192,6 +232,7 @@ void RegisterXxHash64Function(const std::string &name)
     VectorFunction::RegisterVectorFunction(name, {OMNI_DECIMAL64, OMNI_LONG}, OMNI_LONG, std::make_shared<XxHash64Function>());
     VectorFunction::RegisterVectorFunction(name, {OMNI_DECIMAL128, OMNI_LONG}, OMNI_LONG, std::make_shared<XxHash64Function>());
     VectorFunction::RegisterVectorFunction(name, {OMNI_VARBINARY, OMNI_LONG}, OMNI_LONG, std::make_shared<XxHash64Function>());
+    VectorFunction::RegisterVectorFunction(name, {OMNI_STRING_VIEW, OMNI_LONG}, OMNI_LONG, std::make_shared<XxHash64Function>());
 }
 
 class MightContainFunction : public VectorFunction {

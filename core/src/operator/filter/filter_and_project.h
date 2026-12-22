@@ -6,6 +6,7 @@
 #define __FILTER_AND_PROJECT_H__
 
 #include <memory>
+#include <set>
 #include <vector>
 
 #include "codegen/expr_evaluator.h"
@@ -51,7 +52,9 @@ public:
     bool Initialize(OverflowConfig *overflowConfig);
 
     /* *
-     * Get all the vector indexes used in the expression
+     * Get all the vector indexes used in the expression. These are collected from the
+     * expression tree, independently of LLVM row-codegen, so a StringView residual filter
+     * can remain entirely on the ExprEval path.
      * @return set including the indexes, or empty set if filter not supported or initialized
      */
     std::set<int32_t> &GetVectorIndexes();
@@ -82,6 +85,15 @@ public:
      */
     bool IsColumnFilter() { return isColumnFilter; }
 
+    /* *
+     * Whether this filter's expression references OMNI_STRING_VIEW anywhere in its tree.
+     * SimpleFilterCodeGen's compiled function is not StringView-safe (row-codegen has no
+     * OMNI_STRING_VIEW handling), so callers must route filters where this returns true
+     * through a vectorized (ExprEval-based) evaluator instead of Evaluate().
+     * @return true if the filter expression touches a StringView value anywhere
+     */
+    bool UsesVectorizedStringViewFilter() { return usesVectorizedStringViewFilter; }
+
 private:
     std::shared_ptr<codegen::SimpleFilterCodeGen> codegen;
     const expressions::Expr *expression;
@@ -90,10 +102,14 @@ private:
     int32_t *resultLength;
     bool initialized;
     bool isColumnFilter = false;
+    bool usesVectorizedStringViewFilter = false;
+    std::set<int32_t> vectorIndexes;
 };
 
 OperatorFactory *CreateFilterOperatorFactory(
     std::shared_ptr<const FilterNode> filterNode, const config::QueryConfig &queryConfig);
+
+bool ExpressionReferencesStringView(const expressions::Expr *expr);
 
 struct StringViewFilterValidationInfo {
     std::vector<int32_t> fieldIndexes;

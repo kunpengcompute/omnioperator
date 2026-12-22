@@ -3,6 +3,7 @@
  * @Description: sort operator test implementations
  */
 
+#include <set>
 #include "gtest/gtest.h"
 #include "memory/omni_task_memory_pool.h"
 #include "memory/pool_listener.h"
@@ -13,6 +14,7 @@
 #include "operator/join/join_sub_partitioner.h"
 #include "operator/join/lookup_join_expr.h"
 #include "operator/join/lookup_outer_join_expr.h"
+#include "operator/join/join_filter_vectorized.h"
 #include "vector/vector_helper.h"
 #include "util/test_util.h"
 #include "expression/jsonparser/jsonparser.h"
@@ -2083,6 +2085,198 @@ TEST(JoinWithExprTest, TestBothJoinKeyAndFilterWithExpr)
     DeleteJoinExprOperatorFactory(hashBuilderWithExprOperatorFactory, lookupJoinWithExprOperatorFactory);
     delete overflowConfig;
 }
+
+// Join output probe columns are dictionary-encoded when the matched probe positions are not
+// contiguous (LookupJoinOutputBuilder::ConstructProbeColumnsFromPositions avoids a data copy), so
+// tests must decode before reading them as flat vectors.
+class FlatColumn {
+public:
+    explicit FlatColumn(BaseVector *vec)
+        : owned_(vec->GetEncoding() == OMNI_DICTIONARY ? VectorHelper::DecodeDictionaryVector(vec) : nullptr),
+          vec_(owned_ != nullptr ? owned_ : vec) {}
+    ~FlatColumn()
+    {
+        delete owned_;
+    }
+    template <typename T> T Get(int32_t row) const
+    {
+        return static_cast<Vector<T> *>(vec_)->GetValue(row);
+    }
+    bool IsNull(int32_t row) const
+    {
+        return vec_->IsNull(row);
+    }
+
+private:
+    BaseVector *owned_;
+    BaseVector *vec_;
+};
+
+// ---- Side-local StringView residual filter (TPC-DS q15 shape) ----
+// Filter: (substr(b.zip, 1, 5) IN ('85669', '86197') OR b.state IN ('CA', 'WA')) OR p.price > 500.
+// Every OR leaf references a single join side, so LookupJoinOperator evaluates the leaves once per
+// probe/build batch (SideLocalJoinFilter) instead of once per candidate through VectorizedRowFilter.
+// Column slots: probe {0: key, 1: price}, build {2: key, 3: zip, 4: state}.
+namespace {
+Vector<StringView> *CreateStringViewVector(int32_t size, const char *const *values)
+{
+    auto *vec = new Vector<StringView>(size);
+    for (int32_t i = 0; i < size; ++i) {
+        if (values[i] == nullptr) {
+            vec->SetNull(i);
+        } else {
+            vec->SetValue(i, StringView(values[i]));
+        }
+    }
+    return vec;
+}
+
+VectorBatch *CreateQ15BuildBatch(int32_t size, int64_t *keys, const char *const *zips, const char *const *states)
+{
+    auto *batch = new VectorBatch(size);
+    batch->Append(CreateVector(size, keys));
+    batch->Append(CreateStringViewVector(size, zips));
+    batch->Append(CreateStringViewVector(size, states));
+    return batch;
+}
+
+VectorBatch *CreateQ15ProbeBatch(int32_t size, int64_t *keys, int64_t *prices)
+{
+    auto *batch = new VectorBatch(size);
+    batch->Append(CreateVector(size, keys));
+    batch->Append(CreateVector(size, prices));
+    return batch;
+}
+
+Expr *CreateQ15ResidualFilter()
+{
+    auto sv = StringViewType();
+    auto *substrZip = new FuncExpr("substr",
+        { new FieldExpr(3, sv), new LiteralExpr(1, IntType()), new LiteralExpr(5, IntType()) }, sv);
+    auto *zipIn = new InExpr({ substrZip, new LiteralExpr(new std::string("85669"), sv),
+        new LiteralExpr(new std::string("86197"), sv) });
+    auto *stateIn = new InExpr({ new FieldExpr(4, sv), new LiteralExpr(new std::string("CA"), sv),
+        new LiteralExpr(new std::string("WA"), sv) });
+    auto *priceGt = new BinaryExpr(omniruntime::expressions::Operator::GT, new FieldExpr(1, LongType()),
+        new LiteralExpr(500L, LongType()), BooleanType());
+    auto *addressOr = new BinaryExpr(omniruntime::expressions::Operator::OR, zipIn, stateIn, BooleanType());
+    return new BinaryExpr(omniruntime::expressions::Operator::OR, addressOr, priceGt, BooleanType());
+}
+
+std::string Q15RowKey(VectorBatch *batch, int32_t row)
+{
+    FlatColumn probeKey(batch->Get(0));
+    FlatColumn probePrice(batch->Get(1));
+    FlatColumn zip(batch->Get(3));
+    std::string key = std::to_string(probeKey.Get<int64_t>(row)) + "|" +
+        std::to_string(probePrice.Get<int64_t>(row)) + "|";
+    if (zip.IsNull(row)) {
+        return key + "<null>";
+    }
+    return key + zip.Get<StringView>(row).str();
+}
+
+std::multiset<std::string> RunQ15Join(JoinType joinType, std::vector<VectorBatch *> buildBatches,
+    std::vector<VectorBatch *> probeBatches)
+{
+    DataTypes buildTypes(std::vector<DataTypePtr>({ LongType(), StringViewType(), StringViewType() }));
+    std::vector<omniruntime::expressions::Expr *> buildHashKeys = { new FieldExpr(0, LongType()) };
+    auto *hashBuilderFactory = HashBuilderWithExprOperatorFactory::CreateHashBuilderWithExprOperatorFactory(joinType,
+        buildTypes, buildHashKeys, 1, nullptr);
+    auto *hashBuilder = CreateTestOperator(hashBuilderFactory);
+    for (auto *batch : buildBatches) {
+        hashBuilder->AddInput(batch);
+    }
+    VectorBatch *hashBuilderOutput = nullptr;
+    hashBuilder->GetOutput(&hashBuilderOutput);
+
+    DataTypes probeTypes(std::vector<DataTypePtr>({ LongType(), LongType() }));
+    int32_t probeOutputCols[2] = { 0, 1 };
+    std::vector<omniruntime::expressions::Expr *> probeHashKeys = { new FieldExpr(0, LongType()) };
+    int32_t buildOutputCols[3] = { 0, 1, 2 };
+    DataTypes buildOutputTypes(std::vector<DataTypePtr>({ LongType(), StringViewType(), StringViewType() }));
+    auto *filterExpr = CreateQ15ResidualFilter();
+    auto *overflowConfig = new OverflowConfig();
+    auto *lookupJoinFactory = LookupJoinWithExprOperatorFactory::CreateLookupJoinWithExprOperatorFactory(probeTypes,
+        probeOutputCols, 2, probeHashKeys, 1, buildOutputCols, 3, buildOutputTypes,
+        (int64_t)hashBuilderFactory->GetHashBuilderOperatorFactory(), filterExpr, false, overflowConfig);
+    auto *lookupJoin = CreateTestOperator(lookupJoinFactory);
+
+    std::multiset<std::string> rows;
+    std::vector<VectorBatch *> outputs;
+    auto drain = [&]() {
+        VectorBatch *output = nullptr;
+        lookupJoin->GetOutput(&output);
+        if (output != nullptr) {
+            outputs.push_back(output);
+        }
+    };
+    // The probe finishes only after noMoreInput: drain each batch while it still holds input,
+    // then signal end of input and drain the remaining (unmatched / buffered) output.
+    lookupJoin->setNoMoreInput(false);
+    for (auto *probeBatch : probeBatches) {
+        lookupJoin->AddInput(probeBatch);
+        while (!lookupJoin->needsInput() && lookupJoin->GetStatus() != OMNI_STATUS_FINISHED) {
+            drain();
+        }
+    }
+    lookupJoin->noMoreInput();
+    while (lookupJoin->GetStatus() != OMNI_STATUS_FINISHED) {
+        drain();
+    }
+    for (auto *output : outputs) {
+        for (int32_t row = 0; row < output->GetRowCount(); ++row) {
+            rows.insert(Q15RowKey(output, row));
+        }
+    }
+
+    delete filterExpr;
+    Expr::DeleteExprs(buildHashKeys);
+    Expr::DeleteExprs(probeHashKeys);
+    VectorHelper::FreeVecBatches(outputs);
+    omniruntime::op::Operator::DeleteOperator(hashBuilder);
+    omniruntime::op::Operator::DeleteOperator(lookupJoin);
+    DeleteJoinExprOperatorFactory(hashBuilderFactory, lookupJoinFactory);
+    delete overflowConfig;
+    return rows;
+}
+
+// Build rows span two build batches so the per-(partition, batch) leaf cache is exercised; key 3
+// has one row in each batch (two candidates for one probe row). Nulls cover Kleene OR:
+// key 4 zip null + state 'NY' -> address leaf null/false; key 5 state null -> null OR price.
+std::vector<VectorBatch *> CreateQ15BuildBatches()
+{
+    int64_t keys0[] = { 1, 2, 3 };
+    const char *zips0[] = { "85669-1234", "11111", "22222" };
+    const char *states0[] = { "TX", "CA", "NY" };
+    int64_t keys1[] = { 3, 4, 5 };
+    const char *zips1[] = { "86197", nullptr, "33333" };
+    const char *states1[] = { "ZZ", "NY", nullptr };
+    return { CreateQ15BuildBatch(3, keys0, zips0, states0), CreateQ15BuildBatch(3, keys1, zips1, states1) };
+}
+
+// Two probe batches so the probe leaf results are recomputed when a new batch is bound.
+std::vector<VectorBatch *> CreateQ15ProbeBatches()
+{
+    int64_t keys0[] = { 1, 2, 3, 3 };
+    int64_t prices0[] = { 10, 10, 10, 600 };
+    int64_t keys1[] = { 4, 5, 5, 6 };
+    int64_t prices1[] = { 10, 10, 700, 999 };
+    return { CreateQ15ProbeBatch(4, keys0, prices0), CreateQ15ProbeBatch(4, keys1, prices1) };
+}
+}
+
+TEST(JoinWithExprTest, TestLeftJoinSideLocalStringViewResidualQ15)
+{
+    auto rows = RunQ15Join(OMNI_JOIN_TYPE_LEFT, CreateQ15BuildBatches(), CreateQ15ProbeBatches());
+    // Same matches as the inner join, plus one null-extended row per probe row with no passing
+    // candidate: (4,10), (5,10) and the unmatched (6,999).
+    std::multiset<std::string> expected = { "1|10|85669-1234", "2|10|11111", "3|10|86197", "3|600|22222",
+        "3|600|86197", "5|700|33333", "4|10|<null>", "5|10|<null>", "6|999|<null>" };
+    EXPECT_EQ(rows, expected);
+}
+
+
 }
 
 TEST(JoinWithExprTest, ProjectionAllocationReclaimsPriorBuildAndPreservesNextBatch)

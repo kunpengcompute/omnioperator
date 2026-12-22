@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include "type/decimal128.h"
+#include "vector/string_view.h"
 
 namespace omniruntime::codegen::function {
 // All extern functions go here temporarily
@@ -27,6 +28,12 @@ extern "C" DLLEXPORT int32_t Mm3Int32(int32_t val, bool isValNull, int32_t seed,
 extern "C" DLLEXPORT int32_t Mm3Int64(int64_t val, bool isValNull, int32_t seed, bool isSeedNull);
 
 extern "C" DLLEXPORT int32_t Mm3String1(std::string_view val, bool isValNull, int32_t seed, bool isSeedNull);
+
+// Scalar-codegen ABI for an OMNI_STRING_VIEW argument is `const vec::StringView *` (a pointer),
+// NOT std::string_view-by-value (that is Mm3String1, used only by the
+// vectorized HashFunctions path). Hashes by content, so it is byte-identical to Mm3String (VARCHAR).
+extern "C" DLLEXPORT int32_t Mm3StringView(const omniruntime::vec::StringView *val, bool isValNull, int32_t seed,
+    bool isSeedNull);
 
 extern "C" DLLEXPORT int32_t Mm3String(char *val, int32_t valLen, bool isValNull, int32_t seed, bool isSeedNull);
 

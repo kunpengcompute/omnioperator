@@ -259,6 +259,8 @@ template class CountColumnAggregator<OMNI_DECIMAL64, OMNI_LONG>;
 
 template class CountColumnAggregator<OMNI_DECIMAL128, OMNI_LONG>;
 
+template class CountColumnAggregator<OMNI_STRING_VIEW, OMNI_LONG>;
+
 template class CountColumnAggregator<OMNI_CONTAINER, OMNI_LONG>;
 
 template class CountColumnAggregator<OMNI_VARCHAR, OMNI_LONG>;

@@ -83,6 +83,12 @@ void RegisterUnaryDecimal(const std::string &aliases)
 }
 
 template <template <class> typename T>
+void RegisterBinaryDecimal64(const std::string &aliases)
+{
+    RegisterFunction<T, int64_t, int64_t, int64_t>(aliases, {OMNI_DECIMAL64, OMNI_DECIMAL64}, OMNI_DECIMAL64);
+}
+
+template <template <class> typename T>
 void RegisterUnaryNumeric(const std::string &aliases)
 {
     RegisterUnaryIntegralNumeric<T>(aliases);

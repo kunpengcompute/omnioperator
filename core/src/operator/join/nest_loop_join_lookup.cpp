@@ -15,6 +15,19 @@
 using namespace omniruntime::vec;
 
 namespace omniruntime::op {
+namespace {
+bool UseVectorizedNestedLoopFilter(const Expr *expr, const config::QueryConfig &config)
+{
+    if (ExpressionReferencesStringView(expr)) {
+        if (!expr->supportVectorized()) {
+            OMNI_THROW("EXPRESSION_NOT_SUPPORT", "StringView nested-loop residual requires ExprEval");
+        }
+        return true;
+    }
+    return expr && config.PreferVectorizationExpression() && expr->supportVectorized();
+}
+}
+
 
 NestLoopJoinLookupOperatorFactory::NestLoopJoinLookupOperatorFactory(JoinType joinType, DataTypes probeTypes,
     int32_t *probeOutputCols, int32_t probeOutputColsCount, Filter *filter, DataTypes joinedTypes,
@@ -50,7 +63,7 @@ NestLoopJoinLookupOperatorFactory *NestLoopJoinLookupOperatorFactory::CreateNest
     joinedTypeVector.insert(joinedTypeVector.end(), buildTypesVector.begin(), buildTypesVector.end());
     DataTypes joinedDataTypes(joinedTypeVector);
     Filter *filterPtr = nullptr;
-    if (filterExpr != nullptr) {
+    if (filterExpr != nullptr && !UseVectorizedNestedLoopFilter(filterExpr, queryConfig)) {
         filterPtr = new Filter(*filterExpr, joinedDataTypes, overflowConfig);
         if (!filterPtr->IsSupported()) {
             delete filterPtr;
@@ -79,7 +92,7 @@ NestLoopJoinLookupOperatorFactory *NestLoopJoinLookupOperatorFactory::CreateNest
     auto outputTypes = planNode->OutputType();
     Filter *filterPtr = nullptr;
     auto filterExpr = planNode->Filter();
-    if (filterExpr != nullptr && !(queryConfig.PreferVectorizationExpression() && filterExpr->supportVectorized())) {
+    if (filterExpr != nullptr && !UseVectorizedNestedLoopFilter(filterExpr, queryConfig)) {
         filterPtr = new Filter(*filterExpr, *outputTypes, overflowConfig);
     }
 
@@ -206,7 +219,7 @@ int32_t NestLoopJoinLookupOperator::GetNumSelectedRows()
     int32_t numSelectedRows = 0;
     ExecutionContext *context = executionContext.get();
     auto *joinedVectorBatchPtr = joinedVectorBatch.get();
-    if (executionContext->queryConfig().PreferVectorizationExpression() && filterExpr->supportVectorized()) {
+    if (UseVectorizedNestedLoopFilter(filterExpr, executionContext->queryConfig())) {
         auto temp = context->GetResultRowSize();
         context->SetResultRowSize(joinedVectorBatchPtr->GetRowCount());
         auto joinedSnapshot = VectorHelper::CopyVectorBatch(joinedVectorBatch.get());
@@ -227,6 +240,11 @@ int32_t NestLoopJoinLookupOperator::GetNumSelectedRows()
             }
         }
         delete outCol;
+        if (ExpressionReferencesStringView(filterExpr)) {
+            ++filterStats_[0];
+            filterStats_[1] += joinedVectorBatchPtr->GetRowCount();
+            filterStats_[2] = std::max(filterStats_[2], static_cast<uint64_t>(joinedVectorBatchPtr->GetRowCount()));
+        }
     } else {
         int32_t originVecCount = joinedVectorBatchPtr->GetVectorCount();
         int32_t rowCount = joinedVectorBatchPtr->GetRowCount();

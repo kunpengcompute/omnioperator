@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <limits>
 #include <functional>
+#include <limits>
 #include <string>
 #include <type_traits>
 #include <jemalloc/jemalloc.h>
@@ -340,7 +341,7 @@ public:
 
 private:
     /**
-     * For string_view types: copy the referenced string data into ownedData_ so that
+     * For string-like view types: copy the referenced data into ownedData_ so that
      * the ConstVector owns its data and does not depend on external memory lifetime
      * (e.g., hiveSplit_->partitionKeys which may be freed between splits).
      * For all other types: this is a no-op (compiled away by if constexpr).
@@ -350,11 +351,14 @@ private:
         if constexpr (std::is_same_v<RAW_DATA_TYPE, std::string_view>) {
             ownedData_ = std::string(value);
             value = std::string_view(ownedData_);
+        } else if constexpr (std::is_same_v<RAW_DATA_TYPE, StringView>) {
+            ownedData_ = value.str();
+            value = StringView(ownedData_);
         }
     }
 
     RAW_DATA_TYPE value;
-    std::string ownedData_;  // Only meaningful when RAW_DATA_TYPE is std::string_view
+    std::string ownedData_;  // Only meaningful for string-like view types.
     // Construction-time task pool. nullptr for legacy/no-pool ConstVectors.
     omniruntime::mem::OmniTaskMemoryPool *pool_ = nullptr;
 };
@@ -1190,7 +1194,11 @@ public:
           pool_(pool)
     {
         this->dataTypeId = OMNI_STRING_VIEW;
-        valuesBuffer = std::make_shared<AlignedBuffer<StringView>>(vSize, AllocatorFor(pool_));
+        // GrowStringBuffer may run before every logical slot has been assigned.  A
+        // zeroed descriptor is the valid inline empty StringView representation,
+        // whereas an uninitialized 16-byte slot can look like a non-inline view
+        // with an arbitrary/null pointer while the arena is being rebased.
+        valuesBuffer = std::make_shared<AlignedBuffer<StringView>>(vSize, AllocatorFor(pool_), true);
         values = valuesBuffer->GetBuffer();
         capacity = vSize;
         AddFlatMetadata(/*sharedBuffers=*/false);
@@ -1227,7 +1235,7 @@ public:
     {
         this->dataTypeId = OMNI_STRING_VIEW;
         sharesStringBuffer_ = true;
-        valuesBuffer = std::make_shared<AlignedBuffer<StringView>>(vSize, AllocatorFor(pool_));
+        valuesBuffer = std::make_shared<AlignedBuffer<StringView>>(vSize, AllocatorFor(pool_), true);
         values = valuesBuffer->GetBuffer();
         capacity = vSize;
         AddFlatMetadata(/*sharedBuffers=*/false);
@@ -1257,14 +1265,34 @@ public:
     }
 
     /* *
+     * Reserves len contiguous bytes at the end of this vector's string buffer, growing it at most
+     * once, and returns the writable start. Callers copy non-inline payloads into the returned
+     * range and publish them with SetNoCopy; the bytes stay owned by this vector's arena. Used by
+     * batch materialization (e.g. broadcast StringView deserialization) to replace per-row
+     * SetValue appends and repeated GrowStringBuffer descriptor relocations with one allocation.
+     */
+    char *AllocateStringBytes(uint64_t len);
+
+    /* *
      * Stores the StringView at the given index without copying data into the string buffer.
      * The caller is responsible for ensuring the pointed-to data outlives this vector;
      * using the shared-buffer constructor guarantees this automatically.
      */
     void ALWAYS_INLINE SetNoCopy(int32_t index, StringView value)
     {
+        // A caller may point this descriptor at storage outside stringBuffer.
+        // Any earlier whole-vector ownership proof is no longer valid.
+        if (verifiedOwnedPayload_) {
+            verifiedOwnedPayload_ = false;
+        }
         values[index] = value;
     }
+
+    // Only a producer that has checked every non-null descriptor and copied all
+    // non-inline bytes into this vector's stringBuffer may set this flag.  The
+    // broadcast/shuffle batch JNI deserializer does both before publishing it.
+    void MarkVerifiedOwnedPayload() { verifiedOwnedPayload_ = true; }
+    bool HasVerifiedOwnedPayload() const { return verifiedOwnedPayload_; }
 
     /* *
      * Gets the value of the vector at the indicated index.
@@ -1288,33 +1316,20 @@ public:
 
     /* *
      * Appends `length` elements from `other` starting at `positionOffset` into this vector.
+     * Defined out-of-line below because Vector<DictionaryContainer<StringView>> inherits from
+     * Vector<StringView> and requires the complete class definition.
      */
-    void Append(BaseVector *other, int positionOffset, int length)
-    {
-        if (UNLIKELY(positionOffset + length > size)) {
-            std::string message("append vector out of range(needed size:%d, real size:%d).", positionOffset + length,
-                size);
-            throw OmniException("OPERATOR_RUNTIME_ERROR", message);
-        }
-        auto src = reinterpret_cast<Vector<StringView> *>(other);
-        for (int32_t i = 0; i < length; i++) {
-            int32_t srcIdx = i;
-            int32_t dstIdx = i + positionOffset;
-            if (src->IsNull(srcIdx)) {
-                SetNull(dstIdx);
-            } else {
-                SetValue(dstIdx, src->GetValue(srcIdx));
-            }
-        }
-    }
+    void Append(BaseVector *other, int positionOffset, int length);
 
     /* *
      * Copies the values at the indicated positions into a new vector.
      * Zero-copy materialization: the new vector shares this vector's string buffer
      * (refcounted) and only the 16-byte views are copied; non-inline views keep pointing
      * into the shared buffer, so no payload bytes move (same model as Slice / Velox
-     * acquireSharedStringBuffers). Trade-off: a sparse selection pins the whole source
-     * buffer until the output dies — compaction heuristic is future work (KT.1).
+     * acquireSharedStringBuffers).  For a sufficiently sparse selection from a large
+     * arena, retaining the entire source arena costs more than copying the selected
+     * non-inline payloads.  Compact that case into an independent arena; dense and
+     * small selections retain the zero-copy behaviour.
      */
     BaseVector *CopyPositions(const int *positions, int positionOffset, int length) override
     {
@@ -1322,8 +1337,34 @@ public:
             std::string message("positions is null or the input length is incorrect: %d.", length);
             throw OmniException("OPERATOR_RUNTIME_ERROR", message);
         }
-        auto vector = new Vector<StringView>(length, *this);
         auto startPositions = positions + positionOffset;
+        constexpr uint64_t kCompactMinimumArenaBytes = 256 * 1024;
+        constexpr uint64_t kCompactMaximumSelectionFraction = 4;
+
+        uint64_t selectedNonInlineBytes = 0;
+        const uint64_t sourceArenaBytes = stringBuffer == nullptr ? 0 : stringBuffer->Size();
+        const bool sparseByRows = length > 0 &&
+            static_cast<uint64_t>(length) <= static_cast<uint64_t>(size) / kCompactMaximumSelectionFraction;
+        if (sourceArenaBytes >= kCompactMinimumArenaBytes && sparseByRows) {
+            for (int32_t i = 0; i < length; ++i) {
+                const int32_t position = startPositions[i];
+                if (position == -1 || IsNull(position)) {
+                    continue;
+                }
+                const auto value = GetValue(position);
+                if (!value.isInline()) {
+                    selectedNonInlineBytes += value.size();
+                }
+            }
+        }
+
+        const bool compact = sourceArenaBytes >= kCompactMinimumArenaBytes && sparseByRows &&
+            selectedNonInlineBytes <= sourceArenaBytes / kCompactMaximumSelectionFraction &&
+            selectedNonInlineBytes <= static_cast<uint64_t>(std::numeric_limits<int32_t>::max());
+        const int32_t compactCapacity = compact
+            ? static_cast<int32_t>(std::max<uint64_t>(INITIAL_STRING_SIZE, selectedNonInlineBytes))
+            : INITIAL_STRING_SIZE;
+        auto vector = compact ? new Vector<StringView>(length, compactCapacity) : new Vector<StringView>(length, *this);
         for (int32_t i = 0; i < length; i++) {
             int position = startPositions[i];
             if (UNLIKELY(position == -1)) {
@@ -1333,7 +1374,11 @@ public:
             if (UNLIKELY(IsNull(position))) {
                 vector->SetNull(i);
             } else {
-                vector->SetNoCopy(i, GetValue(position));
+                if (compact) {
+                    vector->SetValue(i, GetValue(position));
+                } else {
+                    vector->SetNoCopy(i, GetValue(position));
+                }
             }
         }
         return vector;
@@ -1376,7 +1421,7 @@ public:
 
         auto oldValuesBuffer = valuesBuffer;
         auto oldValues = values;
-        valuesBuffer = std::make_shared<AlignedBuffer<StringView>>(newCapacity, AllocatorFor(pool_));
+        valuesBuffer = std::make_shared<AlignedBuffer<StringView>>(newCapacity, AllocatorFor(pool_), true);
         values = valuesBuffer->GetBuffer();
         if (oldValues != nullptr) {
             error_t res = memcpy_s(values, newCapacity * sizeof(StringView),
@@ -1405,6 +1450,13 @@ public:
         return pool_;
     }
 
+    // Dictionary outputs retain descriptor storage through valuesBuffer.  For
+    // non-inline StringViews they must retain the companion byte arena too.
+    std::shared_ptr<LargeStringBuffer> GetStringBuffer() const
+    {
+        return stringBuffer;
+    }
+
 protected:
     friend class unsafe::UnsafeVector;
     std::shared_ptr<AlignedBuffer<StringView>> valuesBuffer;
@@ -1412,6 +1464,7 @@ protected:
     int32_t capacity = 0;
     std::shared_ptr<LargeStringBuffer> stringBuffer;
     bool sharesStringBuffer_ = false;
+    bool verifiedOwnedPayload_ = false;
 
 private:
     static omniruntime::mem::Allocator *AllocatorFor(omniruntime::mem::OmniTaskMemoryPool *pool)
@@ -1461,22 +1514,9 @@ private:
     }
 
     /* Appends `len` bytes to the string buffer, growing it if necessary, and returns
-     * a stable pointer to the copied bytes. */
-    const char *AppendToStringBuffer(const char *data, size_t len)
-    {
-        uint64_t usedSize = stringBuffer->Size();
-        if (usedSize + len > stringBuffer->Capacity()) {
-            GrowStringBuffer(usedSize + len);
-            usedSize = stringBuffer->Size();
-        }
-        char *dest = stringBuffer->Data() + usedSize;
-        error_t res = memcpy_s(dest, stringBuffer->Capacity() - usedSize, data, len);
-        if (UNLIKELY(res != EOK)) {
-            throw OmniException("ERROR: Vector<StringView> string buffer memcpy_s failed", std::to_string(res));
-        }
-        stringBuffer->SetSize(usedSize + len);
-        return dest;
-    }
+     * a stable pointer to the copied bytes. Implemented in string_view_vector.cpp so all
+     * callers (operator, Gluten plugin) share one copy — header inlines went stale on partial rebuilds. */
+    const char *AppendToStringBuffer(const char *data, size_t len);
 
     /* Reallocates the string buffer to at least `neededBytes`, copies all existing string data,
      * and fixes up all non-inline StringView pointers in the values array. */
@@ -1492,15 +1532,19 @@ private:
             throw OmniException("ERROR: Vector<StringView> GrowStringBuffer memcpy_s failed", std::to_string(res));
         }
 
-        // Fix up all non-inline StringView pointers to point into the new buffer.
-        // Only fix up pointers that actually fall within the old buffer's used range —
-        // uninitialized entries may contain garbage pointers that must not be dereferenced.
+        // Fix up non-inline StringView pointers that fall within the old buffer's used range.
+        // Compare integer addresses, not unrelated pointers: a vector can have unassigned slots
+        // and StringView is a raw descriptor type, so pointer subtraction on such a slot is
+        // undefined even when the later range check would reject it.
         const char *newData = newBuffer->Data();
         const uint64_t oldUsedSize = stringBuffer->Size();
+        const uintptr_t oldBegin = reinterpret_cast<uintptr_t>(oldData);
+        const uintptr_t oldEnd = oldBegin + oldUsedSize;
         for (int32_t i = 0; i < size; i++) {
             if (!IsNull(i) && !values[i].isInline()) {
-                ptrdiff_t off = values[i].data() - oldData;
-                if (off >= 0 && static_cast<uint64_t>(off) < oldUsedSize) {
+                const uintptr_t valueAddress = reinterpret_cast<uintptr_t>(values[i].data());
+                if (valueAddress >= oldBegin && valueAddress < oldEnd) {
+                    const uint64_t off = valueAddress - oldBegin;
                     values[i] = StringView(newData + off, static_cast<int32_t>(values[i].size()));
                 }
             }
@@ -1513,6 +1557,53 @@ private:
 
     omniruntime::mem::OmniTaskMemoryPool *pool_ = nullptr;
 };
+
+inline void Vector<StringView>::Append(BaseVector *other, int positionOffset, int length)
+{
+    if (UNLIKELY(positionOffset + length > size)) {
+        std::string message("append vector out of range(needed size:%d, real size:%d).", positionOffset + length,
+            size);
+        throw OmniException("OPERATOR_RUNTIME_ERROR", message);
+    }
+    const Encoding otherEncoding = other->GetEncoding();
+    if (otherEncoding == OMNI_ENCODING_CONST) {
+        auto *src = static_cast<ConstVector<StringView> *>(other);
+        if (src->IsNull(0)) {
+            for (int32_t i = 0; i < length; i++) {
+                SetNull(i + positionOffset);
+            }
+        } else {
+            const StringView &value = src->GetConstValueRef();
+            for (int32_t i = 0; i < length; i++) {
+                SetValue(i + positionOffset, value);
+            }
+        }
+    } else if (otherEncoding == OMNI_DICTIONARY) {
+        auto *src = static_cast<Vector<DictionaryContainer<StringView>> *>(other);
+        for (int32_t i = 0; i < length; i++) {
+            int32_t dstIdx = i + positionOffset;
+            if (src->IsNull(i)) {
+                SetNull(dstIdx);
+            } else {
+                SetValue(dstIdx, src->GetValue(i));
+            }
+        }
+    } else if (otherEncoding == OMNI_FLAT) {
+        auto *src = static_cast<Vector<StringView> *>(other);
+        for (int32_t i = 0; i < length; i++) {
+            int32_t dstIdx = i + positionOffset;
+            if (src->IsNull(i)) {
+                SetNull(dstIdx);
+            } else {
+                SetValue(dstIdx, src->GetValueRef(i));
+            }
+        }
+    } else {
+        throw OmniException("OPERATOR_RUNTIME_ERROR",
+            "Unsupported encoding for Vector<StringView>::Append: " +
+                std::to_string(static_cast<int32_t>(otherEncoding)));
+    }
+}
 }
 
 #endif // OMNI_RUNTIME_VECTOR_H

@@ -21,6 +21,36 @@ void CastFunction::Apply(std::stack<BaseVector *> &args, const DataTypePtr &outp
     const_cast<CastFunction *>(this)->hooks_ = std::make_shared<CastHooks>(context->queryConfig());
     auto input = args.top();
     args.pop();
+    if (outputType->GetId() == OMNI_STRING_VIEW &&
+        (input->GetTypeId() == OMNI_VARCHAR || input->GetTypeId() == OMNI_CHAR)) {
+        std::unique_ptr<BaseVector> ownedInput(input);
+        auto out = std::make_unique<Vector<StringView>>(context->GetResultRowSize());
+        for (int32_t row = 0; row < context->GetResultRowSize(); ++row) {
+            const auto index = input->GetEncoding() == OMNI_ENCODING_CONST ? 0 : row;
+            if (input->IsNull(index)) {
+                out->SetNull(row);
+                continue;
+            }
+            std::string_view value;
+            switch (input->GetEncoding()) {
+                case OMNI_ENCODING_CONST:
+                    value = static_cast<ConstVector<std::string_view> *>(input)->GetConstValue();
+                    break;
+                case OMNI_FLAT:
+                    value = static_cast<Vector<LargeStringContainer<std::string_view>> *>(input)->GetValue(row);
+                    break;
+                case OMNI_DICTIONARY:
+                    value = static_cast<Vector<DictionaryContainer<std::string_view, LargeStringContainer>> *>(input)
+                                ->GetValue(row);
+                    break;
+                default:
+                    OMNI_THROW("Cast function Error", "Unsupported StringView producer input encoding");
+            }
+            out->SetValue(row, StringView(value)); // output owns inline and out-of-line bytes
+        }
+        result = out.release();
+        return;
+    }
     DispatchCast(input, result, context);
     // Clean up input argument if it's not being used as the result
     // (same type cast or string-to-binary sets result = inputArg)
@@ -1124,32 +1154,55 @@ void CastFunction::CastStringViewToOmniVarchar(BaseVector* input, BaseVector*& r
     auto size = context->GetResultRowSize();
     result = VectorHelper::CreateFlatVector(context->GetPool(), OMNI_VARCHAR, size);
     auto *out = static_cast<Vector<LargeStringContainer<std::string_view>> *>(result);
-    if (input->GetEncoding() == OMNI_ENCODING_CONST) {
-        if (input->IsNull(0)) {
-            result->SetNulls(0, true, size);
+
+    switch (input->GetEncoding()) {
+        case OMNI_ENCODING_CONST: {
+            if (input->IsNull(0)) {
+                for (int32_t row = 0; row < size; ++row) {
+                    out->SetNull(row);
+                }
+                return;
+            }
+            const StringView &sv = static_cast<ConstVector<StringView> *>(input)->GetConstValueRef();
+            std::string_view view(sv.data(), sv.size());
+            for (int32_t row = 0; row < size; ++row) {
+                out->SetValue(row, view); // SetValue deep-copies bytes into the varchar buffer
+            }
             return;
         }
-        StringView sv = static_cast<ConstVector<StringView> *>(input)->GetConstValue();
-        std::string_view view(sv.data(), sv.size());
-        for (int32_t row = 0; row < size; ++row) {
-            out->SetValue(row, view); // SetValue deep-copies bytes into the varchar buffer
+        case OMNI_FLAT: {
+            auto *src = static_cast<Vector<StringView> *>(input);
+            for (int32_t row = 0; row < size; ++row) {
+                if (input->IsNull(row)) {
+                    // Must use the VARCHAR vector's own SetNull (advances the offset buffer). BaseVector::SetNull
+                    // is non-virtual and only touches the null bitmap; calling it via a BaseVector* leaves
+                    // offsets[row+1] unset, so a null row (esp. the last) leaves offsets[size]=0 →
+                    // getRealValueBufCapacityInBytes()=0 → the proto serializer drops ALL values → broadcast
+                    // build-side StringView corruption.
+                    out->SetNull(row);
+                    continue;
+                }
+                const StringView &sv = src->GetValueRef(row);
+                std::string_view view(sv.data(), sv.size()); // safe for inline & non-inline; SetValue copies out
+                out->SetValue(row, view);
+            }
+            return;
         }
-        return;
-    }
-    auto *src = static_cast<Vector<StringView> *>(input);
-    for (int32_t row = 0; row < size; ++row) {
-        if (input->IsNull(row)) {
-            // Must use the VARCHAR vector's own SetNull (advances the offset buffer). BaseVector::SetNull
-            // is non-virtual and only touches the null bitmap; calling it via a BaseVector* leaves
-            // offsets[row+1] unset, so a null row (esp. the last) leaves offsets[size]=0 →
-            // getRealValueBufCapacityInBytes()=0 → the proto serializer drops ALL values → broadcast
-            // build-side StringView corruption.
-            out->SetNull(row);
-            continue;
+        case OMNI_DICTIONARY: {
+            auto *src = static_cast<Vector<DictionaryContainer<StringView>> *>(input);
+            for (int32_t row = 0; row < size; ++row) {
+                if (input->IsNull(row)) {
+                    out->SetNull(row);
+                    continue;
+                }
+                StringView sv = src->GetValue(row);
+                std::string_view view(sv.data(), sv.size()); // local SV stays alive through SetValue copy
+                out->SetValue(row, view);
+            }
+            return;
         }
-        StringView sv = src->GetValue(row);
-        std::string_view view(sv.data(), sv.size()); // safe for inline & non-inline; SetValue copies out
-        out->SetValue(row, view);
+        default:
+            OMNI_THROW("Cast function Error", "Unsupported encoding type for StringView to VARCHAR cast");
     }
 }
 
@@ -1226,7 +1279,7 @@ void CastFunction::CastDateToString(BaseVector* input, BaseVector*& result, Exec
     } else {
         for (int32_t row = 0; row < size; ++row) {
             if (input->IsNull(row)) {
-                result->SetNull(row);
+                resultVec->SetNull(row); // string output: typed SetNull advances offset
                 continue;
             }
             int32_t value = VectorHelper::GetValueFromVector<int32_t>(input, row);
@@ -1287,7 +1340,7 @@ void CastFunction::CastDecimal64ToString(BaseVector* input, BaseVector*& result,
     } else {
         for (int32_t row = 0; row < size; ++row) {
             if (input->IsNull(row)) {
-                result->SetNull(row);
+                resultVec->SetNull(row); // string output: typed SetNull advances offset
                 continue;
             }
             auto value = VectorHelper::GetValueFromVector<int64_t>(input, row);
@@ -1313,7 +1366,7 @@ void CastFunction::CastDecimal128ToString(BaseVector* input, BaseVector*& result
     } else {
         for (int32_t row = 0; row < size; ++row) {
             if (input->IsNull(row)) {
-                result->SetNull(row);
+                resultVec->SetNull(row); // string output: typed SetNull advances offset
                 continue;
             }
             auto value = VectorHelper::GetValueFromVector<Decimal128>(input, row);
@@ -2132,7 +2185,7 @@ void CastFunction::CastIntegerToBinary(BaseVector* input, BaseVector*& result, E
 
     for (int32_t row = 0; row < size; ++row) {
         if (input->IsNull(row)) {
-            result->SetNull(row);
+            out->SetNull(row); // VARBINARY output: typed SetNull advances offset (see CastStringViewToOmniVarchar)
             continue;
         }
         setRow(row, VectorHelper::GetValueFromVector<TInput>(input, row));

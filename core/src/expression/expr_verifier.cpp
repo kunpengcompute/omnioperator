@@ -19,6 +19,69 @@ bool IsRe2SupportedRegexpPattern(const std::string &pattern)
     re2::RE2 re(pattern, re2::RE2::Quiet);
     return re.ok();
 }
+
+// When a vector function is registered for OMNI_STRING_VIEW, disable codegen so
+// preferVectorizationExpression=true routes to ExprEval (not LLVM).
+void DisableCodegenForRegisteredStringView(bool hasVectorFunction, DataTypeId typeId, bool &isSupportCodegen)
+{
+    if (hasVectorFunction && typeId == OMNI_STRING_VIEW) {
+        isSupportCodegen = false;
+    }
+}
+
+// BinaryExpr instances may be created while a plan is parsed, before the vector registry is
+// initialized. Keep resolution here, alongside the existing IfExpr resolution below, so the
+// verifier selects the native ExprEval comparison implementation rather than treating an
+// otherwise registered StringView comparison as a Codegen candidate.
+std::string GetBinaryVectorFunctionName(omniruntime::expressions::Operator op)
+{
+    using omniruntime::expressions::Operator;
+    switch (op) {
+        case Operator::EQ:
+            return "equal";
+        case Operator::NEQ:
+            return "notEqual";
+        case Operator::LT:
+            return "lessThan";
+        case Operator::LTE:
+            return "lessThanEqual";
+        case Operator::GT:
+            return "greaterThan";
+        case Operator::GTE:
+            return "greaterThanEqual";
+        case Operator::AND:
+            return "and";
+        case Operator::OR:
+            return "or";
+        case Operator::ADD:
+            return "add";
+        case Operator::SUB:
+            return "subtract";
+        case Operator::MUL:
+            return "multiply";
+        case Operator::DIV:
+            return "divide";
+        case Operator::MOD:
+            return "modulus";
+        default:
+            return "Invalid";
+    }
+}
+
+void ResolveBinaryVectorFunction(const omniruntime::expressions::BinaryExpr &binaryExpr)
+{
+    if (binaryExpr.vectorFunction != nullptr) {
+        return;
+    }
+    const std::vector<DataTypeId> args = {
+        binaryExpr.left->GetReturnTypeId(), binaryExpr.right->GetReturnTypeId() };
+    const auto signature = std::make_shared<omniruntime::codegen::FunctionSignature>(
+        GetBinaryVectorFunctionName(binaryExpr.op), args, binaryExpr.GetReturnTypeId());
+    const auto resolved = VectorFunction::Find(signature);
+    if (resolved != nullptr) {
+        const_cast<omniruntime::expressions::BinaryExpr &>(binaryExpr).vectorFunction = resolved;
+    }
+}
 } // namespace
 
 namespace omniruntime {
@@ -64,7 +127,6 @@ void ExprVerifier::Visit(const LiteralExpr &literalExpr)
         case OMNI_MAP:
             break;
         case OMNI_STRING_VIEW:
-            this->isSupportCodegen_ = false;
             break;
         default:
             this->isSupportCodegen_ = false;
@@ -92,13 +154,11 @@ void ExprVerifier::Visit(const FieldExpr &fieldExpr)
         case OMNI_VARBINARY:
         case OMNI_FLOAT:
         case OMNI_DECIMAL128:
+        case OMNI_STRING_VIEW:
             break;
         case OMNI_ROW:
         case OMNI_ARRAY:
         case OMNI_MAP:
-            this->isSupportCodegen_ = false;
-            break;
-        case OMNI_STRING_VIEW:
             this->isSupportCodegen_ = false;
             break;
         default:
@@ -128,6 +188,7 @@ void ExprVerifier::Visit(const UnaryExpr &unaryExpr)
 
 void ExprVerifier::Visit(const BinaryExpr &binaryExpr)
 {
+    ResolveBinaryVectorFunction(binaryExpr);
     if (binaryExpr.vectorFunction == nullptr) {
         this->isSupportVectorization_ = false;
     }
@@ -161,6 +222,19 @@ void ExprVerifier::Visit(const BinaryExpr &binaryExpr)
         binaryExpr.left->GetReturnTypeId() == OMNI_INT || binaryExpr.left->GetReturnTypeId() == OMNI_LONG || binaryExpr.
         left->GetReturnTypeId() == OMNI_DATE32 || binaryExpr.left->GetReturnTypeId() == OMNI_DOUBLE || binaryExpr.left->
         GetReturnTypeId() == OMNI_FLOAT) {
+        return;
+    } else if (binaryExpr.left->GetReturnTypeId() == OMNI_STRING_VIEW ||
+        binaryExpr.right->GetReturnTypeId() == OMNI_STRING_VIEW) {
+        // StringView never supports LLVM JIT codegen, including EQ/NEQ: the JIT path has a
+        // documented crash history for StringView, so it must stay off unconditionally.
+        // Must check BOTH sides: AreInvalidDataTypes() above treats VARCHAR vs STRING_VIEW as
+        // compatible (both satisfy IsStringType()), so a mismatched pair -- e.g. one side
+        // STRING_VIEW because it survived a broadcastKey-enabled join, the other plain VARCHAR
+        // from an unrelated fresh scan -- reaches here. Checking only `left` let such a pair
+        // fall through to the VARCHAR-codegen branch below, which builds a StringEqual/StringCmp
+        // call assuming a uniform VARCHAR layout on both operands: a deterministic SIGSEGV inside
+        // ExpressionCodeGen::StringEqual once the StringView-typed side's Value doesn't match.
+        this->isSupportCodegen_ = false;
         return;
     } else if (TypeUtil::IsStringType(binaryExpr.left->GetReturnTypeId()) || binaryExpr.left->GetReturnTypeId() ==
         OMNI_TIMESTAMP) {
@@ -199,6 +273,7 @@ void ExprVerifier::Visit(const InExpr &inExpr)
         case OMNI_DOUBLE:
         case OMNI_CHAR:
         case OMNI_VARCHAR:
+        case OMNI_STRING_VIEW:
         case OMNI_DECIMAL64:
         case OMNI_DECIMAL128:
         case OMNI_ROW:
@@ -213,7 +288,13 @@ void ExprVerifier::Visit(const InExpr &inExpr)
         return;
     }
     for (size_t i = 1; i < inExpr.arguments.size(); i++) {
-        if (AreInvalidDataTypes(toCompare->GetReturnTypeId(), inExpr.arguments[i]->GetReturnTypeId())) {
+        // AreInvalidDataTypes() treats VARCHAR vs STRING_VIEW as compatible (both satisfy
+        // IsStringType()), so it alone would not catch a mismatched element here even though
+        // `toCompare`'s switch above already excludes STRING_VIEW itself. Same defect family as
+        // the BinaryExpr STRING_VIEW check above (see its comment): a mismatched pair silently
+        // enables codegen for an IN-list helper built assuming a uniform VARCHAR layout.
+        if (inExpr.arguments[i]->GetReturnTypeId() == OMNI_STRING_VIEW ||
+            AreInvalidDataTypes(toCompare->GetReturnTypeId(), inExpr.arguments[i]->GetReturnTypeId())) {
             this->isSupportCodegen_ = false;
             return;
         }
@@ -222,6 +303,8 @@ void ExprVerifier::Visit(const InExpr &inExpr)
             return;
         }
     }
+    DisableCodegenForRegisteredStringView(inExpr.vectorFunction != nullptr, toCompare->GetReturnTypeId(),
+        this->isSupportCodegen_);
 }
 
 void ExprVerifier::Visit(const BetweenExpr &betweenExpr)
@@ -252,6 +335,21 @@ void ExprVerifier::Visit(const BetweenExpr &betweenExpr)
 
 void ExprVerifier::Visit(const IfExpr &ifExpr)
 {
+    // Expressions can be parsed before the vector registry is initialized.  Do the same lazy
+    // resolution as FuncExpr so a CaseWhen serialized as IF can still select the type-26 native
+    // overload during verification instead of being incorrectly sent to Codegen.
+    if (ifExpr.vectorFunction == nullptr) {
+        std::vector<DataTypeId> args;
+        args.reserve(ifExpr.arguments.size());
+        for (auto *arg : ifExpr.arguments) {
+            args.push_back(arg->GetReturnTypeId());
+        }
+        auto signature = std::make_shared<FunctionSignature>("if", args, ifExpr.GetReturnTypeId());
+        auto resolved = VectorFunction::Find(signature);
+        if (resolved != nullptr) {
+            const_cast<IfExpr &>(ifExpr).vectorFunction = resolved;
+        }
+    }
     if (ifExpr.vectorFunction == nullptr) {
         this->isSupportVectorization_ = false;
     }
@@ -356,6 +454,11 @@ void ExprVerifier::Visit(const FuncExpr &funcExpr)
             funcExpr.funcName == "zip_with" || funcExpr.funcName == "forall" || funcExpr.funcName == "exists" ||
             funcExpr.funcName == "transform_keys" || funcExpr.funcName == "transform_values")) {
         this->isSupportCodegen_ = false;
+        return;
+    }
+    DisableCodegenForRegisteredStringView(funcExpr.vectorFunction != nullptr, funcExpr.GetReturnTypeId(),
+        this->isSupportCodegen_);
+    if (funcExpr.GetReturnTypeId() == OMNI_STRING_VIEW && funcExpr.vectorFunction != nullptr) {
         return;
     }
     auto signature = std::make_shared<FunctionSignature>(funcExpr.funcName, params, funcExpr.GetReturnTypeId());

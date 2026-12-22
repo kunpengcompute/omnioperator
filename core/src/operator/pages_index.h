@@ -137,25 +137,29 @@ public:
 private:
     omniruntime::mem::OmniTaskMemoryPool *ownerPool_{nullptr};
     void ColumnarSort(const int32_t *sortCols, const int32_t *sortAscendings, const int32_t *sortNullFirsts,
-        int32_t sortColCount, int64_t *values, std::vector<uint32_t> &varcharLength, int32_t from, int32_t to,
-        int32_t currentCol);
+        int32_t sortColCount, int64_t *values, StringView *values128, std::vector<uint32_t> &varcharLength,
+        int32_t from, int32_t to, int32_t currentCol);
 
     template <typename RawType>
     void ColumnarSort(const int32_t *sortCols, const int32_t *sortAscendings, const int32_t *sortNullFirsts,
-        int32_t sortColCount, int64_t *values, std::vector<uint32_t> &varcharLength, int32_t from, int32_t to,
-        int32_t currentCol);
+        int32_t sortColCount, int64_t *values, StringView *values128, std::vector<uint32_t> &varcharLength,
+        int32_t from, int32_t to, int32_t currentCol);
+
+    void StringViewColumnarSort(const int32_t *sortCols, const int32_t *sortAscendings, const int32_t *sortNullFirsts,
+        int32_t sortColCount, int64_t *values, StringView *values128, std::vector<uint32_t> &varcharLength, int32_t from,
+        int32_t to, int32_t currentCol);
 
     void VarcharColumnarSort(const int32_t *sortCols, const int32_t *sortAscendings, const int32_t *sortNullFirsts,
-        int32_t sortColCount, int64_t *values, std::vector<uint32_t> &varcharLength, int32_t from, int32_t to,
-        int32_t currentCol);
+        int32_t sortColCount, int64_t *values, StringView *values128, std::vector<uint32_t> &varcharLength, int32_t from,
+        int32_t to, int32_t currentCol);
 
     void ArrayColumnarSort(const int32_t *sortCols, const int32_t *sortAscendings, const int32_t *sortNullFirsts,
-        int32_t sortColCount, int64_t *values, std::vector<uint32_t> &varcharLength, int32_t from, int32_t to,
-        int32_t currentCol);
+        int32_t sortColCount, int64_t *values, StringView *values128, std::vector<uint32_t> &varcharLength, int32_t from,
+        int32_t to, int32_t currentCol);
 
     void StructColumnarSort(const int32_t *sortCols, const int32_t *sortAscendings, const int32_t *sortNullFirsts,
-        int32_t sortColCount, int64_t *values, std::vector<uint32_t> &varcharLength, int32_t from, int32_t to,
-        int32_t currentCol);
+        int32_t sortColCount, int64_t *values, StringView *values128, std::vector<uint32_t> &varcharLength, int32_t from,
+        int32_t to, int32_t currentCol);
 
     template <DataTypeId typeId> void PartitionNonNull()
     {
@@ -230,6 +234,8 @@ private:
 
     std::vector<bool> hasDictionaries;
     std::vector<bool> hasNulls;
+    // OMNI_STRING_VIEW columns whose pages are all StringView containers; set by Prepare().
+    std::vector<bool> nativeStringViewColumns;
     std::vector<uint8_t> radixComboRow;
     std::vector<omniruntime::vec::VectorBatch *> inputVecBatches;
 

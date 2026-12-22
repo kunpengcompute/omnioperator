@@ -636,6 +636,10 @@ BaseVector *VectorHelper::CreateDictionaryVector(int *values, int valueSize, Bas
         case type::OMNI_BOOLEAN: {
             return CreateDictionary(values, valueSize, reinterpret_cast<Vector<bool> *>(vector), valueAsNullifyIndices, pool);
         }
+        case type::OMNI_STRING_VIEW: {
+            return CreateDictionary(values, valueSize, reinterpret_cast<Vector<StringView> *>(vector),
+                valueAsNullifyIndices);
+        }
         case type::OMNI_VARBINARY:
         case type::OMNI_VARCHAR:
         case type::OMNI_CHAR: {
@@ -688,6 +692,10 @@ void *VectorHelper::UnsafeGetValuesDictionary(BaseVector *vector)
         case type::OMNI_BOOLEAN: {
             return reinterpret_cast<void *>(unsafe::UnsafeDictionaryVector::GetIds(
                 reinterpret_cast<Vector<DictionaryContainer<bool>> *>(vector)));
+        }
+        case type::OMNI_STRING_VIEW: {
+            return reinterpret_cast<void *>(unsafe::UnsafeDictionaryVector::GetIds(
+                reinterpret_cast<Vector<DictionaryContainer<StringView>> *>(vector)));
         }
         case type::OMNI_VARBINARY:
         case type::OMNI_VARCHAR:
@@ -755,6 +763,12 @@ BaseVector *VectorHelper::CastConstVectorToVector(BaseVector *vector)
         case type::OMNI_BOOLEAN: {
             auto *col = new Vector<bool>(1);
             col->SetValue(0, reinterpret_cast<ConstVector<bool> *>(vector)->GetConstValue());
+            delete vector;
+            return col;
+        }
+        case type::OMNI_STRING_VIEW: {
+            auto *col = new Vector<StringView>(1);
+            col->SetValue(0, reinterpret_cast<ConstVector<StringView> *>(vector)->GetConstValueRef());
             delete vector;
             return col;
         }
@@ -905,6 +919,10 @@ BaseVector *VectorHelper::SliceDictionaryVector(BaseVector *vector, int position
         case type::OMNI_BOOLEAN: {
             return reinterpret_cast<Vector<DictionaryContainer<bool>> *>(vector)->Slice(positionOffset, length);
         }
+        case type::OMNI_STRING_VIEW: {
+            return reinterpret_cast<Vector<DictionaryContainer<StringView>> *>(vector)->Slice(positionOffset,
+                length);
+        }
         case type::OMNI_VARBINARY:
         case type::OMNI_VARCHAR:
         case type::OMNI_CHAR: {
@@ -960,6 +978,10 @@ BaseVector *VectorHelper::SliceConstVector(BaseVector *vector, int length)
         case type::OMNI_BOOLEAN:
             result = new ConstVector<bool>(
                 reinterpret_cast<ConstVector<bool> *>(vector)->GetConstValue(), dataTypeId, length, pool);
+            break;
+        case type::OMNI_STRING_VIEW:
+            result = new ConstVector<StringView>(
+                reinterpret_cast<ConstVector<StringView> *>(vector)->GetConstValueRef(), dataTypeId, length);
             break;
         case type::OMNI_VARBINARY:
         case type::OMNI_VARCHAR:
@@ -1099,6 +1121,10 @@ BaseVector *VectorHelper::CopyPositionsDictionaryVector(BaseVector *vector, int 
             return reinterpret_cast<Vector<DictionaryContainer<bool>> *>(vector)->CopyPositions(positions, offset,
                 length);
         }
+        case type::OMNI_STRING_VIEW: {
+            return reinterpret_cast<Vector<DictionaryContainer<StringView>> *>(vector)->CopyPositions(positions,
+                offset, length);
+        }
         case type::OMNI_VARBINARY:
         case type::OMNI_VARCHAR:
         case type::OMNI_CHAR: {
@@ -1167,6 +1193,53 @@ DataTypePtr DataTypeForPoolCopy(BaseVector *src)
     }
 }
 
+// Arena bytes a copy of the flat StringView or VARCHAR vector `src` needs: StringView keeps
+// values of at most kInlineSize bytes in the descriptor, VARCHAR keeps every byte in the arena.
+int64_t FlatStringCopyBytes(BaseVector *src, DataTypeId typeId)
+{
+    int64_t bytes = 0;
+    const int32_t size = src->GetSize();
+    if (typeId == type::OMNI_STRING_VIEW) {
+        auto *values = static_cast<Vector<StringView> *>(src);
+        for (int32_t row = 0; row < size; ++row) {
+            if (!values->IsNull(row)) {
+                const StringView value = values->GetValue(row);
+                if (!value.isInline()) {
+                    bytes += static_cast<int64_t>(value.size());
+                }
+            }
+        }
+    } else {
+        auto *values = static_cast<Vector<LargeStringContainer<std::string_view>> *>(src);
+        for (int32_t row = 0; row < size; ++row) {
+            if (!values->IsNull(row)) {
+                bytes += static_cast<int64_t>(values->GetValue(row).size());
+            }
+        }
+    }
+    return bytes;
+}
+
+// Flat StringView or VARCHAR vector of `size` rows whose byte arena holds `bytes`.
+BaseVector *CreateStringCopyTarget(DataTypeId typeId, int32_t size, int64_t bytes,
+    omniruntime::mem::OmniTaskMemoryPool *pool)
+{
+    constexpr int64_t kMinArenaBytes = 16;
+    const auto capacity = static_cast<int32_t>(std::min<int64_t>(std::max(bytes, kMinArenaBytes),
+        std::numeric_limits<int32_t>::max()));
+    if (typeId == type::OMNI_STRING_VIEW) {
+        return new Vector<StringView>(size, pool, capacity);
+    }
+    return new Vector<LargeStringContainer<std::string_view>>(size, pool, capacity, typeId);
+}
+
+// Copy target for a flat StringView or VARCHAR vector, its byte arena sized to the copied bytes.
+BaseVector *CreateExactStringCopyTarget(BaseVector *src, DataTypeId typeId, int32_t size,
+    omniruntime::mem::OmniTaskMemoryPool *pool)
+{
+    return CreateStringCopyTarget(typeId, size, FlatStringCopyBytes(src, typeId), pool);
+}
+
 BaseVector *CopyVectorToPool(BaseVector *src, omniruntime::mem::OmniTaskMemoryPool *pool)
 {
     const int32_t size = src->GetSize();
@@ -1202,6 +1275,15 @@ BaseVector *CopyVectorToPool(BaseVector *src, omniruntime::mem::OmniTaskMemoryPo
     if (typeId == type::OMNI_ARRAY || typeId == type::OMNI_MAP || typeId == type::OMNI_ROW) {
         auto dataType = DataTypeForPoolCopy(src);
         copy.reset(VectorHelper::CreateComplexVector(pool, dataType.get(), size));
+    } else if (src->GetEncoding() == OMNI_FLAT &&
+        (typeId == type::OMNI_STRING_VIEW || typeId == type::OMNI_VARCHAR)) {
+        // Size the byte arena to the copied bytes. The default 32 KB arena per string column
+        // turned a broadcast relation of ~58K rows in ~54K one-row batches (TPC-DS q24b, SF1000)
+        // into ~10.7 GB in the broadcast hash table cache, where the source used 16 bytes per column.
+        copy.reset(CreateExactStringCopyTarget(src, typeId, size, pool));
+        if (src->GetDataType() != nullptr) {
+            VectorHelper::SetVectorDataType(copy.get(), src->GetDataType().get());
+        }
     } else {
         copy.reset(VectorHelper::CreateFlatVector(pool, typeId, size));
         if (src->GetDataType() != nullptr) {
@@ -1219,6 +1301,89 @@ BaseVector *CopyVectorToPool(BaseVector *src, omniruntime::mem::OmniTaskMemoryPo
     return copy.release();
 }
 } // namespace
+
+std::unique_ptr<VectorBatch> VectorHelper::CopyVectorBatchesToPool(
+    const std::vector<VectorBatch *> &srcs, omniruntime::mem::OmniTaskMemoryPool *pool)
+{
+    if (srcs.empty()) {
+        return nullptr;
+    }
+    const int32_t vectorCount = srcs[0]->GetVectorCount();
+    int64_t totalRows = 0;
+    for (auto *src : srcs) {
+        if (src->GetVectorCount() != vectorCount) {
+            return nullptr;
+        }
+        totalRows += src->GetRowCount();
+    }
+    if (totalRows > std::numeric_limits<int32_t>::max()) {
+        return nullptr;
+    }
+    std::vector<DataTypeId> typeIds(static_cast<size_t>(vectorCount));
+    for (int32_t column = 0; column < vectorCount; ++column) {
+        BaseVector *first = srcs[0]->Get(column);
+        if (first == nullptr) {
+            return nullptr;
+        }
+        const DataTypeId typeId = first->GetTypeId();
+        if (typeId == type::OMNI_CONTAINER || typeId == type::OMNI_ARRAY || typeId == type::OMNI_MAP ||
+            typeId == type::OMNI_ROW) {
+            return nullptr;
+        }
+        for (auto *src : srcs) {
+            if (src->Get(column) == nullptr || src->Get(column)->GetTypeId() != typeId) {
+                return nullptr;
+            }
+        }
+        typeIds[static_cast<size_t>(column)] = typeId;
+    }
+
+    const auto rows = static_cast<int32_t>(totalRows);
+    auto copy = std::make_unique<VectorBatch>(static_cast<size_t>(rows));
+    copy->ResizeVectorCount(vectorCount);
+    try {
+    for (int32_t column = 0; column < vectorCount; ++column) {
+        const DataTypeId typeId = typeIds[static_cast<size_t>(column)];
+        BaseVector *first = srcs[0]->Get(column);
+        bool allFlat = true;
+        for (auto *src : srcs) {
+            allFlat = allFlat && src->Get(column)->GetEncoding() == OMNI_FLAT;
+        }
+        std::unique_ptr<BaseVector> target;
+        if (allFlat && (typeId == type::OMNI_STRING_VIEW || typeId == type::OMNI_VARCHAR)) {
+            int64_t bytes = 0;
+            for (auto *src : srcs) {
+                bytes += FlatStringCopyBytes(src->Get(column), typeId);
+            }
+            target.reset(CreateStringCopyTarget(typeId, rows, bytes, pool));
+        } else {
+            target.reset(VectorHelper::CreateFlatVector(pool, typeId, rows));
+        }
+        if (first->GetDataType() != nullptr) {
+            VectorHelper::SetVectorDataType(target.get(), first->GetDataType().get());
+        }
+        int32_t offset = 0;
+        for (auto *src : srcs) {
+            BaseVector *vector = src->Get(column);
+            const int32_t size = src->GetRowCount();
+            for (int32_t row = 0; row < size; ++row) {
+                if (vector->IsNull(row)) {
+                    VectorHelper::SetNull(target.get(), offset + row);
+                } else {
+                    VectorHelper::CopyValue(vector, row, target.get(), offset + row);
+                }
+            }
+            offset += size;
+        }
+        copy->SetVector(column, target.release());
+    }
+    } catch (...) {
+        // Columns not yet set are null; free the copied ones (e.g. on a refused reservation).
+        VectorHelper::FreeVecBatch(copy.release());
+        throw;
+    }
+    return copy;
+}
 
 std::unique_ptr<VectorBatch> VectorHelper::CopyVectorBatchToPool(
     VectorBatch *src, omniruntime::mem::OmniTaskMemoryPool *pool)
@@ -1395,6 +1560,10 @@ void *VectorHelper::UnsafeGetDictionary(BaseVector *vector)
             return reinterpret_cast<void *>(unsafe::UnsafeDictionaryVector::GetDictionary(
                 static_cast<Vector<DictionaryContainer<bool>> *>(vector)));
         }
+        case type::OMNI_STRING_VIEW: {
+            return reinterpret_cast<void *>(unsafe::UnsafeDictionaryVector::GetDictionary(
+                static_cast<Vector<DictionaryContainer<StringView>> *>(vector)));
+        }
         case type::OMNI_VARBINARY:
         case type::OMNI_VARCHAR:
         case type::OMNI_CHAR: {
@@ -1447,6 +1616,10 @@ void VectorHelper::AppendVector(BaseVector *destVector, int32_t offset, BaseVect
         }
         case type::OMNI_BOOLEAN: {
             reinterpret_cast<Vector<bool> *>(destVector)->Append(srcVector, offset, length);
+            break;
+        }
+        case type::OMNI_STRING_VIEW: {
+            reinterpret_cast<Vector<StringView> *>(destVector)->Append(srcVector, offset, length);
             break;
         }
         case type::OMNI_VARBINARY:
@@ -1519,6 +1692,11 @@ void VectorHelper::ExpandElementVector(BaseVector *elementVec, type::DataTypeId 
         }
         case type::OMNI_BOOLEAN: {
             auto *vec = dynamic_cast<Vector<bool> *>(elementVec);
+            vec->Expand(newSize);
+            break;
+        }
+        case type::OMNI_STRING_VIEW: {
+            auto *vec = dynamic_cast<Vector<StringView> *>(elementVec);
             vec->Expand(newSize);
             break;
         }
@@ -1666,6 +1844,9 @@ BaseVector *VectorHelper::DecodeDictionaryVector(BaseVector *vector,
         case type::OMNI_BOOLEAN: {
             return DecodeFlatDictionaryVector<bool>(vector, pool);
         }
+        case type::OMNI_STRING_VIEW: {
+            return DecodeFlatDictionaryVector<StringView>(vector);
+        }
         case type::OMNI_VARBINARY:
         case type::OMNI_VARCHAR:
         case type::OMNI_CHAR: {
@@ -1723,6 +1904,31 @@ BaseVector *VectorHelper::DecodeVarcharConstVector(
     return flatVector;
 }
 
+BaseVector *VectorHelper::DecodeStringViewConstVector(
+    BaseVector *vector, omniruntime::mem::OmniTaskMemoryPool *pool)
+{
+    const int32_t size = vector->GetSize();
+    auto *flatVector = new Vector<StringView>(size, pool);
+    if (size <= 0) {
+        return flatVector;
+    }
+    auto *constVector = static_cast<ConstVector<StringView> *>(vector);
+    // A constant vector's nulls buffer holds a single bit, so it is probed at index 0.
+    if (constVector->IsNull(0)) {
+        for (int32_t i = 0; i < size; ++i) {
+            flatVector->SetNull(i);
+        }
+        return flatVector;
+    }
+    // SetValue deep-copies a non-inline payload into this vector's own string buffer, so the
+    // result does not reference the source constant's storage.
+    const StringView &value = constVector->GetConstValueRef();
+    for (int32_t i = 0; i < size; ++i) {
+        flatVector->SetValue(i, value);
+    }
+    return flatVector;
+}
+
 BaseVector *VectorHelper::DecodeConstVector(
     BaseVector *vector, omniruntime::mem::OmniTaskMemoryPool *pool)
 {
@@ -1752,6 +1958,8 @@ BaseVector *VectorHelper::DecodeConstVector(
         case type::OMNI_VARCHAR:
         case type::OMNI_CHAR:
             return DecodeVarcharConstVector(vector, pool);
+        case type::OMNI_STRING_VIEW:
+            return DecodeStringViewConstVector(vector, pool);
         default: {
             std::string message("No such data type " + std::to_string(dataTypeId));
             throw omniruntime::exception::OmniException("UNSUPPORTED_ERROR", message);
@@ -1885,6 +2093,9 @@ DataTypePtr VectorHelper::GetDataType(BaseVector *srcVector)
         }
         case type::OMNI_CHAR: {
             return CharType();
+        }
+        case type::OMNI_STRING_VIEW: {
+            return StringViewType();
         }
         case type::OMNI_CONTAINER: {
             return ContainerType();
@@ -2090,6 +2301,15 @@ void VectorHelper::CreateNullRowVector(int32_t rowSize, const DataTypePtr& dataT
 }
 
 std::string_view VectorHelper::GetStringValueFromVector(BaseVector *vec, int32_t row) {
+    // Every branch below casts to the VARCHAR family (ConstVector<std::string_view> /
+    // LargeStringContainer). A StringView column has a different physical layout -- 16-byte
+    // descriptors with no shared offset buffer -- so reaching here with one silently mis-reads
+    // memory rather than failing. Reject it so the caller is forced to use a StringView accessor.
+    if (vec->GetTypeId() == OMNI_STRING_VIEW) {
+        OMNI_THROW("OMNI RUNTIME ERROR",
+            "GetStringValueFromVector does not support STRING_VIEW; read the vector through the "
+            "StringView accessors instead");
+    }
     Encoding encoding = vec->GetEncoding();
 
     if (encoding == OMNI_ENCODING_CONST) {

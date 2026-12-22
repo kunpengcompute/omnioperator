@@ -3,6 +3,7 @@
  * @Description: window group limit operator implementations
  */
 
+#include <unordered_set>
 #include "window_group_limit.h"
 #include "operator/util/operator_util.h"
 #include "type/data_type.h"
@@ -16,6 +17,20 @@ using namespace omniruntime::vec;
 
 namespace omniruntime {
 namespace op {
+// Byte-wise StringView comparison with the same ordering as the VARCHAR path (memcmp over the common
+// prefix, then shorter first).
+static ALWAYS_INLINE int32_t CompareStringViewValues(const StringView &left, const StringView &right)
+{
+    const auto leftLength = static_cast<int64_t>(left.size());
+    const auto rightLength = static_cast<int64_t>(right.size());
+    const auto common = static_cast<size_t>(std::min(leftLength, rightLength));
+    int32_t result = common == 0 ? 0 : memcmp(left.data(), right.data(), common);
+    if (result != 0) {
+        return result;
+    }
+    return leftLength > rightLength ? 1 : leftLength < rightLength ? -1 : 0;
+}
+
 template <type::DataTypeId typeId>
 void *GetPartitionValueFromFlat(BaseVector *inputVec, int32_t inputPos, int32_t &length)
 {
@@ -27,6 +42,11 @@ void *GetPartitionValueFromFlat(BaseVector *inputVec, int32_t inputPos, int32_t 
         auto value = static_cast<VarcharVector *>(inputVec)->GetValue(inputPos);
         length = value.length();
         return const_cast<char *>(value.data());
+    } else if constexpr (typeId == OMNI_STRING_VIEW) {
+        // Point at the descriptor slot itself (input batches are retained), so an inline payload stays
+        // valid; CompareValueOptimizeFromFlat reads it back as a StringView.
+        length = 0;
+        return const_cast<StringView *>(&static_cast<Vector<StringView> *>(inputVec)->GetValueRef(inputPos));
     } else {
         length = 0;
         using RawDataType = typename NativeAndVectorType<typeId>::type;
@@ -59,6 +79,10 @@ bool EqualPartitionValueTemplate(BaseVector *leftVec, int32_t leftPos, BaseVecto
         } else {
             return memcmp(leftValue.data(), rightValue.data(), leftLength) == 0;
         }
+    } else if constexpr (typeId == OMNI_STRING_VIEW) {
+        const auto &leftValue = static_cast<Vector<StringView> *>(leftVec)->GetValueRef(leftPos);
+        const auto &rightValue = static_cast<Vector<StringView> *>(rightVec)->GetValueRef(rightPos);
+        return CompareStringViewValues(leftValue, rightValue) == 0;
     } else {
         using RawDataType = typename NativeAndVectorType<typeId>::type;
         RawDataType leftValue;
@@ -212,6 +236,10 @@ static int32_t CompareValueOptimizeFromFlat(void *valuePtr, int32_t length, Base
             return result;
         }
         return leftLength - rightLength;
+    } else if constexpr (typeId == OMNI_STRING_VIEW) {
+        const auto &leftValue = *static_cast<const StringView *>(valuePtr);
+        const auto &rightValue = static_cast<Vector<StringView> *>(rightVec)->GetValueRef(rightPos);
+        return CompareStringViewValues(leftValue, rightValue);
     } else {
         using RawDataType = typename NativeAndVectorType<typeId>::type;
         auto leftValue = *static_cast<RawDataType *>(valuePtr);
@@ -234,6 +262,10 @@ static int32_t CompareValueFromFlat(BaseVector *leftVec, int32_t leftPos, BaseVe
         }
 
         return leftLength - rightLength;
+    } else if constexpr (typeId == OMNI_STRING_VIEW) {
+        const auto &leftValue = static_cast<Vector<StringView> *>(leftVec)->GetValueRef(leftPos);
+        const auto &rightValue = static_cast<Vector<StringView> *>(rightVec)->GetValueRef(rightPos);
+        return CompareStringViewValues(leftValue, rightValue);
     } else {
         using RawDataType = typename NativeAndVectorType<typeId>::type;
         auto leftValue = static_cast<Vector<RawDataType> *>(leftVec)->GetValue(leftPos);
@@ -291,7 +323,7 @@ static std::vector<GetValueFunc> getValueFromFlatFuncs = {
     nullptr,                                    // OMNI_TIMESTAMP_WITH_TIME_ZONE = 23
     nullptr,                                    // OMNI_TIMESTAMP_WITH_LOCAL_TIME_ZONE = 24
     nullptr,                                    // OMNI_MULTISET = 25
-    nullptr,                                    // reserved
+    GetPartitionValueFromFlat<OMNI_STRING_VIEW>, // OMNI_STRING_VIEW = 26
     nullptr,                                    // reserved
     nullptr,                                    // reserved
     nullptr,                                    // reserved
@@ -328,7 +360,8 @@ static std::vector<CompareOptimizeFunc> compareOptimizeFromFlatFuncs = {
     nullptr,                                       // OMNI_TIMESTAMP_WITH_TIME_ZONE = 23
     nullptr,                                       // OMNI_TIMESTAMP_WITH_LOCAL_TIME_ZONE = 24
     nullptr,                                       // OMNI_MULTISET = 25
-    nullptr, nullptr, nullptr, nullptr,           // reserved (26-29)
+    CompareValueOptimizeFromFlat<OMNI_STRING_VIEW>, // OMNI_STRING_VIEW = 26
+    nullptr, nullptr, nullptr,                     // reserved (27-29)
     nullptr,                                      // OMNI_ARRAY = 30
     nullptr,                                      // OMNI_MAP = 31
     nullptr,                                      // OMNI_ROW = 32
@@ -362,7 +395,8 @@ static std::vector<CompareFunc> compareFromFlatFuncs = {
     nullptr,                               // OMNI_TIMESTAMP_WITH_TIME_ZONE = 23
     nullptr,                               // OMNI_TIMESTAMP_WITH_LOCAL_TIME_ZONE = 24
     nullptr,                               // OMNI_MULTISET = 25
-    nullptr, nullptr, nullptr, nullptr,   // reserved (26-29)
+    CompareValueFromFlat<OMNI_STRING_VIEW>, // OMNI_STRING_VIEW = 26
+    nullptr, nullptr, nullptr,             // reserved (27-29)
     CompareArrayFromFlat,                  // OMNI_ARRAY = 30
     nullptr,                              // OMNI_MAP = 31
     CompareStructFromFlat,                  // OMNI_ROW = 32
@@ -418,7 +452,8 @@ static std::vector<EqualFunc> equalFromFlatFuncs = {
     nullptr,                                      // OMNI_TIMESTAMP_WITH_TIME_ZONE = 23
     nullptr,                                      // OMNI_TIMESTAMP_WITH_LOCAL_TIME_ZONE = 24
     nullptr,                                      // OMNI_MULTISET = 25
-    nullptr, nullptr, nullptr, nullptr,          // reserved (26-29)
+    EqualPartitionValueTemplate<OMNI_STRING_VIEW>, // OMNI_STRING_VIEW = 26
+    nullptr, nullptr, nullptr,                    // reserved (27-29)
     EqualArrayFromFlat,                           // OMNI_ARRAY = 30
     nullptr,                                      // OMNI_MAP = 31
     EqualStructFromFlat,                          // OMNI_ROW = 32
@@ -511,6 +546,8 @@ static std::vector<SetValueFunc> InitSetValueFromFlatFuncs()
     funcs[OMNI_BYTE] = SetPartitionValueFromFlat<OMNI_BYTE>;
     funcs[OMNI_FLOAT] = SetPartitionValueFromFlat<OMNI_FLOAT>;
     funcs[OMNI_VARBINARY] = SetPartitionValueFromFlat<OMNI_VARBINARY>;
+    // Generic path: Vector<StringView>::SetValue copies a non-inline payload into the output vector.
+    funcs[OMNI_STRING_VIEW] = SetPartitionValueFromFlat<OMNI_STRING_VIEW>;
     funcs[OMNI_ARRAY] = SetPartitionArrayValueFromFlat;
     funcs[OMNI_ROW] = SetPartitionStructValueFromFlat;
 
@@ -946,14 +983,29 @@ int32_t WindowGroupLimitOperator::AddInput(omniruntime::vec::VectorBatch *inputV
     ResetInputVecBatch();
     auto inputVectors = inputVecBatch->GetVectors();
     auto inputColNum = sourceTypes.GetSize();
+    std::unordered_set<BaseVector *> replacedInputs;
     for (int32_t i = 0; i < inputColNum; i++) {
         auto inputVector = inputVectors[i];
-        if (inputVector->GetEncoding() == OMNI_DICTIONARY) {
+        if (inputVector->GetTypeId() == OMNI_STRING_VIEW &&
+            inputVector->GetEncoding() == OMNI_ENCODING_CONST) {
+            auto flat = std::make_unique<Vector<StringView>>(inputVecBatch->GetRowCount(), this->pool());
+            auto *constant = static_cast<ConstVector<StringView> *>(inputVector);
+            for (int32_t row = 0; row < inputVecBatch->GetRowCount(); ++row) {
+                if (constant->IsNull(0)) {
+                    flat->SetNull(row);
+                } else {
+                    flat->SetValue(row, constant->GetConstValueRef());
+                }
+            }
+            inputVectors[i] = flat.release();
+            replacedInputs.insert(inputVector);
+        } else if (inputVector->GetEncoding() == OMNI_DICTIONARY) {
             inputVectors[i] = VectorHelper::DecodeDictionaryVector(inputVector, this->pool());
-            delete inputVector;
+            replacedInputs.insert(inputVector);
             inputVector = nullptr;
         }
     }
+    for (auto *source : replacedInputs) delete source;
     Prepare(inputVectors);
 
     BaseVector *partitionVectors[partitionColNum];

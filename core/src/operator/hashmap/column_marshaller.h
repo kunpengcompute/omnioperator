@@ -5,6 +5,7 @@
 #ifndef OMNI_RUNTIME_COLUMN_MARSHALLER_H
 #define OMNI_RUNTIME_COLUMN_MARSHALLER_H
 
+#include <algorithm>
 #include <cstdint>
 #include <type_traits>
 #include <utility>
@@ -284,6 +285,7 @@ public:
     std::vector<int32_t> varcharColIndices;
     int32_t varcharSlotColIdx = -1;
     std::vector<const char*> mergedVarcharCache_;
+    std::vector<const char*> compareKeysVarcharPtrs_;  // CompareKeysWithDecode scratch, reused per call
     int32_t mergedVarcharCacheCount_ = 0;
     std::vector<int32_t> colToVarcharPos_;
     RowContainerIterator rowContainerIter;
@@ -353,6 +355,10 @@ public:
         varcharColIndices = varcharCols;
         if (varcharCols.size() > 1) {
             varcharSlotColIdx = varcharCols[0];
+        }
+        colToVarcharPos_.assign(keySizes.size(), -1);
+        for (size_t i = 0; i < varcharColIndices.size(); ++i) {
+            colToVarcharPos_[varcharColIndices[i]] = static_cast<int32_t>(i);
         }
         aggRows = std::make_unique<RowContainer>(
             keySizes, static_cast<int32_t>(keySizes.size()),
@@ -490,6 +496,7 @@ public:
                     HASH_DECODE_DISPATCH(type::OMNI_VARCHAR)
                     HASH_DECODE_DISPATCH(type::OMNI_CHAR)
                     HASH_DECODE_DISPATCH(type::OMNI_VARBINARY)
+                    HASH_DECODE_DISPATCH(type::OMNI_STRING_VIEW)
                     default: break;
                 }
                 #undef HASH_DECODE_DISPATCH
@@ -528,7 +535,7 @@ public:
                     continue;
                 }
 
-                if (typeId == type::OMNI_VARCHAR || typeId == type::OMNI_CHAR || typeId == type::OMNI_VARBINARY) {
+                if (IsStringLikeType(typeId)) {
                     if (varcharColIndices.size() > 1 && colIdx == varcharSlotColIdx) {
                         continue; // merged block pointer already stored
                     } else {
@@ -632,7 +639,7 @@ public:
             colInfos[i].nullByte = col.NullByte();
             colInfos[i].nullMask = col.NullMask();
             auto tid = colInfos[i].typeId;
-            if (tid == type::OMNI_VARCHAR || tid == type::OMNI_CHAR || tid == type::OMNI_VARBINARY) {
+            if (IsStringLikeType(tid)) {
                 auto enc = decodedCols[i].Base()->GetEncoding();
                 colInfos[i].isDictVarchar = (enc == vec::OMNI_DICTIONARY) ? 1 : 0;
                 colInfos[i].isConstVarchar = (enc == vec::OMNI_ENCODING_CONST) ? 1 : 0;
@@ -688,7 +695,7 @@ public:
                     } \
                     break;
 
-            if (typeId == type::OMNI_VARCHAR || typeId == type::OMNI_CHAR || typeId == type::OMNI_VARBINARY) {
+            if (IsStringLikeType(typeId)) {
                 if (hasNull) {
                     GetUnequalsNumVarcharTyped<true>(groupColIdx, count, offset, nullByte, nullMask, workingUpdateIndices.data(), idxFrom, groups);
                 } else {
@@ -740,10 +747,16 @@ public:
     /// CompareKeys using DecodedVector — zero encoding branches per row.
     bool CompareKeysWithDecode(uint8_t* row, int32_t groupColNum, int32_t rowIdx)
     {
-        std::vector<const char*> varcharPtrsCache(groupColNum, nullptr);
+        // Called per probed slot from the Emplace comparator: reuse a member buffer instead of
+        // allocating a vector on every call.
         bool hasMergedVarchar = (varcharColIndices.size() > 1);
+        const char** varcharPtrsCache = nullptr;
         if (hasMergedVarchar) {
-            GetAllMergedVarcharPtrs(reinterpret_cast<const char*>(row), varcharPtrsCache.data(), groupColNum);
+            if (static_cast<int32_t>(compareKeysVarcharPtrs_.size()) < groupColNum) {
+                compareKeysVarcharPtrs_.resize(groupColNum);
+            }
+            varcharPtrsCache = compareKeysVarcharPtrs_.data();
+            GetAllMergedVarcharPtrs(reinterpret_cast<const char*>(row), varcharPtrsCache, groupColNum);
         }
 
         for (int32_t groupColIdx = 0; groupColIdx < groupColNum; groupColIdx++) {
@@ -762,9 +775,9 @@ public:
                         decodedCols[groupColIdx].GetValue<CPP_TYPE>(rowIdx)) return false; \
                     break;
 
-            if (typeId == type::OMNI_VARCHAR || typeId == type::OMNI_CHAR || typeId == type::OMNI_VARBINARY) {
+            if (IsStringLikeType(typeId)) {
                 const char* varcharData;
-                if (hasMergedVarchar) {
+                if (hasMergedVarchar && colToVarcharPos_[groupColIdx] >= 0) {
                     varcharData = varcharPtrsCache[colToVarcharPos_[groupColIdx]];
                 } else {
                     auto col = aggRows->ColumnAt(groupColIdx);
@@ -772,15 +785,15 @@ public:
                 }
                 if (varcharData == nullptr || varcharData[0] == 0) return false;
                 auto* rowData = reinterpret_cast<const uint8_t*>(varcharData);
-                std::string_view val;
-                auto layout = decodedCols[groupColIdx].GetLayout();
-                if (layout == DVecLayout::Constant) {
-                    val = static_cast<ConstVector<std::string_view>*>(decodedCols[groupColIdx].Base())->GetConstValue();
-                } else if (layout == DVecLayout::Dictionary) {
-                    val = static_cast<Vector<DictionaryContainer<std::string_view>>*>(decodedCols[groupColIdx].Base())->GetValue(rowIdx);
-                } else {
-                    val = static_cast<Vector<LargeStringContainer<std::string_view>>*>(decodedCols[groupColIdx].Base())->GetValue(rowIdx);
+                if (typeId == type::OMNI_STRING_VIEW) {
+                    if (!CompareStringViewFromRow(rowData, GetStringViewFromDecoded(decodedCols[groupColIdx], rowIdx))) {
+                        return false;
+                    }
+                    continue;
                 }
+                StringView stringViewScratch;
+                std::string_view val =
+                    GetStringLikeFromDecoded(decodedCols[groupColIdx], rowIdx, stringViewScratch);
                 if (!CompareVarcharFromRow(rowData, val)) return false;
             } else {
                 switch (typeId) {
@@ -812,9 +825,46 @@ public:
         return true;
     }
 
-    /// Get VARCHAR value string_view from decoded vector, handling all encodings.
-    static std::string_view GetVarcharFromDecoded(const DecodedVector& decoded, int32_t rowIdx) {
+    static bool IsStringLikeType(int32_t typeId)
+    {
+        return typeId == type::OMNI_VARCHAR || typeId == type::OMNI_CHAR ||
+               typeId == type::OMNI_VARBINARY || typeId == type::OMNI_STRING_VIEW;
+    }
+
+    /// Get string-like value as std::string_view from decoded vector, handling all encodings.
+    /// HashAgg may compare a row slot that was laid out as VARCHAR with a later input batch whose
+    /// physical vector is OMNI_STRING_VIEW. The content semantics are the same, but the vector
+    /// classes are not; always dispatch from the decoded input type before reading.
+    /// The descriptor of an OMNI_STRING_VIEW decoded column at rowIdx (any layout), by value.
+    static ALWAYS_INLINE StringView GetStringViewFromDecoded(const DecodedVector& decoded, int32_t rowIdx)
+    {
         auto layout = decoded.GetLayout();
+        if (layout == DVecLayout::Flat) {
+            return static_cast<Vector<StringView>*>(decoded.Base())->GetValueRef(rowIdx);
+        } else if (layout == DVecLayout::Dictionary) {
+            return static_cast<Vector<DictionaryContainer<StringView>>*>(decoded.Base())->GetValue(rowIdx);
+        }
+        return static_cast<ConstVector<StringView>*>(decoded.Base())->GetConstValue();
+    }
+
+    static std::string_view GetStringLikeFromDecoded(
+        const DecodedVector& decoded, int32_t rowIdx, StringView& stringViewScratch)
+    {
+        auto layout = decoded.GetLayout();
+        auto typeId = decoded.GetTypeId();
+        if (typeId == type::OMNI_STRING_VIEW) {
+            if (layout == DVecLayout::Constant) {
+                stringViewScratch = static_cast<ConstVector<StringView>*>(decoded.Base())->GetConstValue();
+                return std::string_view(stringViewScratch.data(), stringViewScratch.size());
+            } else if (layout == DVecLayout::Dictionary) {
+                stringViewScratch =
+                    static_cast<Vector<DictionaryContainer<StringView>>*>(decoded.Base())->GetValue(rowIdx);
+                return std::string_view(stringViewScratch.data(), stringViewScratch.size());
+            } else {
+                const auto& value = static_cast<Vector<StringView>*>(decoded.Base())->GetValueRef(rowIdx);
+                return std::string_view(value.data(), value.size());
+            }
+        }
         if (layout == DVecLayout::Constant) {
             return static_cast<ConstVector<std::string_view>*>(decoded.Base())->GetConstValue();
         } else if (layout == DVecLayout::Dictionary) {
@@ -826,7 +876,8 @@ public:
 
     /// Compute the serialized size of a non-null VARCHAR value (matches VariableTypeSerializer format).
     static int32_t ComputeVarcharSerializedSize(const DecodedVector& decoded, int32_t rowIdx) {
-        auto value = GetVarcharFromDecoded(decoded, rowIdx);
+        StringView stringViewScratch;
+        auto value = GetStringLikeFromDecoded(decoded, rowIdx, stringViewScratch);
         auto stringLen = static_cast<int32_t>(value.size());
         uint8_t rowLenSize = (stringLen <= 0xFF) ? 1 : (stringLen <= 0xFFFF) ? 2 : 4;
         return sizeof(uint8_t) + rowLenSize + stringLen;
@@ -835,13 +886,28 @@ public:
     /// Serialize a non-null VARCHAR value directly into a buffer.
     /// Returns the number of bytes written.
     static int32_t SerializeVarcharToBuffer(char* writePos, const DecodedVector& decoded, int32_t rowIdx) {
-        auto value = GetVarcharFromDecoded(decoded, rowIdx);
+        StringView stringViewScratch;
+        auto value = GetStringLikeFromDecoded(decoded, rowIdx, stringViewScratch);
         auto stringLen = static_cast<int32_t>(value.size());
         uint8_t rowLenSize = (stringLen <= 0xFF) ? 1 : (stringLen <= 0xFFFF) ? 2 : 4;
         *reinterpret_cast<uint8_t*>(writePos) = rowLenSize;
         memcpy(writePos + sizeof(uint8_t), &stringLen, rowLenSize);
         memcpy(writePos + sizeof(uint8_t) + rowLenSize, value.data(), stringLen);
         return sizeof(uint8_t) + rowLenSize + stringLen;
+    }
+
+    // Use the decoded vector's physical type here, rather than the serializer selected from the
+    // first input batch.  A VARCHAR plan attribute can be backed by StringView after an exchange.
+    // Reusing the stale VARCHAR function pointer would interpret StringView as
+    // LargeStringContainer<std::string_view>.
+    type::StringRef SerializeStringLikeIntoArena(const DecodedVector& decoded, int32_t rowIdx) {
+        type::StringRef key;
+        const uint8_t* storage = nullptr;
+        const int32_t serializedSize = ComputeVarcharSerializedSize(decoded, rowIdx);
+        table->Pool().AllocateContinue(serializedSize, storage);
+        key.data = reinterpret_cast<const char*>(storage);
+        key.size = SerializeVarcharToBuffer(const_cast<char*>(key.data), decoded, rowIdx);
+        return key;
     }
 
     /// Store one key column value from decoded vector for a single row.
@@ -854,10 +920,9 @@ public:
         auto& decoded = decodedCols[colIdx];
         auto typeId = decoded.GetTypeId();
 
-        // Skip merged VARCHAR columns (handled by the first/slot column)
-        if (varcharColIndices.size() > 1 &&
-            (typeId == type::OMNI_VARCHAR || typeId == type::OMNI_CHAR || typeId == type::OMNI_VARBINARY) &&
-            colIdx != varcharSlotColIdx) {
+        // Skip merged string columns (handled by the first/slot column)
+        if (varcharColIndices.size() > 1 && colIdx != varcharSlotColIdx &&
+            std::find(varcharColIndices.begin(), varcharColIndices.end(), colIdx) != varcharColIndices.end()) {
             return;
         }
 
@@ -905,11 +970,12 @@ public:
                 RowContainer::StoreValue(row, offset, decoded.GetValue<CPP_TYPE>(rowIdx)); \
                 break;
 
-        if (typeId == type::OMNI_VARCHAR || typeId == type::OMNI_CHAR || typeId == type::OMNI_VARBINARY) {
-            type::StringRef key; key.data = nullptr; key.size = 0;
-            auto& curFunc = serializers[colIdx];
-            curFunc(decoded.Base(), rowIdx, table->Pool(), key);
+        if (IsStringLikeType(typeId)) {
+            type::StringRef key = SerializeStringLikeIntoArena(decoded, rowIdx);
             *reinterpret_cast<char**>(row + offset) = const_cast<char*>(key.data);
+            if (keyTypeSizes[colIdx] >= static_cast<int32_t>(sizeof(char*) + sizeof(size_t))) {
+                *reinterpret_cast<size_t*>(row + offset + sizeof(char*)) = key.size;
+            }
         } else {
             switch (typeId) {
                 STORE_ONE_DISPATCH(type::OMNI_BYTE, int8_t)
@@ -957,6 +1023,35 @@ public:
 
         const char* rowDataPtr = reinterpret_cast<const char*>(rowData + 1 + rowLenSize);
         return memcmp(rowDataPtr, sv.data(), stringLen) == 0;
+    }
+
+    /// CompareVarcharFromRow for a StringView input value; same result, same row format.
+    /// Length and the 4-byte prefix are read from the descriptor, so a key that differs in either is
+    /// rejected without touching a non-inline payload. That payload usually sits in a large source
+    /// arena (e.g. the build side of the join feeding this aggregation) and misses cache; only keys
+    /// with an equal length and prefix read the remaining bytes.
+    static ALWAYS_INLINE bool CompareStringViewFromRow(const uint8_t* rowData, const StringView& sv) {
+        uint8_t rowLenSize = rowData[0];
+        size_t stringLen;
+        switch (rowLenSize) {
+        case 1: stringLen = *reinterpret_cast<const uint8_t*>(rowData + 1); break;
+        case 2: stringLen = *reinterpret_cast<const uint16_t*>(rowData + 1); break;
+        case 4: stringLen = *reinterpret_cast<const uint32_t*>(rowData + 1); break;
+        default: __builtin_unreachable();
+        }
+
+        if (stringLen != sv.size()) return false;
+        if (stringLen == 0) return true;
+
+        const char* rowDataPtr = reinterpret_cast<const char*>(rowData + 1 + rowLenSize);
+        if (sv.isInline()) {
+            // Inline bytes live in the descriptor (prefix + inlined), no payload dereference.
+            return memcmp(rowDataPtr, sv.data(), stringLen) == 0;
+        }
+        // Non-inline: stringLen > kInlineSize > kPrefixSize.
+        if (memcmp(rowDataPtr, sv.prefixData(), StringView::kPrefixSize) != 0) return false;
+        return memcmp(rowDataPtr + StringView::kPrefixSize, sv.data() + StringView::kPrefixSize,
+            stringLen - StringView::kPrefixSize) == 0;
     }
 
     /// Fill all merged VARCHAR data pointers for a row in one pass.
@@ -1452,6 +1547,79 @@ public:
         return idxFrom;
     }
 
+    /// BatchCompareVarcharDecoded for an OMNI_STRING_VIEW input column, with the layout fixed at compile
+    /// time: the loop reads StringView descriptors directly instead of dispatching on type and encoding
+    /// per row (GetStringLikeFromDecoded), rejects on length/prefix from the descriptor
+    /// (CompareStringViewFromRow), and prefetches the non-inline payload a few rows ahead, since that
+    /// payload is typically in a large source arena (join build side) and its first touch here misses
+    /// cache. Same unequal-row partitioning of `indices` as the VARCHAR path.
+    template <bool HasNull, DVecLayout Layout>
+    int32_t BatchCompareStringViewDecoded(const DecodedVector& decoded, int32_t colIdx, int32_t count, int32_t offset,
+                                          uint32_t nullByte, uint8_t nullMask,
+                                          int32_t* indices, int32_t& idxFrom, uint8_t* const* groups)
+    {
+        const StringView* flatValues = nullptr;
+        const StringView* dictValues = nullptr;
+        const int32_t* dictIds = nullptr;
+        StringView constValue;
+        if constexpr (Layout == DVecLayout::Flat) {
+            flatValues = &static_cast<Vector<StringView>*>(decoded.Base())->GetValueRef(0);
+        } else if constexpr (Layout == DVecLayout::Dictionary) {
+            auto* dictVector = static_cast<Vector<DictionaryContainer<StringView>>*>(decoded.Base());
+            dictValues = unsafe::UnsafeDictionaryVector::GetDictionary(dictVector);
+            dictIds = decoded.Ids();
+        } else {
+            constValue = static_cast<ConstVector<StringView>*>(decoded.Base())->GetConstValue();
+        }
+        auto valueAt = [&](int32_t idx) -> const StringView& {
+            if constexpr (Layout == DVecLayout::Flat) {
+                return flatValues[idx];
+            } else if constexpr (Layout == DVecLayout::Dictionary) {
+                return dictValues[dictIds[idx]];
+            } else {
+                return constValue;
+            }
+        };
+        const bool merged = !mergedVarcharCache_.empty() && colToVarcharPos_[colIdx] >= 0;
+        const int32_t vcPos = merged ? colToVarcharPos_[colIdx] : -1;
+        auto keyData = [&](uint8_t* row, int32_t groupIdx) -> const uint8_t* {
+            if (merged) {
+                return reinterpret_cast<const uint8_t*>(mergedVarcharCache_[groupIdx * mergedVarcharCacheCount_ + vcPos]);
+            }
+            return reinterpret_cast<const uint8_t*>(*reinterpret_cast<char**>(reinterpret_cast<char*>(row) + offset));
+        };
+        const uint64_t* rawNulls = HasNull ? reinterpret_cast<const uint64_t*>(decoded.Nulls()) : nullptr;
+        constexpr int32_t kPrefetchDistance = 8;
+
+        for (int32_t i = idxFrom; i < count; ++i) {
+            if constexpr (Layout != DVecLayout::Constant) {
+                // indices[i + kPrefetchDistance] is not moved before the loop reaches it: swaps only
+                // exchange positions i and idxFrom <= i.
+                if (i + kPrefetchDistance < count) {
+                    const StringView& ahead = valueAt(indices[i + kPrefetchDistance]);
+                    if (!ahead.isInline()) {
+                        __builtin_prefetch(ahead.data());
+                    }
+                }
+            }
+            int32_t idx = indices[i];
+            uint8_t* row = groups[idx];
+            bool rowIsNull = RowContainer::IsNullAt(reinterpret_cast<char*>(row), nullByte, nullMask);
+            if constexpr (HasNull) {
+                bool vecIsNull = BitUtil::IsBitSet(rawNulls, idx);
+                if (rowIsNull != vecIsNull) { std::swap(indices[i], indices[idxFrom]); idxFrom++; continue; }
+                if (rowIsNull) continue;
+            } else {
+                if (rowIsNull) { std::swap(indices[i], indices[idxFrom]); idxFrom++; continue; }
+            }
+            const uint8_t* rowData = keyData(row, idx);
+            if (rowData == nullptr || rowData[0] == 0 || !CompareStringViewFromRow(rowData, valueAt(idx))) {
+                std::swap(indices[i], indices[idxFrom]); idxFrom++;
+            }
+        }
+        return idxFrom;
+    }
+
     /// Batch compare for VARCHAR using DecodedVector — encoding resolved at decode time.
     template <bool HasNull>
     int32_t BatchCompareVarcharDecoded(const DecodedVector& decoded, int32_t colIdx, int32_t count, int32_t offset,
@@ -1460,18 +1628,35 @@ public:
     {
         auto layout = decoded.GetLayout();
 
+        if (decoded.GetTypeId() == type::OMNI_STRING_VIEW) {
+            switch (layout) {
+                case DVecLayout::Flat:
+                    return BatchCompareStringViewDecoded<HasNull, DVecLayout::Flat>(
+                        decoded, colIdx, count, offset, nullByte, nullMask, indices, idxFrom, groups);
+                case DVecLayout::Dictionary:
+                    return BatchCompareStringViewDecoded<HasNull, DVecLayout::Dictionary>(
+                        decoded, colIdx, count, offset, nullByte, nullMask, indices, idxFrom, groups);
+                case DVecLayout::Constant:
+                    return BatchCompareStringViewDecoded<HasNull, DVecLayout::Constant>(
+                        decoded, colIdx, count, offset, nullByte, nullMask, indices, idxFrom, groups);
+            }
+        }
+
         auto getVarcharData = [&](uint8_t* row, int32_t groupIdx) -> const uint8_t* {
             if (!mergedVarcharCache_.empty()) {
                 int32_t vcPos = colToVarcharPos_[colIdx];
-                return reinterpret_cast<const uint8_t*>(
-                    mergedVarcharCache_[groupIdx * mergedVarcharCacheCount_ + vcPos]);
+                if (vcPos >= 0) {
+                    return reinterpret_cast<const uint8_t*>(
+                        mergedVarcharCache_[groupIdx * mergedVarcharCacheCount_ + vcPos]);
+                }
             }
             return reinterpret_cast<const uint8_t*>(
                 *reinterpret_cast<char**>(reinterpret_cast<char*>(row) + offset));
         };
 
         if (layout == DVecLayout::Constant) {
-            std::string_view constVal = static_cast<ConstVector<std::string_view>*>(decoded.Base())->GetConstValue();
+            StringView constStringViewScratch;
+            std::string_view constVal = GetStringLikeFromDecoded(decoded, 0, constStringViewScratch);
             if constexpr (HasNull) {
                 const uint64_t* rawNulls = reinterpret_cast<const uint64_t*>(decoded.Nulls());
                 for (int32_t i = idxFrom; i < count; ++i) {
@@ -1499,7 +1684,6 @@ public:
                 }
             }
         } else if (layout == DVecLayout::Dictionary) {
-            auto* dicVec = static_cast<Vector<DictionaryContainer<std::string_view>>*>(decoded.Base());
             if constexpr (HasNull) {
                 const uint64_t* rawNulls = reinterpret_cast<const uint64_t*>(decoded.Nulls());
                 for (int32_t i = idxFrom; i < count; ++i) {
@@ -1511,7 +1695,8 @@ public:
                     if (rowIsNull) continue;
                     const uint8_t* rowData = getVarcharData(row, idx);
                     if (rowData == nullptr || rowData[0] == 0) { std::swap(indices[i], indices[idxFrom]); idxFrom++; continue; }
-                    std::string_view val = dicVec->GetValue(idx);
+                    StringView stringViewScratch;
+                    std::string_view val = GetStringLikeFromDecoded(decoded, idx, stringViewScratch);
                     if (!CompareVarcharFromRow(rowData, val)) { std::swap(indices[i], indices[idxFrom]); idxFrom++; }
                 }
             } else {
@@ -1522,14 +1707,12 @@ public:
                     if (rowIsNull) { std::swap(indices[i], indices[idxFrom]); idxFrom++; continue; }
                     const uint8_t* rowData = getVarcharData(row, idx);
                     if (rowData == nullptr || rowData[0] == 0) { std::swap(indices[i], indices[idxFrom]); idxFrom++; continue; }
-                    std::string_view val = dicVec->GetValue(idx);
+                    StringView stringViewScratch;
+                    std::string_view val = GetStringLikeFromDecoded(decoded, idx, stringViewScratch);
                     if (!CompareVarcharFromRow(rowData, val)) { std::swap(indices[i], indices[idxFrom]); idxFrom++; }
                 }
             }
         } else {
-            auto* strVec = static_cast<Vector<LargeStringContainer<std::string_view>>*>(decoded.Base());
-            int32_t* strOffsets = unsafe::UnsafeStringVector::GetOffsets(strVec);
-            char* strData = unsafe::UnsafeStringVector::GetValues(strVec);
             if constexpr (HasNull) {
                 const uint64_t* rawNulls = reinterpret_cast<const uint64_t*>(decoded.Nulls());
                 for (int32_t i = idxFrom; i < count; ++i) {
@@ -1541,8 +1724,8 @@ public:
                     if (rowIsNull) continue;
                     const uint8_t* rowData = getVarcharData(row, idx);
                     if (rowData == nullptr || rowData[0] == 0) { std::swap(indices[i], indices[idxFrom]); idxFrom++; continue; }
-                    auto len = strOffsets[idx + 1] - strOffsets[idx];
-                    std::string_view val(strData + strOffsets[idx], len);
+                    StringView stringViewScratch;
+                    std::string_view val = GetStringLikeFromDecoded(decoded, idx, stringViewScratch);
                     if (!CompareVarcharFromRow(rowData, val)) { std::swap(indices[i], indices[idxFrom]); idxFrom++; }
                 }
             } else {
@@ -1553,8 +1736,8 @@ public:
                     if (rowIsNull) { std::swap(indices[i], indices[idxFrom]); idxFrom++; continue; }
                     const uint8_t* rowData = getVarcharData(row, idx);
                     if (rowData == nullptr || rowData[0] == 0) { std::swap(indices[i], indices[idxFrom]); idxFrom++; continue; }
-                    auto len = strOffsets[idx + 1] - strOffsets[idx];
-                    std::string_view val(strData + strOffsets[idx], len);
+                    StringView stringViewScratch;
+                    std::string_view val = GetStringLikeFromDecoded(decoded, idx, stringViewScratch);
                     if (!CompareVarcharFromRow(rowData, val)) { std::swap(indices[i], indices[idxFrom]); idxFrom++; }
                 }
             }
@@ -1631,8 +1814,14 @@ public:
                                   uint32_t nullByte, uint8_t nullMask,
                                   uint8_t** rows, uint32_t* rowIndices, int32_t rowCount)
     {
-        auto& curFunc = serializers[colIdx];
         auto layout = decoded.GetLayout();
+        auto store = [&](char* row, int32_t rowIdx) {
+            type::StringRef key = SerializeStringLikeIntoArena(decoded, rowIdx);
+            *reinterpret_cast<char**>(row + offset) = const_cast<char*>(key.data);
+            if (keyTypeSizes[colIdx] >= static_cast<int32_t>(sizeof(char*) + sizeof(size_t))) {
+                *reinterpret_cast<size_t*>(row + offset + sizeof(char*)) = key.size;
+            }
+        };
 
         if (layout == DVecLayout::Constant) {
             if constexpr (HasNull) {
@@ -1644,9 +1833,7 @@ public:
                         RowContainer::SetNullAt(row, nullByte, nullMask);
                     } else {
                         RowContainer::ClearNullAt(row, nullByte, nullMask);
-                        type::StringRef key; key.data = nullptr; key.size = 0;
-                        curFunc(decoded.Base(), rowIdx, table->Pool(), key);
-                        *reinterpret_cast<char**>(row + offset) = const_cast<char*>(key.data);
+                        store(row, rowIdx);
                     }
                 }
             } else {
@@ -1654,9 +1841,7 @@ public:
                     char* row = reinterpret_cast<char*>(rows[i]);
                     auto rowIdx = rowIndices[i];
                     RowContainer::ClearNullAt(row, nullByte, nullMask);
-                    type::StringRef key; key.data = nullptr; key.size = 0;
-                    curFunc(decoded.Base(), rowIdx, table->Pool(), key);
-                    *reinterpret_cast<char**>(row + offset) = const_cast<char*>(key.data);
+                    store(row, rowIdx);
                 }
             }
         } else if (layout == DVecLayout::Dictionary) {
@@ -1669,9 +1854,7 @@ public:
                         RowContainer::SetNullAt(row, nullByte, nullMask);
                     } else {
                         RowContainer::ClearNullAt(row, nullByte, nullMask);
-                        type::StringRef key; key.data = nullptr; key.size = 0;
-                        curFunc(decoded.Base(), rowIdx, table->Pool(), key);
-                        *reinterpret_cast<char**>(row + offset) = const_cast<char*>(key.data);
+                        store(row, rowIdx);
                     }
                 }
             } else {
@@ -1679,9 +1862,7 @@ public:
                     char* row = reinterpret_cast<char*>(rows[i]);
                     auto rowIdx = rowIndices[i];
                     RowContainer::ClearNullAt(row, nullByte, nullMask);
-                    type::StringRef key; key.data = nullptr; key.size = 0;
-                    curFunc(decoded.Base(), rowIdx, table->Pool(), key);
-                    *reinterpret_cast<char**>(row + offset) = const_cast<char*>(key.data);
+                    store(row, rowIdx);
                 }
             }
         } else {
@@ -1694,9 +1875,7 @@ public:
                         RowContainer::SetNullAt(row, nullByte, nullMask);
                     } else {
                         RowContainer::ClearNullAt(row, nullByte, nullMask);
-                        type::StringRef key; key.data = nullptr; key.size = 0;
-                        curFunc(decoded.Base(), rowIdx, table->Pool(), key);
-                        *reinterpret_cast<char**>(row + offset) = const_cast<char*>(key.data);
+                        store(row, rowIdx);
                     }
                 }
             } else {
@@ -1704,9 +1883,7 @@ public:
                     char* row = reinterpret_cast<char*>(rows[i]);
                     auto rowIdx = rowIndices[i];
                     RowContainer::ClearNullAt(row, nullByte, nullMask);
-                    type::StringRef key; key.data = nullptr; key.size = 0;
-                    curFunc(decoded.Base(), rowIdx, table->Pool(), key);
-                    *reinterpret_cast<char**>(row + offset) = const_cast<char*>(key.data);
+                    store(row, rowIdx);
                 }
             }
         }
@@ -1818,8 +1995,9 @@ public:
             if (RowContainer::IsNullAt(row, nullByte, nullMask)) {
                 vec::VectorHelper::SetNull(outVector, rowIdx);
                 if (varcharColIndices.size() > 1 && mergedVarcharPos != nullptr) {
-                    if (typeId == type::OMNI_VARCHAR || typeId == type::OMNI_CHAR ||
-                        typeId == type::OMNI_VARBINARY) {
+                    // Match SpillExtract: every string-like column in the merged block
+                    // consumes one byte (0) when null, including OMNI_STRING_VIEW.
+                    if (IsStringLikeType(typeId)) {
                         mergedVarcharPos += 1;
                     }
                 }
@@ -1867,14 +2045,15 @@ public:
                     break;
                 case type::OMNI_VARCHAR:
                 case type::OMNI_CHAR:
-                case type::OMNI_VARBINARY: {
+                case type::OMNI_VARBINARY:
+                case type::OMNI_STRING_VIEW: {
                     if (varcharColIndices.size() > 1 && mergedVarcharPos != nullptr) {
                         // Read from merged block
                         const char* pos = mergedVarcharPos;
                         pos = deserializers[i](outVector, rowIdx, pos);
-                        mergedVarcharPos = pos; // Advance cursor for next VARCHAR
+                        mergedVarcharPos = pos; // Advance cursor for next string key
                     } else {
-                        // Single VARCHAR: read pointer directly from row
+                        // Single string key: read pointer directly from row
                         char* dataPtr = *reinterpret_cast<char**>(row + offset);
                         const char* pos = dataPtr;
                         deserializers[i](outVector, rowIdx, pos);
@@ -1941,9 +2120,7 @@ public:
                 auto nullMask = col.NullMask();
                 auto colTypeId = keyTypeIds[colIdx];
                 bool isMergedVarcharNonSlot = (varcharColIndices.size() > 1 &&
-                    (colTypeId == type::OMNI_VARCHAR || colTypeId == type::OMNI_CHAR ||
-                     colTypeId == type::OMNI_VARBINARY) &&
-                    colIdx != varcharSlotColIdx);
+                    IsStringLikeType(colTypeId) && colIdx != varcharSlotColIdx);
 
                 if (keyTypeSizes[colIdx] == 0 && !isMergedVarcharNonSlot) {
                     continue;
@@ -1954,15 +2131,14 @@ public:
                     *pos = 0;
                     key.size += sizeof(uint8_t);
                     if (varcharColIndices.size() > 1 && mergedVarcharPos != nullptr &&
-                        (colTypeId == type::OMNI_VARCHAR || colTypeId == type::OMNI_CHAR || colTypeId == type::OMNI_VARBINARY)) {
+                        IsStringLikeType(colTypeId)) {
                         mergedVarcharPos += 1;
                     }
                     continue;
                 }
 
                 if (isVariableLenType[colIdx]) {
-                    if (colTypeId == type::OMNI_VARCHAR || colTypeId == type::OMNI_CHAR ||
-                        colTypeId == type::OMNI_VARBINARY) {
+                    if (IsStringLikeType(colTypeId)) {
                         const char* dataPtr = nullptr;
                         size_t dataSize = 0;
 
@@ -2048,6 +2224,27 @@ public:
         using Type = typename NativeAndVectorType<id>::type;
         GroupbyHashCalculator<Type> calculator {};
         auto* realVector = static_cast<RealVector*>(decoded.Base());
+        // An inline StringView owns its bytes inside the 16-byte descriptor.  Hash a
+        // reference to that descriptor, not a copied temporary, so data() always points
+        // into the vector slot while the native vectorized loop consumes it.
+        if constexpr (std::is_same_v<Type, StringView>) {
+            if constexpr (HasNull) {
+                const uint64_t* rawNulls = reinterpret_cast<const uint64_t*>(decoded.Nulls());
+                for (int32_t row = 0; row < rowsNum; row++) {
+                    int64_t hashVal = BitUtil::IsBitSet(rawNulls, row) ? kNullHash :
+                        calculator(realVector->GetValueRef(row));
+                    if constexpr (isMix) { workingHashVals[row] = FastHashMix(workingHashVals[row], hashVal); }
+                    else { workingHashVals[row] = hashVal; }
+                }
+            } else {
+                for (int32_t row = 0; row < rowsNum; row++) {
+                    int64_t hashVal = calculator(realVector->GetValueRef(row));
+                    if constexpr (isMix) { workingHashVals[row] = FastHashMix(workingHashVals[row], hashVal); }
+                    else { workingHashVals[row] = hashVal; }
+                }
+            }
+            return;
+        }
         if constexpr (HasNull) {
             const uint64_t* rawNulls = reinterpret_cast<const uint64_t*>(decoded.Nulls());
             for (int32_t row = 0; row < rowsNum; row++) {
@@ -2075,7 +2272,7 @@ public:
     {
         using Type = typename NativeAndVectorType<id>::type;
         GroupbyHashCalculator<Type> calculator {};
-        if constexpr (std::is_same_v<Type, std::string_view>) {
+        if constexpr (std::is_same_v<Type, std::string_view> || std::is_same_v<Type, StringView>) {
             if constexpr (HasNull) {
                 const uint64_t* rawNulls = reinterpret_cast<const uint64_t*>(decoded.Nulls());
                 for (int32_t row = 0; row < rowsNum; row++) {

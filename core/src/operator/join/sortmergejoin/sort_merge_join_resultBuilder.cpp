@@ -89,7 +89,13 @@ void JoinResultBuilder::JoinFilterCodeGen(OverflowConfig* overflowConfig)
         delete filterExpression;
         throw omniruntime::exception::OmniException("EXPRESSION_NOT_SUPPORT", "The expression is not supported yet.");
     }
-    delete filterExpression;
+    if (simpleFilter->UsesVectorizedStringViewFilter()) {
+        // VectorizedRowFilter re-visits filterExpression on every candidate row pair; keep it
+        // alive for this operator's lifetime instead of freeing it below.
+        this->ownedFilterExpr_ = filterExpression;
+    } else {
+        delete filterExpression;
+    }
 
     streamedColsInFilter = new int32_t[originalLeftTableColsCount];
     bufferedColsInFilter = new int32_t[originalRightTableColsCount];
@@ -108,6 +114,10 @@ void JoinResultBuilder::JoinFilterCodeGen(OverflowConfig* overflowConfig)
     memset(values, 0, sizeof(int64_t) * originalAllColsCount);
     memset(nulls, 0, sizeof(bool) * originalAllColsCount);
     memset(lengths, 0, sizeof(int32_t) * originalAllColsCount);
+
+    if (simpleFilter->UsesVectorizedStringViewFilter()) {
+        vectorizedFilter_ = std::make_unique<VectorizedRowFilter>(simpleFilter->GetExpression(), originalAllColsCount);
+    }
 }
 
 void JoinResultBuilder::JoinFilterExprCodeGen(OverflowConfig *overflowConfig)
@@ -143,6 +153,10 @@ void JoinResultBuilder::JoinFilterExprCodeGen(OverflowConfig *overflowConfig)
     memset(values, 0, sizeof(int64_t) * originalAllColsCount);
     memset(nulls, 0, sizeof(bool) * originalAllColsCount);
     memset(lengths, 0, sizeof(int32_t) * originalAllColsCount);
+
+    if (simpleFilter->UsesVectorizedStringViewFilter()) {
+        vectorizedFilter_ = std::make_unique<VectorizedRowFilter>(simpleFilter->GetExpression(), originalAllColsCount);
+    }
 }
 
 VectorBatch *JoinResultBuilder::NewEmptyVectorBatch() const
@@ -383,7 +397,7 @@ int32_t JoinResultBuilder::CollectRowsInfo(std::vector<std::pair<int32_t, int32_
         int32_t rightRowId = DecodePosition(bufferedRowAddress);
         canFreeRight = CanFreeRightBatches(isPreKeyMatched[addressPosition], leftBatchId, rightBatchId);
 
-        bool isEligible = IsJoinPositionEligible(leftBatchId, leftRowId, rightBatchId, rightRowId);
+        bool isEligible = IsJoinPositionEligible(leftBatchId, leftRowId, rightBatchId, rightRowId, addressPosition);
         if (isEligible) {
             leftMeta.emplace_back(std::make_pair(leftBatchId, leftRowId));
             rightMeta.emplace_back(std::make_pair(rightBatchId, rightRowId));
@@ -500,7 +514,7 @@ int32_t JoinResultBuilder::ConstructLeftJoinOutput()
         int32_t rightRowId = DecodePosition(bufferedRowAddress);
 
         if (leftBatchId == JOIN_NULL_FLAG || rightBatchId == JOIN_NULL_FLAG ||
-            IsJoinPositionEligible(leftBatchId, leftRowId, rightBatchId, rightRowId)) {
+            IsJoinPositionEligible(leftBatchId, leftRowId, rightBatchId, rightRowId, addressPosition)) {
             leftOutputBatchIds.push_back(leftBatchId);
             leftOutputRowIds.push_back(leftRowId);
             rightOutputBatchIds.push_back(rightBatchId);
@@ -616,7 +630,7 @@ int32_t JoinResultBuilder::ConstructFullJoinOutput()
 
         // JOIN_NULL_FLAG row direct output && filter match direct output, pad no NULL
         if (leftBatchId == JOIN_NULL_FLAG || rightBatchId == JOIN_NULL_FLAG ||
-            IsJoinPositionEligible(leftBatchId, leftRowId, rightBatchId, rightRowId)) {
+            IsJoinPositionEligible(leftBatchId, leftRowId, rightBatchId, rightRowId, addressPosition)) {
             ParsingAndOrganizationResultsForLeftTable(leftBatchId, leftRowId);
             ParsingAndOrganizationResultsForRightTable(rightBatchId, rightRowId);
             buildRowCount++;
@@ -664,7 +678,7 @@ int32_t JoinResultBuilder::ConstructLeftSemiJoinOutput()
         // left semi join only needs to output the data of the left table
         if (isSameBufferedKeyMatched[addressPosition] != 0) {
             // same buffered key match and failed to match the previous
-            if (!isPreRowMatched && IsJoinPositionEligible(leftBatchId, leftRowId, rightBatchId, rightRowId)) {
+            if (!isPreRowMatched && IsJoinPositionEligible(leftBatchId, leftRowId, rightBatchId, rightRowId, addressPosition)) {
                 for (int columnIdx = 0; columnIdx < leftTableOutputColsCount; columnIdx++) {
                     AddValueToBuildVector(leftTablePagesIndex->GetColumn(leftBatchId, leftTableOutputCols[columnIdx]),
                         leftTableOutputTypes[columnIdx], leftRowId, buildVectorBatch->Get(columnIdx), buildRowCount);
@@ -674,7 +688,7 @@ int32_t JoinResultBuilder::ConstructLeftSemiJoinOutput()
             }
         } else {
             // not the same buffered key
-            if (IsJoinPositionEligible(leftBatchId, leftRowId, rightBatchId, rightRowId)) {
+            if (IsJoinPositionEligible(leftBatchId, leftRowId, rightBatchId, rightRowId, addressPosition)) {
                 for (int columnIdx = 0; columnIdx < leftTableOutputColsCount; columnIdx++) {
                     AddValueToBuildVector(leftTablePagesIndex->GetColumn(leftBatchId, leftTableOutputCols[columnIdx]),
                         leftTableOutputTypes[columnIdx], leftRowId, buildVectorBatch->Get(columnIdx), buildRowCount);
@@ -732,14 +746,14 @@ int32_t JoinResultBuilder::ConstructLeftAntiJoinOutput()
 
         if (leftAntiJoinHandler.hasSameBufferedRow) {
             if (leftAntiJoinHandler.printThisStreamRowOutFlag &&
-                IsJoinPositionEligible(leftBatchId, leftRowId, rightBatchId, rightRowId)) {
+                IsJoinPositionEligible(leftBatchId, leftRowId, rightBatchId, rightRowId, addressPosition)) {
                 leftAntiJoinHandler.printThisStreamRowOutFlag = false;
             }
         } else {
             if (rightBatchId == JOIN_NULL_FLAG) {
                 ParsingAndOrganizationResultsForLeftTable(leftBatchId, leftRowId);
                 buildRowCount++;
-            } else if (!IsJoinPositionEligible(leftBatchId, leftRowId, rightBatchId, rightRowId) &&
+            } else if (!IsJoinPositionEligible(leftBatchId, leftRowId, rightBatchId, rightRowId, addressPosition) &&
                 leftAntiJoinHandler.printThisStreamRowOutFlag) {
                 ParsingAndOrganizationResultsForLeftTable(leftBatchId, leftRowId);
                 buildRowCount++;
@@ -773,6 +787,9 @@ int32_t JoinResultBuilder::ConstructLeftAntiJoinOutput()
 
 int32_t JoinResultBuilder::AddJoinValueAddresses()
 {
+    if (vectorizedFilter_ && vectorizedMask_.size() != streamedTableValueAddresses.size()) {
+        PrepareVectorizedFilter();
+    }
     // 1 represents the rowCount of buildVectorBatch has reached the maxRowCount
     // 0 represents the rowCount of buildVectorBatch doesn't reached the maxRowCount
     if (buildVectorBatch == nullptr) {
@@ -846,9 +863,76 @@ int32_t JoinResultBuilder::GetOutput(omniruntime::vec::VectorBatch **outputVecBa
     return 0;
 }
 
-bool JoinResultBuilder::IsJoinPositionEligible(int32_t leftBatchId, int32_t leftRowId, int32_t rightBatchId,
-    int32_t rightRowId) const
+void JoinResultBuilder::PrepareVectorizedFilter()
 {
+    constexpr size_t batchSize = 1024;
+    const bool shortCircuit = joinType == OMNI_JOIN_TYPE_LEFT_SEMI || joinType == OMNI_JOIN_TYPE_LEFT_ANTI;
+    const size_t size = streamedTableValueAddresses.size();
+    const size_t start = vectorizedMask_.size();
+    vectorizedMask_.resize(size, 0);
+    // Candidates are grouped by streamed row. For semi/anti, evaluate at most one candidate
+    // from each group in a wave; after TRUE no later expression for that row may run/throw.
+    std::vector<std::vector<size_t>> groups;
+    std::vector<int64_t> lefts;
+    for (size_t i = start; i < size; ++i) {
+        if (DecodeSliceIndex(streamedTableValueAddresses[i]) == JOIN_NULL_FLAG ||
+            DecodeSliceIndex(bufferedTableValueAddresses[i]) == JOIN_NULL_FLAG) continue;
+        const int64_t left = streamedTableValueAddresses[i];
+        if (!shortCircuit || lefts.empty() || lefts.back() != left) {
+            groups.emplace_back();
+            lefts.push_back(left);
+        }
+        groups.back().push_back(i);
+    }
+    std::vector<size_t> next(groups.size(), 0);
+    if (shortCircuit && !groups.empty() && lefts.front() == lastFilteredLeft_ && lastFilteredLeftMatched_) {
+        for (auto i : groups.front()) vectorizedMask_[i] = 1;
+        next.front() = groups.front().size();
+    }
+    bool more = true;
+    while (more) {
+        more = false;
+        std::vector<std::pair<size_t, size_t>> candidates;
+        for (size_t g = 0; g < groups.size() && candidates.size() < batchSize; ++g) {
+            if (next[g] < groups[g].size()) candidates.emplace_back(g, groups[g][next[g]++]);
+        }
+        if (candidates.empty()) break;
+        vectorizedFilter_->BeginBatch(static_cast<int32_t>(candidates.size()));
+        for (size_t row = 0; row < candidates.size(); ++row) {
+            const size_t i = candidates[row].second;
+            const auto left = streamedTableValueAddresses[i];
+            const auto right = bufferedTableValueAddresses[i];
+            for (int32_t c = 0; c < streamedColsCountInFilter; ++c) {
+                const auto slot = streamedColsInFilter[c];
+                vectorizedFilter_->SetBatchColumnRow(slot, row,
+                    leftTablePagesIndex->GetColumn(DecodeSliceIndex(left), slot), DecodePosition(left));
+            }
+            for (int32_t c = 0; c < bufferedColsCountInFilter; ++c) {
+                const auto slot = bufferedColsInFilter[c];
+                vectorizedFilter_->SetBatchColumnRow(slot + originalLeftTableColsCount, row,
+                    rightTablePagesIndex->GetColumn(DecodeSliceIndex(right), slot), DecodePosition(right));
+            }
+        }
+        const auto mask = vectorizedFilter_->EvaluateBatch(executionContext);
+        for (size_t row = 0; row < candidates.size(); ++row) {
+            const auto [g, i] = candidates[row];
+            vectorizedMask_[i] = mask[row];
+            if (shortCircuit && mask[row]) {
+                while (next[g] < groups[g].size()) vectorizedMask_[groups[g][next[g]++]] = 1;
+            }
+        }
+        for (size_t g = 0; g < groups.size(); ++g) more = more || next[g] < groups[g].size();
+    }
+    if (shortCircuit && !groups.empty()) {
+        lastFilteredLeft_ = lefts.back();
+        lastFilteredLeftMatched_ = vectorizedMask_[groups.back().back()] != 0;
+    }
+}
+
+bool JoinResultBuilder::IsJoinPositionEligible(int32_t leftBatchId, int32_t leftRowId, int32_t rightBatchId,
+    int32_t rightRowId, int32_t candidatePosition) const
+{
+    if (vectorizedFilter_) return vectorizedMask_.at(candidatePosition) != 0;
     if (!simpleFilter) {
         return true;
     }
@@ -887,6 +971,9 @@ void JoinResultBuilder::Finish()
 
 JoinResultBuilder::~JoinResultBuilder()
 {
+    // vectorizedFilter_ re-visits ownedFilterExpr_ on every Evaluate() call; free it first.
+    vectorizedFilter_.reset();
+    delete ownedFilterExpr_;
     delete simpleFilter;
     delete[] streamedColsInFilter;
     delete[] bufferedColsInFilter;

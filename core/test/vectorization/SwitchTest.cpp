@@ -879,3 +879,96 @@ TEST(SwitchTest, LazySwitchExprEqFieldConstMixedFallsBack)
     delete input;
     delete switchExpr;
 }
+
+namespace {
+Vector<StringView> *StringViewColumn(const std::vector<std::string> &values)
+{
+    auto *vec = new Vector<StringView>(static_cast<int32_t>(values.size()));
+    for (size_t i = 0; i < values.size(); ++i) {
+        vec->SetValue(static_cast<int32_t>(i), StringView(values[i]));
+    }
+    return vec;
+}
+
+VectorBatch *StringViewBranchBatch(const std::vector<bool> &cond, const std::vector<std::vector<std::string>> &cols)
+{
+    const auto rowSize = static_cast<int32_t>(cond.size());
+    auto *batch = new VectorBatch(rowSize);
+    auto *condVec = new Vector<bool>(rowSize);
+    for (int32_t i = 0; i < rowSize; ++i) {
+        condVec->SetValue(i, cond[i]);
+    }
+    batch->Append(condVec);
+    for (const auto &col : cols) {
+        batch->Append(StringViewColumn(col));
+    }
+    return batch;
+}
+}
+
+// The lazy merge copies non-inline StringView bytes into the result's own arena: the result is
+// checked after the input batch (and so every branch vector's arena) has been freed.
+TEST(SwitchTest, LazySwitchExprStringViewResults)
+{
+    const int32_t rowSize = 4;
+    auto boolType = std::make_shared<DataType>(OMNI_BOOLEAN);
+    const std::string pad(20, 'x');
+    std::vector<std::string> a = {"a0" + pad, "a1" + pad, "a2", "a3" + pad};
+    std::vector<std::string> b = {"b0" + pad, "b1" + pad, "b2" + pad, "b3"};
+    std::vector<std::string> c = {"c0" + pad, "c1" + pad, "c2" + pad, "c3" + pad};
+    VectorBatch *input = StringViewBranchBatch({true, false, true, false}, {a, b, c});
+
+    std::vector<std::pair<Expr *, Expr *>> whenClause;
+    whenClause.emplace_back(new FieldExpr(0, boolType), new FieldExpr(1, StringViewType()));
+    whenClause.emplace_back(new BinaryExpr(expressions::Operator::EQ, new FieldExpr(0, boolType),
+        new LiteralExpr(false, boolType), boolType), new FieldExpr(2, StringViewType()));
+    auto *switchExpr = new SwitchExpr(whenClause, new FieldExpr(3, StringViewType()));
+
+    auto *result = RunSwitchExpr(switchExpr, input, rowSize);
+    delete input;
+    auto *resVec = dynamic_cast<Vector<StringView> *>(result);
+    ASSERT_NE(resVec, nullptr);
+    const std::vector<std::string> expected = {a[0], b[1], a[2], b[3]};
+    for (int32_t i = 0; i < rowSize; ++i) {
+        ASSERT_FALSE(resVec->IsNull(i));
+        auto value = resVec->GetValue(i);
+        EXPECT_EQ(std::string(value.data(), value.size()), expected[i]) << "row " << i;
+    }
+    delete result;
+    delete switchExpr;
+}
+
+// IF(c0, a, IF(NOT c0, b, c)): the computed false branch is evaluated compacted, so the
+// result goes through MergeIfBranches rather than the cheap flat IfFunction path.
+TEST(SwitchTest, LazyIfExprStringViewComputedBranch)
+{
+    const int32_t rowSize = 4;
+    auto boolType = std::make_shared<DataType>(OMNI_BOOLEAN);
+    const std::string pad(20, 'y');
+    std::vector<std::string> a = {"a0" + pad, "a1", "a2" + pad, "a3" + pad};
+    std::vector<std::string> b = {"b0" + pad, "b1" + pad, "b2" + pad, "b3" + pad};
+    std::vector<std::string> c = {"c0" + pad, "c1" + pad, "c2" + pad, "c3" + pad};
+    VectorBatch *input = StringViewBranchBatch({true, false, true, false}, {a, b, c});
+
+    auto *notCond = new BinaryExpr(expressions::Operator::EQ, new FieldExpr(0, boolType),
+        new LiteralExpr(false, boolType), boolType);
+    auto *inner = new IfExpr(notCond, new FieldExpr(2, StringViewType()), new FieldExpr(3, StringViewType()));
+    auto *ifExpr = new IfExpr(new FieldExpr(0, boolType), new FieldExpr(1, StringViewType()), inner);
+
+    ExecutionContext context(4096, nullptr);
+    context.SetResultRowSize(rowSize);
+    ExprEval eval(input, &context);
+    eval.VisitExpr(*ifExpr);
+    auto *result = eval.GetResult();
+    delete input;
+    auto *resVec = dynamic_cast<Vector<StringView> *>(result);
+    ASSERT_NE(resVec, nullptr);
+    const std::vector<std::string> expected = {a[0], b[1], a[2], b[3]};
+    for (int32_t i = 0; i < rowSize; ++i) {
+        ASSERT_FALSE(resVec->IsNull(i));
+        auto value = resVec->GetValue(i);
+        EXPECT_EQ(std::string(value.data(), value.size()), expected[i]) << "row " << i;
+    }
+    delete result;
+    delete ifExpr;
+}

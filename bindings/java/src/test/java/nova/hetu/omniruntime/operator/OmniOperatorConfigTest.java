@@ -41,6 +41,12 @@ public class OmniOperatorConfigTest {
         OperatorConfig sparkOperatorConfig2 = new OperatorConfig(new SparkSpillConfig(false, spillPath, 1024, 1));
         String sparkConfigString2 = OperatorConfig.serialize(sparkOperatorConfig2);
         assertEquals(sparkOperatorConfig2, OperatorConfig.deserialize(sparkConfigString2));
+
+        OperatorConfig vectorizedExpressionConfig = new OperatorConfig();
+        vectorizedExpressionConfig.setPreferVectorizationExpression(true);
+        String vectorizedExpressionConfigString = OperatorConfig.serialize(vectorizedExpressionConfig);
+        assertEquals(vectorizedExpressionConfig,
+                OperatorConfig.deserialize(vectorizedExpressionConfigString));
     }
 
     @Test

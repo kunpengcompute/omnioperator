@@ -30,6 +30,8 @@
 #include "memory/omni_task_memory_pool.h"   // C-02: real pool feeds the global accounted counter
 #include "memory/pool_listener.h"
 
+#include "vector/string_view.h"
+
 using namespace omniruntime::op;
 using namespace omniruntime::vec;
 using namespace std;
@@ -2276,6 +2278,7 @@ TEST(NativeOmniSortTest, TestSortAscendingSpillMerge)
     DeleteSortOperatorFactory(operatorFactory);
 }
 
+
 TEST(NativeOmniSortTest, TestSortAscendings)
 {
     DataTypes sourceTypes(std::vector<DataTypePtr>({ VarcharType(200), LongType() }));
@@ -4072,4 +4075,86 @@ TEST(NativeOmniSortTest, TestSortWithConstVectorVarchar)
     DeleteSortOperatorFactory(operatorFactory);
 }
 
+
+
+// StringView Sort Test 4
+TEST(NativeOmniSortTest, TestStringViewSortMultipleColsDesc)
+{
+    std::cout << "===StringView Sort test 4===" << std::endl;
+    // 3 batches of table (StringView, int, StringView)
+    DataTypes sourceTypes(std::vector<DataTypePtr>({ StringViewType(), IntType(), StringViewType() }));
+    // Batch 1
+    const int32_t dataSizeB1 = 10;
+    StringView data1B1[dataSizeB1] = {"work", "alphabeth", "reallylongsequence", "reallylongseqsecond", "b", "something", "workwork", "icecream", "orange", "something"};
+    int data2B1[dataSizeB1] = {2, 2, 2, 1, 2, 2, 2, 1, 2, 2};
+    StringView data3B1[dataSizeB1] = {"idk", "idontknow", "shortcut", "shortword", "somethingelse", "else", "one", "two", "three", "four"};
+    VectorBatch *batch1 = CreateVectorBatch(sourceTypes, dataSizeB1, data1B1, data2B1, data3B1);
+
+    // Batch 2
+    const int32_t dataSizeB2 = 11;
+    StringView data1B2[dataSizeB2] = {"football", "basketball", "baseball", "longsportsname", "basketball", "baseball", "basketball", "baseball", "basketball", "baseball", "basketballorsomeothersport"};
+    int data2B2[dataSizeB2] = {2, 2, 2, 1, 2, 2, 2, 2, 2, 2, 2};
+    StringView data3B2[dataSizeB2] = {"one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven"};
+    VectorBatch *batch2 = CreateVectorBatch(sourceTypes, dataSizeB2, data1B2, data2B2, data3B2);
+
+    // Batch 3
+    const int32_t dataSizeB3 = 12;
+    StringView data1B3[dataSizeB3] = {"quite", "quitelongwordone", "quiteshort", "quitelongwordtwo", "prefix", "stringview", "view", "string", "quite", "quite", "quitelongwordone", "number"};
+    int data2B3[dataSizeB3] = {2, 2, 2, 2, 1, 2, 2, 2, 2, 2, 2, 2};
+    StringView data3B3[dataSizeB3] = {"abcdefgh", "abc", "a", "ab", "abcd", "abcdefg", "abcde", "abcdefghi", "abcdefghijkl", "abcdef", "abcdefghij", "abcdefghijklmn"};
+    VectorBatch *batch3 = CreateVectorBatch(sourceTypes, dataSizeB3, data1B3, data2B3, data3B3);
+
+    int32_t outputCols[3] = {0, 1, 2};
+    int32_t sortCols[3] = {0, 1, 2};
+    int32_t ascendings[3] = {false, false, false};
+    int32_t nullFirsts[3] = {false, false, false};
+
+    auto operatorFactory = SortOperatorFactory::CreateSortOperatorFactory(sourceTypes, outputCols, 3, sortCols, ascendings, nullFirsts, 3);
+    auto sortOperator = CreateTestOperator(operatorFactory);
+
+    sortOperator->AddInput(batch1);
+    sortOperator->AddInput(batch2);
+    sortOperator->AddInput(batch3);
+    sortOperator->noMoreInput();
+    VectorBatch *outputVecBatch = nullptr;
+    sortOperator->GetOutput(&outputVecBatch);
+
+    // Result check
+    std::vector<std::tuple<std::string, int, std::string>> rows;
+    for (int i = 0; i < dataSizeB1; i++){
+        rows.emplace_back(data1B1[i].str(), data2B1[i], data3B1[i].str());
+    }
+    for (int i = 0; i < dataSizeB2; i++){
+        rows.emplace_back(data1B2[i].str(), data2B2[i], data3B2[i].str());
+    }
+    for (int i = 0; i < dataSizeB3; i++){
+        rows.emplace_back(data1B3[i].str(), data2B3[i], data3B3[i].str());
+    }
+    std::sort(rows.begin(), rows.end(), std::greater<std::tuple<std::string, int, std::string>>());
+
+    const int32_t expectedSize = rows.size();
+    StringView expectedData1[expectedSize];
+    int expectedData2[expectedSize];
+    StringView expectedData3[expectedSize];
+
+    for (int i = 0; i < expectedSize; i++){
+        expectedData1[i] = StringView(std::get<0>(rows[i]));
+        expectedData2[i] = std::get<1>(rows[i]);
+        expectedData3[i] = StringView(std::get<2>(rows[i]));
+    }
+
+    auto expectedBatch = CreateVectorBatch(sourceTypes, expectedSize, expectedData1, expectedData2, expectedData3);
+    EXPECT_TRUE(VecBatchMatch(outputVecBatch, expectedBatch));
+
+    EXPECT_TRUE(sortOperator->GetStatus() == OMNI_STATUS_FINISHED);
+    EXPECT_TRUE(static_cast<int32_t>(outputVecBatch->Get(0)->GetTypeId()) == OMNI_STRING_VIEW);
+    EXPECT_TRUE(static_cast<int32_t>(outputVecBatch->Get(2)->GetTypeId()) == OMNI_STRING_VIEW);
+
+    VectorHelper::FreeVecBatch(outputVecBatch);
+    VectorHelper::FreeVecBatch(expectedBatch);
+    omniruntime::op::Operator::DeleteOperator(sortOperator);
+    DeleteSortOperatorFactory(operatorFactory);
+
+    std::cout << "Status 4: OK" << std::endl;
+}
 } // namespace SortTest

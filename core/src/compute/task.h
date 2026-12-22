@@ -53,6 +53,9 @@ public:
         : planFragment_(planFragment), queryConfig_(std::move(queryConfig)), pool_(pool)
     {
         taskStats_ = TaskStats();
+        if (queryConfig_.stringViewAuditMode() != "off") {
+            stringViewAudit_ = std::make_shared<vec::StringViewAudit>(queryConfig_.stringViewAuditMode());
+        }
     }
 
     ~OmniTask()
@@ -71,6 +74,11 @@ public:
     /// structure.
     TaskStats GetTaskStats() const;
 
+    nlohmann::json GetStringViewAudit() const
+    {
+        return stringViewAudit_ ? stringViewAudit_->Snapshot() : nlohmann::json();
+    }
+
     void addSplit(const omniruntime::PlanNodeId &planNodeId, Split &&split);
 
     void noMoreSplits(const omniruntime::PlanNodeId &planNodeId);
@@ -88,6 +96,7 @@ public:
     omniruntime::PlanNodeId getScanNodeId(std::shared_ptr<const PlanNode> &planNode);
 
 private:
+    std::shared_ptr<vec::StringViewAudit> stringViewAudit_;
     std::vector<std::shared_ptr<OmniDriver>> drivers_;
     PlanFragment planFragment_;
     OperatorConfig operatorConfig_;

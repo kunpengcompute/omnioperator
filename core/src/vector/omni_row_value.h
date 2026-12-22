@@ -203,10 +203,10 @@ public:
             return PrefixLen;
         }
 
-        if constexpr (std::is_same_v<T, std::string_view>) {
+        if constexpr (std::is_same_v<T, std::string_view> || std::is_same_v<T, StringView>) {
             // for varchar
             uint8_t rowLenSize = CalMetaSize();
-            return PrefixLen + rowLenSize + value.length();
+            return PrefixLen + rowLenSize + value.size();
         } else if constexpr (std::is_same_v<T, BaseVector*>) {
             return CompactArrayLength(value);
         } else if constexpr (std::is_same_v<T, std::pair<BaseVector*, BaseVector*>>) {
@@ -290,6 +290,9 @@ public:
             case OMNI_VARCHAR:
                 return CalElementSize<OMNI_VARCHAR>(bv);
                 break;
+            case OMNI_STRING_VIEW:
+                return CalElementSize<OMNI_STRING_VIEW>(bv);
+                break;
             case OMNI_DOUBLE:
                 return CalElementSize<OMNI_DOUBLE>(bv);
                 break;
@@ -350,9 +353,9 @@ public:
      */
     uint8_t CalMetaSize()
     {
-        if constexpr (std::is_same_v<T, std::string_view>) {
+        if constexpr (std::is_same_v<T, std::string_view> || std::is_same_v<T, StringView>) {
             // for varchar
-            return CompactNonNegLen(value.length());
+            return CompactNonNegLen(value.size());
         } else if constexpr (std::is_same_v<T, double>) {
             return BIT_8;
         } else if constexpr (std::is_same_v<T, type::Decimal128>) {
@@ -377,7 +380,7 @@ public:
      */
     uint8_t *WriteBuffer(uint8_t *writeBuffer) override
     {
-        if constexpr (std::is_same_v<T, std::string_view>) {
+        if constexpr (std::is_same_v<T, std::string_view> || std::is_same_v<T, StringView>) {
             return WriteVarcharBuffer(writeBuffer);
         } else if constexpr (std::is_same_v<T, BaseVector*>) {
             return WriteArrayBuffer(writeBuffer);
@@ -444,7 +447,7 @@ private:
             ++writeBuffer;
             return writeBuffer;
         }
-        int32_t len = value.length();
+        int32_t len = static_cast<int32_t>(value.size());
         uint8_t rowLenSize = CalMetaSize();
         *writeBuffer = (FIX_BIT | (isNull << NULL_POS) | rowLenSize);
         ++writeBuffer;
@@ -514,6 +517,9 @@ private:
                 break;
             case OMNI_VARCHAR:
                 return SerializeArrayElements<OMNI_VARCHAR>(writeBuffer, bv);
+                break;
+            case OMNI_STRING_VIEW:
+                return SerializeArrayElements<OMNI_STRING_VIEW>(writeBuffer, bv);
                 break;
             case OMNI_DOUBLE:
                 return SerializeArrayElements<OMNI_DOUBLE>(writeBuffer, bv);

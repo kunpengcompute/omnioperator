@@ -21,6 +21,12 @@ namespace op {
 constexpr uint32_t SHIFT_SIZE_16 = 16;
 class SortMergeJoinOperator : public Operator {
 public:
+    std::array<uint64_t, 3> StringViewFilterStats() const override
+    {
+        return joinResultBuilder ? joinResultBuilder->StringViewFilterStats()
+                                 : std::array<uint64_t, 3>{0, 0, 0};
+    }
+
     // Pool-bound ctors chain Operator(pool)
     SortMergeJoinOperator(omniruntime::mem::OmniTaskMemoryPool *pool, JoinType joinType, std::string &filter);
     SortMergeJoinOperator(omniruntime::mem::OmniTaskMemoryPool *pool, JoinType joinType, Expr* filter);

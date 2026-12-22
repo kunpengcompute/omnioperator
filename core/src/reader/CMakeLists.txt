@@ -40,6 +40,7 @@ target_link_libraries(${READER_TARGET} PUBLIC
         nlohmann_json::nlohmann_json
         orc
         hdfs
+        z-ng
         z
         snappy
         lz4
