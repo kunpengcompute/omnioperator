@@ -8,11 +8,22 @@
 #include <cstdint>
 #include <cfloat>
 #include <limits>
+#include "type/floating_point_util.h"
 #include "typed_aggregator.h"
 #include "maxby_varchar_aggregator.h"
 
 namespace omniruntime {
 namespace op {
+// Spark orders NaN last. On equal keys (including two NaNs), take the later row.
+template <typename T> inline bool ShouldReplaceMaxByKey(T key, T current)
+{
+    if constexpr (std::is_floating_point_v<T>) {
+        return key >= current || type::FloatingPointUtil::IsNaN(key);
+    } else {
+        return key >= current;
+    }
+}
+
 template <typename T> T GetSortKeyMin()
 {
     if constexpr (std::is_same_v<T, int8_t>) {
@@ -177,6 +188,18 @@ public:
         const std::shared_ptr<NullsHelper> nullMap, const bool aggFilter) override;
 
 protected:
+    using TypedAggregator::GetVector;
+    BaseVector *GetVector(VectorBatch *batch, int32_t offset, int32_t count,
+        std::shared_ptr<NullsHelper> *nullMap) override
+    {
+        if constexpr (std::is_floating_point_v<sortKeyType>) {
+            // A NULL payload can win. The loops check the key and the caller applies FILTER.
+            *nullMap = nullptr;
+            return batch->Get(channels[0]);
+        }
+        return TypedAggregator::GetVector(batch, offset, count, nullMap);
+    }
+
     MaxByAggregator(const DataTypes &inputTypes, const DataTypes &outputTypes, std::vector<int32_t> &channels,
         const bool inputRaw, const bool outputPartial, const bool isOverflowAsNull);
 

@@ -167,7 +167,7 @@ void MaxByAggregator<COL1_ID, COL2_ID>::ProcessSingleInternal(AggregateState *st
             continue;  // Spark: NULL values are ignored from processing by aggregate functions
         }
         sortKeyType key = VectorHelper::GetFlatValue<COL2_ID>(col2Vector, rowIdx);
-        if (key >= maxByState->sortKey) {
+        if (ShouldReplaceMaxByKey(key, maxByState->sortKey)) {
             maxByState->isEmpty = false;
             maxByState->sortKey = key;
             maxByState->targetIsNull = col1Vector->IsNull(rowIdx);
@@ -222,7 +222,7 @@ void MaxByAggregator<COL1_ID, COL2_ID>::ProcessGroupInternal(std::vector<Aggrega
         }
         auto *maxByState = MaxByState<targetValueType, sortKeyType>::CastState(rowStates[i] + aggStateOffset);
         sortKeyType key = VectorHelper::GetFlatValue<COL2_ID>(col2Vector, rowOffset + i);
-        if (key >= maxByState->sortKey) {
+        if (ShouldReplaceMaxByKey(key, maxByState->sortKey)) {
             maxByState->isEmpty = false;
             maxByState->sortKey = key;
             maxByState->targetIsNull = col1Vector->IsNull(rowOffset + i);
@@ -265,15 +265,17 @@ void MaxByAggregator<COL1_ID, COL2_ID>::ProcessGroupUnspill(std::vector<UnspillR
         if (sortKeyVector->IsNull(index)) {
             continue;  // Spark: NULL values are ignored from processing by aggregate functions
         }
-        if (targetValueVector->IsNull(index)) {
-            continue;  // Spark: only consider rows with non-null target; skip null target row
+        if (!std::is_floating_point_v<sortKeyType> && targetValueVector->IsNull(index)) {
+            continue;
         }
         auto sortKey = sortKeyVector->GetValue(index);
-        if (sortKey >= state->sortKey) {
+        if (ShouldReplaceMaxByKey(sortKey, state->sortKey)) {
             state->isEmpty = false;
             state->sortKey = sortKey;
-            state->targetIsNull = false;
-            state->targetValue = targetValueVector->GetValue(index);
+            state->targetIsNull = targetValueVector->IsNull(index);
+            if (!state->targetIsNull) {
+                state->targetValue = targetValueVector->GetValue(index);
+            }
         }
     }
 }

@@ -82,6 +82,18 @@ public:
         const std::shared_ptr<NullsHelper> nullMap, const bool aggFilter) override;
 
 protected:
+    using TypedAggregator::GetVector;
+    BaseVector *GetVector(VectorBatch *batch, int32_t offset, int32_t count,
+        std::shared_ptr<NullsHelper> *nullMap) override
+    {
+        if constexpr (std::is_floating_point_v<sortKeyType>) {
+            // A NULL payload can win. The loops check the key and the caller applies FILTER.
+            *nullMap = nullptr;
+            return batch->Get(channels[0]);
+        }
+        return TypedAggregator::GetVector(batch, offset, count, nullMap);
+    }
+
     MaxByComplexAggregator(FunctionType aggType, const DataTypes &inputTypes, const DataTypes &outputTypes,
         const std::vector<int32_t> &channels, bool inputRaw, bool outputPartial, bool isOverflowAsNull,
         type::DataTypeId targetColTypeId, type::DataTypePtr targetColDataType)
