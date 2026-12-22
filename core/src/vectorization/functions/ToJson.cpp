@@ -17,7 +17,7 @@ using namespace omniruntime::type;
 using namespace omniruntime::vec;
 
 namespace {
-template <typename T>
+template <bool isMapKey = false, typename T>
 void AppendFloating(T value, std::string &out)
 {
     using Converter = double_conversion::DoubleToStringConverter;
@@ -31,7 +31,8 @@ void AppendFloating(T value, std::string &out)
         format.ToShortest(value, &builder);
     }
     const int size = builder.position();
-    if (!std::isfinite(value)) {
+    // Map keys are already enclosed in quotes by appendMapToJson.
+    if (!isMapKey && !std::isfinite(value)) {
         out.push_back('"');
         out.append(buffer, size);
         out.push_back('"');
@@ -238,7 +239,13 @@ void ToJsonFunction::appendMapToJson(MapVector *mapVec, int32_t row, const DataT
             out.push_back('"');
         } else {
             out.push_back('"');
-            appendToJson(keyVec, idx, keyType, out);
+            if (keyTypeId == OMNI_FLOAT) {
+                AppendFloating<true>(getValueFromVector<float>(keyVec, idx), out);
+            } else if (keyTypeId == OMNI_DOUBLE) {
+                AppendFloating<true>(getValueFromVector<double>(keyVec, idx), out);
+            } else {
+                appendToJson(keyVec, idx, keyType, out);
+            }
             out.push_back('"');
         }
         out.push_back(':');
