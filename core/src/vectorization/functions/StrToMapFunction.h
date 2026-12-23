@@ -104,29 +104,27 @@ public:
                 const char separator = entryDelimiter.Byte();
                 const char kv = kvDelimiter.Byte();
                 size_t pos = 0;
-                while (true) {
+                do {
                     const auto end = input.find(separator, pos);
                     const auto entry = input.substr(pos, end - pos);
                     const auto split = entry.find(kv);
                     append(entry, {split, split + 1});
-                    if (end == std::string_view::npos) {
-                        break;
-                    }
-                    pos = end + 1;
-                }
+                    pos = end == std::string_view::npos ? end : end + 1;
+                } while (pos != std::string_view::npos);
             } else {
                 size_t pos = 0;
                 size_t search = 0;
-                while (true) {
+                do {
                     const auto match = entryDelimiter.Find(input, search);
                     const auto entry = input.substr(pos, match.start - pos);
                     append(entry, kvDelimiter.Find(entry, 0));
                     if (match.start == std::string_view::npos) {
-                        break;
+                        pos = std::string_view::npos;
+                    } else {
+                        pos = match.end;
+                        search = match.start == pos ? Advance(input, pos) : pos;
                     }
-                    pos = match.end;
-                    search = match.start == pos ? Advance(input, pos) : pos;
-                }
+                } while (pos != std::string_view::npos);
             }
             offsets.push_back(static_cast<int32_t>(allKeys.size()));
         }

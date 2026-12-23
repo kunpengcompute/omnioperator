@@ -183,6 +183,14 @@ TEST(StrToMapTest, DuplicateKeysThrows)
         omniruntime::exception::OmniException);
 }
 
+TEST(StrToMapTest, TrailingEntry)
+{
+    StrToMapTestHelper::ExecuteAndValidate({"a:1,"}, ",", ":",
+        {{{"a", "1"}, {"", std::nullopt}}});
+    StrToMapTestHelper::ExecuteAndValidate({"a:1|"}, "[|]", ":",
+        {{{"a", "1"}, {"", std::nullopt}}});
+}
+
 TEST(StrToMapTest, MultiCharacterDelimiters)
 {
     StrToMapTestHelper::ExecuteAndValidate({"a::1;;b::2::3"}, ";;", "::",
