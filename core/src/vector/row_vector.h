@@ -55,6 +55,8 @@ namespace omniruntime::vec {
         }
 
         void SetNull(int64_t index);
+        // For a consecutive run in a vector being written in row order.
+        void SetNullRange(int32_t start, int32_t length);
 
         void Set(int32_t index, BaseVector* setVec)
         {

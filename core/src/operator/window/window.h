@@ -27,7 +27,8 @@ public:
         const type::DataTypes &allTypes, int32_t *argumentChannels, int32_t argumentChannelsCount,
         int32_t *windowFrameTypesField, int32_t *windowFrameStartTypesField, int32_t *windowFrameStartChannelsField,
         int32_t *windowFrameEndTypesField, int32_t *windowFrameEndChannelsField, const OperatorConfig &operatorConfig,
-        WindowFunctionOptions *windowFunctionOptionsField = nullptr);
+        WindowFunctionOptions *windowFunctionOptionsField = nullptr,
+        const config::QueryConfig &queryConfig = config::QueryConfig{});
 
     ~WindowOperatorFactory() override;
 
@@ -50,7 +51,8 @@ public:
         int32_t *argumentChannelsField, int32_t argumentChannelsCountField, int32_t *windowFrameTypesField,
         int32_t *windowFrameStartTypesField, int32_t *windowFrameStartChannelsField, int32_t *windowFrameEndTypesField,
         int32_t *windowFrameEndChannelsField, const OperatorConfig &operatorConfig,
-        WindowFunctionOptions *windowFunctionOptionsField = nullptr);
+        WindowFunctionOptions *windowFunctionOptionsField = nullptr,
+        const config::QueryConfig &queryConfig = config::QueryConfig{});
 
     Operator *CreateOperator() override;
 
@@ -225,7 +227,8 @@ public:
         const std::vector<int32_t> &windowFrameTypes, const std::vector<int32_t> &windowFrameStartTypes,
         const std::vector<int32_t> &windowFrameStartChannels, const std::vector<int32_t> &windowFrameEndTypes,
         const std::vector<int32_t> &windowFrameEndChannels,
-        const std::vector<WindowFunctionOptions> &windowFunctionOptions, const OperatorConfig &operatorConfig);
+        const std::vector<WindowFunctionOptions> &windowFunctionOptions, const OperatorConfig &operatorConfig,
+        const config::QueryConfig &queryConfig);
 
     ~WindowOperator() override;
 
@@ -238,6 +241,8 @@ public:
 
     void SortPagesIndexIfNecessary();
     void FinishPagesIndex();
+    // When the immediately following filter proves an upper bound on the only window result.
+    void SetRowNumberLimit(int32_t limit) { rowNumberLimit_ = limit; }
 
     OmniStatus Init() override;
 
@@ -288,11 +293,15 @@ private:
     void PrepareOutput();
     ErrorCode SpillToDisk();
     void GetOutputFromMemory(VectorBatch **outputVecBatch);
+    void GetLimitedRowNumberOutput(VectorBatch **outputVecBatch);
     void GetOutputFromDisk(VectorBatch **outputVecBatch);
     void Sort();
     void PaddingPartitionVecBatch(vec::VectorBatch *partitionVecBatch, int32_t rowIdx);
     template <typename T> void PaddingPartitionVector(vec::BaseVector *groupedVector, int32_t rowIdx, int32_t colIdx);
+    void CheckPartitionPaddingOffsets(int64_t startOffset, int64_t endOffset, int32_t rowIdx, int32_t colIdx,
+        const char *vectorKind);
     void WindowOperator::PaddingPartitionArrayVector(vec::BaseVector *groupedVector, int32_t rowIdx, int32_t colIdx);
+    void WindowOperator::PaddingPartitionMapVector(vec::BaseVector *groupedVector, int32_t rowIdx, int32_t colIdx);
     void WindowOperator::PaddingPartitionRowVector(vec::BaseVector *groupedVector, int32_t rowIdx, int32_t colIdx);
     bool ProcessNextWindowPartition();
     bool IsSamePartition(VectorBatch *lastBatch, int32_t lastIdx);
@@ -303,6 +312,12 @@ private:
     size_t rowCountOutputted = 0;
     size_t maxRowCount;
     int finalOutputColsCount = 0;
+
+    int32_t rowNumberLimit_ = 0;
+    size_t rowNumberPartitionStart_ = 0;
+    size_t rowNumberPartitionEnd_ = 0;
+    std::vector<uint64_t> retainedAddresses_;
+    std::vector<int32_t> retainedRowNumbers_;
 
     // for spill
     bool hasSpill = false;

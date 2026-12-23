@@ -3,8 +3,13 @@
  * @Description: pages index implementations
  */
 #include <algorithm>
+#include <cmath>
 #include <cstring>
+#include <cstdlib>
+#include <unordered_map>
+#include <limits>
 #include "vector/vector.h"
+#include "vector/vector_copy.h"
 #include "vector/array_vector.h"
 #include "vector/map_vector.h"
 #include "type/data_type.h"
@@ -12,6 +17,7 @@
 #include "pages_index.h"
 #include "simd/func/quick_sort_simd.h"
 #include "operator/util/operator_util.h"
+#include "util/debug.h"
 
 using namespace omniruntime::vec;
 using namespace omniruntime::type;
@@ -70,8 +76,13 @@ __attribute__((noinline)) void VectorSwap(int64_t *values, uint64_t *addresses, 
 
 void PagesIndex::AddVecBatch(omniruntime::vec::VectorBatch *vecBatch)
 {
+    const auto batchRows = vecBatch->GetRowCount();
+    if (UNLIKELY(batchRows < 0 || static_cast<uint32_t>(batchRows) >
+        static_cast<uint32_t>(std::numeric_limits<int32_t>::max()) - rowCount)) {
+        throw exception::OmniException("OPERATOR_RUNTIME_ERROR", "Sort row count exceeds int32_t");
+    }
     inputVecBatches.emplace_back(vecBatch);
-    rowCount += vecBatch->GetRowCount();
+    rowCount += batchRows;
 }
 
 void PagesIndex::Prepare()
@@ -131,9 +142,13 @@ void PagesIndex::PrepareRadixSort(const bool ascending, const bool nullsFirst, c
 
     const size_t vecBatchCount = inputVecBatches.size();
     const uint32_t columnCount = this->typesCount;
+    if (UNLIKELY(vecBatchCount > size_t{1} + std::numeric_limits<uint16_t>::max())) {
+        throw exception::OmniException("OPERATOR_RUNTIME_ERROR", "Radix sort batch index exceeds uint16_t");
+    }
+    totalNullCount = 0;
     std::fill(hasDictionaries.begin(), hasDictionaries.end(), false);
     std::fill(hasNulls.begin(), hasNulls.end(), false);
-    this->columns = new BaseVector **[columnCount];
+    this->columns = new BaseVector **[columnCount]{};
     for (uint32_t colIdx = 0; colIdx < columnCount; ++colIdx) {
         this->columns[colIdx] = new BaseVector *[vecBatchCount];
     }
@@ -166,10 +181,20 @@ void PagesIndex::PrepareRadixSort(const bool ascending, const bool nullsFirst, c
             }
         }
         // __builtin_clzl(static_cast<uint64_t>(tmp)) gets number of leading zeros in tmp
-        radixValueWidth = LONG_NBYTES - __builtin_clzl(static_cast<uint64_t>(tmp)) / CHAR_BIT;
+        radixValueWidth = tmp == 0 ? 1 :
+            LONG_NBYTES - __builtin_clzl(static_cast<uint64_t>(tmp)) / CHAR_BIT;
         hasNegative = tmp < 0;
     }
+    if (UNLIKELY(totalNullCount > rowCount)) {
+        throw exception::OmniException("OPERATOR_RUNTIME_ERROR", "Radix sort null count exceeds row count");
+    }
     radixRowWidth = radixValueWidth + INT_NBYTES + SHORT_NBYTES;
+    // The extra row accommodates full-width value stores for shortened LONG keys.
+    const uint64_t paddedBytes = (static_cast<uint64_t>(rowCount) + 1) * radixRowWidth;
+    if (UNLIKELY(paddedBytes > std::numeric_limits<uint32_t>::max() || paddedBytes > radixComboRow.max_size())) {
+        throw exception::OmniException("OPERATOR_RUNTIME_ERROR", "Radix sort byte size exceeds offset range");
+    }
+    radixComboRow.resize(static_cast<size_t>(paddedBytes), 0);
     const bool hasNull = (totalNullCount != 0);
     if (!hasNull && !hasNegative) {
         FillRadixDataChunk<typeId, false, false>(sortCol, nullsFirst);
@@ -187,7 +212,6 @@ ALWAYS_INLINE void PagesIndex::FillRadixDataChunk(const int32_t sortCol, const b
 {
     using T = typename NativeType<typeId>::type;
     static constexpr uint8_t signFlipMask = 128;
-    this->radixComboRow.resize((this->rowCount + 1) * this->radixRowWidth, 0);
     static constexpr uint32_t signByte = sizeof(T) - 1;
     uint8_t *rowPtr =
         (hasNull && nullsFirst) ? radixComboRow.data() + totalNullCount * radixRowWidth : radixComboRow.data();
@@ -495,14 +519,21 @@ void QuickSortVarChar(int64_t *values, std::vector<uint32_t> &varcharLength, uin
     QuickSortVarcharInternal<sortAscending>(values, varcharLength, addresses, from, to, compareResult.data());
 }
 
+// Spark semantics for floating point ordering: NaN == NaN, and NaN is greater than any other value.
+template <typename T> static bool ALWAYS_INLINE FloatingEqual(T left, T right)
+{
+    return left == right || (std::isnan(left) && std::isnan(right));
+}
+
+template <typename T> static bool ALWAYS_INLINE FloatingGreater(T left, T right)
+{
+    return std::isnan(left) ? !std::isnan(right) : (!std::isnan(right) && left > right);
+}
+
 template <typename RawType> static bool ALWAYS_INLINE OnlyEqual(RawType &left, RawType &right)
 {
-    if constexpr (std::is_same_v<RawType, double>) {
-        const double diff = left - right;
-        return (std::abs(diff) < __DBL_EPSILON__);
-    } else if constexpr (std::is_same_v<RawType, float>) {
-        const float diff = left - right;
-        return (std::abs(diff) < __FLT_EPSILON__);
+    if constexpr (std::is_floating_point_v<RawType>) {
+        return FloatingEqual(left, right);
     } else {
         return left == right;
     }
@@ -522,60 +553,27 @@ template <int32_t sortAscending> static int8_t ALWAYS_INLINE Decimal128Compare(D
 }
 
 
-static bool ALWAYS_INLINE DoubleEqual(double left, double right)
+template <int32_t sortAscending, typename T> static int8_t ALWAYS_INLINE FloatingCompare(T left, T right)
 {
-
-    if (left == right) return true;
-
-    double diff = std::fabs(left - right);
-
-    if (diff < __DBL_EPSILON__) return true;
-
-    double max_val = std::max(std::fabs(left), std::fabs(right));
-    return diff < max_val * __DBL_EPSILON__;
+    if (FloatingEqual(left, right)) {
+        return OperatorUtil::COMPARE_STATUS_EQUAL;
+    }
+    bool greater = FloatingGreater(left, right);
+    if constexpr (sortAscending == 1) {
+        return greater ? OperatorUtil::COMPARE_STATUS_GREATER_THAN : OperatorUtil::COMPARE_STATUS_LESS_THAN;
+    } else {
+        return greater ? OperatorUtil::COMPARE_STATUS_LESS_THAN : OperatorUtil::COMPARE_STATUS_GREATER_THAN;
+    }
 }
 
 template <int32_t sortAscending> static int8_t ALWAYS_INLINE DoubleCompare(double left, double right)
 {
-
-    if (DoubleEqual(left, right)) {
-        return omniruntime::op::OperatorUtil::COMPARE_STATUS_EQUAL;
-    }
-
-    if constexpr (sortAscending == 1) {
-        return left > right?
-            OperatorUtil::COMPARE_STATUS_GREATER_THAN : OperatorUtil::COMPARE_STATUS_LESS_THAN;
-    } else {
-        return right > left ?
-            OperatorUtil::COMPARE_STATUS_GREATER_THAN : OperatorUtil::COMPARE_STATUS_LESS_THAN;
-    }
-}
-
-static bool ALWAYS_INLINE FloatEqual(float left, float right)
-{
-    if (left == right) return true;
-
-    float diff = std::fabs(left - right);
-
-    if (diff < __FLT_EPSILON__) return true;
-
-    float max_val = std::max(std::fabs(left), std::fabs(right));
-    return diff < max_val * __FLT_EPSILON__;
+    return FloatingCompare<sortAscending, double>(left, right);
 }
 
 template <int32_t sortAscending> static int8_t ALWAYS_INLINE FloatCompare(float left, float right)
 {
-    if (FloatEqual(left, right)) {
-        return omniruntime::op::OperatorUtil::COMPARE_STATUS_EQUAL;
-    }
-
-    if constexpr (sortAscending == 1) {
-        return left > right ?
-            OperatorUtil::COMPARE_STATUS_GREATER_THAN : OperatorUtil::COMPARE_STATUS_LESS_THAN;
-    } else {
-        return right > left ?
-            OperatorUtil::COMPARE_STATUS_GREATER_THAN : OperatorUtil::COMPARE_STATUS_LESS_THAN;
-    }
+    return FloatingCompare<sortAscending, float>(left, right);
 }
 
 template <int32_t sortAscending>
@@ -589,14 +587,8 @@ static void ALWAYS_INLINE QuickSortFloatSmall(int64_t *values, uint64_t *address
         while (j >= from) {
             auto jValuePtr = values[j];
             auto jValue = *(reinterpret_cast<float *>(&jValuePtr));
-            if constexpr (sortAscending == 0) {
-                if (FloatEqual(jValue, iValue) || jValue > iValue) {
-                    break;
-                }
-            } else {
-                if (FloatEqual(jValue, iValue) || jValue < iValue) {
-                    break;
-                }
+            if (FloatCompare<sortAscending>(jValue, iValue) <= 0) {
+                break;
             }
             values[j + 1] = values[j];
             addresses[j + 1] = addresses[j];
@@ -833,7 +825,6 @@ static void ALWAYS_INLINE QuickSortDecimal128Small(int64_t *values, uint64_t *ad
     }
 }
 
-
 template <int32_t sortAscending>
 static void ALWAYS_INLINE QuickSortDoubleSmall(int64_t *values, uint64_t *addresses, int32_t from, int32_t to)
 {
@@ -845,16 +836,8 @@ static void ALWAYS_INLINE QuickSortDoubleSmall(int64_t *values, uint64_t *addres
         while (j >= from) {
             auto jValuePtr = values[j];
             auto jValue = *(reinterpret_cast<double *>(&jValuePtr));
-			if constexpr (sortAscending == 0) {
-                // condition is jValue >= iValue
-                if (DoubleEqual(jValue, iValue) || jValue > iValue) {
-                    break;
-                }
-            } else {
-                // condition is jValue <= iValue
-                if (DoubleEqual(jValue, iValue) || jValue < iValue) {
-                    break;
-                }
+            if (DoubleCompare<sortAscending>(jValue, iValue) <= 0) {
+                break;
             }
             values[j + 1] = values[j];
             addresses[j + 1] = addresses[j];
@@ -864,7 +847,6 @@ static void ALWAYS_INLINE QuickSortDoubleSmall(int64_t *values, uint64_t *addres
         addresses[j + 1] = iAddr;
     }
 }
-
 
 static Decimal128 ALWAYS_INLINE GetMedianDecimal128(Decimal128 &va, Decimal128 &vb, Decimal128 &vc)
 {
@@ -913,7 +895,6 @@ static Decimal128 ALWAYS_INLINE GetMedianDecimal128Value(int64_t *values, int32_
     }
 }
 
-
 template <int32_t sortAscending>
 static double ALWAYS_INLINE GetMedianDouble(double va, double vb, double vc)
 {
@@ -922,7 +903,6 @@ static double ALWAYS_INLINE GetMedianDouble(double va, double vb, double vc)
     int8_t bc = DoubleCompare<sortAscending>(vb, vc);
     return ((ab < 0) ? (bc < 0 ? vb : ac < 0 ? vc : va) : (bc > 0 ? vb : ac > 0 ? vc : va));
 }
-
 
 template <int32_t sortAscending>
 static double ALWAYS_INLINE GetMedianDouble(int64_t *values, int32_t a, int32_t b, int32_t c)
@@ -1044,7 +1024,6 @@ inline int8_t GetNextCompareDecimal128Right(int8_t *compareTmp, int32_t &k, int3
     }
     return compareTmp[0];
 }
-
 
 template <int32_t sortAscending>
 int8_t ALWAYS_INLINE GetNextCompareDoubleLeft(int8_t *compareTmp, int32_t &k, int32_t &limit, int32_t b, int32_t c,
@@ -1200,7 +1179,6 @@ void QuickSortDecimal128Internal(int64_t *values, uint64_t *addresses, int32_t f
     }
 }
 
-
 template <int32_t sortAscending>
 void QuickSortDoubleInternal(int64_t *values, uint64_t *addresses, int32_t from, int32_t to, int8_t *compareTmp)
 {
@@ -1291,7 +1269,18 @@ void SortNullAndGetValue(BaseVector **sortColumn, int64_t *values, std::vector<u
         uint32_t vecBatchIdx = DecodeSliceIndex(encodedIndex);
         uint32_t rowIdx = DecodePosition(encodedIndex);
         auto column = sortColumn[vecBatchIdx];
-        // Handle ConstVector first: const value is never null, avoid IsNull on ConstVector's small NullsBuffer
+        if constexpr (hasNull) {
+            const auto nullIndex = column->GetEncoding() == OMNI_ENCODING_CONST ? 0 : rowIdx;
+            if (UNLIKELY(column->IsNull(nullIndex))) {
+                // first, put all nulls at the first or at the last according sortNullFirst
+                if constexpr (sortNullFirst) {
+                    Swap(values, addresses, i++, nonNullFrom++); // [0, nonNullFrom)
+                } else { // swap the last nonNull element back to i--,need to CHECK the new i-th element again!
+                    Swap(values, addresses, i, --nonNullTo); // [i, nonNullTo)
+                }
+                continue;
+            }
+        }
         if (UNLIKELY(column->GetEncoding() == OMNI_ENCODING_CONST)) {
             if constexpr (std::is_same_v<RawType, Decimal128>) {
                 values[i] = reinterpret_cast<int64_t>(
@@ -1308,17 +1297,6 @@ void SortNullAndGetValue(BaseVector **sortColumn, int64_t *values, std::vector<u
             }
             ++i;
             continue;
-        }
-        if constexpr (hasNull) {
-            if (UNLIKELY(column->IsNull(rowIdx))) {
-                // first, put all nulls at the first or at the last according sortNullFirst
-                if constexpr (sortNullFirst) {
-                    Swap(values, addresses, i++, nonNullFrom++); // [0, nonNullFrom)
-                } else { // swap the last nonNull element back to i--,need to CHECK the new i-th element again!
-                    Swap(values, addresses, i, --nonNullTo); // [i, nonNullTo)
-                }
-                continue;
-            }
         }
 
         if constexpr (hasDictionary) {
@@ -1389,16 +1367,9 @@ void SortNullAndGetVarcharValue(BaseVector **sortColumn, int64_t *values, std::v
         uint32_t vecBatchIdx = DecodeSliceIndex(encodedIndex);
         uint32_t rowIdx = DecodePosition(encodedIndex);
         auto column = sortColumn[vecBatchIdx];
-        // Handle ConstVector first: const value is never null, avoid IsNull on ConstVector's small NullsBuffer
-        if (UNLIKELY(column->GetEncoding() == OMNI_ENCODING_CONST)) {
-            std::string_view value = static_cast<ConstVector<std::string_view> *>(column)->GetConstValue();
-            values[i] = reinterpret_cast<int64_t>(const_cast<char *>(value.data()));
-            varcharLength[i] = value.length();
-            ++i;
-            continue;
-        }
         if constexpr (hasNull) {
-            if (UNLIKELY(column->IsNull(rowIdx))) {
+            const auto nullIndex = column->GetEncoding() == OMNI_ENCODING_CONST ? 0 : rowIdx;
+            if (UNLIKELY(column->IsNull(nullIndex))) {
                 // first, put all nulls at the first or at the last according sortNullFirst
                 if constexpr (sortNullFirst) {
                     SwapVarchar(values, varcharLength, addresses, i++, nonNullFrom++); // [0, nonNullFrom)
@@ -1407,6 +1378,13 @@ void SortNullAndGetVarcharValue(BaseVector **sortColumn, int64_t *values, std::v
                 }
                 continue;
             }
+        }
+        if (UNLIKELY(column->GetEncoding() == OMNI_ENCODING_CONST)) {
+            std::string_view value = static_cast<ConstVector<std::string_view> *>(column)->GetConstValue();
+            values[i] = reinterpret_cast<int64_t>(const_cast<char *>(value.data()));
+            varcharLength[i] = value.length();
+            ++i;
+            continue;
         }
 
         std::string_view value;
@@ -1752,10 +1730,19 @@ void PagesIndex::ColumnarSort(const int32_t *sortCols, const int32_t *sortAscend
             }
         }
     } else {
-        RawType currentValue = values[nonNullFrom];
+        auto loadValue = [values](int32_t idx) {
+            if constexpr (std::is_floating_point_v<RawType>) {
+                RawType v;
+                memcpy(&v, values + idx, sizeof(RawType));
+                return v;
+            } else {
+                return static_cast<RawType>(values[idx]);
+            }
+        };
+        RawType currentValue = loadValue(nonNullFrom);
         for (int32_t i = nonNullFrom + 1; i < nonNullTo; ++i) {
-            RawType value = values[i];
-            if (!OnlyEqual<RawType>(value, currentValue) != 0) {
+            RawType value = loadValue(i);
+            if (!OnlyEqual<RawType>(value, currentValue)) {
                 currentValue = value;
                 if (start + 1 != i) { // sort next column when |equivalent class| > 1
                     ColumnarSort(sortCols, sortAscendings, sortNullFirsts, sortColCount, values, varcharLength, start,
@@ -1948,7 +1935,13 @@ void PagesIndex::SortInplace(int32_t sortAscending, int32_t sortNullFirst, int32
     using T = typename NativeType<typeId>::type;
     auto *values = reinterpret_cast<T *>(VectorHelper::UnsafeGetValues(inplaceSortColumn));
     if (sortAscending) {
-        auto comp = [](const T &left, const T &right) { return left < right; };
+        auto comp = [](const T &left, const T &right) {
+            if constexpr (std::is_floating_point_v<T>) {
+                return FloatingGreater(right, left);
+            } else {
+                return left < right;
+            }
+        };
         if (sortNullFirst) {
             // null values have been preprocessed and can be skipped directly
             std::sort(values + totalNullCount + from, values + to, comp);
@@ -1956,7 +1949,13 @@ void PagesIndex::SortInplace(int32_t sortAscending, int32_t sortNullFirst, int32
             std::sort(values + from, values + to - totalNullCount, comp);
         }
     } else {
-        auto comp = [](const T &left, const T &right) { return left > right; };
+        auto comp = [](const T &left, const T &right) {
+            if constexpr (std::is_floating_point_v<T>) {
+                return FloatingGreater(left, right);
+            } else {
+                return left > right;
+            }
+        };
         if (sortNullFirst) {
             // null values have been preprocessed and can be skipped directly
             std::sort(values + totalNullCount + from, values + to, comp);
@@ -1969,7 +1968,10 @@ void PagesIndex::SortInplace(int32_t sortAscending, int32_t sortNullFirst, int32
 void PagesIndex::SortWithRadixSort(const int32_t *sortCols, const int32_t *sortAscendings,
     const int32_t *sortNullFirsts, int32_t sortColCount, int32_t from, int32_t to)
 {
-    std::vector<Data_type> tempBlock(rowCount * radixRowWidth);
+    if (rowCount == totalNullCount) {
+        return;
+    }
+    std::vector<Data_type> tempBlock(radixComboRow.size() - radixRowWidth);
     uint32_t offset = sortNullFirsts[0] ? totalNullCount * radixRowWidth : 0;
     if (sortAscendings[0]) {
         RadixSortMSD<true>(radixComboRow.data() + offset, tempBlock.data() + offset, rowCount - totalNullCount,
@@ -1979,7 +1981,6 @@ void PagesIndex::SortWithRadixSort(const int32_t *sortCols, const int32_t *sortA
             radixValueWidth, false, radixRowWidth);
     }
 }
-
 
 void PagesIndex::Sort(const int32_t *sortCols, const int32_t *sortAscendings, const int32_t *sortNullFirsts,
     int32_t sortColCount, int32_t from, int32_t to)
@@ -2001,11 +2002,58 @@ void PagesIndex::Sort(const int32_t *sortCols, const int32_t *sortAscendings, co
     ColumnarSort(sortCols, sortAscendings, sortNullFirsts, sortColCount, values.data(), varcharLength, from, to, 0);
 }
 
+namespace {
+struct RowSelection {
+    std::vector<copy::RowReference> rows;
+    std::vector<uint32_t> pages;
+
+    void Prepare(const uint64_t *addresses, int32_t length, size_t sourceCount)
+    {
+        std::unordered_map<uint32_t, uint32_t> slots;
+        rows.reserve(length);
+        for (int32_t row = 0; row < length; ++row) {
+            const uint32_t page = DecodeSliceIndex(addresses[row]);
+            if (page >= sourceCount) {
+                throw OmniException("OPERATOR_RUNTIME_ERROR", "Complex source page is out of range");
+            }
+            auto inserted = slots.try_emplace(page, static_cast<uint32_t>(pages.size()));
+            if (inserted.second) {
+                pages.push_back(page);
+            }
+            rows.push_back({inserted.first->second, static_cast<int32_t>(DecodePosition(addresses[row]))});
+        }
+    }
+};
+} // namespace
+
 void PagesIndex::GetOutput(int32_t *outputCols, int32_t outputColsCount, VectorBatch *outputVecBatch,
     const int32_t *sourceTypes, int32_t offset, int32_t length, int32_t outputIndex) const
 {
+    GetOutputImpl(outputCols, outputColsCount, outputVecBatch, sourceTypes, valueAddresses + offset, length,
+        outputIndex, false);
+}
+
+void PagesIndex::GetOutputWithStructCopy(int32_t *outputCols, int32_t outputColsCount, VectorBatch *outputVecBatch,
+    const int32_t *sourceTypes, int32_t offset, int32_t length, int32_t outputIndex) const
+{
+    if (length == 0) {
+        return;
+    }
+    GetOutputImpl(outputCols, outputColsCount, outputVecBatch, sourceTypes, valueAddresses + offset, length,
+        outputIndex, true);
+}
+
+void PagesIndex::GatherOutputWithStructCopy(int32_t *outputCols, int32_t outputColsCount, VectorBatch *outputVecBatch,
+    const int32_t *sourceTypes, uint64_t *addresses, int32_t length) const
+{
+    GetOutputImpl(outputCols, outputColsCount, outputVecBatch, sourceTypes, addresses, length, 0, true);
+}
+
+void PagesIndex::GetOutputImpl(int32_t *outputCols, int32_t outputColsCount, VectorBatch *outputVecBatch,
+    const int32_t *sourceTypes, uint64_t *vaStart, int32_t length, int32_t outputIndex, bool structCopyOutput) const
+{
     BaseVector ***inputVecBatches = this->columns;
-    uint64_t *vaStart = valueAddresses + offset;
+    RowSelection selection;
 
     for (int32_t j = 0; j < outputColsCount; j++) {
         const int32_t outputCol = outputCols[j];
@@ -2014,6 +2062,9 @@ void PagesIndex::GetOutput(int32_t *outputCols, int32_t outputColsCount, VectorB
         const bool hasDictionary = hasDictionaries[outputCol];
         const bool hasNull = hasNulls[outputCol];
         auto outputVector = outputVecBatch->Get(j);
+        if (outputVector == nullptr) {
+            continue; // The adjacent aggregation reads this column from the sorted addresses.
+        }
         switch (colTypeId) {
             case OMNI_BYTE:
                 ConstructVector<OMNI_BYTE>(vaStart, length, inputVecBatch, hasNull, hasDictionary, outputVector,
@@ -2058,14 +2109,28 @@ void PagesIndex::GetOutput(int32_t *outputCols, int32_t outputColsCount, VectorB
                     outputIndex);
                 break;
             }
-            case OMNI_ARRAY: {
-                ConstructVector<OMNI_ARRAY>(vaStart, length, inputVecBatch, hasNull, hasDictionary, outputVector,
-                    outputIndex);
-                break;
-            }
+            case OMNI_ARRAY:
             case OMNI_ROW: {
-                ConstructVector<OMNI_ROW>(vaStart, length, inputVecBatch, hasNull, hasDictionary, outputVector,
-                    outputIndex);
+                if (structCopyOutput) {
+                    if (selection.rows.empty()) {
+                        selection.Prepare(vaStart, length, this->inputVecBatches.size());
+                    }
+                    std::vector<BaseVector *> sources;
+                    sources.reserve(selection.pages.size());
+                    for (auto page : selection.pages) {
+                        sources.push_back(inputVecBatch[page]);
+                    }
+                    if (copy::TryAppendRows(sources, selection.rows, outputVector, outputIndex)) {
+                        break;
+                    }
+                }
+                if (colTypeId == OMNI_ARRAY) {
+                    ConstructVector<OMNI_ARRAY>(vaStart, length, inputVecBatch, hasNull, hasDictionary, outputVector,
+                        outputIndex);
+                } else {
+                    ConstructVector<OMNI_ROW>(vaStart, length, inputVecBatch, hasNull, hasDictionary, outputVector,
+                        outputIndex);
+                }
                 break;
             }
             case OMNI_MAP: {
@@ -2154,7 +2219,9 @@ static ALWAYS_INLINE void SetValueRow(BaseVector *inputVector, int32_t inputInde
 {
     if constexpr (hasNull) {
         if (UNLIKELY(inputVector->IsNull(inputIndex))) {
-            outputVector->SetNull(outputIndex);
+            // BaseVector::SetNull is non-virtual; RowVector::SetNull also nulls every child with
+            // per-type dispatch so array/map/varchar child offsets stay monotonic.
+            static_cast<RowVector *>(outputVector)->SetNull(outputIndex);
             return;
         }
     }
@@ -2163,6 +2230,21 @@ static ALWAYS_INLINE void SetValueRow(BaseVector *inputVector, int32_t inputInde
     auto *slice = inputRow->Slice(inputIndex, 1, false);
     outputRow->Append(slice, outputIndex, 1);
     delete slice;
+}
+
+// Keep the regular GetOutput() ROW path row-oriented. The structure-copy fast path is handled
+// separately by GetOutputWithStructCopy(), where TryAppendRows can safely batch compatible pages.
+template <bool hasNull>
+static void ConstructVectorRows(const uint64_t *vaStart, int32_t length, BaseVector **inputVecBatch,
+    BaseVector *outputVector, int32_t outputIndex)
+{
+    for (int32_t i = 0; i < length; ++i) {
+        const uint64_t valueAddress = vaStart[i];
+        const uint32_t pageIndex = DecodeSliceIndex(valueAddress);
+        const uint32_t position = DecodePosition(valueAddress);
+        auto *inputVector = inputVecBatch[pageIndex];
+        SetValueRow<hasNull, false>(inputVector, static_cast<int32_t>(position), outputVector, outputIndex + i);
+    }
 }
 
 template <bool hasNull, bool hasDictionary>
@@ -2192,8 +2274,9 @@ static ALWAYS_INLINE void SetValueNonRow(BaseVector *inputVector, int32_t inputI
     int32_t outputIndex)
 {
     if constexpr (hasNull) {
-        // ConstVector is never null, skip null check for it to avoid NullsBuffer out-of-bounds access
-        if (UNLIKELY(inputVector->GetEncoding() != OMNI_ENCODING_CONST && inputVector->IsNull(inputIndex))) {
+        // A constant vector may only have one null bit, shared by all rows.
+        const auto nullIndex = inputVector->GetEncoding() == OMNI_ENCODING_CONST ? 0 : inputIndex;
+        if (UNLIKELY(inputVector->IsNull(nullIndex))) {
             if constexpr (dataTypeId == OMNI_VARCHAR) {
                 static_cast<VarcharVector *>(outputVector)->SetNull(outputIndex);
             } else if constexpr (dataTypeId == OMNI_ARRAY) {
@@ -2261,6 +2344,16 @@ template <type::DataTypeId dataTypeId>
 NO_INLINE void ConstructVector(uint64_t *vaStart, int32_t length, BaseVector **inputVecBatch, bool hasNull,
     bool hasDictionary, BaseVector *outputVector, int32_t outputIndex)
 {
+    if constexpr (dataTypeId == OMNI_ROW) {
+        // ROW columns are never dictionary/const encoded (SetValueRow always casts to RowVector),
+        // so hasDictionary is irrelevant; contiguous same-page runs are batched into one Append.
+        if (hasNull) {
+            ConstructVectorRows<true>(vaStart, length, inputVecBatch, outputVector, outputIndex);
+        } else {
+            ConstructVectorRows<false>(vaStart, length, inputVecBatch, outputVector, outputIndex);
+        }
+        return;
+    }
     uint64_t *vaEnd = vaStart + length;
     if (hasNull && hasDictionary) {
         while (vaStart < vaEnd) { // here unroll is almost useless due to the excessive checks in SetValue
@@ -2351,7 +2444,7 @@ void PagesIndex::SetSpillVecBatch(vec::VectorBatch *spillVecBatch, std::vector<i
     } else if (canRadixSort) {
         GetOutputRadixSort(outputCols.data(), outputColsCount, spillVecBatch, dataTypes.GetIds(), offset, rowCount);
     } else {
-        GetOutput(outputCols.data(), outputColsCount, spillVecBatch, dataTypes.GetIds(), offset, rowCount);
+        GetOutputWithStructCopy(outputCols.data(), outputColsCount, spillVecBatch, dataTypes.GetIds(), offset, rowCount);
     }
 }
 

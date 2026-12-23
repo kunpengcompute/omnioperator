@@ -9,6 +9,7 @@
 #include <vector>
 #include <string>
 #include <string_view>
+#include <limits>
 
 namespace omniruntime::vectorization {
 using namespace omniruntime::type;
@@ -62,6 +63,105 @@ struct NaNAwareGreater {
         return a > b;
     }
 };
+
+template <typename T>
+T ReadSortValue(BaseVector *vector, int32_t index)
+{
+    if constexpr (std::is_same_v<T, std::string_view>) {
+        if (vector->GetEncoding() == OMNI_DICTIONARY) {
+            return static_cast<Vector<DictionaryContainer<T, LargeStringContainer>> *>(vector)->GetValue(index);
+        }
+        return static_cast<Vector<LargeStringContainer<T>> *>(vector)->GetValue(index);
+    } else {
+        if (vector->GetEncoding() == OMNI_DICTIONARY) {
+            return static_cast<Vector<DictionaryContainer<T>> *>(vector)->GetValue(index);
+        }
+        return static_cast<Vector<T> *>(vector)->GetValue(index);
+    }
+}
+
+template <DataTypeId typeId>
+int CompareSortLeaf(BaseVector *vector, int32_t left, int32_t right)
+{
+    using T = typename NativeType<typeId>::type;
+    auto a = ReadSortValue<T>(vector, left);
+    auto b = ReadSortValue<T>(vector, right);
+    if constexpr (std::is_floating_point_v<T>) {
+        return NaNAwareLess<T>{}(a, b) ? -1 : (NaNAwareLess<T>{}(b, a) ? 1 : 0);
+    } else {
+        return a < b ? -1 : (b < a ? 1 : 0);
+    }
+}
+
+// Natural ascending order, including NULL fields and nested array elements.
+int CompareSortElements(BaseVector *vector, int32_t left, int32_t right)
+{
+    bool leftNull = vector->IsNull(left);
+    bool rightNull = vector->IsNull(right);
+    if (leftNull || rightNull) {
+        return leftNull == rightNull ? 0 : (leftNull ? -1 : 1);
+    }
+    switch (vector->GetTypeId()) {
+        case OMNI_ROW: {
+            auto *rows = static_cast<RowVector *>(vector);
+            for (auto &child : rows->Children()) {
+                int cmp = CompareSortElements(child.get(), left, right);
+                if (cmp != 0) {
+                    return cmp;
+                }
+            }
+            return 0;
+        }
+        case OMNI_ARRAY: {
+            auto *arrays = static_cast<ArrayVector *>(vector);
+            int64_t leftSize = arrays->GetSize(left);
+            int64_t rightSize = arrays->GetSize(right);
+            auto elements = arrays->GetElementVector();
+            for (int64_t i = 0; i < std::min(leftSize, rightSize); ++i) {
+                int cmp = CompareSortElements(elements.get(), arrays->GetOffset(left) + i,
+                    arrays->GetOffset(right) + i);
+                if (cmp != 0) {
+                    return cmp;
+                }
+            }
+            return leftSize == rightSize ? 0 : (leftSize < rightSize ? -1 : 1);
+        }
+        default:
+            return DYNAMIC_TYPE_DISPATCH(CompareSortLeaf, vector->GetTypeId(), vector, left, right);
+    }
+}
+
+BaseVector *SortComplexArray(ArrayVector *input, int32_t rowSize, bool ascending)
+{
+    auto output = std::make_unique<ArrayVector>(rowSize);
+    auto elements = input->GetElementVector();
+    std::vector<int> positions;
+    for (int32_t row = 0; row < rowSize; ++row) {
+        output->SetOffset(row, static_cast<int32_t>(positions.size()));
+        if (input->IsNull(row)) {
+            output->SetNull(row);
+            continue;
+        }
+        int64_t count = input->GetSize(row);
+        if (count > std::numeric_limits<int32_t>::max() - static_cast<int64_t>(positions.size())) {
+            OMNI_THROW("SortArrayFunction error:", "Sorted element count exceeds vector capacity");
+        }
+        size_t start = positions.size();
+        for (int64_t i = 0; i < count; ++i) {
+            positions.push_back(static_cast<int>(input->GetOffset(row) + i));
+        }
+        std::sort(positions.begin() + start, positions.end(), [&](int left, int right) {
+            int cmp = CompareSortElements(elements.get(), left, right);
+            return ascending ? cmp < 0 : cmp > 0;
+        });
+    }
+    output->SetOffset(rowSize, static_cast<int32_t>(positions.size()));
+    // CopyPositions requires a non-null positions pointer even for zero elements.
+    int dummy = 0;
+    output->SetElementVector(std::shared_ptr<BaseVector>(elements->CopyPositions(
+        positions.empty() ? &dummy : positions.data(), 0, static_cast<int>(positions.size()))));
+    return output.release();
+}
 
 } // anonymous namespace
 
@@ -223,6 +323,14 @@ void SortArrayFunction::Apply(std::stack<BaseVector *> &args, const DataTypePtr 
 
     int32_t rowSize = context->GetResultRowSize();
     auto inputElementVector = arrayVec->GetElementVector();
+
+    if (inputElementVector && (inputElementVector->GetTypeId() == OMNI_ROW ||
+        inputElementVector->GetTypeId() == OMNI_ARRAY)) {
+        std::unique_ptr<BaseVector> inputOwner(arrayArg);
+        std::unique_ptr<BaseVector> ascOwner(ascArg);
+        result = SortComplexArray(arrayVec, rowSize, ascending);
+        return;
+    }
 
     int64_t totalElements = 0;
     for (int32_t row = 0; row < rowSize; ++row) {

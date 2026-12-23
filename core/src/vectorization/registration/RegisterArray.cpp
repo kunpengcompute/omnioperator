@@ -27,13 +27,15 @@
 #include "vectorization/functions/ArraysOverlapFunction.h"
 #include "vectorization/functions/ArrayConstructorFunction.h"
 #include "vectorization/functions/SortArrayFunction.h"
+#include "vectorization/functions/SequenceFunction.h"
 
 namespace omniruntime::vectorization {
 
 void RegisterArrayFunctions(const std::string &prefix)
 {
     std::vector<DataTypeId> supportValueTypes = {OMNI_BOOLEAN, OMNI_BYTE, OMNI_SHORT, OMNI_INT, OMNI_LONG, OMNI_FLOAT,
-        OMNI_DOUBLE, OMNI_VARCHAR, OMNI_DATE32, OMNI_TIMESTAMP, OMNI_DECIMAL64, OMNI_DECIMAL128};
+        OMNI_DOUBLE, OMNI_VARCHAR, OMNI_DATE32, OMNI_TIMESTAMP, OMNI_DECIMAL64, OMNI_DECIMAL128,
+        OMNI_ARRAY, OMNI_MAP, OMNI_ROW};
 
     for (auto &valueType : supportValueTypes) {
         VectorFunction::RegisterVectorFunction("element_at", {OMNI_ARRAY, OMNI_INT}, valueType,
@@ -404,5 +406,31 @@ void RegisterArrayFunctions(const std::string &prefix)
         std::make_shared<SortArrayFunction>());
     VectorFunction::RegisterVectorFunction("sort_array", {OMNI_ARRAY, OMNI_BOOLEAN}, OMNI_ARRAY,
         std::make_shared<SortArrayFunction>());
+
+    // Register sequence function
+    // sequence(start T, stop T) -> array<T>: step defaults to +/-1
+    //   (timestamp default step is one day in micros)
+    // sequence(start T, stop T, step T) -> array<T>: numeric types only
+    // Supported T: byte, short, int, long, date, timestamp
+    VectorFunction::RegisterVectorFunction("sequence", {OMNI_BYTE, OMNI_BYTE}, OMNI_ARRAY,
+        std::make_shared<SequenceFunction>());
+    VectorFunction::RegisterVectorFunction("sequence", {OMNI_SHORT, OMNI_SHORT}, OMNI_ARRAY,
+        std::make_shared<SequenceFunction>());
+    VectorFunction::RegisterVectorFunction("sequence", {OMNI_INT, OMNI_INT}, OMNI_ARRAY,
+        std::make_shared<SequenceFunction>());
+    VectorFunction::RegisterVectorFunction("sequence", {OMNI_LONG, OMNI_LONG}, OMNI_ARRAY,
+        std::make_shared<SequenceFunction>());
+    VectorFunction::RegisterVectorFunction("sequence", {OMNI_DATE32, OMNI_DATE32}, OMNI_ARRAY,
+        std::make_shared<SequenceFunction>());
+    VectorFunction::RegisterVectorFunction("sequence", {OMNI_TIMESTAMP, OMNI_TIMESTAMP}, OMNI_ARRAY,
+        std::make_shared<SequenceFunction>());
+    VectorFunction::RegisterVectorFunction("sequence", {OMNI_BYTE, OMNI_BYTE, OMNI_BYTE}, OMNI_ARRAY,
+        std::make_shared<SequenceFunction>());
+    VectorFunction::RegisterVectorFunction("sequence", {OMNI_SHORT, OMNI_SHORT, OMNI_SHORT}, OMNI_ARRAY,
+        std::make_shared<SequenceFunction>());
+    VectorFunction::RegisterVectorFunction("sequence", {OMNI_INT, OMNI_INT, OMNI_INT}, OMNI_ARRAY,
+        std::make_shared<SequenceFunction>());
+    VectorFunction::RegisterVectorFunction("sequence", {OMNI_LONG, OMNI_LONG, OMNI_LONG}, OMNI_ARRAY,
+        std::make_shared<SequenceFunction>());
 }
 }

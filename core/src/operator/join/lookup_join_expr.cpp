@@ -204,6 +204,7 @@ LookupJoinWithExprOperatorFactory::LookupJoinWithExprOperatorFactory(const DataT
     overflowConfig, outputList, enableInt32KeyRewrite)
 {
     this->queryConfig_ = queryConfig;
+    operatorFactory->SetQueryConfig(queryConfig);
 }
 
 LookupJoinWithExprOperatorFactory::~LookupJoinWithExprOperatorFactory()

@@ -19,6 +19,8 @@
 #ifndef OMNI_COL_READER_HH
 #define OMNI_COL_READER_HH
 
+#include <vector>
+
 #include "orc/ColumnReader.hh"
 #include "orc/RLE.hh"
 #include "orc/Type.hh"
@@ -27,6 +29,8 @@
 #include "orc/Int128.hh"
 #include "OmniByteRLE.hh"
 #include "reader/common/JulianGregorianRebase.h"
+#include "OrcHistoricalTimeZones.h"
+#include <string>
 
 namespace omniruntime::tz {
     class TimeZone;
@@ -76,7 +80,7 @@ namespace omniruntime::reader {
 
     public:
         OmniStructColumnReader(const ::orc::Type& type, ::orc::StripeStreams& stipe,
-            common::JulianGregorianRebase *julianPtr, int64_t rawOffsetMicros = 0);
+            common::JulianGregorianRebase *julianPtr, const std::string &writerZone, int64_t rawOffsetMicros);
 
         uint64_t skip(uint64_t numValues) override;
 
@@ -127,7 +131,7 @@ namespace omniruntime::reader {
 
     public:
         OmniMapColumnReader(const orc::Type& type, orc::StripeStreams& stipe,
-                            common::JulianGregorianRebase *julianPtr, int64_t rawOffsetMicros = 0);
+                            common::JulianGregorianRebase *julianPtr, const std::string &writerZone, int64_t rawOffsetMicros);
 
         uint64_t skip(uint64_t numValues) override;
 
@@ -164,7 +168,7 @@ namespace omniruntime::reader {
 
     public:
         OmniListColumnReader(const orc::Type& type, orc::StripeStreams& stripe,
-                             common::JulianGregorianRebase *julianPtr, int64_t rawOffsetMicros = 0);
+                             common::JulianGregorianRebase *julianPtr, const std::string &writerZone, int64_t rawOffsetMicros);
 
         uint64_t skip(uint64_t numValues) override;
 
@@ -259,6 +263,7 @@ namespace omniruntime::reader {
         const int64_t epochOffset;
         const bool sameTimezone;
         common::JulianGregorianRebase *julianPtr;
+        const OrcHistoricalTimeZonePair historicalTimeZones;
         // Paimon ORC instant: reverse Spark's session-tz shift. tzOffsetMicros is the
         // modern raw-offset fallback; sessionZone supplies the per-value DST offset.
         const bool useSparkInstantConvention;
@@ -269,7 +274,7 @@ namespace omniruntime::reader {
         OmniTimestampColumnReader(const ::orc::Type& type,
                                 ::orc::StripeStreams& stripe,
                                 bool isInstantType, common::JulianGregorianRebase *julianPtr,
-                                int64_t rawOffsetMicros = 0);
+                                const std::string &writerZone, int64_t rawOffsetMicros);
         ~OmniTimestampColumnReader() override;
 
         uint64_t skip(uint64_t numValues) override;
@@ -412,6 +417,7 @@ namespace omniruntime::reader {
     private:
         std::unique_ptr<OmniRleDecoderV2> lengthRle;
         std::unique_ptr<::orc::SeekableInputStream> blobStream;
+        std::vector<char> readBuffer_;
         const char *lastBuffer;
         size_t lastBufferLength;
         bool isChar = false;
@@ -567,7 +573,7 @@ namespace omniruntime::reader {
     std::unique_ptr<::orc::ColumnReader> omniBuildReader(const ::orc::Type& type,
                                                     ::orc::StripeStreams& stripe,
                                                     common::JulianGregorianRebase *julianPtr,
-                                                    int64_t rawOffsetMicros = 0);
+                                                    const std::string &writerZone, int64_t rawOffsetMicros = 0);
 
     void scaleInt128(::orc::Int128& value, uint32_t scale, uint32_t currentScale);
 

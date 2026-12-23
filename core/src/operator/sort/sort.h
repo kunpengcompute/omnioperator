@@ -12,6 +12,7 @@
 #include "operator/operator_factory.h"
 #include "operator/config/operator_config.h"
 #include "operator/pages_index.h"
+#include "indexed_sort_batch.h"
 #include "operator/spill/spiller.h"
 #include "operator/spill/spill_merger.h"
 #include "type/data_types.h"
@@ -23,11 +24,11 @@ class SortOperatorFactory : public OperatorFactory {
 public:
     SortOperatorFactory(const type::DataTypes &dataTypes, int32_t *outputCols, int32_t outputColCount,
         int32_t *sortCols, int32_t *sortAscendings, int32_t *sortNullFirsts, int32_t sortColCount,
-        const OperatorConfig &operatorConfig);
+        const OperatorConfig &operatorConfig, const config::QueryConfig &queryConfig = config::QueryConfig{});
 
     SortOperatorFactory(const type::DataTypes &dataTypes, std::vector<int32_t> outputCols,
         std::vector<int32_t> sortCols, std::vector<int32_t> sortAscendings, std::vector<int32_t> sortNullFirsts,
-        const OperatorConfig &&operatorConfig);
+        const OperatorConfig &&operatorConfig, const config::QueryConfig &queryConfig = config::QueryConfig{});
 
     ~SortOperatorFactory() override;
 
@@ -37,7 +38,8 @@ public:
 
     static SortOperatorFactory *CreateSortOperatorFactory(const type::DataTypes &dataTypes, int32_t *outputCols,
         int32_t outputColCount, int32_t *sortCols, int32_t *sortAscendings, int32_t *sortNullFirsts,
-        int32_t sortColCount, const OperatorConfig &operatorConfig);
+        int32_t sortColCount, const OperatorConfig &operatorConfig,
+        const config::QueryConfig &queryConfig = config::QueryConfig{});
 
     static SortOperatorFactory *CreateSortOperatorFactory(std::shared_ptr<const OrderByNode> planNode,
         const config::QueryConfig &queryConfig);
@@ -92,13 +94,15 @@ class SortOperator : public Operator {
 public:
     SortOperator(const type::DataTypes &dataTypes, std::vector<int32_t> &outputCols, std::vector<int32_t> &sortCols,
         std::vector<int32_t> &sortAscendings, std::vector<int32_t> &sortNullFirsts,
-        const OperatorConfig &operatorConfig);
+        const OperatorConfig &operatorConfig, const config::QueryConfig &queryConfig);
 
     ~SortOperator() override;
 
     int32_t AddInput(omniruntime::vec::VectorBatch *vecBatch) override;
 
     int32_t GetOutput(omniruntime::vec::VectorBatch **outputVecBatch) override;
+
+    bool GetIndexedOutput(const IndexedSortPlan &plan, IndexedSortBatch &batch);
 
     OmniStatus Close() override;
 
@@ -115,6 +119,7 @@ private:
     void Sort();
     bool CanUseRadixSort();
     bool CanUseRadixSortByRuntimeInfo();
+    int32_t PrepareMemoryOutput();
     void GetOutputFromMemory(VectorBatch **outputVecBatch);
     void GetOutputFromDisk(vec::VectorBatch **outputVecBatch);
     void SetSpillOutputVecBatch(vec::VectorBatch *outputVecBatch, int32_t &rowOffset, int32_t rowCount);
@@ -122,6 +127,10 @@ private:
     void SetSpillOutputVector(vec::BaseVector *outputVector, int32_t outputRowIdx, int32_t outputRowCount,
         int32_t outputCol);
     void SetSpillOutputArrayVector(vec::BaseVector *outputVector, int32_t outputRowIdx, int32_t outputRowCount,
+        int32_t outputCol);
+    void SetSpillOutputRowVector(vec::BaseVector *outputVector, int32_t outputRowIdx, int32_t outputRowCount,
+        int32_t outputCol);
+    void SetSpillOutputMapVector(vec::BaseVector *outputVector, int32_t outputRowIdx, int32_t outputRowCount,
         int32_t outputCol);
 
     bool hasSorted = false;

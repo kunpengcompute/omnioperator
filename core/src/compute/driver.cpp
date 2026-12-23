@@ -15,11 +15,46 @@
  */
 
 #include "driver.h"
+#include "operator/aggregation/sort_aggregation_expr.h"
+#include "operator/sort/sort_expr.h"
 #include "codegen/time_util.h"
+#include "util/debug.h"
+#include "util/omni_exception.h"
+#include "vector/vector_helper.h"
 #include <memory>
+#include <sstream>
 
 namespace omniruntime::compute {
 std::atomic_uint64_t BlockingState::numBlockdDrivers_{0};
+
+namespace {
+std::string BuildPipelineOperatorChain(
+    const std::vector<std::shared_ptr<omniruntime::op::Operator>>& operators,
+    const OpCallStatus& callStatus,
+    size_t currentOperatorId)
+{
+    const auto activeCall = callStatus();
+    std::ostringstream pipeline;
+    pipeline << "Pipeline operator chain (currentOperatorId=" << currentOperatorId
+             << ", activeOperatorId=" << activeCall.opId
+             << ", activeMethod=" << activeCall.method << "): ";
+    for (size_t i = 0; i < operators.size(); ++i) {
+        if (i != 0) {
+            pipeline << " -> ";
+        }
+        const auto& op = operators[i];
+        if (op == nullptr) {
+            pipeline << "[" << i << ":released]";
+            continue;
+        }
+        pipeline << "[" << i
+                 << ":type=" << op->operatorType()
+                 << ",planNodeId=" << op->planNodeId()
+                 << ",operatorId=" << op->GetOperatorId() << "]";
+    }
+    return pipeline.str();
+}
+}
 
 BlockingState::BlockingState(
     std::shared_ptr<OmniDriver> driver,
@@ -60,7 +95,10 @@ void OmniDriver::close()
     }
     updatePipelineStats();
     for (auto &op : operators_) {
-        op->Close();
+        // Cascade release may have set some entries to nullptr.
+        if (op != nullptr) {
+            op->Close();
+        }
         op = nullptr;
     }
     for (auto &factory : operatorFactories_) {
@@ -74,7 +112,6 @@ void OmniDriver::close()
 #define CALL_OPERATOR(call, operatorPtr, operatorId, operatorMethod)                                    \
         opCallStatus_.Start(operatorId, operatorMethod);                                                \
         call;                                                                                           \
-        opCallStatus_.TimeSegmentStatistic(operatorPtr, operatorMethod);                                \
         opCallStatus_.Stop();                                                                           \
 
 void OpCallStatus::Start(int32_t operatorId, const char* operatorMethod)
@@ -91,7 +128,9 @@ void OpCallStatus::Stop()
 
 CpuWallTiming OmniDriver::processLazyIoStats(op::Operator& op, const CpuWallTiming& timing)
 {
-    if (&op == operators_[0].get()) {
+    // If the source operator has been released (via cascade release), there is no
+    // lazy I/O to account for — return timing unchanged.
+    if (&op == operators_[0].get() || operators_[0] == nullptr) {
         return timing;
     }
     auto lockStats = op.stats();
@@ -112,21 +151,16 @@ CpuWallTiming OmniDriver::processLazyIoStats(op::Operator& op, const CpuWallTimi
     };
 }
 
-void OpCallStatus::TimeSegmentStatistic(op::Operator* op, const char* operatorMethod) const
+void OmniDriver::PrepareIndexedSortInputs()
 {
-    const int64_t cpuTimeSegment = ThreadCpuNanos() - cpuTimeStartNs;
-    std::string_view opMethod(operatorMethod);
-    if (opMethod != kOpMethodAddInput && opMethod != kOpMethodGetOutput) {
-        LogDebug("not input or output for operator");
-        return;
-    }
-    auto &lockedStats = op->stats();
-    if (opMethod == kOpMethodAddInput) {
-        lockedStats.addInputTime.cpuNanos = cpuTimeSegment / static_cast<int64_t>(1e6);
-        lockedStats.addInputTime.count = 1;
-    } else if (opMethod == kOpMethodGetOutput) {
-        lockedStats.getOutputTime.cpuNanos = cpuTimeSegment / static_cast<int64_t>(1e6);
-        lockedStats.getOutputTime.count = 1;
+    for (size_t i = 0; i + 1 < operators_.size(); ++i) {
+        if (dynamic_cast<op::SortWithExprOperator *>(operators_[i].get()) == nullptr) continue;
+        auto *aggregation = dynamic_cast<op::SortAggregationWithExprOperator *>(operators_[i + 1].get());
+        if (aggregation == nullptr) continue;
+        auto plan = aggregation->MakeIndexedSortPlan();
+        if (plan.outputChannels.empty()) continue;
+        indexedSortPlans_.resize(operators_.size());
+        indexedSortPlans_[i] = std::move(plan);
     }
 }
 
@@ -143,6 +177,12 @@ StopReason OmniDriver::RunInternal(
                 if (shouldStop) {
                     return StopReason::kAtEnd;
                 }
+
+                // Skip operators already released by cascade release.
+                if (operators_[i] == nullptr) {
+                    continue;
+                }
+
                 auto *op = operators_[i].get();
                 curOperatorId_ = i;
 
@@ -153,6 +193,33 @@ StopReason OmniDriver::RunInternal(
 
                 if (i < numOperators - 1) {
                     auto *nextOp = operators_[i + 1].get();
+
+                    // The downstream operator has been released (e.g. an early-finish
+                    // Limit that reached its row quota). The current operator may still
+                    // hold residual output that cannot be delivered downstream. Drain
+                    // and discard this output to advance the operator to isFinished(),
+                    // otherwise it would never be released.
+                    if (nextOp == nullptr) {
+                        vec::VectorBatch *orphan = nullptr;
+                        withDeltaCpuWallTimer(op, &OperatorStats::getOutputTime, [&]() {
+                            CALL_OPERATOR(op->GetOutput(&orphan), op, curOperatorId_, kOpMethodGetOutput);
+                        });
+                        const bool drained = orphan != nullptr;
+                        if (drained) {
+                            VectorHelper::FreeVecBatch(orphan);
+                            LogDebug("Orphan output from operator %d discarded (downstream released).", i);
+                        }
+                        if (op->isFinished()) {
+                            ReleaseFinishedOperators(i);
+                            break;
+                        }
+                        // Retry only after progress. An empty operator may need more input.
+                        if (drained) {
+                            i += 1;
+                        }
+                        continue;
+                    }
+
                     blockingReason_ = nextOp->IsBlocked(&future);
                     if (blockingReason_ != BlockingReason::kNotBlocked) {
                         return BlockDriver(self, i + 1, std::move(future), blockingState);
@@ -162,25 +229,43 @@ StopReason OmniDriver::RunInternal(
                     CALL_OPERATOR(needsInput = nextOp->needsInput(), nextOp, curOperatorId_ + 1, kOpMethodNeedsInput);
                     if (needsInput) {
                         uint64_t resultBytes = 0;
+                        int32_t resultColumns = 0;
+                        int32_t resultRows = 0;
                         vec::VectorBatch *intermediateResult = nullptr;
+                        op::IndexedSortBatch indexedBatch;
                         withDeltaCpuWallTimer(op, &OperatorStats::getOutputTime, [&]() {
+                            if (!indexedSortPlans_.empty() && !indexedSortPlans_[i].outputChannels.empty()) {
+                                auto *sort = static_cast<op::SortWithExprOperator *>(op);
+                                CALL_OPERATOR(sort->GetIndexedOutput(indexedSortPlans_[i], indexedBatch), op,
+                                    curOperatorId_, kOpMethodGetOutput);
+                            }
+                            if (indexedBatch.materialized) {
+                                resultColumns = indexedBatch.outputColumnCount;
+                                resultRows = indexedBatch.materialized->GetRowCount();
+                                // CalculateTotalSize sums vector lengths, including unmaterialized columns.
+                                resultBytes = static_cast<uint64_t>(resultRows) * resultColumns;
+                                op->stats().AddOutputVector(resultBytes, resultColumns, resultRows);
+                                return;
+                            }
                             CALL_OPERATOR(op->GetOutput(&intermediateResult), op, curOperatorId_, kOpMethodGetOutput);
                             if (intermediateResult) {
                                 resultBytes = intermediateResult->CalculateTotalSize();
-                                {
-                                    auto &lockedStats = op->stats();
-                                    lockedStats.AddOutputVector(resultBytes, intermediateResult->GetVectorCount(), intermediateResult->GetRowCount());
-                                }
+                                resultColumns = intermediateResult->GetVectorCount();
+                                resultRows = intermediateResult->GetRowCount();
+                                op->stats().AddOutputVector(resultBytes, resultColumns, resultRows);
                             }
                         });
-                        if (intermediateResult != nullptr) {
+                        if (intermediateResult != nullptr || indexedBatch.materialized) {
                             withDeltaCpuWallTimer(nextOp, &OperatorStats::addInputTime, [&]() {
-                                {
-                                    auto &lockedStats = nextOp->stats();
-                                    lockedStats.AddInputVector(resultBytes, intermediateResult->GetVectorCount(), intermediateResult->GetRowCount());
+                                nextOp->stats().AddInputVector(resultBytes, resultColumns, resultRows);
+                                if (indexedBatch.materialized) {
+                                    auto *aggregation = static_cast<op::SortAggregationWithExprOperator *>(nextOp);
+                                    CALL_OPERATOR(aggregation->AddIndexedInput(indexedBatch), nextOp, curOperatorId_ + 1,
+                                        kOpMethodAddInput);
+                                } else {
+                                    CALL_OPERATOR(nextOp->AddInput(intermediateResult), nextOp, curOperatorId_ + 1,
+                                        kOpMethodAddInput);
                                 }
-                                CALL_OPERATOR(nextOp->AddInput(intermediateResult), nextOp, curOperatorId_ + 1,
-                                              kOpMethodAddInput);
                             });
 
                             // The next iteration will see if operators_[i + 1] has
@@ -194,6 +279,8 @@ StopReason OmniDriver::RunInternal(
                             }
                             if (op->isFinished()) {
                                 nextOp->noMoreInput();
+
+                                ReleaseFinishedOperators(i);
                                 break;
                             }
                         }
@@ -225,7 +312,14 @@ StopReason OmniDriver::RunInternal(
                 }
             }
         }
+    } catch (const omniruntime::exception::OmniException &e) {
+        const auto pipeline = BuildPipelineOperatorChain(operators_, opCallStatus_, curOperatorId_);
+        e.SetPipelineContext(pipeline);
+        LogError("OmniDriver pipeline failure: %s", e.what());
+        throw;
     } catch (const std::exception &e) {
+        const auto pipeline = BuildPipelineOperatorChain(operators_, opCallStatus_, curOperatorId_);
+        LogError("OmniDriver pipeline failure: %s\n%s", e.what(), pipeline.c_str());
         throw std::runtime_error(e.what());
     }
 }
@@ -269,6 +363,10 @@ void OmniDriver::withDeltaCpuWallTimer(op::Operator* op, TimingMemberPtr opTimin
 void OmniDriver::updatePipelineStats()
 {
     for (auto& op : operators_) {
+        // Cascade release may have set some entries to nullptr.
+        if (op == nullptr) {
+            continue;
+        }
         auto opStatsCopy = op->stats(false);
         int32_t pipelineId = opStatsCopy.pipelineId;
         int32_t operatorId = opStatsCopy.operatorId;
@@ -277,6 +375,72 @@ void OmniDriver::updatePipelineStats()
         }
         pipelineStats_.operatorStats[operatorId].Add(opStatsCopy);
         pipelineStats_.pipelineId = pipelineId;
+    }
+}
+
+void OmniDriver::CollectStatsBeforeClose(int32_t operatorIdx)
+{
+    auto &op = operators_[operatorIdx];
+    if (op == nullptr) {
+        return;
+    }
+    auto opStatsCopy = op->stats(false);
+    int32_t pipelineId = opStatsCopy.pipelineId;
+    int32_t operatorId = opStatsCopy.operatorId;
+    if (pipelineStats_.operatorStats.size() <= static_cast<size_t>(operatorId)) {
+        pipelineStats_.operatorStats.resize(operatorId + 1);
+    }
+    pipelineStats_.operatorStats[operatorId].Add(opStatsCopy);
+    pipelineStats_.pipelineId = pipelineId;
+}
+
+void OmniDriver::ReleaseFinishedOperators(int32_t finishedIndex)
+{
+    auto *finishedOp = operators_[finishedIndex].get();
+    if (finishedOp == nullptr) {
+        return;
+    }
+
+    // Early-finish path: release the operator itself and propagate noMoreInput
+    // upstream, but do NOT release upstream operators yet.
+    //
+    // noMoreInput signals "begin winding down"; isFinished signals "safe to free".
+    // Between the two, an operator must finish draining its internal state
+    // (e.g. a Sort emitting sorted pagesIndex, a Filter flushing projectedVecs).
+    // Releasing upstream before that drain completes would discard query results.
+    // Upstream is released later, once the orphan-drain path drives it to
+    // isFinished and calls this function again.
+    if (finishedOp->isEarlyFinish() && !finishedOp->hasNoMoreInput()) {
+        CollectStatsBeforeClose(finishedIndex);
+        finishedOp->Close();
+        operators_[finishedIndex] = nullptr;
+        LogDebug("Early-finish operator %d released, propagating noMoreInput upstream.", finishedIndex);
+
+        for (int32_t j = finishedIndex - 1; j >= 0; --j) {
+            if (operators_[j] != nullptr) {
+                operators_[j]->noMoreInput();
+                LogDebug("noMoreInput propagated to operator %d (early-finish cascade from %d).", j, finishedIndex);
+            }
+        }
+        return;
+    }
+
+    // Normal path: release all finished operators in [0..finishedIndex].
+    // Each entry is defensively checked with isFinished() so that an unexpected
+    // state only degrades to "release fewer" (performance) rather than
+    // "release too many" (crash/data corruption).
+    for (int32_t j = finishedIndex; j >= 0; --j) {
+        if (operators_[j] == nullptr) {
+            continue;
+        }
+        if (!operators_[j]->isFinished()) {
+            LogWarn("Operator %d not finished during cascade release from %d, skip (defensive).", j, finishedIndex);
+            continue;
+        }
+        CollectStatsBeforeClose(j);
+        operators_[j]->Close();
+        operators_[j] = nullptr;
+        LogDebug("Operator %d released early (cascade from finished operator %d).", j, finishedIndex);
     }
 }
 } // end of omniruntime

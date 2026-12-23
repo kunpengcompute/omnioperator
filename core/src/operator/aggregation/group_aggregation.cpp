@@ -22,10 +22,6 @@
 #include <sstream>
 #endif
 
-#if defined(SVEHTMISSES) && !defined(OMNI_SVEHT32_HASH_AGG)
-#error "SVEHTMISSES requires OMNI_SVEHT32_HASH_AGG"
-#endif
-
 namespace omniruntime {
 namespace op {
 using namespace omniruntime::type;
@@ -299,7 +295,7 @@ Operator *HashAggregationOperatorFactory::CreateOperator()
 
     auto groupByOperator = new HashAggregationOperator(groupByIndex, aggsInputCols, aggInputColsSize, aggInputTypes,
         aggOutputTypes, std::move(aggs), inputRaws, outputPartials, hasAggFilters, operatorConfig, aggFuncTypesVector,
-        step, mixedInputExpected, mixedOutputEnabled);
+        step, mixedInputExpected, mixedOutputEnabled, queryConfig_);
     groupByOperator->SetGroupByColumnsHandleType(handleType);
     groupByOperator->Init();
     return groupByOperator;
@@ -311,12 +307,15 @@ void HashAggregationOperatorFactory::ChooseGroupByType()
     // The serialization method can be continuously evolved based on different types.
     // The singleFix method is used for OMNI_INT/OMNI_LONG which is only one column.
     const auto groupBySize = groupByTypes.GetSize();
-#ifdef OMNI_SVEHT32_HASH_AGG
-    if (!operatorConfig.GetSpillConfig()->IsSpillEnabled() && groupBySize >= 1 && groupBySize <= 2) {
+    if (sveHashAggEnabled && !operatorConfig.GetSpillConfig()->IsSpillEnabled() &&
+        groupBySize >= 1 && groupBySize <= 2) {
         bool all32Bit = true;
         for (uint32_t i = 0; i < groupBySize; ++i) {
             const auto &type = groupByTypes.GetIds()[i];
-            all32Bit = all32Bit && (type == OMNI_INT || type == OMNI_DATE32);
+            // The pair SVE path currently assumes integer key handling. Date32 is
+            // also four bytes wide, but must use the generic path until its
+            // nullable/state mapping is supported by the pair implementation.
+            all32Bit = all32Bit && (type == OMNI_INT);
         }
         if (all32Bit) {
             if (groupBySize == 1) {
@@ -327,7 +326,6 @@ void HashAggregationOperatorFactory::ChooseGroupByType()
             return;
         }
     }
-#endif
     if (groupBySize == 1) {
         auto &type = groupByTypes.GetIds()[0];
         if (type == OMNI_INT || type == OMNI_DATE32) {
@@ -476,7 +474,6 @@ OmniStatus HashAggregationOperator::Init()
         }
     } else if (groupByColumnsHandleType == HandleType::fixedInt32) {
         fixedInt32 = std::make_unique<TaperGroupbySingleFixHandler<int32_t>>(*executionContext->GetArena(), totalAggStatesSize);
-#ifdef OMNI_SVEHT32_HASH_AGG
     } else if (groupByColumnsHandleType == HandleType::fixedInt32SveAos) {
         fixedInt32SveAos = std::make_unique<hashmap::SveAggAosHashTable32>();
         fixedInt32 = std::make_unique<TaperGroupbySingleFixHandler<int32_t>>(*executionContext->GetArena(),
@@ -484,7 +481,6 @@ OmniStatus HashAggregationOperator::Init()
     } else if (groupByColumnsHandleType == HandleType::fixedInt32PairSveAos) {
         fixedInt32PairSveAos = std::make_unique<hashmap::SveAggAosHashTable32Pair>();
         initSerializeHandler();
-#endif
     } else if (groupByColumnsHandleType == HandleType::fixedInt64) {
         fixedInt64 = std::make_unique<TaperGroupbySingleFixHandler<int64_t>>(*executionContext->GetArena(), totalAggStatesSize);
     } else if (groupByColumnsHandleType == HandleType::fixedInt16) {
@@ -550,7 +546,7 @@ OmniStatus HashAggregationOperator::Init()
 
     // 5 init max row when getoutput
     int32_t rowByteSize = InitMaxRowCountAndOutputTypes();
-    rowsPerBatch = OperatorUtil::GetMaxRowCount(rowByteSize);
+    rowsPerBatch = OperatorUtil::GetConfiguredMaxRowCount(rowByteSize, &executionContext->queryConfigRef());
 
     // 7 vector analyzer
     vectorAnalyzer = new VectorAnalyzer(groupByCols);
@@ -588,7 +584,6 @@ void HashAggregationOperator::ResizeArrayMap(int64_t oldMin)
 void HashAggregationOperator::MoveEntryArrayTableToHashMap(int64_t minValue)
 {
     bool hasAgg = aggregators.size() > 0;
-#ifdef OMNI_SVEHT32_HASH_AGG
     if (groupByColumnsHandleType == HandleType::fixedInt32SveAos) {
         bool hasReservedKey = false;
         arrayTable->ForEachValue([&](const auto &value, const auto &index) {
@@ -603,24 +598,18 @@ void HashAggregationOperator::MoveEntryArrayTableToHashMap(int64_t minValue)
             FallbackSveAggToFixedInt32();
         }
     }
-#endif
     arrayTable->ForEachValue([&](const auto &value, const auto &index) {
         if (index != 0) {
             if (groupByColumnsHandleType == HandleType::fixedInt32
-#ifdef OMNI_SVEHT32_HASH_AGG
-                || (groupByColumnsHandleType == HandleType::fixedInt32SveAos && sveAosFallbackToFixedInt32)
-#endif
-            ) {
+                || (groupByColumnsHandleType == HandleType::fixedInt32SveAos && sveAosFallbackToFixedInt32)) {
                 fixedInt32->InsertOneValueToHashmap<false>(static_cast<int32_t>(index + minValue - 1),
                             reinterpret_cast<AggregateState *>(value));
-#ifdef OMNI_SVEHT32_HASH_AGG
             } else if (groupByColumnsHandleType == HandleType::fixedInt32SveAos) {
                 const auto key = static_cast<uint32_t>(static_cast<int32_t>(index + minValue - 1));
                 auto ret = fixedInt32SveAos->EmplaceScalar(key);
                 if (ret.IsInsert() && hasAgg) {
                     ret.SetValue(RegisterSveAggState(reinterpret_cast<AggregateState *>(value)));
                 }
-#endif
             } else if (groupByColumnsHandleType == HandleType::fixedInt64) {
                 fixedInt64->InsertOneValueToHashmap<false>(static_cast<int64_t>(index + minValue - 1),
                             reinterpret_cast<AggregateState *>(value));
@@ -631,18 +620,13 @@ void HashAggregationOperator::MoveEntryArrayTableToHashMap(int64_t minValue)
             return;
         }
         if (groupByColumnsHandleType == HandleType::fixedInt32
-#ifdef OMNI_SVEHT32_HASH_AGG
-            || (groupByColumnsHandleType == HandleType::fixedInt32SveAos && sveAosFallbackToFixedInt32)
-#endif
-        ) {
+            || (groupByColumnsHandleType == HandleType::fixedInt32SveAos && sveAosFallbackToFixedInt32)) {
             fixedInt32->InsertOneValueToHashmap<true>(0, reinterpret_cast<AggregateState *>(value));
-#ifdef OMNI_SVEHT32_HASH_AGG
         } else if (groupByColumnsHandleType == HandleType::fixedInt32SveAos) {
             hasNullGroupState32 = true;
             if (hasAgg) {
                 nullGroupState32 = reinterpret_cast<AggregateState *>(value);
             }
-#endif
         } else if (groupByColumnsHandleType == HandleType::fixedInt64) {
             fixedInt64->InsertOneValueToHashmap<true>(0, reinterpret_cast<AggregateState *>(value));
         } else if (groupByColumnsHandleType == HandleType::fixedInt16) {
@@ -939,9 +923,7 @@ int32_t HashAggregationOperator::AddInput(VectorBatch *vecBatch)
             serialize->DecodeGroupByColumns(groupVectors, groupColNum, rowCount);
             Emplace(serialize, vecBatch, groupVectors, groupColNum);
         }
-    }
-#ifdef OMNI_SVEHT32_HASH_AGG
-    else if (groupByColumnsHandleType == HandleType::fixedInt32SveAos) {
+    } else if (groupByColumnsHandleType == HandleType::fixedInt32SveAos) {
         if (sveAosFallbackToFixedInt32) {
             Emplace(fixedInt32, vecBatch, groupVectors, groupColNum);
         } else {
@@ -954,9 +936,7 @@ int32_t HashAggregationOperator::AddInput(VectorBatch *vecBatch)
         } else {
             EmplaceFixedInt32PairSveAos(vecBatch, groupVectors[0], groupVectors[1]);
         }
-    }
-#endif
-    else if (LIKELY(groupByColumnsHandleType == HandleType::serialize)) {
+    } else if (LIKELY(groupByColumnsHandleType == HandleType::serialize)) {
         // Decode all group-by columns upfront to eliminate encoding branches in hot path
         serialize->DecodeGroupByColumns(groupVectors, groupColNum, rowCount);
         Emplace(serialize, vecBatch, groupVectors, groupColNum);
@@ -1132,7 +1112,7 @@ void HashAggregationOperator::InitSpillInfos()
     } else {
         groupByCloIdx.resize(1, 0);
     }
-    aggregationSort = std::make_unique<AggregationSort>(aggregators);
+    aggregationSort = std::make_unique<AggregationSort>(aggregators, serialize == nullptr);
 }
 
 void SetArrayVector(VectorBatch *vecBatch, DataTypePtr elementType, int32_t rowCount)
@@ -1314,6 +1294,20 @@ int32_t HashAggregationOperator::OutputMixed(VectorBatch **outputVecBatch)
     }
     output->SetVarcharSlotOffset(hasMergedVarchar ? varcharSlotOffset : -1);
 
+    // 列缓存条目：第一遍解析、第二遍写出共用（非 merged 通用路径）。
+    struct ColEntry {
+        const uint8_t *ptr;
+        int32_t sz;
+        bool isNull;
+        bool isComplex;
+    };
+    // === 列缓存 scratch（每批一次分配，不是逐行）===
+    // groupColNum 无上界（宽表可达数百个 group-by 列），按列号索引固定栈数组会越界写入
+    // 栈保护字 → "*** stack smashing detected ***"。改为按列数的 vector（与
+    // OutputMixedFromDisk 的 std::vector<ParsedCol> parsed(groupColNum) 口径一致），
+    // 批次内复用：copyRow 逐行调用时只做整体覆写，不重新分配。
+    std::vector<ColEntry> entries(groupColNum);
+
     auto copyRow = [&](uint8_t *rowPtr, uint8_t *, int32_t rowIdx) {
         auto* row = reinterpret_cast<char*>(rowPtr);
 
@@ -1381,10 +1375,7 @@ int32_t HashAggregationOperator::OutputMixed(VectorBatch **outputVecBatch)
         // 非 merged：原路径（nullBits 行首 + VARCHAR 内联）
         // 第一遍：解析 + 缓存 (ptr, sz, isNull) + 算 keySerializedSize
         // 消除 keyTmpBuf 中转：第二遍直接写 arena，VARCHAR 零重复解析
-        // Assumes groupColNum <= 128 (group-by column counts are far below this).
-        struct ColEntry { const uint8_t* ptr; int32_t sz; bool isNull; bool isComplex; };
-        constexpr int32_t kMaxStackCols = 128;
-        ColEntry entries[kMaxStackCols];
+        // 列缓存 entries 由批次级 scratch 提供（见函数开头），此处不再声明固定栈数组。
 
         int32_t keySerializedSize = 0;
         const int32_t* mergedVarcharHeader = nullptr;
@@ -1562,7 +1553,6 @@ int32_t HashAggregationOperator::GetOutput(VectorBatch **outputVecBatch)
         expectedBatchSize = Output(normalizeKeyWithoutAgg, outputVecBatch);
     } else if (groupByColumnsHandleType == HandleType::NormalizeKey && normalizeKey != nullptr) {
         expectedBatchSize = Output(normalizeKey, outputVecBatch);
-#ifdef OMNI_SVEHT32_HASH_AGG
     } else if (groupByColumnsHandleType == HandleType::fixedInt32SveAos && arrayTable != nullptr &&
         vectorAnalyzer != nullptr && vectorAnalyzer->IsArrayHashTableType()) {
         return Output(fixedInt32, outputVecBatch);
@@ -1574,7 +1564,6 @@ int32_t HashAggregationOperator::GetOutput(VectorBatch **outputVecBatch)
         return OutputFixedInt32PairSveAos(outputVecBatch);
     } else if (groupByColumnsHandleType == HandleType::fixedInt32PairSveAos && svePairFallbackToSerialize) {
         return Output(serialize, outputVecBatch);
-#endif
     } else if (LIKELY(groupByColumnsHandleType == HandleType::serialize)) {
         expectedBatchSize = Output(serialize, outputVecBatch);
     } else if (LIKELY(groupByColumnsHandleType == HandleType::fixedInt32)) {
@@ -1663,7 +1652,6 @@ void HashAggregationOperator::ProcessStates(VectorBatch *vecBatch)
     }
 }
 
-#ifdef OMNI_SVEHT32_HASH_AGG
 AggregateState *HashAggregationOperator::AllocateAggState()
 {
     return reinterpret_cast<AggregateState *>(executionContext->GetArena()->Allocate(totalAggStatesSize));
@@ -1846,6 +1834,16 @@ static ALWAYS_INLINE bool IsDictionaryVector(BaseVector *vector)
 
 void HashAggregationOperator::EmplaceFixedInt32SveAos(VectorBatch *vecBatch, BaseVector *groupVector)
 {
+    // The SVE AoS lookup path does not safely preserve row-to-state mapping for
+    // dictionary encoded group keys. Keep dictionary keys on the established
+    // fixedInt32 path until that mapping is implemented end to end.
+    if (groupVector->GetEncoding() == OMNI_DICTIONARY) {
+        FallbackSveAggToFixedInt32();
+        BaseVector *groupVectors[] = {groupVector};
+        Emplace(fixedInt32, vecBatch, groupVectors, 1);
+        return;
+    }
+
     const bool hasAgg = !aggregators.empty();
     const int32_t rowCount = vecBatch->GetRowCount();
 
@@ -2245,7 +2243,6 @@ void HashAggregationOperator::EmplaceFixedInt32PairSveAos(
 
     ProcessStatesWithNewGroups(vecBatch, newGroupStates);
 }
-#endif
 
 template <bool hasNull>
 void ComputeHashSIMD(int64_t *key, uint8_t nullMask, uint64_t *hashes, int64x2_t vMin, uint64x2_t vOne)
@@ -2877,12 +2874,10 @@ uint64_t HashAggregationOperator::GetHashMapUniqueKeys()
         return normalizeKeyWithoutAgg->GetElementsSize();
     } else if (groupByColumnsHandleType == HandleType::NormalizeKey && normalizeKey != nullptr) {
         return normalizeKey->GetElementsSize();
-#ifdef OMNI_SVEHT32_HASH_AGG
     } else if (fixedInt32PairSveAos != nullptr && !svePairFallbackToSerialize) {
         return fixedInt32PairSveAos->GetElementsSize();
     } else if (fixedInt32SveAos != nullptr && !sveAosFallbackToFixedInt32) {
         return fixedInt32SveAos->GetElementsSize() + (hasNullGroupState32 ? 1 : 0);
-#endif
     } else if (serialize != nullptr) {
         return serialize->GetElementsSize();
     } else if (fixedInt32 != nullptr) {
@@ -3129,6 +3124,10 @@ VectorBatch *HashAggregationOperator::AlignSchemaMixed(VectorBatch *inputVecBatc
         // 与 OutputMixed non-merged 一致
         bool canUseP2 = !hasComplexTypes && serialize->varcharColIndices.empty() &&
             sumFixedKeySizes >= static_cast<int32_t>(sizeof(void*));
+        // 列缓存 scratch（每批一次分配，不是逐行）：groupColNum 无上界，按列号索引固定栈数组
+        // 会在列号越界时写坏栈（OutputMixed 内的同源问题）。
+        std::vector<const uint8_t *> complexData(groupColNum, nullptr);
+        std::vector<int32_t> complexSize(groupColNum, 0);
         for (int32_t rowIdx = 0; rowIdx < rowCount; ++rowIdx) {
         // P2 fast path: all fixed-width, no nulls — aligned stateOffset (与 OutputMixed P2 一致)
         if (canUseP2) {
@@ -3188,9 +3187,7 @@ VectorBatch *HashAggregationOperator::AlignSchemaMixed(VectorBatch *inputVecBatc
         }
         // 第一遍: 计算 keySerializedSize
         // 复杂列缓存（串行化到 pool 的临时 StringRef，供第二遍 memcpy）
-        constexpr int32_t kMaxStackCols = 128;
-        const uint8_t* complexData[kMaxStackCols] = {};
-        int32_t complexSize[kMaxStackCols] = {};
+        // complexData / complexSize 由批次级 scratch 提供（见循环外），此处不再声明固定栈数组。
         int32_t keySerializedSize = 0;
         for (int32_t col = 0; col < groupColNum; ++col) {
             auto &decoded = serialize->decodedCols[col];
@@ -3380,7 +3377,7 @@ VectorBatch *HashAggregationOperator::GetOutputFromDiskWithoutAgg(VectorBatch *o
                 }
             } else if (fixedInt64 != nullptr) {
                 if (keyRef.size > 0) {
-                    auto key = static_cast<int64_t>(std::stoi(keyRef.ToString()));
+                    auto key = std::stoll(keyRef.ToString());
                     fixedInt64->ParseKeyToCols(key, groupOutputVectors, groupColNum, rowIdx);
                 } else {
                     fixedInt64->ParseNull(0, groupOutputVectors, groupColNum, rowIdx);
@@ -4054,7 +4051,6 @@ void HashAggregationOperator::CalcAndSetStatesSize()
     }
 }
 
-#ifdef OMNI_SVEHT32_HASH_AGG
 int32_t HashAggregationOperator::OutputFixedInt32SveAos(VectorBatch **outputVecBatch)
 {
     usedMemBytes = executionContext->GetArena()->UsedBytes();
@@ -4196,7 +4192,6 @@ int32_t HashAggregationOperator::OutputFixedInt32PairSveAos(VectorBatch **output
     }
     return 1;
 }
-#endif
 
 template<typename Deserialize>
 int32_t HashAggregationOperator::Output(Deserialize &deserializeHashmap, VectorBatch **outputVecBatch)
@@ -4258,12 +4253,10 @@ ALWAYS_INLINE size_t HashAggregationOperator::GetElementsSize()
         elementSize = normalizeKeyWithoutAgg->GetElementsSize();
     } else if (groupByColumnsHandleType == HandleType::NormalizeKey && normalizeKey != nullptr) {
         elementSize = normalizeKey->GetElementsSize();
-#ifdef OMNI_SVEHT32_HASH_AGG
     } else if (fixedInt32PairSveAos != nullptr && !svePairFallbackToSerialize) {
         elementSize = fixedInt32PairSveAos->GetElementsSize();
     } else if (fixedInt32SveAos != nullptr && !sveAosFallbackToFixedInt32) {
         elementSize = fixedInt32SveAos->GetElementsSize() + (hasNullGroupState32 ? 1 : 0);
-#endif
     } else if (serialize != nullptr) {
         elementSize = serialize->GetElementsSize();
     } else if (fixedInt32 != nullptr) {
@@ -4288,7 +4281,6 @@ ALWAYS_INLINE void HashAggregationOperator::ResetHashmap()
         normalizeKeyWithoutAgg->ResetHashmap();
     } else if (groupByColumnsHandleType == HandleType::NormalizeKey && normalizeKey != nullptr) {
         normalizeKey->ResetHashmap();
-#ifdef OMNI_SVEHT32_HASH_AGG
     } else if (fixedInt32PairSveAos != nullptr && !svePairFallbackToSerialize) {
         fixedInt32PairSveAos->Reset();
         fixedInt32PairSveAosStates.clear();
@@ -4298,7 +4290,6 @@ ALWAYS_INLINE void HashAggregationOperator::ResetHashmap()
         nullGroupState32 = nullptr;
         hasNullGroupState32 = false;
         sveAosNullGroupOutput = false;
-#endif
     } else if (serialize != nullptr) {
         serialize->ResetHashmap();
     } else if (fixedInt32 != nullptr) {

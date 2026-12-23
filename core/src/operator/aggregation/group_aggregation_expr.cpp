@@ -19,7 +19,7 @@ HashAggregationWithExprOperatorFactory::HashAggregationWithExprOperatorFactory(
     std::vector<omniruntime::expressions::Expr *> &aggFilters, DataTypes &sourceDataTypes,
     std::vector<DataTypes> &aggOutputTypes, std::vector<uint32_t> &aggFuncTypes, std::vector<uint32_t> &maskColumns,
     std::vector<bool> &inputRaws, std::vector<bool> &outputPartial, const OperatorConfig &operatorConfig,
-    config::QueryConfig queryConfig, AggregationNode::Step step, bool mixedInputExpected, bool mixedOutputEnabled, const std::vector<std::string> &aggUdafNames)
+    config::QueryConfig queryConfig, AggregationNode::Step step, const std::vector<std::string> &aggUdafNames)
 {
     this->queryConfig_ = queryConfig;
     uint32_t aggColNum = 0;
@@ -57,7 +57,8 @@ HashAggregationWithExprOperatorFactory::HashAggregationWithExprOperatorFactory(
             } else {
                 delete simpleFilter;
                 throw omniruntime::exception::OmniException("EXPRESSION_NOT_SUPPORT",
-                    "The expression is not supported yet.");
+                    "The expression is not supported yet. context=GroupAggregationFilter index=" +
+                    std::to_string(i) + " expr=" + aggFilter->toString());
             }
         }
     }
@@ -108,10 +109,7 @@ HashAggregationWithExprOperatorFactory::HashAggregationWithExprOperatorFactory(
     this->sourceTypes = std::make_unique<DataTypes>(newSourceTypes);
     this->hashAggOperatorFactory =
         new HashAggregationOperatorFactory(groupByCol, *groupByTypes, aggColIdx, aggInputDataTypes, aggOutputTypes,
-        aggFuncTypes, maskColumns, inputRaws, outputPartial, hasAggFilters, operatorConfig, step,
-        mixedInputExpected, mixedOutputEnabled, aggUdafNames);
-    this->hashAggOperatorFactory->SetNormalizedKeyEnabledForFactory(
-        queryConfig.HashAggNormalizedKeyEnabled());
+        aggFuncTypes, maskColumns, inputRaws, outputPartial, hasAggFilters, operatorConfig, step, queryConfig, aggUdafNames);
     this->hashAggOperatorFactory->Init();
 }
 
@@ -148,9 +146,7 @@ HashAggregationWithExprOperatorFactory *HashAggregationWithExprOperatorFactory::
     return new HashAggregationWithExprOperatorFactory(groupByKeys, groupByNum, aggsKeys, aggFilters, *sourceDataTypes,
                                                       aggsOutputTypes,
                                                       aggFuncTypes, maskColsVector, inputRaws, outputPartial,
-                                                      *operatorConfig, queryConfig, planNode->GetStep(),
-                                                      planNode->IsMixedInputExpected(), planNode->IsMixedOutputEnabled(),
-                                                      planNode->GetAggUdafNames());
+                                                      *operatorConfig, queryConfig, planNode->GetStep(), planNode->GetAggUdafNames());
 }
 
 Operator *HashAggregationWithExprOperatorFactory::CreateOperator()
@@ -211,14 +207,8 @@ int32_t HashAggregationWithExprOperator::AddInput(VectorBatch *inputVecBatch)
         abandonedInputVecBatch = inputVecBatch;
         return 0;
     }
-
-    VectorBatch *newInputVecBatch = inputVecBatch;
-    if (inputVecBatch->MixType() == 1) {
-        newInputVecBatch = inputVecBatch;
-    } else {
-        newInputVecBatch = AggUtil::AggFilterRequiredVectors(inputVecBatch, originTypes, sourceTypes,
-                                                              projections, executionContext.get());
-    }
+    VectorBatch *newInputVecBatch = AggUtil::AggFilterRequiredVectors(inputVecBatch, originTypes, sourceTypes,
+        projections, executionContext.get());
 
     // if hasAggFilter is false, then skip AddFilterColumn
     if (hasAggFilter) {
@@ -233,9 +223,7 @@ int32_t HashAggregationWithExprOperator::AddInput(VectorBatch *inputVecBatch)
             throw e;
         }
     }
-    if (inputVecBatch->MixType() == 0) {
-        VectorHelper::FreeVecBatch(inputVecBatch);
-    }
+    VectorHelper::FreeVecBatch(inputVecBatch);
     ResetInputVecBatch();
     hashAggOperator->AddInput(newInputVecBatch);
 

@@ -780,9 +780,8 @@ TEST(DateFormatTest, ZoneIdToken_V) {
 //     unconditionally (no spurious ThrowUnsupportedPattern path).
 // =============================================================================
 
-// Test: 'F' (aligned-week-of-month) for representative same-weekday days.
-// Per Java DateTimeFormatter, F is ordinal of same-weekday occurrence in
-// the month: day 1..7 -> 1, day 8..14 -> 2, ... regardless of weekday.
+// Spark date_format uses the aligned day of week in the month for 'F'.
+// The value cycles from 1 to 7, starting on the first day of each month.
 TEST(DateFormatTest, AlignedWeekOfMonth_F) {
     std::vector<int64_t> tsValues = {
         DateFormatFunctionTestHelper::ToMicros(2024, 6, 1, 0, 0, 0),   // 1st of month
@@ -793,7 +792,7 @@ TEST(DateFormatTest, AlignedWeekOfMonth_F) {
         DateFormatFunctionTestHelper::ToMicros(2024, 6, 30, 0, 0, 0)   // 30th
     };
     std::vector<std::string> fmtValues(tsValues.size(), "F");
-    std::vector<std::string> expected = {"1", "1", "2", "2", "3", "5"};
+    std::vector<std::string> expected = {"1", "7", "1", "7", "1", "2"};
 
     BaseVector* tsVec = DateFormatFunctionTestHelper::CreateTimestampVector(tsValues);
     BaseVector* fmtVec = DateFormatFunctionTestHelper::CreateStringVector(fmtValues);

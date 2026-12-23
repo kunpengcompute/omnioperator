@@ -27,6 +27,8 @@
 #include "vector/dictionary_container.h"
 #include "type/Timestamp.h"
 #include "type/tz/TimeZoneMap.h"
+#include <limits>
+#include <memory>
 
 using omniruntime::vec::VectorBatch;
 using omniruntime::vec::BaseVector;
@@ -148,7 +150,7 @@ namespace omniruntime::reader {
     */
     std::unique_ptr<ColumnReader> omniBuildReader(const Type& type,
                                                  StripeStreams& stripe, common::JulianGregorianRebase *julianPtr,
-                                                 int64_t rawOffsetMicros) {
+                                                 const std::string &writerZone, int64_t rawOffsetMicros) {
         switch (static_cast<int64_t>(type.getKind())) {
             case ::orc::DATE:
             case ::orc::INT:
@@ -178,13 +180,13 @@ namespace omniruntime::reader {
                 return std::make_unique<OmniByteColumnReader>(type, stripe);
 
             case ::orc::STRUCT:
-                return std::make_unique<OmniStructColumnReader>(type, stripe, julianPtr, rawOffsetMicros);
+                return std::make_unique<OmniStructColumnReader>(type, stripe, julianPtr, writerZone, rawOffsetMicros);
 
             case ::orc::TIMESTAMP:
-                return std::make_unique<OmniTimestampColumnReader>(type, stripe, false, julianPtr, rawOffsetMicros);
+                return std::make_unique<OmniTimestampColumnReader>(type, stripe, false, julianPtr, writerZone, rawOffsetMicros);
 
             case ::orc::TIMESTAMP_INSTANT:
-                return std::make_unique<OmniTimestampColumnReader>(type, stripe, true, julianPtr, rawOffsetMicros);
+                return std::make_unique<OmniTimestampColumnReader>(type, stripe, true, julianPtr, writerZone, rawOffsetMicros);
 
             case ::orc::DECIMAL:
                 // Is this a Hive 0.11 or 0.12 file?
@@ -196,9 +198,9 @@ namespace omniruntime::reader {
                     return std::make_unique<OmniDecimal128ColumnReader>(type, stripe);
                 }
             case ::orc::MAP:
-                return std::make_unique<OmniMapColumnReader>(type, stripe, julianPtr, rawOffsetMicros);
+                return std::make_unique<OmniMapColumnReader>(type, stripe, julianPtr, writerZone, rawOffsetMicros);
             case ::orc::LIST:
-                return std::make_unique<OmniListColumnReader>(type, stripe, julianPtr, rawOffsetMicros);
+                return std::make_unique<OmniListColumnReader>(type, stripe, julianPtr, writerZone, rawOffsetMicros);
             case ::orc::FLOAT:
                 return std::make_unique<OmniFloatColumnReader>(type, stripe);
             case ::orc::DOUBLE:
@@ -281,7 +283,8 @@ namespace omniruntime::reader {
     * OmniStructColumnReader funcs
     */
     OmniStructColumnReader::OmniStructColumnReader(const Type& type, StripeStreams& stripe,
-        common::JulianGregorianRebase *julianPtr, int64_t rawOffsetMicros): OmniColumnReader(type, stripe), type_(&type) {
+        common::JulianGregorianRebase *julianPtr, const std::string &writerZone, int64_t rawOffsetMicros)
+        : OmniColumnReader(type, stripe), type_(&type) {
         // count the number of selected sub-columns
         const std::vector<bool> selectedColumns = stripe.getSelectedColumns();
         switch (static_cast<int64_t>(stripe.getEncoding(columnId).kind())) {
@@ -289,7 +292,7 @@ namespace omniruntime::reader {
                 for(unsigned int i = 0; i < type.getSubtypeCount(); ++i) {
                     const Type& child = *type.getSubtype(i);
                     if (selectedColumns[static_cast<uint64_t>(child.getColumnId())]) {
-                        children.push_back(omniBuildReader(child, stripe, julianPtr, rawOffsetMicros));
+                        children.push_back(omniBuildReader(child, stripe, julianPtr, writerZone, rawOffsetMicros));
                         selectedChildIndices_.push_back(i);
                     }
                 }
@@ -396,8 +399,8 @@ namespace omniruntime::reader {
      * OmniListColumnReader funcs
      */
     OmniListColumnReader::OmniListColumnReader(const orc::Type& type, orc::StripeStreams& stripe,
-                                               common::JulianGregorianRebase *julianPtr,
-                                               int64_t rawOffsetMicros): OmniColumnReader(type, stripe), orcType(&type) {
+        common::JulianGregorianRebase *julianPtr, const std::string &writerZone, int64_t rawOffsetMicros)
+        : OmniColumnReader(type, stripe), orcType(&type) {
         // count the number of selected sub-columns
         const std::vector<bool> selectedColumns = stripe.getSelectedColumns();
         RleVersion vers = omniConvertRleVersion(stripe.getEncoding(columnId).kind());
@@ -408,7 +411,7 @@ namespace omniruntime::reader {
         rle = createOmniRleDecoder(std::move(stream), false, vers, memoryPool);
         const Type& childType = *type.getSubtype(0);
         if (selectedColumns[static_cast<uint64_t>(childType.getColumnId())]) {
-            child = omniBuildReader(childType, stripe, julianPtr, rawOffsetMicros);
+            child = omniBuildReader(childType, stripe, julianPtr, writerZone, rawOffsetMicros);
         }
     }
 
@@ -496,8 +499,8 @@ namespace omniruntime::reader {
     }
 
     OmniMapColumnReader::OmniMapColumnReader(const orc::Type& type, orc::StripeStreams& stripe,
-                                             common::JulianGregorianRebase *julianPtr,
-                                             int64_t rawOffsetMicros): OmniColumnReader(type, stripe), orcType(&type) {
+        common::JulianGregorianRebase *julianPtr, const std::string &writerZone, int64_t rawOffsetMicros)
+        : OmniColumnReader(type, stripe), orcType(&type) {
         const std::vector<bool> selectedColumns = stripe.getSelectedColumns();
         RleVersion vers = omniConvertRleVersion(stripe.getEncoding(columnId).kind());
         std::unique_ptr<SeekableInputStream> stream =
@@ -506,11 +509,11 @@ namespace omniruntime::reader {
 
         const Type* keyType = type.getSubtype(0);
         if (selectedColumns[static_cast<uint64_t>(keyType->getColumnId())]) {
-            keyReader = omniBuildReader(*keyType, stripe, julianPtr, rawOffsetMicros);
+            keyReader = omniBuildReader(*keyType, stripe, julianPtr, writerZone, rawOffsetMicros);
         }
         const Type* valueType = type.getSubtype(1);
         if (selectedColumns[static_cast<uint64_t>(valueType->getColumnId())]) {
-            valueReader = omniBuildReader(*valueType, stripe, julianPtr, rawOffsetMicros);
+            valueReader = omniBuildReader(*valueType, stripe, julianPtr, writerZone, rawOffsetMicros);
         }
     }
 
@@ -745,7 +748,22 @@ namespace omniruntime::reader {
                     }
                 }
                 int64_t writerTime = secsBuffer[i] + epochOffset;
-                if (!sameTimezone) {
+                const bool useJvmOffsets = historicalTimeZones.writer &&
+                    secsBuffer[i] + historicalTimeZones.writer->epochSeconds < 0;
+                if (useJvmOffsets) {
+                    int64_t decodedSeconds = secsBuffer[i] + historicalTimeZones.writer->epochSeconds;
+                    // Java ORC corrects negative fractional timestamps before the timezone lookup.
+                    if (nanoBuffer[i] > 999999) {
+                        --decodedSeconds;
+                    }
+                    writerTime = decodedSeconds;
+                    if (historicalTimeZones.writer != historicalTimeZones.reader) {
+                        const auto writerOffset = historicalTimeZones.writer->OffsetAt(decodedSeconds);
+                        const auto readerOffset = historicalTimeZones.reader->OffsetAt(decodedSeconds);
+                        const auto adjusted = decodedSeconds + writerOffset - readerOffset;
+                        writerTime = decodedSeconds + writerOffset - historicalTimeZones.reader->OffsetAt(adjusted);
+                    }
+                } else if (!sameTimezone) {
                     // adjust timestamp value to same wall clock time if writer and reader
                     // time zones have different rules, which is required for Apache Orc.
                     const auto& wv = writerTimezone.getVariant(writerTime);
@@ -759,7 +777,7 @@ namespace omniruntime::reader {
                     }
                 }
                 secsBuffer[i] = writerTime;
-                if (secsBuffer[i] < 0 && nanoBuffer[i] > 999999) {
+                if (!useJvmOffsets && secsBuffer[i] < 0 && nanoBuffer[i] > 999999) {
                     secsBuffer[i] -= 1;
                 }
 
@@ -939,13 +957,24 @@ namespace omniruntime::reader {
             }
         }
 
+        auto dataTypeId = static_cast<omniruntime::type::DataTypeId>(omniTypeId);
+        // An empty dictionary means every row is null, but null rows still carry index 0, which is out of
+        // range for the dictionary offsets. Return a flat all-null vector instead of a DictionaryVector.
+        if (omniDictSize_ == 0) {
+            auto vec = new omniruntime::vec::Vector<omniruntime::vec::LargeStringContainer<std::string_view>>(
+                static_cast<int>(numValues), omniruntime::vec::INITIAL_STRING_SIZE, dataTypeId);
+            for (uint64_t i = 0; i < numValues; ++i) {
+                vec->SetNull(static_cast<int32_t>(i));
+            }
+            return vec;
+        }
+
         auto container = std::make_shared<omniruntime::vec::DictionaryContainer<std::string_view>>(
             indices.data(),
             static_cast<int32_t>(numValues),
             omniDict_,
             omniDictSize_);
 
-        auto dataTypeId = static_cast<omniruntime::type::DataTypeId>(omniTypeId);
         return new omniruntime::vec::Vector<omniruntime::vec::DictionaryContainer<std::string_view>>(
             static_cast<int>(numValues), container, nullsBuf.get(), dataTypeId);
     }
@@ -963,13 +992,22 @@ namespace omniruntime::reader {
 
         // figure out the total length of data we need from the blob stream
         const size_t totalLength = computeSize(lengthPtr, nullsTrans, numValues);
+        if (totalLength > static_cast<size_t>(std::numeric_limits<int32_t>::max())) {
+            throw ::orc::ParseError("String column data exceeds the supported vector size");
+        }
 
         // Load data from the blob stream into our buffer until we have enough
         // to get the rest directly out of the stream's buffer.
         size_t bytesBuffered = 0;
-        char ptr[totalLength];
-        while (bytesBuffered + lastBufferLength < totalLength) {
-            memcpy(ptr + bytesBuffered, lastBuffer, lastBufferLength);
+        if (totalLength > readBuffer_.size()) {
+            readBuffer_.resize(totalLength);
+        }
+        char emptyValue = '\0';
+        char *ptr = totalLength == 0 ? &emptyValue : readBuffer_.data();
+        while (lastBufferLength < totalLength - bytesBuffered) {
+            if (lastBufferLength != 0) {
+                memcpy(ptr + bytesBuffered, lastBuffer, lastBufferLength);
+            }
             bytesBuffered += lastBufferLength;
             const void* readBuffer;
             int readLength;
@@ -1321,7 +1359,7 @@ namespace omniruntime::reader {
                                                          StripeStreams& stripe,
                                                          bool isInstantType,
                                                          common::JulianGregorianRebase *julianPtr,
-                                                         int64_t rawOffsetMicros
+                                                         const std::string &writerZone, int64_t rawOffsetMicros
     ): OmniColumnReader(type, stripe),
         writerTimezone(isInstantType ?
                        ::orc::getTimezoneByName("GMT") :
@@ -1330,8 +1368,11 @@ namespace omniruntime::reader {
                        ::orc::getTimezoneByName("GMT") :
                        (julianPtr == nullptr ? ::orc::getLocalTimezone() : ::orc::getTimezoneByName(julianPtr->GetTz()))),
         epochOffset(writerTimezone.getEpoch()),
-        sameTimezone(writerTimezone.getEpoch() == readerTimezone.getEpoch()),
+        // The ORC epoch only captures the offset in January 2015. Different
+        // zones can share that offset while having different historical rules.
+        sameTimezone(&writerTimezone == &readerTimezone),
         julianPtr(julianPtr),
+        historicalTimeZones(isInstantType ? OrcHistoricalTimeZonePair{} : GetOrcHistoricalTimeZones(writerZone)),
         useSparkInstantConvention(isInstantType && rawOffsetMicros != 0),
         tzOffsetMicros(useSparkInstantConvention ? rawOffsetMicros : 0L),
         sessionZone(julianPtr == nullptr ? nullptr :
@@ -1400,7 +1441,11 @@ namespace omniruntime::reader {
             uint64_t step = std::min(BUFFER_SIZE,
                                      static_cast<size_t>(numValues - done));
             lengthRle->next(buffer, step, nullptr);
-            totalBytes += computeSize(buffer, nullptr, step);
+            const size_t chunkBytes = computeSize(buffer, nullptr, step);
+            if (chunkBytes > std::numeric_limits<size_t>::max() - totalBytes) {
+                throw ::orc::ParseError("String column skip length exceeds size_t");
+            }
+            totalBytes += chunkBytes;
             done += step;
         }
         if (totalBytes <= lastBufferLength) {
@@ -1425,16 +1470,15 @@ namespace omniruntime::reader {
     size_t OmniStringDirectColumnReader::computeSize(const int64_t* lengths, uint64_t *nulls,
         uint64_t numValues) {
         size_t totalLength = 0;
-        if (nulls) {
-            for(size_t i = 0; i < numValues; ++i) {
-                if (!BitUtil::IsBitSet(nulls, i)) {
-                    totalLength += static_cast<size_t>(lengths[i]);
-                }
+        for (uint64_t i = 0; i < numValues; ++i) {
+            if (nulls && BitUtil::IsBitSet(nulls, i)) {
+                continue;
             }
-        } else {
-            for(size_t i = 0; i < numValues; ++i) {
-                totalLength += static_cast<size_t>(lengths[i]);
+            if (lengths[i] < 0 ||
+                static_cast<uint64_t>(lengths[i]) > std::numeric_limits<size_t>::max() - totalLength) {
+                throw ::orc::ParseError("Invalid string column length");
             }
+            totalLength += static_cast<size_t>(lengths[i]);
         }
         return totalLength;
     }
@@ -1454,6 +1498,11 @@ namespace omniruntime::reader {
         RleVersion rleVersion = omniConvertRleVersion(stripe.getEncoding(columnId)
                                                             .kind());
         uint32_t dictSize = stripe.getEncoding(columnId).dictionarysize();
+        constexpr auto maxDictionarySize = std::numeric_limits<int32_t>::max();
+        if (dictSize > static_cast<uint32_t>(maxDictionarySize)) {
+            throw ::orc::ParseError("String dictionary has too many entries");
+        }
+        const size_t offsetCount = static_cast<size_t>(dictSize) + 1;
         std::unique_ptr<SeekableInputStream> stream =
                 stripe.getStream(columnId, ::orc::proto::Stream_Kind_DATA, true);
         if (stream == nullptr) {
@@ -1466,13 +1515,13 @@ namespace omniruntime::reader {
         }
         std::unique_ptr<OmniRleDecoderV2> lengthDecoder =
                 createOmniRleDecoder(std::move(stream), false, rleVersion, memoryPool);
-        dictionary->dictionaryOffset.resize(dictSize + 1);
+        dictionary->dictionaryOffset.resize(offsetCount);
         int64_t* lengthArray = dictionary->dictionaryOffset.data();
         lengthDecoder->next(lengthArray + 1, dictSize, nullptr);
         lengthArray[0] = 0;
-        for(uint32_t i = 1; i < dictSize + 1; ++i) {
-            if (lengthArray[i] < 0) {
-                throw ::orc::ParseError("Negative dictionary entry length");
+        for (size_t i = 1; i < offsetCount; ++i) {
+            if (lengthArray[i] < 0 || lengthArray[i] > maxDictionarySize - lengthArray[i - 1]) {
+                throw ::orc::ParseError("Invalid string dictionary entry length");
             }
             lengthArray[i] += lengthArray[i - 1];
         }

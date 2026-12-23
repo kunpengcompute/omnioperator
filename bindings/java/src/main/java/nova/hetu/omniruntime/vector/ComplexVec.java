@@ -28,6 +28,10 @@ public abstract class ComplexVec extends Vec {
         super(vec, offset, length, capacityInBytes);
     }
 
+    public ComplexVec(Vec vec, int[] positions, int offset, int length, int capacityInBytes) {
+        super(vec, positions, offset, length, capacityInBytes);
+    }
+
     public ComplexVec(long nativeVector, long nativeValueBufAddress, long nativeVectorNullBufAddress,
               int capacityInBytes, int size, DataType dataType) {
         super(nativeVector, nativeValueBufAddress, nativeVectorNullBufAddress, capacityInBytes, size,

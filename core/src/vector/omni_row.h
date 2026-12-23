@@ -18,6 +18,7 @@
 #include "omni_row_value.h"
 #include "memory/simple_arena_allocator.h"
 #include <algorithm>
+#include <array>
 #include <cstdint>
 
 namespace omniruntime {
@@ -87,8 +88,8 @@ template <type::DataTypeId id> uint8_t *RowToVec(uint8_t *row, BaseVector *vec, 
 // Helper macro to wrap template function call for code style compliance
 #define TMP_FUNC_CALL(FUNC, ...) (FUNC<__VA_ARGS__>)
 
-#define FUNC_CENTER_DEF(CENTER_NAME, FUNC_NAME, TMP_FUNC_PTR) \
-    static std::vector<FUNC_NAME> CENTER_NAME = { nullptr,    \
+#define ROW_FUNC_CENTER_ENTRIES(TMP_FUNC_PTR) \
+    { nullptr, \
         TMP_FUNC_PTR<type::OMNI_INT>,                         \
         TMP_FUNC_PTR<type::OMNI_LONG>,                        \
         TMP_FUNC_PTR<type::OMNI_DOUBLE>,                      \
@@ -107,7 +108,7 @@ template <type::DataTypeId id> uint8_t *RowToVec(uint8_t *row, BaseVector *vec, 
         TMP_FUNC_PTR<type::OMNI_VARCHAR>,                     \
         nullptr,                                              \
         TMP_FUNC_PTR<type::OMNI_BYTE>,                        \
-        TMP_FUNC_PTR<type::OMNI_INT>,                         \
+        TMP_FUNC_CALL(TMP_FUNC_PTR, type::OMNI_FLOAT),          \
         TMP_FUNC_PTR<type::OMNI_VARBINARY>,                   \
         nullptr,                                              \
         nullptr,                                              \
@@ -142,7 +143,7 @@ template <type::DataTypeId id> uint8_t *RowToVec(uint8_t *row, BaseVector *vec, 
         TMP_FUNC_PTR<type::OMNI_VARCHAR, Encoding::OMNI_FLAT>,                     \
         nullptr,                                                                   \
         TMP_FUNC_PTR<type::OMNI_BYTE, Encoding::OMNI_FLAT>,                        \
-        TMP_FUNC_PTR<type::OMNI_INT, Encoding::OMNI_FLAT>,                         \
+        TMP_FUNC_CALL(TMP_FUNC_PTR, type::OMNI_FLOAT, Encoding::OMNI_FLAT),          \
         TMP_FUNC_PTR<type::OMNI_VARBINARY, Encoding::OMNI_FLAT>,                   \
         nullptr,                                                                   \
         nullptr,                                                                   \
@@ -177,7 +178,7 @@ template <type::DataTypeId id> uint8_t *RowToVec(uint8_t *row, BaseVector *vec, 
         TMP_FUNC_PTR<type::OMNI_VARCHAR, Encoding::OMNI_DICTIONARY>,               \
         nullptr,                                                                   \
         TMP_FUNC_PTR<type::OMNI_BYTE, Encoding::OMNI_DICTIONARY>,                  \
-        TMP_FUNC_PTR<type::OMNI_INT, Encoding::OMNI_DICTIONARY>,                   \
+        TMP_FUNC_CALL(TMP_FUNC_PTR, type::OMNI_FLOAT, Encoding::OMNI_DICTIONARY),    \
         TMP_FUNC_PTR<type::OMNI_VARBINARY, Encoding::OMNI_DICTIONARY>,             \
         nullptr,                                                                   \
         nullptr,                                                                   \
@@ -207,7 +208,7 @@ template <type::DataTypeId id> uint8_t *RowToVec(uint8_t *row, BaseVector *vec, 
         TMP_FUNC_CALL(TMP_FUNC_PTR, type::OMNI_VARCHAR, Encoding::OMNI_ENCODING_CONST),           \
         nullptr,                                                                                  \
         TMP_FUNC_CALL(TMP_FUNC_PTR, type::OMNI_BYTE, Encoding::OMNI_ENCODING_CONST),              \
-        TMP_FUNC_CALL(TMP_FUNC_PTR, type::OMNI_INT, Encoding::OMNI_ENCODING_CONST),               \
+        TMP_FUNC_CALL(TMP_FUNC_PTR, type::OMNI_FLOAT, Encoding::OMNI_ENCODING_CONST),               \
         TMP_FUNC_CALL(TMP_FUNC_PTR, type::OMNI_VARBINARY, Encoding::OMNI_ENCODING_CONST),         \
         nullptr,                                                                                  \
         nullptr,                                                                                  \
@@ -222,10 +223,10 @@ using GenFuncPtr = std::unique_ptr<BaseSerialize> (*)();
 using RowToVecFuncPtr = uint8_t *(*)(uint8_t *row, BaseVector *vec, int32_t rowIndex);
 using PrintRowFuncPtr = uint8_t *(*)(uint8_t *row);
 
-FUNC_CENTER_DEF(Row2VecFuncCenter, RowToVecFuncPtr, RowToVec);
+inline const std::vector<RowToVecFuncPtr> Row2VecFuncCenter = ROW_FUNC_CENTER_ENTRIES(RowToVec);
 
 template <typename IntLikeType>
-static uint8_t *FixedRowSetVecValue(uint8_t *row, Vector<IntLikeType> *vec, int32_t rowIndex)
+inline uint8_t *FixedRowSetVecValue(uint8_t *row, Vector<IntLikeType> *vec, int32_t rowIndex)
 {
     IntLikeType value = 0;
     bool negValue = false;
@@ -265,7 +266,7 @@ template <typename IntLikeType> static uint8_t *FixedRowGetValue(uint8_t *row)
     return row + valueLen;
 }
 
-static uint8_t *DecimalRowSetVecValue(uint8_t *row, Vector<Decimal128> *vec, int32_t rowIndex)
+inline uint8_t *DecimalRowSetVecValue(uint8_t *row, Vector<Decimal128> *vec, int32_t rowIndex)
 {
     type::Decimal128 value;
     ++row;
@@ -279,7 +280,7 @@ static uint8_t *DecimalRowSetVecValue(uint8_t *row, Vector<Decimal128> *vec, int
     return row + BaseSerialize::BIT_16;
 }
 
-static uint8_t *DecimalRowGetValue(uint8_t *row)
+inline uint8_t *DecimalRowGetValue(uint8_t *row)
 {
     type::Decimal128 value;
     ++row;
@@ -292,14 +293,28 @@ static uint8_t *DecimalRowGetValue(uint8_t *row)
     return row + BaseSerialize::BIT_16;
 }
 
-static uint8_t *BoolRowSetVecValue(uint8_t *row, Vector<bool> *vec, int32_t rowIndex)
+inline uint8_t *BoolRowSetVecValue(uint8_t *row, Vector<bool> *vec, int32_t rowIndex)
 {
     bool value = (*row & 0x01);
     vec->SetValue(rowIndex, value);
     return row + BaseSerialize::BIT_1;
 }
 
-static uint8_t *DoubleRowSetVecValue(uint8_t *row, Vector<double> *vec, int32_t rowIndex)
+inline uint8_t *FloatRowSetVecValue(uint8_t *row, Vector<float> *vec, int32_t rowIndex)
+{
+    float value;
+    ++row;
+    std::copy(row, row + BaseSerialize::BIT_4, reinterpret_cast<uint8_t *>(&value));
+    vec->SetValue(rowIndex, value);
+    return row + BaseSerialize::BIT_4;
+}
+
+inline uint8_t *FloatRowGetValue(uint8_t *row)
+{
+    return row + BaseSerialize::PrefixLen + BaseSerialize::BIT_4;
+}
+
+inline uint8_t *DoubleRowSetVecValue(uint8_t *row, Vector<double> *vec, int32_t rowIndex)
 {
     double value;
     ++row;
@@ -312,7 +327,7 @@ static uint8_t *DoubleRowSetVecValue(uint8_t *row, Vector<double> *vec, int32_t 
     return row + BaseSerialize::BIT_8;
 }
 
-static uint8_t *DoubleRowGetValue(uint8_t *row)
+inline uint8_t *DoubleRowGetValue(uint8_t *row)
 {
     double value;
     ++row;
@@ -324,7 +339,7 @@ static uint8_t *DoubleRowGetValue(uint8_t *row)
     return row + BaseSerialize::BIT_8;
 }
 
-static uint8_t *StringRowSetVecValue(uint8_t *row, Vector<LargeStringContainer<std::string_view>> *vec,
+inline uint8_t *StringRowSetVecValue(uint8_t *row, Vector<LargeStringContainer<std::string_view>> *vec,
     int32_t rowIndex)
 {
     auto valueLen = (*row) & ENCODING_META_SIZE;
@@ -346,7 +361,7 @@ static uint8_t *StringRowSetVecValue(uint8_t *row, Vector<LargeStringContainer<s
     return row + strLen;
 }
 
-static uint8_t *StringRowGetValue(uint8_t *row)
+inline uint8_t *StringRowGetValue(uint8_t *row)
 {
     auto valueLen = (*row) & ENCODING_META_SIZE;
     // point to strLen value
@@ -366,7 +381,8 @@ static uint8_t *StringRowGetValue(uint8_t *row)
     return row + strLen;
 }
 
-static uint8_t *ArrayRowSetVecValue(uint8_t *row, ArrayVector *vec, int32_t rowIndex)
+template <typename DecodeChild>
+inline uint8_t *ArrayRowSetVecValue(uint8_t *row, ArrayVector *vec, int32_t rowIndex, DecodeChild decode)
 {
     auto rowArraySize = (*row) & ENCODING_META_SIZE;
     ++row;
@@ -374,17 +390,32 @@ static uint8_t *ArrayRowSetVecValue(uint8_t *row, ArrayVector *vec, int32_t rowI
     ReadCompactLeInt(row, rowArraySize, &arraySize);
     row += rowArraySize;
     vec->SetOffset(rowIndex + 1, vec->GetOffset(rowIndex) + arraySize);
-    auto elementVector = vec->GetElementVector();
-    elementVector->Expand(vec->GetOffset(rowIndex + 1));
-    DataTypeId elementDataTypeId = elementVector->GetTypeId();
+    auto *elementVector = vec->GetElementVector().get();
+    if (vec->GetOffset(rowIndex + 1) > elementVector->GetSize()) {
+        elementVector->Expand(vec->GetOffset(rowIndex + 1));
+    }
     int64_t startOffset = vec->GetOffset(rowIndex);
     for (int32_t i = 0; i < arraySize; i++) {
-        row = Row2VecFuncCenter[elementDataTypeId](row, elementVector.get(), startOffset + i);
+        row = decode(0, row, elementVector, startOffset + i);
     }
     return row;
 }
 
-static uint8_t *ArrayRowGetValue(uint8_t *row)
+inline uint8_t *DecodeRowChild(int32_t, uint8_t *row, BaseVector *vec, int32_t rowIndex)
+{
+    return Row2VecFuncCenter[vec->GetTypeId()](row, vec, rowIndex);
+}
+
+inline uint8_t *ArrayRowSetVecValue(uint8_t *row, ArrayVector *vec, int32_t rowIndex)
+{
+    const auto parse = Row2VecFuncCenter[vec->GetElementVector()->GetTypeId()];
+    return ArrayRowSetVecValue(row, vec, rowIndex,
+        [parse](int32_t, uint8_t *input, BaseVector *target, int32_t index) {
+            return parse(input, target, index);
+        });
+}
+
+inline uint8_t *ArrayRowGetValue(uint8_t *row)
 {
     auto rowArraySize = (*row) & ENCODING_META_SIZE;
     ++row;
@@ -394,7 +425,8 @@ static uint8_t *ArrayRowGetValue(uint8_t *row)
     return row + arraySize;
 }
 
-static uint8_t *MapRowSetVecValue(uint8_t *row, MapVector *vec, int32_t rowIndex)
+template <typename DecodeChild>
+inline uint8_t *MapRowSetVecValue(uint8_t *row, MapVector *vec, int32_t rowIndex, DecodeChild decode)
 {
     auto rowMapSize = (*row) & ENCODING_META_SIZE;
     ++row;
@@ -408,12 +440,13 @@ static uint8_t *MapRowSetVecValue(uint8_t *row, MapVector *vec, int32_t rowIndex
     ReadCompactLeInt(row, rowKeySize, &keySize);
     row += rowKeySize;
     vec->SetOffset(rowIndex + 1, vec->GetOffset(rowIndex) + keySize);
-    auto keyVector = vec->GetKeyVector();
-    keyVector->Expand(vec->GetOffset(rowIndex + 1));
-    DataTypeId keyDataTypeId = keyVector->GetTypeId();
+    auto *keyVector = vec->GetKeyVector().get();
+    if (vec->GetOffset(rowIndex + 1) > keyVector->GetSize()) {
+        keyVector->Expand(vec->GetOffset(rowIndex + 1));
+    }
     int64_t startOffset = vec->GetOffset(rowIndex);
     for (int32_t i = 0; i < keySize; i++) {
-        row = Row2VecFuncCenter[keyDataTypeId](row, keyVector.get(), startOffset + i);
+        row = decode(0, row, keyVector, startOffset + i);
     }
 
     auto rowValueSize = (*row) & ENCODING_META_SIZE;
@@ -421,17 +454,28 @@ static uint8_t *MapRowSetVecValue(uint8_t *row, MapVector *vec, int32_t rowIndex
     int32_t valueSize = 0;
     ReadCompactLeInt(row, rowValueSize, &valueSize);
     row += rowValueSize;
-    auto valueVector = vec->GetValueVector();
-    valueVector->Expand(vec->GetOffset(rowIndex + 1));
-    DataTypeId valueDataTypeId = valueVector->GetTypeId();
+    auto *valueVector = vec->GetValueVector().get();
+    if (vec->GetOffset(rowIndex + 1) > valueVector->GetSize()) {
+        valueVector->Expand(vec->GetOffset(rowIndex + 1));
+    }
     for (int32_t i = 0; i < valueSize; i++) {
-        row = Row2VecFuncCenter[valueDataTypeId](row, valueVector.get(), startOffset + i);
+        row = decode(1, row, valueVector, startOffset + i);
     }
 
     return row;
 }
+
+inline uint8_t *MapRowSetVecValue(uint8_t *row, MapVector *vec, int32_t rowIndex)
+{
+    const std::array<RowToVecFuncPtr, 2> parsers = {Row2VecFuncCenter[vec->GetKeyVector()->GetTypeId()],
+        Row2VecFuncCenter[vec->GetValueVector()->GetTypeId()]};
+    return MapRowSetVecValue(row, vec, rowIndex,
+        [parsers](int32_t child, uint8_t *input, BaseVector *target, int32_t index) {
+            return parsers[child](input, target, index);
+        });
+}
  
-static uint8_t *MapRowGetValue(uint8_t *row)
+inline uint8_t *MapRowGetValue(uint8_t *row)
 {
     auto rowMapSize = (*row) & ENCODING_META_SIZE;
     ++row;
@@ -441,7 +485,8 @@ static uint8_t *MapRowGetValue(uint8_t *row)
     return row + mapSize;
 }
 
-static uint8_t *StructRowSetVecValue(uint8_t *row, RowVector *vec, int32_t rowIndex)
+template <typename DecodeChild>
+inline uint8_t *StructRowSetVecValue(uint8_t *row, RowVector *vec, int32_t rowIndex, DecodeChild decode)
 {
     auto rowStructSize = (*row) & ENCODING_META_SIZE;
     ++row;
@@ -456,16 +501,20 @@ static uint8_t *StructRowSetVecValue(uint8_t *row, RowVector *vec, int32_t rowIn
         ReadCompactLeInt(row, childArraySize, &arraySize);
         row += childArraySize;
 
-        auto childVector = vec->ChildAt(i);
-        DataTypeId childDataTypeId = childVector->GetTypeId();
-        for (int32_t i = 0; i < arraySize; i++) {
-            row = Row2VecFuncCenter[childDataTypeId](row, childVector.get(), rowIndex + i);
+        auto *childVector = vec->ChildAt(i).get();
+        for (int32_t element = 0; element < arraySize; element++) {
+            row = decode(i, row, childVector, rowIndex + element);
         }
     }
     return row;
 }
 
-static uint8_t *StructRowGetValue(uint8_t *row)
+inline uint8_t *StructRowSetVecValue(uint8_t *row, RowVector *vec, int32_t rowIndex)
+{
+    return StructRowSetVecValue(row, vec, rowIndex, DecodeRowChild);
+}
+
+inline uint8_t *StructRowGetValue(uint8_t *row)
 {
     auto rowStructSize = (*row) & ENCODING_META_SIZE;
     ++row;
@@ -492,6 +541,8 @@ template <type::DataTypeId id> uint8_t *RowToVec(uint8_t *row, BaseVector *vec, 
     } else {
         if constexpr (std::is_same_v<std::string_view, Type>) {
             return StringRowSetVecValue(row, typeVector, rowIndex);
+        } else if constexpr (std::is_same_v<Type, float>) {
+            return FloatRowSetVecValue(row, typeVector, rowIndex);
         } else if constexpr (std::is_same_v<Type, double>) {
             return DoubleRowSetVecValue(row, typeVector, rowIndex);
         } else if constexpr (std::is_same_v<Type, Decimal128>) {
@@ -521,6 +572,8 @@ template <type::DataTypeId id> uint8_t *PrintRow(uint8_t *row)
     } else {
         if constexpr (std::is_same_v<std::string_view, Type>) {
             return StringRowGetValue(row);
+        } else if constexpr (std::is_same_v<Type, float>) {
+            return FloatRowGetValue(row);
         } else if constexpr (std::is_same_v<Type, double>) {
             return DoubleRowGetValue(row);
         } else if constexpr (std::is_same_v<Type, Decimal128>) {
@@ -537,7 +590,7 @@ template <type::DataTypeId id> uint8_t *PrintRow(uint8_t *row)
     }
 }
 
-FUNC_CENTER_DEF(PrintRowFuncCenter, PrintRowFuncPtr, PrintRow);
+inline const std::vector<PrintRowFuncPtr> PrintRowFuncCenter = ROW_FUNC_CENTER_ENTRIES(PrintRow);
 FUNC_CENTER_FLAT_DEF(GenerateFlatValueFuncCenter, GenFuncPtr, GenerateSerValue);
 FUNC_CENTER_FLAT_DEF(TransFlatValueFuncCenter, TransFuncPtr, TransToValue);
 FUNC_CENTER_DICT_DEF(GenerateDictValueFuncCenter, GenFuncPtr, GenerateSerValue);
@@ -561,8 +614,10 @@ public:
     {
         oneRow.resize(columnSize);
         transFuns.resize(columnSize);
+        directColumn_.resize(columnSize);
         for (int i = 0; i < types.size(); i++) {
             ConstructFuncById(i, types[i]->GetId());
+            directColumn_[i] = rowdirect::IsDirectColumn(types[i]->GetId(), OMNI_FLAT) ? 1 : 0;
         }
     }
 
@@ -571,8 +626,10 @@ public:
     {
         oneRow.resize(columnSize);
         transFuns.resize(columnSize);
+        directColumn_.resize(columnSize);
         for (int i = 0; i < types.size(); i++) {
             ConstructFuncById(i, types[i], encodings[i]);
+            directColumn_[i] = rowdirect::IsDirectColumn(types[i], encodings[i]) ? 1 : 0;
         }
     }
 
@@ -613,6 +670,37 @@ public:
 #ifdef DEBUG
         LogDebug("originBuffer + oneRowLen - writeBuffer = %d\n", originBuffer + oneRowLen - writeBuffer);
 #endif
+        return oneRowLen;
+    }
+
+    /*
+     * Zero-materialization fill (exp-005 / P2-1): complex columns (ARRAY/MAP/ROW) are
+     * serialized straight from the source vectors at rowIndex via rowdirect, skipping the
+     * one-row slice tree that TransValueFromVectorBatch would build and that CompactLength
+     * would re-slice. Scalar columns keep the transFuns + oneRow path (already allocation
+     * free), so TransValue is only invoked for them here. Byte output is identical to
+     * TransValueFromVectorBatch + FillBuffer; see experiments/exp-005/design.md.
+     */
+    int32_t FillBufferDirect(vec::VectorBatch *vb, int32_t rowIndex, SimpleArenaAllocator &arena)
+    {
+        oneRowLen = 0;
+        for (int32_t i = 0; i < columnSize; ++i) {
+            if (directColumn_[i] != 0) {
+                oneRowLen += rowdirect::CompactAtRow(vb->Get(i), rowIndex);
+            } else {
+                transFuns[i](vb->Get(i), rowIndex, oneRow[i].get());
+                oneRowLen += oneRow[i]->CompactLength();
+            }
+        }
+        originBuffer = (uint8_t *)(arena.Allocate(oneRowLen));
+        writeBuffer = originBuffer;
+        for (int32_t i = 0; i < columnSize; ++i) {
+            if (directColumn_[i] != 0) {
+                writeBuffer = rowdirect::WriteAtRow(vb->Get(i), rowIndex, writeBuffer);
+            } else {
+                writeBuffer = oneRow[i]->WriteBuffer(writeBuffer);
+            }
+        }
         return oneRowLen;
     }
 
@@ -688,6 +776,7 @@ private:
 
     std::vector<std::unique_ptr<BaseSerialize>> oneRow;
     std::vector<TransFuncPtr> transFuns;
+    std::vector<uint8_t> directColumn_;
     int32_t oneRowLen;
     // it is necessaries for shuffle when calculate partition id
     // key column is 0 -> keyColumn
@@ -698,7 +787,137 @@ private:
 };
 
 class RowParser {
+    // Binds vector objects, never their value buffers: Expand may move buffers
+    // while the nested vector objects remain stable throughout this output batch.
+    struct Column {
+        using Decode = uint8_t *(*)(uint8_t *, const Column *, int32_t);
+
+        explicit Column(BaseVector *target, bool coalesceStructNulls = false) : vector(target)
+        {
+            const auto type = target->GetTypeId();
+            decode = coalesceStructNulls && type == OMNI_ROW ? DecodeStructWithNullRuns : Decoders()[type];
+            switch (type) {
+                case OMNI_ARRAY:
+                    children.emplace_back(static_cast<ArrayVector *>(target)->GetElementVector().get());
+                    break;
+                case OMNI_MAP: {
+                    auto *map = static_cast<MapVector *>(target);
+                    children.reserve(2);
+                    children.emplace_back(map->GetKeyVector().get());
+                    children.emplace_back(map->GetValueVector().get());
+                    break;
+                }
+                case OMNI_ROW: {
+                    const auto &fields = static_cast<RowVector *>(target)->Children();
+                    children.reserve(fields.size());
+                    for (const auto &child : fields) children.emplace_back(child.get());
+                    break;
+                }
+                default:
+                    break;
+            }
+        }
+
+        uint8_t *Parse(uint8_t *row, int32_t rowIndex) const
+        {
+            return decode(row, this, rowIndex);
+        }
+
+        void FlushNullRun(int32_t end) const
+        {
+            if (nullRunStart >= 0) {
+                auto *target = static_cast<RowVector *>(vector);
+                if (end - nullRunStart == 1) {
+                    target->SetNull(nullRunStart);
+                } else {
+                    target->SetNullRange(nullRunStart, end - nullRunStart);
+                }
+                nullRunStart = -1;
+            }
+        }
+
+        static uint8_t *DecodeStructWithNullRuns(uint8_t *row, const Column *column, int32_t rowIndex)
+        {
+            if (*row & (0x1 << BaseSerialize::NULL_POS)) {
+                if (column->nullRunStart < 0) {
+                    column->nullRunStart = rowIndex;
+                }
+                return row + BaseSerialize::PrefixLen;
+            }
+            column->FlushNullRun(rowIndex);
+            return DecodeColumn<OMNI_ROW>(row, column, rowIndex);
+        }
+
+        template <type::DataTypeId id>
+        static uint8_t *DecodeColumn(uint8_t *row, const Column *column, int32_t rowIndex)
+        {
+            if constexpr (id != OMNI_ARRAY && id != OMNI_MAP && id != OMNI_ROW) {
+                return RowToVec<id>(row, column->vector, rowIndex);
+            } else {
+                using Value = typename NativeType<id>::type;
+                using VectorType = typename VectorTypeTraits<Value>::type;
+                auto *target = static_cast<VectorType *>(column->vector);
+                if (*row & (0x1 << BaseSerialize::NULL_POS)) {
+                    target->SetNull(rowIndex);
+                    return row + BaseSerialize::PrefixLen;
+                }
+                auto child = [column](int32_t index, uint8_t *input, BaseVector *, int32_t position) {
+                    return column->children[index].Parse(input, position);
+                };
+                if constexpr (id == OMNI_ARRAY) {
+                    return ArrayRowSetVecValue(row, target, rowIndex, child);
+                } else if constexpr (id == OMNI_MAP) {
+                    return MapRowSetVecValue(row, target, rowIndex, child);
+                } else {
+                    return StructRowSetVecValue(row, target, rowIndex, child);
+                }
+            }
+        }
+
+        static const std::vector<Decode> &Decoders()
+        {
+            static const std::vector<Decode> decoders = ROW_FUNC_CENTER_ENTRIES(DecodeColumn);
+            return decoders;
+        }
+
+        BaseVector *vector;
+        Decode decode;
+        std::vector<Column> children;
+        mutable int32_t nullRunStart = -1;
+    };
+
+    RowParser(BaseVector **vectors, int32_t count, bool coalesceStructNulls)
+    {
+        columns_.reserve(count);
+        for (int32_t column = 0; column < count; ++column) {
+            columns_.emplace_back(vectors[column], coalesceStructNulls);
+        }
+    }
+
 public:
+    // Bound parser is scoped to a single output batch. Existing unbound APIs
+    // remain available for callers that supply different vectors on each row.
+    RowParser(BaseVector **vectors, int32_t count) : RowParser(vectors, count, false) {}
+
+    static void ParseRows(BaseVector **vectors, int32_t count, const char *rows, const int32_t *offsets,
+        int32_t rowCount)
+    {
+        RowParser parser(vectors, count, true);
+        for (int32_t row = 0; row < rowCount; ++row) {
+            parser.ParseOneRow(reinterpret_cast<uint8_t *>(const_cast<char *>(rows + offsets[row])), row);
+        }
+        for (const auto &column : parser.columns_) {
+            column.FlushNullRun(rowCount);
+        }
+    }
+
+    void ParseOneRow(uint8_t *row, int32_t rowIndex) const
+    {
+        for (const auto &column : columns_) {
+            row = column.Parse(row, rowIndex);
+        }
+    }
+
     RowParser(const std::vector<DataTypeId> &types)
     {
         ResizeFuncs(types.size());
@@ -769,6 +988,7 @@ private:
 
     std::vector<RowToVecFuncPtr> typeParser;
     std::vector<PrintRowFuncPtr> printParser;
+    std::vector<Column> columns_;
     long *vecs = nullptr;
 };
 

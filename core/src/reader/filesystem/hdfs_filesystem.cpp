@@ -20,6 +20,7 @@
 #include "iostream"
 #include "chrono"
 #include "map"
+#include "memory"
 #include "mutex"
 #include "hdfs_filesystem.h"
 #include "io_exception.h"
@@ -128,15 +129,6 @@ std::shared_ptr<HadoopFileSystem> getHdfsFileSystem(const UriInfo &uri)
     auto port = uri.Port();
     auto scheme = uri.Scheme();
 
-    mutex_.lock();
-    std::string key = host + ":" + port;
-    auto iter = fsMap_.find(key);
-    if (iter != fsMap_.end()) {
-        fileSystemPtr = fsMap_[key];
-        mutex_.unlock();
-        return fileSystemPtr;
-    }
-
     HdfsOptions options;
     options.ConfigureHost(host);
     options.ConfigureScheme(scheme);
@@ -146,6 +138,15 @@ std::shared_ptr<HadoopFileSystem> getHdfsFileSystem(const UriInfo &uri)
     }
     if (portInt > 0) {
         options.ConfigurePort(portInt);
+    }
+
+    mutex_.lock();
+    std::string key = host + ":" + port;
+    auto iter = fsMap_.find(key);
+    if (iter != fsMap_.end()) {
+        fileSystemPtr = fsMap_[key];
+        mutex_.unlock();
+        return fileSystemPtr;
     }
 
     std::shared_ptr<HadoopFileSystem> fs(new HadoopFileSystem(options));

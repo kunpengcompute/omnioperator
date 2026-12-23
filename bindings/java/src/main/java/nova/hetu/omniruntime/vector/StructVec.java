@@ -55,6 +55,13 @@ public class StructVec extends ComplexVec {
         initChildren((StructDataType) getType());
     }
 
+    private StructVec(StructVec vector, int[] positions, int offset, int length) {
+        super(vector, positions, offset, length,
+            getComplexCapacityNative(vector.getNativeVector(), OMNI_ENCODING_STRUCT.ordinal()));
+        children = new Vec[((StructDataType) getType()).getFieldTypes().length];
+        initChildren((StructDataType) getType());
+    }
+
     private void initChildren(StructDataType type) {
         children = new Vec[type.getFieldTypes().length];
         for (int i = 0; i < children.length; i++) {
@@ -74,7 +81,7 @@ public class StructVec extends ComplexVec {
 
     @Override
     public Vec copyPositions(int[] positions, int offset, int length) {
-        return null;
+        return new StructVec(this, positions, offset, length);
     }
 
     @Override

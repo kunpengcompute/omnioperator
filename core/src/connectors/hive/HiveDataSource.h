@@ -86,11 +86,7 @@ private:
 
     const std::optional<vec::VectorBatch *> getEmptyOutput()
     {
-        if (!emptyOutput_.has_value()) {
-            auto *batch = new vec::VectorBatch(0);
-            emptyOutput_ = batch;
-        }
-        return emptyOutput_;
+        return new vec::VectorBatch(0);
     }
 
     // The row type for the data source output, not including filter-only columns
@@ -104,7 +100,6 @@ private:
     std::unordered_map <std::string, std::vector<const type::Subfield *>> subfields_;
 
     std::unique_ptr <codegen::ExprSet> remainingFilterExprSet_;
-    std::optional<vec::VectorBatch *> emptyOutput_;
     std::atomic <uint64_t> totalRemainingFilterTime_{0};
     uint64_t completedRows_{0};
     uint64_t completedBytes_{0};

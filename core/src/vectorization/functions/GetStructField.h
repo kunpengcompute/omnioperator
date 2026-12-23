@@ -8,15 +8,11 @@
 #include "../VectorReaders.h"
 
 namespace omniruntime::vectorization {
-class GetStructFieldFunction final : public VectorFunction {
+class GetStructFieldFunction final : public ReadOnlyVectorFunction {
 public:
-    explicit GetStructFieldFunction(const int32_t ordinal) : ordinal_(ordinal) {}
+    GetStructFieldFunction() : ReadOnlyVectorFunction(2) {}
 
-    void Apply(std::stack<BaseVector *> &args, const DataTypePtr &outputType, BaseVector *&result,
-        op::ExecutionContext *context) const override {}
-
-private:
-    // The position to select subfield from the struct.
-    const int32_t ordinal_;
+    void ApplyBorrowed(std::stack<BaseVector *> &args, const DataTypePtr &outputType, BaseVector *&result,
+        op::ExecutionContext *context) const override;
 };
 }

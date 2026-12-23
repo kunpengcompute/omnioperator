@@ -61,6 +61,15 @@ public class MapVec extends ComplexVec {
         this.offsetsBuf = OmniBufferFactory.create(getValueOffsetsNative(getNativeVector()), (length + 1) * Long.BYTES);
     }
 
+    private MapVec(MapVec vector, int[] positions, int offset, int length) {
+        super(vector, positions, offset, length,
+            getComplexCapacityNative(vector.getNativeVector(), OMNI_ENCODING_MAP.ordinal()));
+        this.keyVec = createVec(getKeysAddrNative(nativeVector), ((MapDataType) getType()).getKeyType());
+        this.valueVec = createVec(getValuesAddrNative(nativeVector), ((MapDataType) getType()).getValueType());
+        this.offsetsBuf = OmniBufferFactory.create(getValueOffsetsNative(getNativeVector()),
+            (length + 1) * Long.BYTES);
+    }
+
     @Override
     public MapVec slice(int start, int length) {
         return new MapVec(this, start, length);
@@ -73,7 +82,7 @@ public class MapVec extends ComplexVec {
 
     @Override
     public Vec copyPositions(int[] positions, int offset, int length) {
-        return null;
+        return new MapVec(this, positions, offset, length);
     }
 
     @Override

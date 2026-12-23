@@ -108,15 +108,15 @@ public:
 private:
     static int8_t makeTokenId(TokenType tokenType);
 
-    Result parseType();
+    Result parseType(folly::StringPiece &remaining) const;
 
-    ResultList parseTypeList(bool hasFieldNames);
+    ResultList parseTypeList(folly::StringPiece &remaining, bool hasFieldNames) const;
 
-    TokenType lookAhead() const;
+    TokenType lookAhead(folly::StringPiece remaining) const;
 
-    Token eatToken(TokenType tokenType, bool ignorePredefined = false);
+    Token eatToken(folly::StringPiece &remaining, TokenType tokenType, bool ignorePredefined = false) const;
 
-    Token nextToken(bool ignorePredefined = false);
+    Token readToken(folly::StringPiece &remaining) const;
 
     TokenAndRemaining nextToken(folly::StringPiece sp, bool ignorePredefined = false) const;
 
@@ -139,6 +139,5 @@ private:
 
 private:
     std::vector<std::unique_ptr<TokenMetadata>> metadata_;
-    folly::StringPiece remaining_;
 };
 }

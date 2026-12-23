@@ -27,15 +27,21 @@ public:
     explicit ResultIterator(std::unique_ptr<ColumnarBatchIterator> iter)
         : iter_(std::move(iter)), next_(nullptr) {}
 
+    ~ResultIterator();
+
     // copy constructor and copy assignment (deleted)
     ResultIterator(const ResultIterator &in) = delete;
 
     ResultIterator &operator=(const ResultIterator &) = delete;
 
     // move constructor and move assignment
-    ResultIterator(ResultIterator &&in) = default;
+    ResultIterator(ResultIterator &&in) noexcept
+        : iter_(std::move(in.iter_)), next_(in.next_), exportNanos_(in.exportNanos_)
+    {
+        in.next_ = nullptr;
+    }
 
-    ResultIterator &operator=(ResultIterator &&in) = default;
+    ResultIterator &operator=(ResultIterator &&in) noexcept;
 
     bool HasNext()
     {

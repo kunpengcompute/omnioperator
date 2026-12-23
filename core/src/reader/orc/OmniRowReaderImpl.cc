@@ -160,7 +160,7 @@ namespace omniruntime::reader {
                                             writerTimezone,
                                             readerTimezone);
             reader = omniBuildReader(getSelectedType(), stripeStreams,
-                                    (julianPtr == nullptr) ? nullptr : julianPtr.get());
+                                    julianPtr.get(), currentStripeFooter.writertimezone());
 
             if (sargsApplier) {
                 // move to the 1st selected row group when PPD is enabled.

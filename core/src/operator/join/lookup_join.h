@@ -24,10 +24,11 @@ namespace op {
 class LookupJoinOutputBuilder {
 public:
     LookupJoinOutputBuilder(std::vector<int32_t> &probeOutputCols, const int32_t *probeOutputTypes,
-        std::vector<int32_t> &buildOutputCols, const type::DataTypes &buildOutputTypes, int32_t outputRowSize);
+        std::vector<int32_t> &buildOutputCols, const type::DataTypes &buildOutputTypes, int32_t outputRowSize,
+        const ExecutionContext *executionContext);
     LookupJoinOutputBuilder(std::vector<int32_t> &probeOutputCols, const int32_t *probeOutputTypes,
-                            std::vector<int32_t> &buildOutputCols, const type::DataTypes &buildOutputTypes, int32_t outputRowSize,
-                            std::vector<int32_t> &outputList);
+        std::vector<int32_t> &buildOutputCols, const type::DataTypes &buildOutputTypes, int32_t outputRowSize,
+        std::vector<int32_t> &outputList, const ExecutionContext *executionContext);
     ~LookupJoinOutputBuilder() = default;
     void AppendRow(int32_t probePosition, BaseVector ***array, uint64_t address);
     void BuildOutput(BaseVector **probeOutputColumns, JoinType joinType,
@@ -74,6 +75,7 @@ public:
     void AppendRowsTaperBatched(const int32_t* positions, char* const* rows, int32_t count);
     void SetTaperOutput(const omniruntime::op::RowContainer* rc, const std::vector<int32_t>& storedCols,
         const omniruntime::op::RowContainer::VarcharResolver* varcharResolver = nullptr);
+    ALWAYS_INLINE void SetTaperOutputMode(bool enabled) { useTaperOutput_ = enabled; }
     ALWAYS_INLINE void SetTaperNeedsUnvisited() { taperNeedsUnvisited_ = true; }
     ALWAYS_INLINE const omniruntime::op::RowContainer::VarcharResolver* GetTaperVarcharResolver() const
     {
@@ -162,6 +164,8 @@ private:
     std::vector<uint64_t> buildRefs;
     std::vector<BaseVector ***> buildArrays;
     std::vector<bool> existJoinBuildIndex;
+    // The output format is fixed by the variant, including an empty Taper build without a RowContainer.
+    bool useTaperOutput_ = false;
     const RowContainer* taperRC_ = nullptr;
     std::vector<int32_t> taperStoredColIndices_;
     const RowContainer::VarcharResolver* taperVarcharResolver_ = nullptr;
@@ -173,12 +177,14 @@ public:
     LookupJoinOperatorFactory(const type::DataTypes &probeTypes, int32_t *probeOutputCols, int32_t probeOutputColsCount,
         int32_t *probeHashCols, int32_t probeHashColsCount, int32_t *buildOutputCols, int32_t buildOutputColsCount,
         const type::DataTypes &buildOutputTypes, HashTableVariants *hashTables,
-        omniruntime::expressions::Expr *filterExpr, bool isShuffleExchangeBuildPlan, OverflowConfig *overflowConfig);
+        omniruntime::expressions::Expr *filterExpr, bool isShuffleExchangeBuildPlan, OverflowConfig *overflowConfig,
+        const config::QueryConfig &queryConfig = config::QueryConfig{});
     LookupJoinOperatorFactory(const type::DataTypes &probeTypes, int32_t *probeOutputCols, int32_t probeOutputColsCount,
         int32_t *probeHashCols, int32_t probeHashColsCount, int32_t *buildOutputCols, int32_t buildOutputColsCount,
         const type::DataTypes &buildOutputTypes, HashTableVariants *hashTables,
         omniruntime::expressions::Expr *filterExpr, int32_t originalProbeColsCount,
-        bool isShuffleExchangeBuildPlan, OverflowConfig *overflowConfig, int32_t *outputList = nullptr);
+        bool isShuffleExchangeBuildPlan, OverflowConfig *overflowConfig, int32_t *outputList = nullptr,
+        const config::QueryConfig &queryConfig = config::QueryConfig{});
     ~LookupJoinOperatorFactory() override;
     static LookupJoinOperatorFactory *CreateLookupJoinOperatorFactory(const DataTypes &probeTypes,
         int32_t *probeOutputCols, int32_t probeOutputColsCount, int32_t *probeHashCols, int32_t probeHashColsCount,
@@ -222,18 +228,20 @@ public:
         std::vector<int32_t> &probeHashCols, std::vector<int32_t> &probeHashColTypes,
         std::vector<int32_t> &buildOutputCols, const type::DataTypes &buildOutputTypes, HashTableVariants *hashTables,
         SimpleFilter *simpleFilter, int32_t originalProbeColsCount,
-        int32_t outputRowSize, bool isShuffleExchangeBuildPlan);
+        int32_t outputRowSize, bool isShuffleExchangeBuildPlan, const config::QueryConfig &queryConfig);
 
     LookupJoinOperator(const type::DataTypes &probeTypes, std::vector<int32_t> &probeOutputCols,
                        std::vector<int32_t> &probeHashCols, std::vector<int32_t> &probeHashColTypes,
                        std::vector<int32_t> &buildOutputCols, const type::DataTypes &buildOutputTypes, HashTableVariants *hashTables,
                        SimpleFilter *simpleFilter, int32_t originalProbeColsCount,
-                       int32_t outputRowSize, bool isShuffleExchangeBuildPlan, std::vector<int32_t> &outputList);
+                       int32_t outputRowSize, bool isShuffleExchangeBuildPlan, std::vector<int32_t> &outputList,
+                       const config::QueryConfig &queryConfig);
     ~LookupJoinOperator() override;
     int32_t AddInput(omniruntime::vec::VectorBatch *vecBatch) override;
     int32_t GetOutput(omniruntime::vec::VectorBatch **outputVecBatch) override;
     OmniStatus Close() override;
     BlockingReason IsBlocked(ContinueFuture* future) override;
+    bool needsInput() override;
 
 private:
     void InitFirst();
@@ -264,14 +272,13 @@ private:
     template <bool hasJoinFilter, bool singleHT> void ProbeBatchForLeftAntiJoin();
     template <bool hasJoinFilter, bool singleHT> void ProbeBatchForExistenceJoin();
 
-#ifdef OMNI_USE_TAPER_JOIN
     bool IsTaperTable();
+    bool IsTaperVariant() const;
 
     bool EvaluateBuildFilter(char* row, const RowContainer* rc, ExecutionContext* contextPtr);
 
     template <bool singleHT, typename Variant>
     void TaperFindBatch(Variant& varg, int32_t inputRowCount);
-#endif
     template <bool hasJoinFilter> void ProbeJoinPosition(int32_t probePosition);
     bool BuildJoinPosition(uint32_t partition, uint32_t buildRowIdx,
                            uint32_t buildBatchIdx, ExecutionContext *contextPtr);
@@ -336,6 +343,7 @@ private:
     int32_t *buildFilterTypeIds = nullptr;
     omniruntime::vec::BaseVector **probeFilterColumns = nullptr;
     int64_t *values = nullptr;
+    int64_t *arraySizes = nullptr;
     bool *nulls = nullptr;
     int32_t *lengths = nullptr;
     std::vector<std::vector<BaseVector **>> tableBuildFilterColPtrs;

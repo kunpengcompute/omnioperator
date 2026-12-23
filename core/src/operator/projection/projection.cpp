@@ -16,11 +16,11 @@ namespace omniruntime {
 namespace op {
 int32_t ProjectionOperator::AddInput(VectorBatch *vecBatch)
 {
-    if (vecBatch->GetRowCount() > 0) {
-        projectedVecs = this->exprEvaluator->Evaluate(vecBatch, executionContext.get());
-    }
-    VectorHelper::FreeVecBatch(vecBatch);
+    std::unique_ptr<VectorBatch> input(vecBatch);
     ResetInputVecBatch();
+    if (input->GetRowCount() > 0) {
+        projectedVecs = exprEvaluator->EvaluateOwnedProjection(input.get(), executionContext.get());
+    }
     return 0;
 }
 

@@ -23,6 +23,7 @@
 #include <atomic>
  
 #include "operator/operator.h"
+#include "operator/sort/indexed_sort_batch.h"
 #include "operator/operator_factory.h"
 #include "vector/vector_batch.h"
 #include "compute/reason.h"
@@ -79,7 +80,6 @@ struct OpCallStatus {
 
     void Start(int32_t operatorId, const char* operatorMethod);
     void Stop();
-    void TimeSegmentStatistic(op::Operator* op, const char* operatorMethod) const;
 
 private:
     /// cpu time (ns) when the operator call started.
@@ -108,6 +108,8 @@ public:
         operators_.emplace_back(std::move(operatorPtr));
     }
 
+    void PrepareIndexedSortInputs();
+
     void close();
 
     std::vector<std::shared_ptr<omniruntime::op::Operator>>* operators()
@@ -135,6 +137,19 @@ public:
         return pipelineStats_;
     }
 
+    /// Release finished operators in cascade. Called when operators_[i].isFinished().
+    ///
+    /// - Non-early-finish operators: all operators in [0..i] are guaranteed
+    ///   finished; each is defensively re-checked before release.
+    /// - Early-finish operators: only the operator itself is released and
+    ///   noMoreInput is propagated upstream; upstream release is deferred until
+    ///   the orphan-drain path drives them to isFinished.
+    void ReleaseFinishedOperators(int32_t finishedIndex);
+
+    /// Collect final stats before closing an operator. Must be called before
+    /// Close(), otherwise stats are lost when the object is destroyed.
+    void CollectStatsBeforeClose(int32_t operatorIdx);
+
 public:
     bool inputDriver{false};
     bool outputDriver{false};
@@ -159,6 +174,7 @@ private:
  
     std::vector<std::shared_ptr<omniruntime::op::Operator>> operators_;
     std::vector<OperatorFactory*> operatorFactories_;
+    std::vector<op::IndexedSortPlan> indexedSortPlans_;
  
     BlockingReason blockingReason_;
     size_t blockedOperatorId_;

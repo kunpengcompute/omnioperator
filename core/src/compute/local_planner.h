@@ -14,28 +14,27 @@
 
 #include <vector>
 #include <memory>
+#include <unordered_map>
 #include "compute/driver.h"
 #include "plannode/planFragment.h"
 #include "plannode/planNode.h"
-#include "compute/task.h"
+#include "connectors/Split.h"
 
 
 namespace omniruntime {
 namespace compute {
 
 std::shared_ptr<omniruntime::op::Operator> createOperator(OperatorFactory* factory);
-OperatorFactory* createOperatorFactory(
-    const std::shared_ptr<const PlanNode>& planNode,
-    const config::QueryConfig& queryConfig);
-
 class LocalPlanner {
 public:
+    using ScanSplitStores = std::unordered_map<PlanNodeId, std::shared_ptr<connector::SplitsStore>>;
+
     static void buildOperatorStats(std::vector<std::shared_ptr<OmniDriver>>* drivers);
     static void plan(
         const omniruntime::PlanFragment& fragment,
         std::vector<std::shared_ptr<omniruntime::compute::OmniDriver>>* drivers,
         const config::QueryConfig& queryConfig,
-        std::shared_ptr<SplitsStore> splitsStore);
+        const ScanSplitStores &scanSplitStores);
 };
 }  // namespace compute
 }  // namespace omniruntime

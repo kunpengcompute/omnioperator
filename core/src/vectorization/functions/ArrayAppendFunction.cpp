@@ -19,13 +19,20 @@ static bool IsElementNull(BaseVector *vec, int32_t row)
     return vec->IsNull(row);
 }
 
+static void ReleaseInput(BaseVector *input)
+{
+    if (input != nullptr && !input->GetIsField()) {
+        delete input;
+    }
+}
+
 template <typename T>
 static T GetElementValue(BaseVector *vec, int32_t row)
 {
-    if (vec->GetEncoding() == OMNI_ENCODING_CONST) {
-        return static_cast<ConstVector<T> *>(vec)->GetConstValue();
-    }
-    return static_cast<Vector<T> *>(vec)->GetValue(row);
+    // Probe columns produced by a hash join are dictionary-encoded. A dictionary vector
+    // derives from Vector<T> but its raw values buffer is null, so reading it through
+    // Vector<T>::GetValue segfaults; resolve the value by encoding instead.
+    return VectorHelper::GetValueFromVector<T>(vec, row);
 }
 
 void ArrayAppendFunction::Apply(std::stack<BaseVector *> &args, const DataTypePtr &outputType, BaseVector *&result,
@@ -41,20 +48,20 @@ void ArrayAppendFunction::Apply(std::stack<BaseVector *> &args, const DataTypePt
     args.pop();
 
     if (arrayArg == nullptr) {
-        delete elementVec;
+        ReleaseInput(elementVec);
         OMNI_THROW("ArrayAppendFunction Error:", "Array vector is null");
     }
 
     if (arrayArg->GetTypeId() != OMNI_ARRAY) {
-        delete arrayArg;
-        delete elementVec;
+        ReleaseInput(arrayArg);
+        ReleaseInput(elementVec);
         OMNI_THROW("ArrayAppendFunction Error:", "First argument is not an array type");
     }
 
     auto *arrayVec = dynamic_cast<ArrayVector *>(arrayArg);
     if (!arrayVec) {
-        delete arrayArg;
-        delete elementVec;
+        ReleaseInput(arrayArg);
+        ReleaseInput(elementVec);
         OMNI_THROW("ArrayAppendFunction Error:", "Failed to cast to ArrayVector");
     }
 
@@ -159,19 +166,19 @@ void ArrayAppendFunction::Apply(std::stack<BaseVector *> &args, const DataTypePt
                 arrayResult->SetOffset(rowSize, 0);
             }
             result = arrayResult;
-            delete arrayArg;
-            delete elementVec;
+            ReleaseInput(arrayArg);
+            ReleaseInput(elementVec);
             return;
         }
         default:
-            delete arrayArg;
-            delete elementVec;
+            ReleaseInput(arrayArg);
+            ReleaseInput(elementVec);
             OMNI_THROW("ArrayAppendFunction Error:",
                 "Unsupported element type: " + std::to_string(elementTypeId));
     }
 
-    delete arrayArg;
-    delete elementVec;
+    ReleaseInput(arrayArg);
+    ReleaseInput(elementVec);
 }
 
 template <typename T>
@@ -302,18 +309,9 @@ void ArrayAppendFunction::ProcessAppendVarchar(ArrayVector *arrayVec, BaseVector
         if (IsElementNull(elementVec, row)) {
             typedResultElementVec->SetNull(static_cast<int32_t>(outputOffset));
         } else {
-            std::string_view appendValue;
-            if (elementVec->GetEncoding() == OMNI_ENCODING_CONST) {
-                auto *constVec = dynamic_cast<ConstVector<std::string_view> *>(elementVec);
-                if (constVec != nullptr) {
-                    appendValue = constVec->GetConstValue();
-                }
-            } else {
-                auto *varcharVec = dynamic_cast<VarcharVector *>(elementVec);
-                if (varcharVec != nullptr) {
-                    appendValue = varcharVec->GetValue(row);
-                }
-            }
+            // Same encoding caveat as GetElementValue: dictionary-encoded append values
+            // are not reachable through Vector<LargeStringContainer<...>>.
+            auto appendValue = VectorHelper::GetStringValueFromVector(elementVec, row);
             typedResultElementVec->SetValue(static_cast<int32_t>(outputOffset), appendValue);
         }
         outputOffset++;

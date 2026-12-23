@@ -142,8 +142,10 @@ OUT ReduceWithNulls(const IN *OMNI_RESTRICT array, const uint8_t *OMNI_RESTRICT 
     std::fill(buf, buf + lanes, limitValue);
     std::fill(nullBuf, nullBuf + lanes, 0);
     if constexpr (std::is_same_v<IN, OUT>) {
-        memcpy(buf, array + i, (size - k) * sizeof(OUT));
-        memcpy(nullBuf, nulls + i, (size - k) * sizeof(uint8_t));
+        if (i < size) {
+            memcpy(buf, array + i, (size - i) * sizeof(OUT));
+            memcpy(nullBuf, nulls + i, size - i);
+        }
     } else {
         for (size_t j = i; j < size; j++) {
             buf[size - j] = static_cast<OUT>(array[j]);
@@ -157,7 +159,7 @@ OUT ReduceWithNulls(const IN *OMNI_RESTRICT array, const uint8_t *OMNI_RESTRICT 
         nullVec = BitCast(d, PromoteTo(dt, LoadU(du, nullBuf)));
     } else if constexpr (std::is_same_v<OUT, float>) {
         ScalableTag<uint32_t> dt;
-        nullVec = BitCast(d, PromoteTo(dt, LoadU(du, nulls + i)));
+        nullVec = BitCast(d, PromoteTo(dt, LoadU(du, nullBuf)));
     } else {
         nullVec = PromoteTo(d, LoadU(du, nullBuf));
     }

@@ -81,6 +81,7 @@ public:
         const auto resolvedTimeZone = GetSessionTimeZone(context->queryConfig());
 
         const bool timestampIsConst = timestampArg->GetEncoding() == OMNI_ENCODING_CONST;
+        const bool timestampIsFlat = timestampArg->GetEncoding() == OMNI_FLAT;
         int64_t constTimestamp = 0;
         const int64_t *timestampValues = nullptr;
         const uint64_t *timestampNulls = nullptr;
@@ -93,8 +94,12 @@ public:
             }
             constTimestamp = static_cast<ConstVector<int64_t> *>(timestampArg)->GetConstValue();
         } else {
-            auto *timestampVector = reinterpret_cast<Vector<int64_t> *>(timestampArg);
-            timestampValues = unsafe::UnsafeVector::GetRawValues(timestampVector);
+            // Only flat vectors have a valid raw values buffer. For dictionary encoded vectors (e.g. the outer side
+            // of a FULL OUTER JOIN) the base values pointer is not initialized, so it must not be dereferenced.
+            if (timestampIsFlat) {
+                auto *timestampVector = reinterpret_cast<Vector<int64_t> *>(timestampArg);
+                timestampValues = unsafe::UnsafeVector::GetRawValues(timestampVector);
+            }
             timestampNulls = reinterpret_cast<uint64_t *>(unsafe::UnsafeBaseVector::GetNulls(timestampArg));
         }
 
@@ -145,7 +150,10 @@ public:
                 return;
             }
 
-            const int64_t micros = timestampIsConst ? constTimestamp : timestampValues[row];
+            const int64_t micros = timestampIsConst
+                ? constTimestamp
+                : (timestampIsFlat ? timestampValues[row]
+                                   : VectorHelper::GetValueFromVector<int64_t>(timestampArg, row));
             int64_t seconds = micros / Timestamp::kMicrosecondsInSecond;
             int64_t microsOfSecond = micros % Timestamp::kMicrosecondsInSecond;
             if (microsOfSecond < 0) {

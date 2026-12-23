@@ -248,6 +248,11 @@ extern "C" DLLEXPORT double PowerDouble(double base, double exponent)
     return pow(base, exponent);
 }
 
+extern "C" DLLEXPORT double Log10Double(double value)
+{
+    return std::log10(value);
+}
+
 // float functions
     extern "C" DLLEXPORT float AddFloat(float left, float right)
 {

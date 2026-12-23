@@ -5,6 +5,7 @@
 
 #include "map_vector.h"
 #include "vector_helper.h"
+#include "util/debug.h"
 
 namespace omniruntime::vec {
     MapVector *MapVector::Slice(int positionOffset, int length, bool isCopy)
@@ -14,7 +15,7 @@ namespace omniruntime::vec {
                                 size);
             throw OmniException("OPERATOR_RUNTIME_ERROR", message);
         }
-        auto sliced = new MapVector(length);
+        auto sliced = std::make_unique<MapVector>(length);
         sliced->isSliced = true;
         int32_t startOffset = GetOffset(positionOffset);
         for (int i = 0; i < length; ++i) {
@@ -29,7 +30,7 @@ namespace omniruntime::vec {
             std::shared_ptr<BaseVector>(GetKeyVector()->Slice(startOffset, sliced->GetOffset(length), isCopy)));
         sliced->SetValueVector(
             std::shared_ptr<BaseVector>(GetValueVector()->Slice(startOffset, sliced->GetOffset(length), isCopy)));
-        return sliced;
+        return sliced.release();
     }
 
     /* *
@@ -41,6 +42,8 @@ namespace omniruntime::vec {
     MapVector *MapVector::CopyPositions(const int *positions, int positionOffset, int length)
     {
         if ((positions == nullptr) || (length < 0)) {
+            LogError("MapVector::CopyPositions invalid input: positions=%p positionOffset=%d length=%d vectorSize=%d",
+                static_cast<const void *>(positions), positionOffset, length, static_cast<int>(GetSize()));
             std::string message = "MapVector positions is null or the input length is incorrect: " + std::to_string(length) + ".";
             throw OmniException("OPERATOR_RUNTIME_ERROR", message);
         }
@@ -52,13 +55,27 @@ namespace omniruntime::vec {
         int keyLength = 0;
         for (int32_t i = 0; i < length; i++) {
             int position = startPositions[i];
-            if (UNLIKELY(IsNull(position))) {
+            newMapVector->SetOffset(i, keyLength);
+            // position == -1 means that this position in newMapVector should be set to NULL.
+            if (UNLIKELY(position == -1) || UNLIKELY(IsNull(position))) {
                 newMapVector->SetNull(i);
+                continue;
             }
             int keyIndex = this->GetOffset(position);
             int keySize = this->GetSize(position);
+            if (UNLIKELY(keyIndex < 0 || keySize < 0)) {
+                // Corrupt offsets would propagate a negative length into the key/value CopyPositions
+                // and surface as a confusing error far from the corrupted row; fail fast here.
+                LogError("MapVector::CopyPositions corrupt offsets at position=%d: startOffset=%d endOffset=%d "
+                    "rowIdxInBatch=%d positionOffset=%d length=%d vectorSize=%d",
+                    position, keyIndex, keyIndex + keySize, i, positionOffset, length,
+                    static_cast<int>(GetSize()));
+                std::string message = "MapVector CopyPositions source offsets are corrupt at position: "
+                    + std::to_string(position) + ", startOffset=" + std::to_string(keyIndex)
+                    + ", size=" + std::to_string(keySize) + ".";
+                throw OmniException("OPERATOR_RUNTIME_ERROR", message);
+            }
 
-            newMapVector->SetOffset(i, keyLength);
             keyLength += keySize;
 
             UpdateKeyPositions(keyPositions, keyIndex, keySize);
@@ -68,7 +85,7 @@ namespace omniruntime::vec {
         auto keyVector = this->GetKeyVector();
         if (UNLIKELY(keyLength == 0)) {
             auto keyDataType = VectorHelper::GetDataType(keyVector.get());
-            newMapVector->AddKeys(VectorHelper::CreateComplexVector(keyDataType.get(), length));
+            newMapVector->AddKeys(VectorHelper::CreateComplexVector(keyDataType.get(), keyLength));
         } else {
             auto newKeyVector = keyVector->CopyPositions(keyPositions.data(), 0, keyLength);
             newMapVector->AddKeys(newKeyVector);
@@ -88,6 +105,7 @@ namespace omniruntime::vec {
 
     void MapVector::Expand(int32_t needCapacity)
     {
+        CheckRequestedCapacity(needCapacity);
         if (needCapacity <= size) {
             return;
         }
@@ -97,29 +115,21 @@ namespace omniruntime::vec {
             return;
         }
 
-        int32_t newCapacity = std::max(capacity * 2, needCapacity);
-        int32_t oldSize = size;
+        const int32_t newCapacity = ExpandedCapacity(capacity, needCapacity);
+        auto newOffsetsBuffer = std::make_shared<AlignedBuffer<int64_t>>(static_cast<size_t>(newCapacity) + 1, true);
+        if (offsetsBuffer != nullptr) {
+            const auto oldOffsetBytes = (static_cast<size_t>(size) + 1) * sizeof(int64_t);
+            memcpy(newOffsetsBuffer->GetBuffer(), offsetsBuffer->GetBuffer(), oldOffsetBytes);
+        }
 
-        auto oldOffsetsBuffer = offsetsBuffer;
-        offsetsBuffer = std::make_shared<AlignedBuffer<int64_t>>(newCapacity + 1, true);
+        auto newNullsBuffer = std::make_shared<NullsBuffer>(newCapacity);
+        if (nullsBuffer != nullptr) {
+            newNullsBuffer->SetNulls(0, nullsBuffer.get(), size);
+        }
+
+        offsetsBuffer = std::move(newOffsetsBuffer);
         offsets = offsetsBuffer->GetBuffer();
-
-        if (oldOffsetsBuffer != nullptr) {
-            memcpy(
-                offsets,
-                oldOffsetsBuffer->GetBuffer(),
-                (oldSize + 1) * sizeof(int64_t)
-            );
-        }
-
-        auto oldNullsBuffer = nullsBuffer;
-        nullsBuffer = std::make_shared<NullsBuffer>(newCapacity);
-        if (oldNullsBuffer != nullptr) {
-            nullsBuffer->SetNulls(0, oldNullsBuffer.get(), oldSize);
-        } else {
-            nullsBuffer->SetNulls(0, false, newCapacity);
-        }
-
+        nullsBuffer = std::move(newNullsBuffer);
         capacity = newCapacity;
         size = needCapacity;
     }
@@ -278,8 +288,8 @@ namespace omniruntime::vec {
         int64_t startOffset = GetOffset(index);
         int64_t size = GetSize(index);
  
-        BaseVector* k = GetKeyVector()->Slice(startOffset, size, false);
-        BaseVector* v = GetValueVector()->Slice(startOffset, size, false);
-        return std::make_pair(k, v);
+        std::unique_ptr<BaseVector> key(GetKeyVector()->Slice(startOffset, size, false));
+        std::unique_ptr<BaseVector> value(GetValueVector()->Slice(startOffset, size, false));
+        return std::make_pair(key.release(), value.release());
     }
 }

@@ -5,7 +5,9 @@
 
 #ifndef OMNI_RUNTIME_ALIGNED_BUFFER_H
 #define OMNI_RUNTIME_ALIGNED_BUFFER_H
+#include <limits>
 #include "allocator.h"
+#include "util/omni_exception.h"
 
 namespace omniruntime::mem {
 template <typename RAW_DATA_TYPE> class AlignedBuffer {
@@ -15,11 +17,9 @@ public:
         allocator = Allocator::GetAllocator();
     }
 
-    AlignedBuffer(size_t size, bool zerofill = false)
+    AlignedBuffer(size_t size, bool zerofill = false) : AlignedBuffer()
     {
-        capacity = size * sizeof(RAW_DATA_TYPE);
-        allocator = Allocator::GetAllocator();
-        buffer = reinterpret_cast<RAW_DATA_TYPE *>(allocator->Alloc(capacity, zerofill));
+        AllocateReuse(size, zerofill);
     }
 
     ~AlignedBuffer()
@@ -29,26 +29,15 @@ public:
 
     ALWAYS_INLINE RAW_DATA_TYPE *AllocateReuse(size_t size, bool zerofill)
     {
-        if (buffer == nullptr) {
-            // no memory allocated, creating new one
-            capacity = size * sizeof(RAW_DATA_TYPE);
-            buffer = reinterpret_cast<RAW_DATA_TYPE *>(allocator->Alloc(capacity, zerofill));
-            return buffer;
+        if (UNLIKELY(size > std::numeric_limits<int64_t>::max() / sizeof(RAW_DATA_TYPE))) {
+            throw exception::OmniException("OPERATOR_RUNTIME_ERROR", "Aligned buffer size exceeds allocator range");
         }
-
-        size_t newCapacity = size * sizeof(RAW_DATA_TYPE);
-        if (capacity < newCapacity) {
-            // memory already allocated, but cannot hold newCapacity
-            // releasing previous buffer and allocating new one
-            allocator->Free(buffer, capacity);
+        const size_t newCapacity = size * sizeof(RAW_DATA_TYPE);
+        if (buffer == nullptr || capacity < newCapacity) {
+            Release();
+            buffer = reinterpret_cast<RAW_DATA_TYPE *>(allocator->Alloc(newCapacity, zerofill));
             capacity = newCapacity;
-            buffer = reinterpret_cast<RAW_DATA_TYPE *>(allocator->Alloc(capacity, zerofill));
-            return buffer;
-        }
-
-        // memory already allocated, and can hold newCapacity
-        // just set content to zero (if needed) and return previous buffer
-        if (zerofill) {
+        } else if (zerofill) {
             memset(buffer, 0, newCapacity);
         }
         return buffer;

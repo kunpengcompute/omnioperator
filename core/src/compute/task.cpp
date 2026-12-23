@@ -20,9 +20,7 @@ vec::VectorBatch* OmniTask::Next(ContinueFuture* future)
 {
     if (drivers_.empty()) {
         taskStats_.executionStartTimeMs = static_cast<uint64_t>(ThreadCpuNanos());
-        LocalPlanner::plan(
-            planFragment_, &drivers_, queryConfig_,
-            getSplitsStoreLocked(getScanNodeId(planFragment_.planNode)));
+        LocalPlanner::plan(planFragment_, &drivers_, queryConfig_, splitsStore_);
         std::reverse(drivers_.begin(), drivers_.end());
     }
     const auto numDrivers = drivers_.size();
@@ -105,37 +103,6 @@ void OmniTask::addSplitLocked(SplitsStore& splitsStore, Split&& split)
 void OmniTask::addSplitToStoreLocked(SplitsStore& splitsStore, Split&& split)
 {
     splitsStore.splits.push_back(std::move(split));
-}
-
-std::vector<omniruntime::PlanNodeId> OmniTask::getScanNodeIds(std::shared_ptr<const PlanNode>& planNode)
-{
-    std::vector <omniruntime::PlanNodeId> ids;
-
-    if (!planNode) {
-        return ids;
-    }
-
-    if (std::dynamic_pointer_cast<const TableScanNode>(planNode)) {
-        ids.push_back(planNode->Id());
-        return ids;
-    }
-
-    auto sources = planNode->Sources();
-    for (auto &source: sources) {
-        auto childIds = getScanNodeIds(source);
-        ids.insert(ids.end(), childIds.begin(), childIds.end());
-    }
-
-    return ids;
-}
-
-omniruntime::PlanNodeId OmniTask::getScanNodeId(std::shared_ptr<const PlanNode>& planNode)
-{
-    auto ids = getScanNodeIds(planNode);
-    if (ids.empty()) {
-        return planNode->Id();
-    }
-    return ids[0];
 }
 
 void OmniTask::noMoreSplits(const omniruntime::PlanNodeId& planNodeId)

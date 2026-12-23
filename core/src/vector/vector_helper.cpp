@@ -36,7 +36,7 @@ BaseVector *VectorHelper::CreateStringDictionary(const int32_t *values, int32_t 
 {
     auto nullsBuffer = std::make_unique<NullsBuffer>(valueSize);
     for (int i = 0; i < valueSize; i++) {
-        if (UNLIKELY(vector->IsNull(values[i]) || (valueAsNullifyIndices && values[i] == -1))) {
+        if (UNLIKELY((valueAsNullifyIndices && values[i] == -1) || vector->IsNull(values[i]))) {
             nullsBuffer->SetNull(i);
         }
     }
@@ -285,6 +285,10 @@ void VectorHelper::CopyValue(vec::BaseVector *srcVector, int32_t srcIndex, vec::
             std::shared_ptr<BaseVector> slice = srcArr->GetArrayAt(srcIndex, true);
             dstArr->SetValue(dstIndex, slice.get());
         }
+        return;
+    }
+    if (srcVector->IsNull(srcIndex)) {
+        SetNull(dstVector, dstIndex);
         return;
     }
     return DYNAMIC_TYPE_DISPATCH(VectorCopyValue, typeId, srcVector, srcIndex, dstVector, dstIndex);
@@ -1344,8 +1348,8 @@ void VectorHelper::CopyFlatVector(BaseVector *destVector, BaseVector *srcVector,
 
     auto srcSize = srcVector->GetSize();
     if (UNLIKELY(offset + length > srcSize)) {
-        std::string message("Copy vector out of src range(needed size:%d, real size:%d).", offset + length,
-            srcSize);
+        const std::string message = "Copy vector out of src range (needed size: " +
+            std::to_string(offset + length) + ", real size: " + std::to_string(srcSize) + ").";
         throw OmniException("OPERATOR_RUNTIME_ERROR", message);
     }
 

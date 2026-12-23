@@ -11,9 +11,11 @@
 #include "vectorization/functions/Cast.h"
 #include "vectorization/functions/NamedStruct.h"
 #include "vectorization/functions/MapFunction.h"
+#include "vectorization/functions/DecimalArithmetic.h"
 #include "vectorization/functions/MathDecimalFunctions.h"
-#include "vectorization/functions/JsonObject.h"
+#include "vectorization/functions/TryArithmetic.h"
 #include "vectorization/functions/JsonArray.h"
+#include "vectorization/functions/JsonObject.h"
 #include "type/data_type.h"
 #include "vector/vector.h"
 #include "codegen/func_registry.h"
@@ -76,7 +78,16 @@ std::vector<BaseVector *> GetConstantInputs(const std::vector<Expr *> &arguments
                 case OMNI_VARBINARY:
                     constantInputs.push_back(new ConstVector(std::string_view(*literalExpr->stringVal), typeId));
                     break;
-                default: LogError("Do not support such vector type %d", typeId);
+                // Complex literals are evaluated by ExprEval. They are not scalar
+                // constants for function factories; preserve their argument slots.
+                case OMNI_ARRAY:
+                case OMNI_MAP:
+                case OMNI_ROW:
+                    constantInputs.push_back(nullptr);
+                    break;
+                default:
+                    constantInputs.push_back(nullptr);
+                    LogError("Do not support such vector type %d", typeId);
             }
         } else {
             constantInputs.push_back(nullptr);
@@ -326,12 +337,10 @@ std::string LiteralExpr::toString() const
             break;
         case OMNI_INT:
         case OMNI_DATE32:
-        case OMNI_INTERVAL_MONTHS:
             output += GetIntValOutput(*this);
             break;
         case OMNI_TIMESTAMP:
         case OMNI_LONG:
-        case OMNI_INTERVAL_DAY_TIME:
             output += GetLongValOutput(*this);
             break;
         case OMNI_DOUBLE:
@@ -376,6 +385,25 @@ FieldExpr::FieldExpr(int32_t colIdx, DataTypePtr colType)
 {
     dataType = std::move(colType);
     colVal = colIdx;
+}
+
+InSubqueryExpr::InSubqueryExpr() = default;
+
+InSubqueryExpr::~InSubqueryExpr()
+{
+    delete value;
+    delete subqueryResult;
+}
+
+InSubqueryExpr::InSubqueryExpr(Expr *val, Expr *subResult, int32_t colIdx)
+    : value(val), subqueryResult(subResult), subqueryColIdx(colIdx)
+{
+    dataType = std::make_shared<DataType>(OMNI_BOOLEAN);
+}
+
+ExprType InSubqueryExpr::GetType() const
+{
+    return ExprType::IN_SUBQUERY_E;
 }
 
 omniruntime::vec::BaseVector *FieldExpr::GetFieldVector(omniruntime::vec::VectorBatch *vecBatch)
@@ -488,13 +516,29 @@ std::string GetStringOp(Operator op)
             return "modulus";
         case Operator::NOT:
             return "not";
-        case Operator::NEG:
-            return "negative";
-        case Operator::POS:
-            return "positive";
         default:
             return "Invalid";
     }
+}
+
+static std::shared_ptr<VectorFunction> CreateDecimalArithmeticFunction(Operator op, const DataTypePtr &leftType,
+    const DataTypePtr &rightType, const DataTypePtr &resultType)
+{
+    if (leftType == nullptr || rightType == nullptr || resultType == nullptr) {
+        return nullptr;
+    }
+    DataTypeId leftId = leftType->GetId();
+    DataTypeId rightId = rightType->GetId();
+    DataTypeId resultId = resultType->GetId();
+    if (op == Operator::MUL && TypeUtil::IsDecimalType(leftId) && TypeUtil::IsDecimalType(rightId) &&
+        TypeUtil::IsDecimalType(resultId)) {
+        return std::make_shared<vectorization::DecimalMultiplyFunction>(leftType, rightType, resultType);
+    }
+    if (op == Operator::DIV && leftId == rightId && leftId == resultId &&
+        (leftId == OMNI_DECIMAL64 || leftId == OMNI_DECIMAL128)) {
+        return std::make_shared<vectorization::DecimalDivideFunction>(leftType, rightType, resultType);
+    }
+    return nullptr;
 }
 
 BinaryExpr::BinaryExpr(Operator bop, Expr *leftExpr, Expr *rightExpr, DataTypePtr dt)
@@ -509,6 +553,13 @@ BinaryExpr::BinaryExpr(Operator bop, Expr *leftExpr, Expr *rightExpr, DataTypePt
     std::vector<omniruntime::type::DataTypeId> args = {left->dataType->GetId(), right->dataType->GetId()};
     auto signature = std::make_shared<FunctionSignature>(GetStringOp(bop), args, dataType->GetId());
     vectorFunction = VectorFunction::Find(signature);
+    if (vectorFunction == nullptr) {
+        vectorFunction = CreateDecimalArithmeticFunction(bop, left->dataType, right->dataType, dataType);
+    }
+    if (vectorFunction == nullptr && evalMode != ArithmeticEvalMode::LEGACY) {
+        vectorFunction = vectorization::CreateBinaryArithmeticFunction(
+            arithmeticOp, evalMode, left->dataType, right->dataType, dataType);
+    }
 }
 
 bool BinaryExpr::SupportsCheckedArithmeticVectorization() const
@@ -915,36 +966,6 @@ ExprType InExpr::GetType() const
     return ExprType::IN_E;
 }
 
-// InSubqueryExpr implementation
-InSubqueryExpr::InSubqueryExpr()
-{
-    dataType = BooleanType();
-}
-
-InSubqueryExpr::~InSubqueryExpr()
-{
-    delete value;
-    delete subqueryResult;
-}
-
-InSubqueryExpr::InSubqueryExpr(Expr *val, Expr *subResult, int32_t colIdx)
-{
-    dataType = BooleanType();
-    value = val;
-    subqueryResult = subResult;
-    subqueryColIdx = colIdx;
-}
-
-void InSubqueryExpr::Accept(ExprVisitor &visitor) const
-{
-    visitor.Visit(*this);
-}
-
-ExprType InSubqueryExpr::GetType() const
-{
-    return ExprType::IN_SUBQUERY_E;
-}
-
 BetweenExpr::BetweenExpr()
 {
     dataType = BooleanType();
@@ -1092,7 +1113,6 @@ SimilarExpr::~SimilarExpr()
     delete pattern;
 }
 
-// Look up the vectorized similar_to function; NULL inputs are handled by SimilarFunction.
 SimilarExpr::SimilarExpr(Expr *value, Expr *pattern)
 {
     dataType = BooleanType();
@@ -1126,43 +1146,12 @@ FuncExpr::~FuncExpr()
     constantInputs.clear();
 }
 
-namespace {
-// A value operand is a "raw" JSON node iff it is itself a JSON_OBJECT / JSON_ARRAY constructor
-// call (mirrors Flink JsonGenerateUtils.isJsonFunctionOperand at the RexNode level). Its
-// already-serialized JSON text is inserted verbatim by json_object / json_array instead of being
-// re-quoted as a string, so JSON_ARRAY(JSON_ARRAY(1)) -> [[1]] and
-// JSON_OBJECT(KEY 'k' VALUE JSON_OBJECT(...)) -> {"k":{...}}.
-inline bool IsJsonConstructorExpr(const Expr *e)
-{
-    if (e == nullptr || e->GetType() != ExprType::FUNC_E) {
-        return false;
-    }
-    const auto *fe = static_cast<const FuncExpr *>(e);
-    return fe->funcName == "json_array" || fe->funcName == "json_object";
-}
-
-// json_array layout: [flag, v0, v1, ...] -> one raw flag per value (args[1 + i]).
-inline std::vector<bool> JsonArrayValueRawFlags(const std::vector<Expr *> &args)
-{
-    std::vector<bool> flags;
-    for (size_t i = 1; i < args.size(); ++i) {
-        flags.push_back(IsJsonConstructorExpr(args[i]));
-    }
-    return flags;
-}
-
-// json_object layout: [flag, k0, v0, k1, v1, ...] -> one raw flag per pair value (args[2 + 2*p]).
-inline std::vector<bool> JsonObjectValueRawFlags(const std::vector<Expr *> &args)
-{
-    std::vector<bool> flags;
-    for (size_t i = 2; i < args.size(); i += 2) {
-        flags.push_back(IsJsonConstructorExpr(args[i]));
-    }
-    return flags;
-}
-}  // namespace
-
 FuncExpr::FuncExpr(const std::string &fnName, const std::vector<Expr *> &args, DataTypePtr returnType)
+    : FuncExpr(fnName, args, std::move(returnType), config::QueryConfig())
+{}
+
+FuncExpr::FuncExpr(const std::string &fnName, const std::vector<Expr *> &args, DataTypePtr returnType,
+    const config::QueryConfig &queryConfig)
     : funcName(fnName), arguments(args), functionType(BUILTIN)
 {
     dataType = std::move(returnType);
@@ -1173,9 +1162,16 @@ FuncExpr::FuncExpr(const std::string &fnName, const std::vector<Expr *> &args, D
     auto signature = std::make_shared<FunctionSignature>(funcName, argTypes, dataType->GetId());
     this->function = FunctionRegistry::LookupFunction(signature.get());
     constantInputs = GetConstantInputs(arguments);
-    vectorFunction = VectorFunction::Find(signature, constantInputs);
+    vectorFunction = VectorFunction::Find(signature, constantInputs, queryConfig);
     if (vectorFunction == nullptr) {
-        vectorFunction = VectorFunction::Find(signature);
+        vectorFunction = VectorFunction::Find(signature, queryConfig);
+    }
+    if (vectorFunction == nullptr) {
+        auto inputTypes = GetInputDataTypes();
+        vectorFunction = vectorization::TryCreateDecimalMathFunction(funcName, inputTypes);
+        if (vectorFunction == nullptr && TypeUtil::IsDecimalType(dataType->GetId())) {
+            vectorFunction = vectorization::TryCreateDecimalToDecimalFunction(funcName, inputTypes);
+        }
     }
     if (funcName == "named_struct") {
         vectorFunction = std::make_shared<NamedStructFunction>(GetInputDataTypes());
@@ -1183,33 +1179,32 @@ FuncExpr::FuncExpr(const std::string &fnName, const std::vector<Expr *> &args, D
     if (funcName == "map") {
         vectorFunction = std::make_shared<MapFunction>(GetInputDataTypes());
     }
+    if (funcName == "json_array") {
+        auto inputTypes = GetInputDataTypes();
+        std::vector<bool> valueIsRaw;
+        valueIsRaw.reserve(arguments.size() > 0 ? arguments.size() - 1 : 0);
+        for (size_t i = 1; i < arguments.size(); ++i) {
+            auto *nested = dynamic_cast<FuncExpr *>(arguments[i]);
+            valueIsRaw.push_back(nested != nullptr &&
+                (nested->funcName == "json_array" || nested->funcName == "json_object"));
+        }
+        vectorFunction = std::make_shared<vectorization::JsonArrayFunction>(inputTypes, valueIsRaw);
+    }
+    if (funcName == "json_object") {
+        auto inputTypes = GetInputDataTypes();
+        std::vector<bool> valueIsRaw;
+        for (size_t i = 2; i < arguments.size(); i += 2) {
+            auto *nested = dynamic_cast<FuncExpr *>(arguments[i]);
+            valueIsRaw.push_back(nested != nullptr &&
+                (nested->funcName == "json_array" || nested->funcName == "json_object"));
+        }
+        vectorFunction = std::make_shared<vectorization::JsonObjectFunction>(inputTypes, valueIsRaw);
+    }
     if (funcName == "concat_ws") {
         vectorFunction = std::make_shared<ConcatWsFunction>(GetInputDataTypes());
     }
-    if (funcName == "json_object") {
-        vectorFunction = std::make_shared<JsonObjectFunction>(GetInputDataTypes(),
-            JsonObjectValueRawFlags(arguments));
-    }
-    if (funcName == "json_array") {
-        vectorFunction = std::make_shared<JsonArrayFunction>(GetInputDataTypes(),
-            JsonArrayValueRawFlags(arguments));
-    }
     if (funcName == "CAST") {
         vectorFunction = std::make_shared<CastFunction>(args[0]->dataType, dataType);
-    }
-    if (!arguments.empty() && arguments[0]->dataType != nullptr &&
-        vectorization::IsDecimalTypeId(arguments[0]->dataType->GetId())) {
-        std::vector<DataTypePtr> decArgTypes;
-        decArgTypes.reserve(arguments.size());
-        for (auto *a : arguments) {
-            decArgTypes.push_back(a->dataType);
-        }
-        if (auto decMathFn = vectorization::TryCreateDecimalMathFunction(funcName, decArgTypes)) {
-            vectorFunction = decMathFn;
-        } else if (auto decToDecFn = vectorization::TryCreateDecimalToDecimalFunction(funcName, decArgTypes)) {
-            // Scale-preserving DECIMAL -> DECIMAL (sign): output type equals the operand type.
-            vectorFunction = decToDecFn;
-        }
     }
 }
 
@@ -1226,10 +1221,26 @@ FuncExpr::FuncExpr(const std::string &fnName, const std::vector<Expr *> &args, D
     if (this->function == nullptr) {
         this->function = FunctionRegistry::LookupFunction(signature.get());
     }
-    constantInputs = GetConstantInputs(arguments);
-    vectorFunction = VectorFunction::Find(signature, constantInputs);
-    if (vectorFunction == nullptr) {
-        vectorFunction = VectorFunction::Find(signature);
+    vectorFunction = VectorFunction::Find(signature);
+    if (funcName == "json_array") {
+        auto inputTypes = GetInputDataTypes();
+        std::vector<bool> valueIsRaw;
+        for (size_t i = 1; i < arguments.size(); ++i) {
+            auto *nested = dynamic_cast<FuncExpr *>(arguments[i]);
+            valueIsRaw.push_back(nested != nullptr &&
+                (nested->funcName == "json_array" || nested->funcName == "json_object"));
+        }
+        vectorFunction = std::make_shared<vectorization::JsonArrayFunction>(inputTypes, valueIsRaw);
+    }
+    if (funcName == "json_object") {
+        auto inputTypes = GetInputDataTypes();
+        std::vector<bool> valueIsRaw;
+        for (size_t i = 2; i < arguments.size(); i += 2) {
+            auto *nested = dynamic_cast<FuncExpr *>(arguments[i]);
+            valueIsRaw.push_back(nested != nullptr &&
+                (nested->funcName == "json_array" || nested->funcName == "json_object"));
+        }
+        vectorFunction = std::make_shared<vectorization::JsonObjectFunction>(inputTypes, valueIsRaw);
     }
     if (funcName == "named_struct") {
         vectorFunction = std::make_shared<NamedStructFunction>(GetInputDataTypes());
@@ -1240,30 +1251,8 @@ FuncExpr::FuncExpr(const std::string &fnName, const std::vector<Expr *> &args, D
     if (funcName == "concat_ws") {
         vectorFunction = std::make_shared<ConcatWsFunction>(GetInputDataTypes());
     }
-    if (funcName == "json_object") {
-        vectorFunction = std::make_shared<JsonObjectFunction>(GetInputDataTypes(),
-            JsonObjectValueRawFlags(arguments));
-    }
-    if (funcName == "json_array") {
-        vectorFunction = std::make_shared<JsonArrayFunction>(GetInputDataTypes(),
-            JsonArrayValueRawFlags(arguments));
-    }
     if (funcName == "CAST") {
         vectorFunction = std::make_shared<CastFunction>(args[0]->dataType, dataType);
-    }
-    if (!arguments.empty() && arguments[0]->dataType != nullptr &&
-        vectorization::IsDecimalTypeId(arguments[0]->dataType->GetId())) {
-        std::vector<DataTypePtr> decArgTypes;
-        decArgTypes.reserve(arguments.size());
-        for (auto *a : arguments) {
-            decArgTypes.push_back(a->dataType);
-        }
-        if (auto decMathFn = vectorization::TryCreateDecimalMathFunction(funcName, decArgTypes)) {
-            vectorFunction = decMathFn;
-        } else if (auto decToDecFn = vectorization::TryCreateDecimalToDecimalFunction(funcName, decArgTypes)) {
-            // Scale-preserving DECIMAL -> DECIMAL (sign): output type equals the operand type.
-            vectorFunction = decToDecFn;
-        }
     }
 }
 
@@ -1278,11 +1267,7 @@ FuncExpr::FuncExpr(const std::string &fnName, const std::vector<Expr *> &args, D
     });
     auto signature = std::make_shared<FunctionSignature>(funcName, argTypes, dataType->GetId());
     this->function = FunctionRegistry::LookupFunction(signature.get());
-    constantInputs = GetConstantInputs(arguments);
-    vectorFunction = VectorFunction::Find(signature, constantInputs);
-    if (vectorFunction == nullptr) {
-        vectorFunction = VectorFunction::Find(signature);
-    }
+    vectorFunction = VectorFunction::Find(signature);
     if (funcName == "named_struct") {
         vectorFunction = std::make_shared<NamedStructFunction>(GetInputDataTypes());
     }
@@ -1292,30 +1277,8 @@ FuncExpr::FuncExpr(const std::string &fnName, const std::vector<Expr *> &args, D
     if (funcName == "concat_ws") {
         vectorFunction = std::make_shared<ConcatWsFunction>(GetInputDataTypes());
     }
-    if (funcName == "json_object") {
-        vectorFunction = std::make_shared<JsonObjectFunction>(GetInputDataTypes(),
-            JsonObjectValueRawFlags(arguments));
-    }
-    if (funcName == "json_array") {
-        vectorFunction = std::make_shared<JsonArrayFunction>(GetInputDataTypes(),
-            JsonArrayValueRawFlags(arguments));
-    }
     if (funcName == "CAST") {
         vectorFunction = std::make_shared<CastFunction>(args[0]->dataType, dataType);
-    }
-    if (!arguments.empty() && arguments[0]->dataType != nullptr &&
-        vectorization::IsDecimalTypeId(arguments[0]->dataType->GetId())) {
-        std::vector<DataTypePtr> decArgTypes;
-        decArgTypes.reserve(arguments.size());
-        for (auto *a : arguments) {
-            decArgTypes.push_back(a->dataType);
-        }
-        if (auto decMathFn = vectorization::TryCreateDecimalMathFunction(funcName, decArgTypes)) {
-            vectorFunction = decMathFn;
-        } else if (auto decToDecFn = vectorization::TryCreateDecimalToDecimalFunction(funcName, decArgTypes)) {
-            // Scale-preserving DECIMAL -> DECIMAL (sign): output type equals the operand type.
-            vectorFunction = decToDecFn;
-        }
     }
 }
 

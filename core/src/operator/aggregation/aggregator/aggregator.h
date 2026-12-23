@@ -42,7 +42,7 @@ struct MixedStateSerdeOps {
     uint8_t *(*serialize)(const AggregateState *state, uint8_t *dst);
     const uint8_t *(*merge)(Aggregator *aggregator, AggregateState *target, const uint8_t *src);
     void (*batchMerge)(Aggregator *aggregator, AggregateState **targets,
-                       omniruntime::vec::MixedVectorBatch *batch, int32_t mergeStateOffset, int32_t count);
+        omniruntime::vec::MixedVectorBatch *batch, int32_t mergeStateOffset, int32_t count);
 };
 
 template <DataTypeId TYPE_ID>
@@ -66,6 +66,21 @@ constexpr bool IsMixedSerdeAvgDoubleType()
         TYPE_ID == OMNI_FLOAT || TYPE_ID == OMNI_DOUBLE;
 }
 
+// State addresses remain stable while a batch's sorted groups are processed.
+struct SortedGroupRange {
+    AggregateState *state;
+    int32_t rowOffset;
+    int32_t rowCount;
+};
+
+struct IndexedSortColumn;
+class IndexedSortedAggregator {
+public:
+    virtual ~IndexedSortedAggregator() = default;
+    virtual void ProcessIndexedSortedGroups(const std::vector<SortedGroupRange> &groups,
+        const IndexedSortColumn &column) = 0;
+};
+
 struct DecimalAverageState {
     int64_t count;
     int64_t overflow;
@@ -77,12 +92,17 @@ struct DecimalSumState {
     type::int128_t val;
 };
 
+// still 32B per new
 struct KeyValue {
-    char *keyAddr;
+    union {
+        char *keyAddr;
+        uint8_t *rowAddr;
+    };
     size_t keyLen;
     int64_t hashValue;
     AggregateState *value;
 };
+static_assert(sizeof(KeyValue) == 32, "KeyValue spill staging footprint must remain 32 bytes");
 
 struct UnspillRowInfo {
     AggregateState *state;
@@ -231,6 +251,31 @@ public:
         }
     }
 
+    // A contiguous run for one sorted group; rowStates contains its single state.
+    // The caller reuses this container. The default preserves each aggregator's
+    // existing row/filter entry points; overrides may reduce state updates for the run.
+    virtual void ProcessSortedGroup(std::vector<AggregateState *> &rowStates, VectorBatch *vectorBatch,
+        int32_t rowOffset, int32_t rowCount, size_t aggIdx, int32_t filterOffset)
+    {
+        for (int32_t row = rowOffset; row < rowOffset + rowCount; ++row) {
+            if (filterOffset >= 0) {
+                ProcessGroupFilter(rowStates, aggIdx, vectorBatch, filterOffset, row);
+            } else {
+                ProcessGroup(rowStates, vectorBatch, row);
+            }
+        }
+    }
+
+    virtual void ProcessSortedGroups(const std::vector<SortedGroupRange> &groups, VectorBatch *vectorBatch,
+        size_t aggIdx, int32_t filterOffset)
+    {
+        std::vector<AggregateState *> rowStates(1);
+        for (const auto &group : groups) {
+            rowStates[0] = group.state;
+            ProcessSortedGroup(rowStates, vectorBatch, group.rowOffset, group.rowCount, aggIdx, filterOffset);
+        }
+    }
+
     virtual void ProcessGroupUnspill(std::vector<UnspillRowInfo> &unspillRows, int32_t rowCount, int32_t &vectorIndex)
     {
         throw OmniException("UNSUPPORTED_ERROR",
@@ -275,16 +320,8 @@ public:
         aggStateOffset = offset;
     }
 
-    int32_t GetAggStateOffset() const
-    {
-        return aggStateOffset;
-    }
-
     virtual size_t GetStateSize() = 0;
 
-    // Mixed row transport contract. Aggregators own the binary format of their
-    // partial state; HashAgg only concatenates these payloads and asks the
-    // aggregator to merge them on the final side.
     virtual const MixedStateSerdeOps *GetMixedStateSerdeOps() const
     {
         return nullptr;
@@ -301,8 +338,7 @@ public:
         if (ops != nullptr) {
             return ops->size(state);
         }
-        throw OmniException("UNSUPPORTED_ERROR",
-            "GetMixedStateSerializeSize not implemented for " + std::to_string(as_integer(type)));
+        throw OmniException("UNSUPPORTED_ERROR", "GetMixedStateSerializeSize not implemented");
     }
 
     virtual uint8_t *SerializeMixedState(const AggregateState *state, uint8_t *dst)
@@ -311,8 +347,7 @@ public:
         if (ops != nullptr) {
             return ops->serialize(state, dst);
         }
-        throw OmniException("UNSUPPORTED_ERROR",
-            "SerializeMixedState not implemented for " + std::to_string(as_integer(type)));
+        throw OmniException("UNSUPPORTED_ERROR", "SerializeMixedState not implemented");
     }
 
     virtual const uint8_t *MergeMixedState(AggregateState *target, const uint8_t *src)
@@ -321,8 +356,7 @@ public:
         if (ops != nullptr) {
             return ops->merge(this, target, src);
         }
-        throw OmniException("UNSUPPORTED_ERROR",
-            "MergeMixedState not implemented for " + std::to_string(as_integer(type)));
+        throw OmniException("UNSUPPORTED_ERROR", "MergeMixedState not implemented");
     }
 
     virtual void InitStates(std::vector<AggregateState *> &groupStates)
@@ -417,11 +451,7 @@ protected:
 
 template <typename State, typename AggregatorT, void (*MergeFn)(AggregatorT *, State *, const State *)>
 struct RawMixedStateSerde {
-    static int32_t Size(const AggregateState *state)
-    {
-        (void)state;
-        return sizeof(State);
-    }
+    static int32_t Size(const AggregateState *) { return sizeof(State); }
 
     static uint8_t *Serialize(const AggregateState *state, uint8_t *dst)
     {
@@ -435,29 +465,20 @@ struct RawMixedStateSerde {
         auto *typedAggregator = static_cast<AggregatorT *>(aggregator);
         auto *targetState = State::CastState(target);
         if (reinterpret_cast<std::uintptr_t>(src) % alignof(State) == 0) {
-            const auto *sourceState = reinterpret_cast<const State *>(src);
-            MergeFn(typedAggregator, targetState, sourceState);
+            MergeFn(typedAggregator, targetState, reinterpret_cast<const State *>(src));
         } else {
             alignas(State) uint8_t sourceBuffer[sizeof(State)];
             std::memcpy(sourceBuffer, src, sizeof(State));
-            const auto *sourceState = reinterpret_cast<const State *>(sourceBuffer);
-            MergeFn(typedAggregator, targetState, sourceState);
+            MergeFn(typedAggregator, targetState, reinterpret_cast<const State *>(sourceBuffer));
         }
         return src + sizeof(State);
     }
 
     static void BatchMerge(Aggregator *aggregator, AggregateState **targets,
-                          omniruntime::vec::MixedVectorBatch *batch, int32_t mergeStateOffset, int32_t count)
+        omniruntime::vec::MixedVectorBatch *batch, int32_t mergeStateOffset, int32_t count)
     {
         auto *typedAggregator = static_cast<AggregatorT *>(aggregator);
-        constexpr int32_t kPrefetchDist = 8;
         for (int32_t i = 0; i < count; ++i) {
-            int32_t p = i + kPrefetchDist;
-            if (p < count) {
-                auto* segP = batch->GetRow(p);
-                __builtin_prefetch(segP->data + segP->stateOffset + mergeStateOffset, 0, 1);
-                __builtin_prefetch(targets[p] + mergeStateOffset, 1, 1);
-            }
             auto *seg = batch->GetRow(i);
             const uint8_t *src = seg->data + seg->stateOffset + mergeStateOffset;
             auto *targetState = State::CastState(targets[i] + mergeStateOffset);

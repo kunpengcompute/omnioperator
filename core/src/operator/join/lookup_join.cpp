@@ -7,12 +7,11 @@
 #include <memory>
 #include "operator/util/operator_util.h"
 #include "vector/vector_helper.h"
+#include "vector/vector_copy.h"
 #include "simd/simd.h"
-#ifdef SVEHT
 #include <cstdio>
 #include "simd/sve.h"
 #include "vector/unsafe_vector.h"
-#endif
 #include "type/string_ref.h"
 #include "hash_builder.h"
 #include "lookup_join.h"
@@ -52,13 +51,15 @@ void LookupJoinOperatorFactory::CommonInitActions(const type::DataTypes &probeTy
 LookupJoinOperatorFactory::LookupJoinOperatorFactory(const type::DataTypes &probeTypes, int32_t *probeOutputCols,
     int32_t probeOutputColsCount, int32_t *probeHashCols, int32_t probeHashColsCount, int32_t *buildOutputCols,
     int32_t buildOutputColsCount, const type::DataTypes &buildOutputTypes, HashTableVariants *hashTables,
-    omniruntime::expressions::Expr *filterExpr, bool isShuffleExchangeBuildPlan, OverflowConfig *overflowConfig)
+    omniruntime::expressions::Expr *filterExpr, bool isShuffleExchangeBuildPlan, OverflowConfig *overflowConfig,
+    const config::QueryConfig &queryConfig)
     : probeTypes(probeTypes),
       buildOutputTypes(buildOutputTypes),
       hashTables(hashTables),
       isShuffleExchangeBuildPlan(isShuffleExchangeBuildPlan),
       originalProbeColsCount(probeTypes.GetSize())
 {
+    this->queryConfig_ = queryConfig;
     CommonInitActions(probeTypes, probeOutputCols, probeOutputColsCount, probeHashCols, probeHashColsCount,
         buildOutputCols, buildOutputColsCount, buildOutputTypes);
     std::visit([&](auto &&arg) { arg.SetProbeTypes(&(this->probeTypes)); }, *hashTables);
@@ -69,13 +70,15 @@ LookupJoinOperatorFactory::LookupJoinOperatorFactory(const type::DataTypes &prob
     int32_t probeOutputColsCount, int32_t *probeHashCols, int32_t probeHashColsCount, int32_t *buildOutputCols,
     int32_t buildOutputColsCount, const type::DataTypes &buildOutputTypes, HashTableVariants *hashTables,
     omniruntime::expressions::Expr *filterExpr, int32_t originalProbeColsCount,
-    bool isShuffleExchangeBuildPlan, OverflowConfig *overflowConfig, int32_t *outputList)
+    bool isShuffleExchangeBuildPlan, OverflowConfig *overflowConfig, int32_t *outputList,
+    const config::QueryConfig &queryConfig)
     : probeTypes(probeTypes),
       buildOutputTypes(buildOutputTypes),
       hashTables(hashTables),
       isShuffleExchangeBuildPlan(isShuffleExchangeBuildPlan),
       originalProbeColsCount(originalProbeColsCount)
 {
+    this->queryConfig_ = queryConfig;
     CommonInitActions(probeTypes, probeOutputCols, probeOutputColsCount, probeHashCols, probeHashColsCount,
         buildOutputCols, buildOutputColsCount, buildOutputTypes, outputList);
     std::visit([&](auto &&arg) { arg.SetProbeTypes(&(this->probeTypes)); }, *hashTables);
@@ -164,7 +167,7 @@ LookupJoinOperatorFactory *LookupJoinOperatorFactory::CreateLookupJoinOperatorFa
         probeHashCols.data(), probeHashColsCount, buildOutputCols.data(),
         buildOutputColsCount, *buildOutputTypes,
         hashBuilderOperatorFactory->GetHashTablesVariants(),
-        filter, isShuffle, overflowConfig);
+        filter, isShuffle, overflowConfig, queryConfig);
 
     delete overflowConfig;
     overflowConfig = nullptr;
@@ -175,7 +178,7 @@ Operator *LookupJoinOperatorFactory::CreateOperator()
 {
     auto pLookupJoinOperator = new LookupJoinOperator(probeTypes, probeOutputCols, probeHashCols, probeHashColTypes,
         buildOutputCols, buildOutputTypes, hashTables, simpleFilter,
-        originalProbeColsCount, rowSize, isShuffleExchangeBuildPlan, outputList);
+        originalProbeColsCount, rowSize, isShuffleExchangeBuildPlan, outputList, queryConfig_);
     return pLookupJoinOperator;
 }
 
@@ -189,14 +192,16 @@ void LookupJoinOperatorFactory::JoinFilterCodeGen(Expr *filterExpr, OverflowConf
     if (!result) {
         delete simpleFilter;
         simpleFilter = nullptr;
-        throw omniruntime::exception::OmniException("EXPRESSION_NOT_SUPPORT", "The expression is not supported yet.");
+        throw omniruntime::exception::OmniException("EXPRESSION_NOT_SUPPORT",
+            "The expression is not supported yet. context=LookupJoinFilter expr=" + filterExpr->toString());
     }
 }
 
 LookupJoinOperator::LookupJoinOperator(const type::DataTypes &probeTypes, std::vector<int32_t> &probeOutputCols,
     std::vector<int32_t> &probeHashCols, std::vector<int32_t> &probeHashColTypes, std::vector<int32_t> &buildOutputCols,
     const type::DataTypes &buildOutputTypes, HashTableVariants *hashTables, SimpleFilter *simpleFilter,
-    int32_t originalProbeColsCount, int32_t outputRowSize, bool isShuffleExchangeBuildPlan)
+    int32_t originalProbeColsCount, int32_t outputRowSize, bool isShuffleExchangeBuildPlan,
+    const config::QueryConfig &queryConfig)
     : probeTypes(probeTypes),
       probeOutputCols(probeOutputCols),
       probeHashCols(probeHashCols),
@@ -208,6 +213,7 @@ LookupJoinOperator::LookupJoinOperator(const type::DataTypes &probeTypes, std::v
       isShuffleExchangeBuildPlan(isShuffleExchangeBuildPlan),
       originalProbeColsCount(originalProbeColsCount)
 {
+    executionContext->SetConfig(queryConfig);
     std::vector<DataTypePtr> tmpProbeOutputTypesVec;
     for (size_t i = 0; i < probeOutputCols.size(); i++) {
         tmpProbeOutputTypesVec.emplace_back(probeTypes.GetType(probeOutputCols[i]));
@@ -215,7 +221,7 @@ LookupJoinOperator::LookupJoinOperator(const type::DataTypes &probeTypes, std::v
     this->probeOutputTypes = DataTypes(tmpProbeOutputTypesVec);
 
     this->outputBuilder = std::make_unique<LookupJoinOutputBuilder>(probeOutputCols, probeOutputTypes.GetIds(),
-        buildOutputCols, buildOutputTypes, outputRowSize);
+        buildOutputCols, buildOutputTypes, outputRowSize, executionContext.get());
     this->probeHashColumns = new BaseVector *[probeHashCols.size()]();     // 2D array
     this->probeOutputColumns = new BaseVector *[probeOutputCols.size()](); // 2D array
     SetOperatorName(opNameForLookUpJoin);
@@ -231,6 +237,7 @@ LookupJoinOperator::LookupJoinOperator(const type::DataTypes &probeTypes, std::v
         auto buildColsCount = std::visit([&](auto &&arg) { return arg.GetBuildDataTypes()->GetSize(); }, *hashTables);
         auto allColsCount = originalProbeColsCount + buildColsCount;
         this->values = new int64_t[allColsCount]();
+        this->arraySizes = new int64_t[allColsCount]();
         this->nulls = new bool[allColsCount]();
         this->lengths = new int32_t[allColsCount]();
 
@@ -253,21 +260,27 @@ LookupJoinOperator::LookupJoinOperator(const type::DataTypes &probeTypes, std::v
 LookupJoinOperator::LookupJoinOperator(const type::DataTypes &probeTypes, std::vector<int32_t> &probeOutputCols,
     std::vector<int32_t> &probeHashCols, std::vector<int32_t> &probeHashColTypes, std::vector<int32_t> &buildOutputCols,
     const type::DataTypes &buildOutputTypes, HashTableVariants *hashTables, SimpleFilter *simpleFilter,
-    int32_t originalProbeColsCount, int32_t outputRowSize, bool isShuffleExchangeBuildPlan, std::vector<int32_t> &outputList)
+    int32_t originalProbeColsCount, int32_t outputRowSize, bool isShuffleExchangeBuildPlan,
+    std::vector<int32_t> &outputList, const config::QueryConfig &queryConfig)
     : LookupJoinOperator(probeTypes, probeOutputCols, probeHashCols, probeHashColTypes, buildOutputCols, buildOutputTypes,
-    hashTables, simpleFilter, originalProbeColsCount, outputRowSize, isShuffleExchangeBuildPlan)
+    hashTables, simpleFilter, originalProbeColsCount, outputRowSize, isShuffleExchangeBuildPlan, queryConfig)
 {
 	this->outputBuilder = std::make_unique<LookupJoinOutputBuilder>(probeOutputCols, probeOutputTypes.GetIds(),
 																	buildOutputCols, buildOutputTypes,
-																    outputRowSize, outputList);
+																    outputRowSize, outputList, executionContext.get());
 }
 
 LookupJoinOperator::~LookupJoinOperator()
 {
+    if (curInputBatch != nullptr) {
+        VectorHelper::FreeVecBatch(curInputBatch);
+        curInputBatch = nullptr;
+    }
     delete[] probeHashColumns;
     delete[] probeOutputColumns;
     delete[] probeFilterColumns;
     delete[] values;
+    delete[] arraySizes;
     delete[] nulls;
     delete[] lengths;
     delete[] probeFilterTypeIds;
@@ -281,6 +294,11 @@ BlockingReason LookupJoinOperator::IsBlocked(ContinueFuture* future)
         return BlockingReason::kWaitForJoinBuild;
     }
     return BlockingReason::kNotBlocked;
+}
+
+bool LookupJoinOperator::needsInput()
+{
+    return !isFinished() && !noMoreInput_ && curInputBatch == nullptr;
 }
 
 void LookupJoinOperator::PrepareCurrentProbe()
@@ -442,6 +460,10 @@ int32_t LookupJoinOperator::AddInput(VectorBatch *vecBatch)
         SetStatus(OMNI_STATUS_NORMAL);
         return 0;
     }
+    if (curInputBatch != nullptr) {
+        VectorHelper::FreeVecBatch(curInputBatch);
+        curInputBatch = nullptr;
+    }
     UpdateAddInputInfo(vecBatch->GetRowCount());
     if (firstVecBatch) {
         firstVecBatch = false;
@@ -514,6 +536,7 @@ OmniStatus LookupJoinOperator::Close()
 
 void LookupJoinOperator::InitFirst()
 {
+    outputBuilder->SetTaperOutputMode(IsTaperVariant());
     joinType = std::visit([&](auto &&arg) { return arg.GetJoinType(); }, *hashTables);
     buildSide = std::visit([&](auto &&arg) { return arg.GetBuildSide(); }, *hashTables);
     auto hashTableCount = std::visit([&](auto &&arg) { return arg.GetHashTableCount(); }, *hashTables);
@@ -946,7 +969,6 @@ void LookupJoinOperator::ArrayJoinProbeSIMDNeon(BaseVector ***buildColumns, size
 
 template <bool hasJoinFilter, JoinType joinType> void LookupJoinOperator::TaperArrayJoinProbeSIMD()
 {
-#ifdef OMNI_USE_TAPER_JOIN
     auto inputRowCount = curInputBatch->GetRowCount();
     std::visit([&](auto&& varg) {
         auto rc = varg.GetTaperRowContainer(partitionMask);
@@ -1208,16 +1230,19 @@ template <bool hasJoinFilter, JoinType joinType> void LookupJoinOperator::TaperA
         curProbePosition = inputRowCount;
         }
     }, *hashTables);
-#else
-    curProbePosition = curInputBatch->GetRowCount();
-#endif
 }
 
-#ifdef OMNI_USE_TAPER_JOIN
 bool LookupJoinOperator::IsTaperTable()
 {
     return std::visit([&](auto&& varg) {
         return varg.GetTaperRowContainer(partitionMask) != nullptr;
+    }, *hashTables);
+}
+
+bool LookupJoinOperator::IsTaperVariant() const
+{
+    return std::visit([](const auto &arg) {
+        return std::is_same_v<typename std::decay_t<decltype(arg)>::Mapped, TaperMapped>;
     }, *hashTables);
 }
 
@@ -1279,11 +1304,9 @@ bool LookupJoinOperator::EvaluateBuildFilter(char* row, const RowContainer* rc, 
     filterOk = simpleFilter->Evaluate(values, nulls, lengths, reinterpret_cast<int64_t>(contextPtr));
     return filterOk;
 }
-#endif
 
 template <bool hasJoinFilter, bool singleHT> void LookupJoinOperator::ProbeBatchForInnerJoin()
 {
-#ifdef OMNI_USE_TAPER_JOIN
     {
         auto inputRowCount = curInputBatch->GetRowCount();
         bool isTaper = IsTaperTable();
@@ -1314,7 +1337,7 @@ template <bool hasJoinFilter, bool singleHT> void LookupJoinOperator::ProbeBatch
                     for (int32_t pos = probeStart; pos < probeEnd; ++pos) {
                         if (LIKELY(pos + kChainPrefetchDist < probeEnd)) {
                             char* hp = heads[pos + kChainPrefetchDist];
-                            if (LIKELY(hp)) __builtin_prefetch(hp, 0, 3);
+                            if (LIKELY(hp != nullptr)) __builtin_prefetch(hp, 0, 3);
                         }
                         if (curProbeNulls[pos]) continue;
                         char* chainHead = heads[pos];
@@ -1411,12 +1434,15 @@ template <bool hasJoinFilter, bool singleHT> void LookupJoinOperator::ProbeBatch
             }, *hashTables);
             return;
         }
-        curProbePosition = inputRowCount;
-        return;
+        if (IsTaperVariant()) {
+            curProbePosition = inputRowCount;
+            return;
+        }
     }
-#else
     std::visit(
         [&](auto &&arg) {
+            // BaseHashMap and SVE share the legacy variants.
+            if constexpr (!std::is_same_v<typename std::decay_t<decltype(arg)>::Mapped, TaperMapped>) {
             auto inputRowCount = curInputBatch->GetRowCount();
             auto contextPtr = executionContext.get();
             uint32_t partition = partitionMask;
@@ -1430,7 +1456,6 @@ template <bool hasJoinFilter, bool singleHT> void LookupJoinOperator::ProbeBatch
             using KeyType = decltype(arg.keyType);
             KeyType cacheKeyValue;
             if constexpr (singleHT && std::remove_reference<decltype(arg)>::type::IS_SIMPLE_KEY) {
-#ifdef SVEHT
                 if constexpr (std::is_same_v<KeyType, int32_t> || std::is_same_v<KeyType, uint32_t>) {
                     if (arg.IsSve32HashTable(partition)) {
                         const int32_t numProbeRows = inputRowCount - curProbePosition;
@@ -1594,7 +1619,6 @@ template <bool hasJoinFilter, bool singleHT> void LookupJoinOperator::ProbeBatch
                         return;
                     }
                 }
-#endif
                 if (probeSimd) {
                     if (probeHashColumns[0]->HasNull()) {
                         ArrayJoinProbeSIMDNeon<decltype(arg), hasJoinFilter, OMNI_JOIN_TYPE_INNER, true>(
@@ -1687,15 +1711,14 @@ template <bool hasJoinFilter, bool singleHT> void LookupJoinOperator::ProbeBatch
                 }
             }
             curProbePosition = inputRowCount;
+            }
         },
         *hashTables);
-#endif
 }
 
 template <bool hasJoinFilter, bool singleHT> void LookupJoinOperator::ProbeBatchForOppositeSideOuterJoin()
 {
-#ifdef OMNI_USE_TAPER_JOIN
-    {
+    if (IsTaperVariant()) {
         auto inputRowCount = curInputBatch->GetRowCount();
         bool isTaper = IsTaperTable();
         if (isTaper) {
@@ -1720,7 +1743,7 @@ template <bool hasJoinFilter, bool singleHT> void LookupJoinOperator::ProbeBatch
                     for (int32_t pos = probeStart; pos < probeEnd; ++pos) {
                         if (LIKELY(pos + kChainPrefetchDist < probeEnd)) {
                             char* hp = heads[pos + kChainPrefetchDist];
-                            if (LIKELY(hp)) __builtin_prefetch(hp, 0, 3);
+                            if (LIKELY(hp != nullptr)) __builtin_prefetch(hp, 0, 3);
                         }
                         if (curProbeNulls[pos]) {
                             outputBuilder->AppendRowTaper(pos, nullptr, 0, nullptr);
@@ -1779,80 +1802,79 @@ template <bool hasJoinFilter, bool singleHT> void LookupJoinOperator::ProbeBatch
         curProbePosition = inputRowCount;
         return;
     }
-#else
     std::visit(
         [&](auto &&arg) {
-            auto inputRowCount = curInputBatch->GetRowCount();
-            auto contextPtr = executionContext.get();
-            uint32_t partition = partitionMask;
-            auto buildColumns = arg.GetColumns(partition);
-            auto probeHashColsCount = probeHashCols.size();
-            InitForProbe<hasJoinFilter>(partition);
-            if constexpr (singleHT && std::remove_reference<decltype(arg)>::type::IS_SIMPLE_KEY) {
-                if (probeSimd) {
-                    // OMNI_JOIN_TYPE_LEFT and OMNI_JOIN_TYPE_RIGHT use same logical ProcessProbe
-                    // So we use OMNI_JOIN_TYPE_LEFT for OppositeSideOuterJoin
-                    if (probeHashColumns[0]->HasNull()) {
-                        ArrayJoinProbeSIMDNeon<decltype(arg), hasJoinFilter, OMNI_JOIN_TYPE_LEFT, true>(
-                            buildColumns, probeHashColsCount, arg, contextPtr);
-                    } else {
-                        ArrayJoinProbeSIMDNeon<decltype(arg), hasJoinFilter, OMNI_JOIN_TYPE_LEFT, false>(
-                            buildColumns, probeHashColsCount, arg, contextPtr);
+            if constexpr (!std::is_same_v<typename std::decay_t<decltype(arg)>::Mapped, TaperMapped>) {
+                auto inputRowCount = curInputBatch->GetRowCount();
+                auto contextPtr = executionContext.get();
+                uint32_t partition = partitionMask;
+                auto buildColumns = arg.GetColumns(partition);
+                auto probeHashColsCount = probeHashCols.size();
+                InitForProbe<hasJoinFilter>(partition);
+                if constexpr (singleHT && std::remove_reference<decltype(arg)>::type::IS_SIMPLE_KEY) {
+                    if (probeSimd) {
+                        // OMNI_JOIN_TYPE_LEFT and OMNI_JOIN_TYPE_RIGHT use same logical ProcessProbe
+                        // So we use OMNI_JOIN_TYPE_LEFT for OppositeSideOuterJoin
+                        if (probeHashColumns[0]->HasNull()) {
+                            ArrayJoinProbeSIMDNeon<decltype(arg), hasJoinFilter, OMNI_JOIN_TYPE_LEFT, true>(
+                                buildColumns, probeHashColsCount, arg, contextPtr);
+                        } else {
+                            ArrayJoinProbeSIMDNeon<decltype(arg), hasJoinFilter, OMNI_JOIN_TYPE_LEFT, false>(
+                                buildColumns, probeHashColsCount, arg, contextPtr);
+                        }
+                        return;
                     }
-                    return;
                 }
-            }
-            for (int32_t probePosition = curProbePosition; probePosition < inputRowCount; probePosition++) {
-                if (curProbeNulls[probePosition]) {
-                    outputBuilder->AppendRow(probePosition, nullptr, 0);
-                    continue;
-                }
+                for (int32_t probePosition = curProbePosition; probePosition < inputRowCount; probePosition++) {
+                    if (curProbeNulls[probePosition]) {
+                        outputBuilder->AppendRow(probePosition, nullptr, 0);
+                        continue;
+                    }
 
-                if constexpr (!singleHT) {
-                    partition = HashUtil::GetRawHashPartition(curProbeHashes[probePosition], partitionMask);
-                    buildColumns = arg.GetColumns(partition);
-                    InitForProbe<hasJoinFilter>(partition, false);
-                }
-                bool hasProduceRow = false;
-                auto result = arg.Find(probeSerializers, contextPtr, probeHashColumns, probeHashColsCount,
-                    probePosition, partition);
-                if (result.IsInsert()) {
-                    // probe matched in hash table
-                    auto it = result.GetValue()->Begin();
-                    ProbeJoinPosition<hasJoinFilter>(probePosition);
-                    while (it.IsOk()) {
-                        auto address = LookupJoinOutputBuilder::EncodeAddress(it->rowIdx, it->vecBatchIdx);
-                        if constexpr (hasJoinFilter) {
-                            auto filterResult = BuildJoinPosition(partition, it->rowIdx, it->vecBatchIdx, contextPtr);
-                            if (filterResult) {
+                    if constexpr (!singleHT) {
+                        partition = HashUtil::GetRawHashPartition(curProbeHashes[probePosition], partitionMask);
+                        buildColumns = arg.GetColumns(partition);
+                        InitForProbe<hasJoinFilter>(partition, false);
+                    }
+                    bool hasProduceRow = false;
+                    auto result = arg.Find(probeSerializers, contextPtr, probeHashColumns, probeHashColsCount,
+                        probePosition, partition);
+                    if (result.IsInsert()) {
+                        // probe matched in hash table
+                        auto it = result.GetValue()->Begin();
+                        ProbeJoinPosition<hasJoinFilter>(probePosition);
+                        while (it.IsOk()) {
+                            auto address = LookupJoinOutputBuilder::EncodeAddress(it->rowIdx, it->vecBatchIdx);
+                            if constexpr (hasJoinFilter) {
+                                auto filterResult = BuildJoinPosition(partition, it->rowIdx, it->vecBatchIdx, contextPtr);
+                                if (filterResult) {
+                                    outputBuilder->AppendRow(probePosition, buildColumns, address);
+                                    hasProduceRow = true;
+                                }
+                            } else {
                                 outputBuilder->AppendRow(probePosition, buildColumns, address);
                                 hasProduceRow = true;
                             }
-                        } else {
-                            outputBuilder->AppendRow(probePosition, buildColumns, address);
-                            hasProduceRow = true;
+                            ++it;
                         }
-                        ++it;
+                    }
+                    if (!hasProduceRow) {
+                        outputBuilder->AppendRow(probePosition, nullptr, 0);
+                    }
+                    if (outputBuilder->IsFull()) {
+                        curProbePosition = probePosition + 1;
+                        return;
                     }
                 }
-                if (!hasProduceRow) {
-                    outputBuilder->AppendRow(probePosition, nullptr, 0);
-                }
-                if (outputBuilder->IsFull()) {
-                    curProbePosition = probePosition + 1;
-                    return;
-                }
+                curProbePosition = inputRowCount;
             }
-            curProbePosition = inputRowCount;
         },
         *hashTables);
-#endif
 }
 
 template <bool hasJoinFilter, bool singleHT> void LookupJoinOperator::ProbeBatchForSameSideOuterJoin()
 {
-#ifdef OMNI_USE_TAPER_JOIN
-    {
+    if (IsTaperVariant()) {
         auto inputRowCount = curInputBatch->GetRowCount();
         bool isTaper = IsTaperTable();
         if (isTaper) {
@@ -1880,7 +1902,7 @@ template <bool hasJoinFilter, bool singleHT> void LookupJoinOperator::ProbeBatch
                     for (int32_t pos = probeStart; pos < probeEnd; ++pos) {
                         if (LIKELY(pos + kChainPrefetchDist < probeEnd)) {
                             char* hp = heads[pos + kChainPrefetchDist];
-                            if (LIKELY(hp)) __builtin_prefetch(hp, 0, 3);
+                            if (LIKELY(hp != nullptr)) __builtin_prefetch(hp, 0, 3);
                         }
                         if (curProbeNulls[pos]) continue;
                         char* chainHead = heads[pos];
@@ -1924,79 +1946,78 @@ template <bool hasJoinFilter, bool singleHT> void LookupJoinOperator::ProbeBatch
         curProbePosition = inputRowCount;
         return;
     }
-#else
     std::visit(
         [&](auto &&arg) {
-            using Mapped = typename std::decay_t<decltype(arg)>::Mapped;
-            if constexpr (std::is_same_v<Mapped, RowRefListWithFlags>) {
-                auto inputRowCount = curInputBatch->GetRowCount();
-                auto contextPtr = executionContext.get();
-                uint32_t partition = partitionMask;
-                auto buildColumns = arg.GetColumns(partition);
-                auto probeHashColsCount = probeHashCols.size();
-                InitForProbe<hasJoinFilter>(partition);
-                if constexpr (singleHT && std::remove_reference<decltype(arg)>::type::IS_SIMPLE_KEY) {
-                    if (probeSimd) {
-                        // OMNI_JOIN_TYPE_RIGHT and OMNI_JOIN_TYPE_RIGHT use same logical ProcessProbe
-                        // So we use OMNI_JOIN_TYPE_RIGHT for SameSideOuterJoin
-                        if (probeHashColumns[0]->HasNull()) {
-                            ArrayJoinProbeSIMDNeon<decltype(arg), hasJoinFilter, OMNI_JOIN_TYPE_RIGHT, true>(
-                                buildColumns, probeHashColsCount, arg, contextPtr);
-                        } else {
-                            ArrayJoinProbeSIMDNeon<decltype(arg), hasJoinFilter, OMNI_JOIN_TYPE_RIGHT, false>(
-                                buildColumns, probeHashColsCount, arg, contextPtr);
+            if constexpr (!std::is_same_v<typename std::decay_t<decltype(arg)>::Mapped, TaperMapped>) {
+                using Mapped = typename std::decay_t<decltype(arg)>::Mapped;
+                if constexpr (std::is_same_v<Mapped, RowRefListWithFlags>) {
+                    auto inputRowCount = curInputBatch->GetRowCount();
+                    auto contextPtr = executionContext.get();
+                    uint32_t partition = partitionMask;
+                    auto buildColumns = arg.GetColumns(partition);
+                    auto probeHashColsCount = probeHashCols.size();
+                    InitForProbe<hasJoinFilter>(partition);
+                    if constexpr (singleHT && std::remove_reference<decltype(arg)>::type::IS_SIMPLE_KEY) {
+                        if (probeSimd) {
+                            // OMNI_JOIN_TYPE_RIGHT and OMNI_JOIN_TYPE_RIGHT use same logical ProcessProbe
+                            // So we use OMNI_JOIN_TYPE_RIGHT for SameSideOuterJoin
+                            if (probeHashColumns[0]->HasNull()) {
+                                ArrayJoinProbeSIMDNeon<decltype(arg), hasJoinFilter, OMNI_JOIN_TYPE_RIGHT, true>(
+                                    buildColumns, probeHashColsCount, arg, contextPtr);
+                            } else {
+                                ArrayJoinProbeSIMDNeon<decltype(arg), hasJoinFilter, OMNI_JOIN_TYPE_RIGHT, false>(
+                                    buildColumns, probeHashColsCount, arg, contextPtr);
+                            }
+                            return;
                         }
-                        return;
                     }
-                }
-                for (int32_t probePosition = curProbePosition; probePosition < inputRowCount; probePosition++) {
-                    if (curProbeNulls[probePosition]) {
-                        continue;
-                    }
+                    for (int32_t probePosition = curProbePosition; probePosition < inputRowCount; probePosition++) {
+                        if (curProbeNulls[probePosition]) {
+                            continue;
+                        }
 
-                    if constexpr (!singleHT) {
-                        partition = HashUtil::GetRawHashPartition(curProbeHashes[probePosition], partitionMask);
-                        buildColumns = arg.GetColumns(partition);
-                        InitForProbe<hasJoinFilter>(partition, false);
-                    }
+                        if constexpr (!singleHT) {
+                            partition = HashUtil::GetRawHashPartition(curProbeHashes[probePosition], partitionMask);
+                            buildColumns = arg.GetColumns(partition);
+                            InitForProbe<hasJoinFilter>(partition, false);
+                        }
 
-                    auto result = arg.Find(probeSerializers, contextPtr, probeHashColumns, probeHashColsCount,
-                        probePosition, partition);
-                    if (result.IsInsert()) {
-                        auto it = result.GetValue()->Begin();
-                        ProbeJoinPosition<hasJoinFilter>(probePosition);
-                        while (it.IsOk()) {
-                            auto address = LookupJoinOutputBuilder::EncodeAddress(it->rowIdx, it->vecBatchIdx);
-                            if constexpr (hasJoinFilter) {
-                                auto filterResult =
-                                    BuildJoinPosition(partition, it->rowIdx, it->vecBatchIdx, contextPtr);
-                                if (filterResult) {
+                        auto result = arg.Find(probeSerializers, contextPtr, probeHashColumns, probeHashColsCount,
+                            probePosition, partition);
+                        if (result.IsInsert()) {
+                            auto it = result.GetValue()->Begin();
+                            ProbeJoinPosition<hasJoinFilter>(probePosition);
+                            while (it.IsOk()) {
+                                auto address = LookupJoinOutputBuilder::EncodeAddress(it->rowIdx, it->vecBatchIdx);
+                                if constexpr (hasJoinFilter) {
+                                    auto filterResult =
+                                        BuildJoinPosition(partition, it->rowIdx, it->vecBatchIdx, contextPtr);
+                                    if (filterResult) {
+                                        outputBuilder->AppendRow(probePosition, buildColumns, address);
+                                        arg.PositionVisited(it);
+                                    }
+                                } else {
                                     outputBuilder->AppendRow(probePosition, buildColumns, address);
                                     arg.PositionVisited(it);
                                 }
-                            } else {
-                                outputBuilder->AppendRow(probePosition, buildColumns, address);
-                                arg.PositionVisited(it);
+                                ++it;
                             }
-                            ++it;
+                        }
+                        if (outputBuilder->IsFull()) {
+                            curProbePosition = probePosition + 1;
+                            return;
                         }
                     }
-                    if (outputBuilder->IsFull()) {
-                        curProbePosition = probePosition + 1;
-                        return;
-                    }
+                    curProbePosition = inputRowCount;
                 }
-                curProbePosition = inputRowCount;
             }
         },
         *hashTables);
-#endif
 }
 
 template <bool hasJoinFilter, bool singleHT> void LookupJoinOperator::ProbeBatchForFullJoin()
 {
-#ifdef OMNI_USE_TAPER_JOIN
-    {
+    if (IsTaperVariant()) {
         auto inputRowCount = curInputBatch->GetRowCount();
         bool isTaper = IsTaperTable();
         if (isTaper) {
@@ -2024,7 +2045,7 @@ template <bool hasJoinFilter, bool singleHT> void LookupJoinOperator::ProbeBatch
                     for (int32_t pos = probeStart; pos < probeEnd; ++pos) {
                         if (LIKELY(pos + kChainPrefetchDist < probeEnd)) {
                             char* hp = heads[pos + kChainPrefetchDist];
-                            if (LIKELY(hp)) __builtin_prefetch(hp, 0, 3);
+                            if (LIKELY(hp != nullptr)) __builtin_prefetch(hp, 0, 3);
                         }
                         if (curProbeNulls[pos]) {
                             outputBuilder->AppendRowTaper(pos, nullptr, 0, nullptr);
@@ -2088,81 +2109,80 @@ template <bool hasJoinFilter, bool singleHT> void LookupJoinOperator::ProbeBatch
         curProbePosition = inputRowCount;
         return;
     }
-#else
     std::visit(
         [&](auto &&arg) {
-            using Mapped = typename std::decay_t<decltype(arg)>::Mapped;
-            if constexpr (std::is_same_v<Mapped, RowRefListWithFlags>) {
-                auto inputRowCount = curInputBatch->GetRowCount();
-                auto contextPtr = executionContext.get();
-                uint32_t partition = partitionMask;
-                auto buildColumns = arg.GetColumns(partition);
-                auto probeHashColsCount = probeHashCols.size();
-                InitForProbe<hasJoinFilter>(partition);
-                if constexpr (singleHT && std::remove_reference<decltype(arg)>::type::IS_SIMPLE_KEY) {
-                    if (probeSimd) {
-                        if (probeHashColumns[0]->HasNull()) {
-                            ArrayJoinProbeSIMDNeon<decltype(arg), hasJoinFilter, OMNI_JOIN_TYPE_FULL, true>(
-                                buildColumns, probeHashColsCount, arg, contextPtr);
-                        } else {
-                            ArrayJoinProbeSIMDNeon<decltype(arg), hasJoinFilter, OMNI_JOIN_TYPE_FULL, false>(
-                                buildColumns, probeHashColsCount, arg, contextPtr);
-                        }
-                        return;
-                    }
-                }
-                for (int32_t probePosition = curProbePosition; probePosition < inputRowCount; probePosition++) {
-                    if (curProbeNulls[probePosition]) {
-                        outputBuilder->AppendRow(probePosition, nullptr, 0);
-                        continue;
-                    }
-                    if constexpr (!singleHT) {
-                        partition = HashUtil::GetRawHashPartition(curProbeHashes[probePosition], partitionMask);
-                        buildColumns = arg.GetColumns(partition);
-                        InitForProbe<hasJoinFilter>(partition, false);
-                    }
-                    bool hasProduceRow = false;
-                    auto result = arg.Find(probeSerializers, contextPtr, probeHashColumns, probeHashColsCount,
-                                           probePosition, partition);
-                    if (result.IsInsert()) {
-                        // probe matched in hash table
-                        auto it = result.GetValue()->Begin();
-                        ProbeJoinPosition<hasJoinFilter>(probePosition);
-
-                        while (it.IsOk()) {
-                            bool appendRow = true;
-                            if constexpr (hasJoinFilter) {
-                                appendRow = BuildJoinPosition(partition, it->rowIdx, it->vecBatchIdx, contextPtr);
+            if constexpr (!std::is_same_v<typename std::decay_t<decltype(arg)>::Mapped, TaperMapped>) {
+                using Mapped = typename std::decay_t<decltype(arg)>::Mapped;
+                if constexpr (std::is_same_v<Mapped, RowRefListWithFlags>) {
+                    auto inputRowCount = curInputBatch->GetRowCount();
+                    auto contextPtr = executionContext.get();
+                    uint32_t partition = partitionMask;
+                    auto buildColumns = arg.GetColumns(partition);
+                    auto probeHashColsCount = probeHashCols.size();
+                    InitForProbe<hasJoinFilter>(partition);
+                    if constexpr (singleHT && std::remove_reference<decltype(arg)>::type::IS_SIMPLE_KEY) {
+                        if (probeSimd) {
+                            if (probeHashColumns[0]->HasNull()) {
+                                ArrayJoinProbeSIMDNeon<decltype(arg), hasJoinFilter, OMNI_JOIN_TYPE_FULL, true>(
+                                    buildColumns, probeHashColsCount, arg, contextPtr);
+                            } else {
+                                ArrayJoinProbeSIMDNeon<decltype(arg), hasJoinFilter, OMNI_JOIN_TYPE_FULL, false>(
+                                    buildColumns, probeHashColsCount, arg, contextPtr);
                             }
-                            if (appendRow) {
-                                auto address = LookupJoinOutputBuilder::EncodeAddress(it->rowIdx, it->vecBatchIdx);
-                                outputBuilder->AppendRow(probePosition, buildColumns, address);
-                                arg.PositionVisited(it);
-                                hasProduceRow = true;
-                            }
-                            ++it;
+                            return;
                         }
                     }
-                    if (!hasProduceRow) {
-                        outputBuilder->AppendRow(probePosition, nullptr, 0);
-                    }
+                    for (int32_t probePosition = curProbePosition; probePosition < inputRowCount; probePosition++) {
+                        if (curProbeNulls[probePosition]) {
+                            outputBuilder->AppendRow(probePosition, nullptr, 0);
+                            continue;
+                        }
+                        if constexpr (!singleHT) {
+                            partition = HashUtil::GetRawHashPartition(curProbeHashes[probePosition], partitionMask);
+                            buildColumns = arg.GetColumns(partition);
+                            InitForProbe<hasJoinFilter>(partition, false);
+                        }
+                        bool hasProduceRow = false;
+                        auto result = arg.Find(probeSerializers, contextPtr, probeHashColumns, probeHashColsCount,
+                                               probePosition, partition);
+                        if (result.IsInsert()) {
+                            // probe matched in hash table
+                            auto it = result.GetValue()->Begin();
+                            ProbeJoinPosition<hasJoinFilter>(probePosition);
 
-                    if (outputBuilder->IsFull()) {
-                        curProbePosition = probePosition + 1;
-                        return;
+                            while (it.IsOk()) {
+                                bool appendRow = true;
+                                if constexpr (hasJoinFilter) {
+                                    appendRow = BuildJoinPosition(partition, it->rowIdx, it->vecBatchIdx, contextPtr);
+                                }
+                                if (appendRow) {
+                                    auto address = LookupJoinOutputBuilder::EncodeAddress(it->rowIdx, it->vecBatchIdx);
+                                    outputBuilder->AppendRow(probePosition, buildColumns, address);
+                                    arg.PositionVisited(it);
+                                    hasProduceRow = true;
+                                }
+                                ++it;
+                            }
+                        }
+                        if (!hasProduceRow) {
+                            outputBuilder->AppendRow(probePosition, nullptr, 0);
+                        }
+
+                        if (outputBuilder->IsFull()) {
+                            curProbePosition = probePosition + 1;
+                            return;
+                        }
                     }
+                    curProbePosition = inputRowCount;
                 }
-                curProbePosition = inputRowCount;
             }
         },
         *hashTables);
-#endif
 }
 
 template <bool hasJoinFilter, bool singleHT> void LookupJoinOperator::ProbeBatchForLeftSemiJoin()
 {
-#ifdef OMNI_USE_TAPER_JOIN
-    {
+    if (IsTaperVariant()) {
         auto inputRowCount = curInputBatch->GetRowCount();
         bool isTaper = IsTaperTable();
         if (isTaper) {
@@ -2187,7 +2207,7 @@ template <bool hasJoinFilter, bool singleHT> void LookupJoinOperator::ProbeBatch
                     for (int32_t pos = probeStart; pos < probeEnd; ++pos) {
                         if (LIKELY(pos + kChainPrefetchDist < probeEnd)) {
                             char* hp = heads[pos + kChainPrefetchDist];
-                            if (LIKELY(hp)) __builtin_prefetch(hp, 0, 3);
+                            if (LIKELY(hp != nullptr)) __builtin_prefetch(hp, 0, 3);
                         }
                         if (curProbeNulls[pos]) continue;
                         char* chainHead = heads[pos];
@@ -2227,76 +2247,75 @@ template <bool hasJoinFilter, bool singleHT> void LookupJoinOperator::ProbeBatch
         curProbePosition = inputRowCount;
         return;
     }
-#else
     std::visit(
         [&](auto &&arg) {
-            auto inputRowCount = curInputBatch->GetRowCount();
-            auto contextPtr = executionContext.get();
-            uint32_t partition = partitionMask;
-            auto buildColumns = arg.GetColumns(partition);
-            auto probeHashColsCount = probeHashCols.size();
-            InitForProbe<hasJoinFilter>(partition);
-            if constexpr (singleHT && std::remove_reference<decltype(arg)>::type::IS_SIMPLE_KEY) {
-                if (probeSimd) {
-                    if (probeHashColumns[0]->HasNull()) {
-                        ArrayJoinProbeSIMDNeon<decltype(arg), hasJoinFilter, OMNI_JOIN_TYPE_LEFT_SEMI, true>(
-                            buildColumns, probeHashColsCount, arg, contextPtr);
-                    } else {
-                        ArrayJoinProbeSIMDNeon<decltype(arg), hasJoinFilter, OMNI_JOIN_TYPE_LEFT_SEMI, false>(
-                            buildColumns, probeHashColsCount, arg, contextPtr);
+            if constexpr (!std::is_same_v<typename std::decay_t<decltype(arg)>::Mapped, TaperMapped>) {
+                auto inputRowCount = curInputBatch->GetRowCount();
+                auto contextPtr = executionContext.get();
+                uint32_t partition = partitionMask;
+                auto buildColumns = arg.GetColumns(partition);
+                auto probeHashColsCount = probeHashCols.size();
+                InitForProbe<hasJoinFilter>(partition);
+                if constexpr (singleHT && std::remove_reference<decltype(arg)>::type::IS_SIMPLE_KEY) {
+                    if (probeSimd) {
+                        if (probeHashColumns[0]->HasNull()) {
+                            ArrayJoinProbeSIMDNeon<decltype(arg), hasJoinFilter, OMNI_JOIN_TYPE_LEFT_SEMI, true>(
+                                buildColumns, probeHashColsCount, arg, contextPtr);
+                        } else {
+                            ArrayJoinProbeSIMDNeon<decltype(arg), hasJoinFilter, OMNI_JOIN_TYPE_LEFT_SEMI, false>(
+                                buildColumns, probeHashColsCount, arg, contextPtr);
+                        }
+                        return;
                     }
-                    return;
                 }
-            }
-            for (int32_t probePosition = curProbePosition; probePosition < inputRowCount; probePosition++) {
-                if (curProbeNulls[probePosition]) {
-                    continue;
-                }
-                if constexpr (!singleHT) {
-                    partition = HashUtil::GetRawHashPartition(curProbeHashes[probePosition], partitionMask);
-                    buildColumns = arg.GetColumns(partition);
-                    InitForProbe<hasJoinFilter>(partition, false);
-                }
+                for (int32_t probePosition = curProbePosition; probePosition < inputRowCount; probePosition++) {
+                    if (curProbeNulls[probePosition]) {
+                        continue;
+                    }
+                    if constexpr (!singleHT) {
+                        partition = HashUtil::GetRawHashPartition(curProbeHashes[probePosition], partitionMask);
+                        buildColumns = arg.GetColumns(partition);
+                        InitForProbe<hasJoinFilter>(partition, false);
+                    }
 
-                auto result = arg.Find(probeSerializers, contextPtr, probeHashColumns, probeHashColsCount,
-                    probePosition, partition);
-                if (!result.IsInsert()) {
-                    continue;
-                }
-                // probe matched in hash table
-                auto it = result.GetValue()->Begin();
-                ProbeJoinPosition<hasJoinFilter>(probePosition);
+                    auto result = arg.Find(probeSerializers, contextPtr, probeHashColumns, probeHashColsCount,
+                        probePosition, partition);
+                    if (!result.IsInsert()) {
+                        continue;
+                    }
+                    // probe matched in hash table
+                    auto it = result.GetValue()->Begin();
+                    ProbeJoinPosition<hasJoinFilter>(probePosition);
 
-                while (it.IsOk()) {
-                    auto address = LookupJoinOutputBuilder::EncodeAddress(it->rowIdx, it->vecBatchIdx);
-                    if constexpr (hasJoinFilter) {
-                        auto filterResult = BuildJoinPosition(partition, it->rowIdx, it->vecBatchIdx, contextPtr);
-                        if (filterResult) {
+                    while (it.IsOk()) {
+                        auto address = LookupJoinOutputBuilder::EncodeAddress(it->rowIdx, it->vecBatchIdx);
+                        if constexpr (hasJoinFilter) {
+                            auto filterResult = BuildJoinPosition(partition, it->rowIdx, it->vecBatchIdx, contextPtr);
+                            if (filterResult) {
+                                outputBuilder->AppendRow(probePosition, buildColumns, address);
+                                break;
+                            }
+                        } else {
                             outputBuilder->AppendRow(probePosition, buildColumns, address);
                             break;
                         }
-                    } else {
-                        outputBuilder->AppendRow(probePosition, buildColumns, address);
-                        break;
+                        ++it;
                     }
-                    ++it;
-                }
 
-                if (outputBuilder->IsFull()) {
-                    curProbePosition = probePosition + 1;
-                    return;
+                    if (outputBuilder->IsFull()) {
+                        curProbePosition = probePosition + 1;
+                        return;
+                    }
                 }
+                curProbePosition = inputRowCount;
             }
-            curProbePosition = inputRowCount;
         },
         *hashTables);
-#endif
 }
 
 template <bool hasJoinFilter, bool singleHT> void LookupJoinOperator::ProbeBatchForLeftAntiJoin()
 {
-#ifdef OMNI_USE_TAPER_JOIN
-    {
+    if (IsTaperVariant()) {
         auto inputRowCount = curInputBatch->GetRowCount();
         bool isTaper = IsTaperTable();
         if (isTaper) {
@@ -2321,7 +2340,7 @@ template <bool hasJoinFilter, bool singleHT> void LookupJoinOperator::ProbeBatch
                     for (int32_t pos = probeStart; pos < probeEnd; ++pos) {
                         if (LIKELY(pos + kChainPrefetchDist < probeEnd)) {
                             char* hp = heads[pos + kChainPrefetchDist];
-                            if (LIKELY(hp)) __builtin_prefetch(hp, 0, 3);
+                            if (LIKELY(hp != nullptr)) __builtin_prefetch(hp, 0, 3);
                         }
                         if (curProbeNulls[pos]) {
                             outputBuilder->AppendRowTaper(pos, nullptr, 0, nullptr);
@@ -2374,78 +2393,77 @@ template <bool hasJoinFilter, bool singleHT> void LookupJoinOperator::ProbeBatch
         curProbePosition = inputRowCount;
         return;
     }
-#else
     std::visit(
         [&](auto &&arg) {
-            auto inputRowCount = curInputBatch->GetRowCount();
-            auto contextPtr = executionContext.get();
-            uint32_t partition = partitionMask;
-            auto probeHashColsCount = probeHashCols.size();
-            InitForProbe<hasJoinFilter>(partition);
-            if constexpr (singleHT && std::remove_reference<decltype(arg)>::type::IS_SIMPLE_KEY) {
-                if (probeSimd) {
-                    if (probeHashColumns[0]->HasNull()) {
-                        ArrayJoinProbeSIMDNeon<decltype(arg), hasJoinFilter, OMNI_JOIN_TYPE_LEFT_ANTI, true>(
-                            nullptr, probeHashColsCount, arg, contextPtr);
-                    } else {
-                        ArrayJoinProbeSIMDNeon<decltype(arg), hasJoinFilter, OMNI_JOIN_TYPE_LEFT_ANTI, false>(
-                            nullptr, probeHashColsCount, arg, contextPtr);
+            if constexpr (!std::is_same_v<typename std::decay_t<decltype(arg)>::Mapped, TaperMapped>) {
+                auto inputRowCount = curInputBatch->GetRowCount();
+                auto contextPtr = executionContext.get();
+                uint32_t partition = partitionMask;
+                auto probeHashColsCount = probeHashCols.size();
+                InitForProbe<hasJoinFilter>(partition);
+                if constexpr (singleHT && std::remove_reference<decltype(arg)>::type::IS_SIMPLE_KEY) {
+                    if (probeSimd) {
+                        if (probeHashColumns[0]->HasNull()) {
+                            ArrayJoinProbeSIMDNeon<decltype(arg), hasJoinFilter, OMNI_JOIN_TYPE_LEFT_ANTI, true>(
+                                nullptr, probeHashColsCount, arg, contextPtr);
+                        } else {
+                            ArrayJoinProbeSIMDNeon<decltype(arg), hasJoinFilter, OMNI_JOIN_TYPE_LEFT_ANTI, false>(
+                                nullptr, probeHashColsCount, arg, contextPtr);
+                        }
+                        return;
                     }
-                    return;
                 }
-            }
-            for (int32_t probePosition = curProbePosition; probePosition < inputRowCount; probePosition++) {
-                if (curProbeNulls[probePosition]) {
-                    outputBuilder->AppendRow(probePosition, nullptr, 0);
-                    continue;
-                }
+                for (int32_t probePosition = curProbePosition; probePosition < inputRowCount; probePosition++) {
+                    if (curProbeNulls[probePosition]) {
+                        outputBuilder->AppendRow(probePosition, nullptr, 0);
+                        continue;
+                    }
 
-                if constexpr (!singleHT) {
-                    partition = HashUtil::GetRawHashPartition(curProbeHashes[probePosition], partitionMask);
-                    InitForProbe<hasJoinFilter>(partition, false);
-                }
-                bool hasProduceRow = false;
-                auto result = arg.Find(probeSerializers, contextPtr, probeHashColumns, probeHashColsCount,
-                    probePosition, partition);
-                if (result.IsInsert()) {
-                    // probe matched in hash table
-                    auto it = result.GetValue()->Begin();
-                    ProbeJoinPosition<hasJoinFilter>(probePosition);
+                    if constexpr (!singleHT) {
+                        partition = HashUtil::GetRawHashPartition(curProbeHashes[probePosition], partitionMask);
+                        InitForProbe<hasJoinFilter>(partition, false);
+                    }
+                    bool hasProduceRow = false;
+                    auto result = arg.Find(probeSerializers, contextPtr, probeHashColumns, probeHashColsCount,
+                        probePosition, partition);
+                    if (result.IsInsert()) {
+                        // probe matched in hash table
+                        auto it = result.GetValue()->Begin();
+                        ProbeJoinPosition<hasJoinFilter>(probePosition);
 
-                    while (it.IsOk()) {
-                        if constexpr (hasJoinFilter) {
-                            auto filterResult = BuildJoinPosition(partition, it->rowIdx, it->vecBatchIdx, contextPtr);
-                            if (filterResult) {
+                        while (it.IsOk()) {
+                            if constexpr (hasJoinFilter) {
+                                auto filterResult = BuildJoinPosition(partition, it->rowIdx, it->vecBatchIdx, contextPtr);
+                                if (filterResult) {
+                                    hasProduceRow = true;
+                                    break;
+                                }
+                            } else {
                                 hasProduceRow = true;
                                 break;
                             }
-                        } else {
-                            hasProduceRow = true;
-                            break;
+                            ++it;
                         }
-                        ++it;
+                    }
+
+                    if (!hasProduceRow) {
+                        outputBuilder->AppendRow(probePosition, nullptr, 0);
+                    }
+
+                    if (outputBuilder->IsFull()) {
+                        curProbePosition = probePosition + 1;
+                        return;
                     }
                 }
-
-                if (!hasProduceRow) {
-                    outputBuilder->AppendRow(probePosition, nullptr, 0);
-                }
-
-                if (outputBuilder->IsFull()) {
-                    curProbePosition = probePosition + 1;
-                    return;
-                }
+                curProbePosition = inputRowCount;
             }
-            curProbePosition = inputRowCount;
         },
         *hashTables);
-#endif
 }
 
 template <bool hasJoinFilter, bool singleHT> void LookupJoinOperator::ProbeBatchForExistenceJoin()
 {
-#ifdef OMNI_USE_TAPER_JOIN
-    {
+    if (IsTaperVariant()) {
         auto inputRowCount = curInputBatch->GetRowCount();
         bool isTaper = IsTaperTable();
         if (isTaper) {
@@ -2470,7 +2488,7 @@ template <bool hasJoinFilter, bool singleHT> void LookupJoinOperator::ProbeBatch
                     for (int32_t pos = probeStart; pos < probeEnd; ++pos) {
                         if (LIKELY(pos + kChainPrefetchDist < probeEnd)) {
                             char* hp = heads[pos + kChainPrefetchDist];
-                            if (LIKELY(hp)) __builtin_prefetch(hp, 0, 3);
+                            if (LIKELY(hp != nullptr)) __builtin_prefetch(hp, 0, 3);
                         }
                         if (curProbeNulls[pos]) {
                             outputBuilder->AppendExistenceRow<false>(pos);
@@ -2520,63 +2538,63 @@ template <bool hasJoinFilter, bool singleHT> void LookupJoinOperator::ProbeBatch
         curProbePosition = inputRowCount;
         return;
     }
-#else
     std::visit(
         [&](auto &&arg) {
-            auto inputRowCount = curInputBatch->GetRowCount();
-            auto contextPtr = executionContext.get();
-            uint32_t partition = partitionMask;
-            auto probeHashColsCount = probeHashCols.size();
-            InitForProbe<hasJoinFilter>(partition);
-            for (int32_t probePosition = curProbePosition; probePosition < inputRowCount; probePosition++) {
-                if (curProbeNulls[probePosition]) {
-                    outputBuilder->AppendExistenceRow<false>(probePosition);
-                    continue;
-                }
-                if constexpr (!singleHT) {
-                    partition = HashUtil::GetRawHashPartition(curProbeHashes[probePosition], partitionMask);
-                    InitForProbe<hasJoinFilter>(partition);
-                }
-                auto result = arg.Find(probeSerializers, contextPtr, probeHashColumns, probeHashColsCount,
-                                       probePosition, partition);
-                bool hasProduceRow = false;
-                if (result.IsInsert()) {
-                    // probe matched in hash table
-                    auto it = result.GetValue()->Begin();
-                    ProbeJoinPosition<hasJoinFilter>(probePosition);
-                    while (it.IsOk()) {
-                        if constexpr (hasJoinFilter) {
-                            auto filterResult = BuildJoinPosition(partition, it->rowIdx, it->vecBatchIdx, contextPtr);
-                            if (filterResult) {
+            if constexpr (!std::is_same_v<typename std::decay_t<decltype(arg)>::Mapped, TaperMapped>) {
+                auto inputRowCount = curInputBatch->GetRowCount();
+                auto contextPtr = executionContext.get();
+                uint32_t partition = partitionMask;
+                auto probeHashColsCount = probeHashCols.size();
+                InitForProbe<hasJoinFilter>(partition);
+                for (int32_t probePosition = curProbePosition; probePosition < inputRowCount; probePosition++) {
+                    if (curProbeNulls[probePosition]) {
+                        outputBuilder->AppendExistenceRow<false>(probePosition);
+                        continue;
+                    }
+                    if constexpr (!singleHT) {
+                        partition = HashUtil::GetRawHashPartition(curProbeHashes[probePosition], partitionMask);
+                        InitForProbe<hasJoinFilter>(partition);
+                    }
+                    auto result = arg.Find(probeSerializers, contextPtr, probeHashColumns, probeHashColsCount,
+                                           probePosition, partition);
+                    bool hasProduceRow = false;
+                    if (result.IsInsert()) {
+                        // probe matched in hash table
+                        auto it = result.GetValue()->Begin();
+                        ProbeJoinPosition<hasJoinFilter>(probePosition);
+                        while (it.IsOk()) {
+                            if constexpr (hasJoinFilter) {
+                                auto filterResult = BuildJoinPosition(partition, it->rowIdx, it->vecBatchIdx, contextPtr);
+                                if (filterResult) {
+                                    hasProduceRow = true;
+                                    outputBuilder->AppendExistenceRow<true>(probePosition);
+                                    break;
+                                }
+                            } else {
                                 hasProduceRow = true;
                                 outputBuilder->AppendExistenceRow<true>(probePosition);
                                 break;
                             }
-                        } else {
-                            hasProduceRow = true;
-                            outputBuilder->AppendExistenceRow<true>(probePosition);
-                            break;
+                            ++it;
                         }
-                        ++it;
+                    }
+
+                    if (!hasProduceRow) {
+                        outputBuilder->AppendExistenceRow<false>(probePosition);
+                    }
+
+                    // if the output row count exceeds the maxRowCount
+                    // then construct output to avoid probeIndex and buildIndex
+                    // consume excessive memory
+                    if (outputBuilder->IsFull()) {
+                        curProbePosition = probePosition + 1;
+                        return;
                     }
                 }
-
-                if (!hasProduceRow) {
-                    outputBuilder->AppendExistenceRow<false>(probePosition);
-                }
-
-                // if the output row count exceeds the maxRowCount
-                // then construct output to avoid probeIndex and buildIndex
-                // consume excessive memory
-                if (outputBuilder->IsFull()) {
-                    curProbePosition = probePosition + 1;
-                    return;
-                }
+                curProbePosition = inputRowCount;
             }
-            curProbePosition = inputRowCount;
         },
         *hashTables);
-#endif
 }
 
 template <bool hasJoinFilter>
@@ -2587,9 +2605,14 @@ void ALWAYS_INLINE LookupJoinOperator::ProbeJoinPosition(int32_t probePosition)
             uint32_t colIdx = probeFilterCols[j];
             auto probeVec = probeFilterColumns[j];
             nulls[colIdx] = probeVec->IsNull(probePosition);
-            values[colIdx] =
-                OperatorUtil::GetValuePtrAndLength(probeVec,
-                probePosition, lengths + colIdx, probeFilterTypeIds[j]);
+            if (probeFilterTypeIds[j] == OMNI_ARRAY) {
+                arraySizes[colIdx] = reinterpret_cast<vec::ArrayVector *>(probeVec)->GetSize(probePosition);
+                values[colIdx] = reinterpret_cast<int64_t>(arraySizes + colIdx);
+                lengths[colIdx] = 0;
+            } else {
+                values[colIdx] = OperatorUtil::GetValuePtrAndLength(probeVec,
+                    probePosition, lengths + colIdx, probeFilterTypeIds[j]);
+            }
         }
     }
 }
@@ -2601,8 +2624,14 @@ bool ALWAYS_INLINE LookupJoinOperator::BuildJoinPosition(
         uint32_t colIdx = buildFilterCols[j];
         auto buildVec = (*buildFilterColPtrs)[j][buildBatchIdx];
         nulls[colIdx] = buildVec->IsNull(buildRowIdx);
-        values[colIdx] =
-            OperatorUtil::GetValuePtrAndLength(buildVec, buildRowIdx, lengths + colIdx, buildFilterTypeIds[j]);
+        if (buildFilterTypeIds[j] == OMNI_ARRAY) {
+            arraySizes[colIdx] = reinterpret_cast<vec::ArrayVector *>(buildVec)->GetSize(buildRowIdx);
+            values[colIdx] = reinterpret_cast<int64_t>(arraySizes + colIdx);
+            lengths[colIdx] = 0;
+        } else {
+            values[colIdx] = OperatorUtil::GetValuePtrAndLength(buildVec,
+                buildRowIdx, lengths + colIdx, buildFilterTypeIds[j]);
+        }
     }
     return simpleFilter->Evaluate(values, nulls, lengths, reinterpret_cast<int64_t>(contextPtr));
 }
@@ -2897,14 +2926,16 @@ void ALWAYS_INLINE LookupJoinOperator::PopulateProbeNulls()
 }
 
 LookupJoinOutputBuilder::LookupJoinOutputBuilder(std::vector<int32_t> &probeOutputCols, const int32_t *probeOutputTypes,
-    std::vector<int32_t> &buildOutputCols, const type::DataTypes &buildOutputTypes, int32_t outputRowSize)
+    std::vector<int32_t> &buildOutputCols, const type::DataTypes &buildOutputTypes, int32_t outputRowSize,
+    const ExecutionContext *executionContext)
     : probeOutputCols(probeOutputCols),
       probeOutputTypes(probeOutputTypes),
       buildOutputCols(buildOutputCols),
       buildOutputTypes(buildOutputTypes)
 {
     // if the probe and build do not have output columns, the row size is setted to DEFAULT_ROW_SIZE
-    this->maxRowCount = OperatorUtil::GetMaxRowCount((outputRowSize != 0) ? outputRowSize : DEFAULT_ROW_SIZE);
+    this->maxRowCount = OperatorUtil::GetConfiguredMaxRowCount(
+        (outputRowSize != 0) ? outputRowSize : DEFAULT_ROW_SIZE, &executionContext->queryConfigRef());
     if (!probeOutputCols.empty() || !buildOutputCols.empty()) {
         probePositions.reserve(maxRowCount);
         buildRefs.reserve(maxRowCount);
@@ -2914,7 +2945,7 @@ LookupJoinOutputBuilder::LookupJoinOutputBuilder(std::vector<int32_t> &probeOutp
 
 LookupJoinOutputBuilder::LookupJoinOutputBuilder(std::vector<int32_t> &probeOutputCols, const int32_t *probeOutputTypes,
     std::vector<int32_t> &buildOutputCols, const type::DataTypes &buildOutputTypes, int32_t outputRowSize,
-    std::vector<int32_t> &outputList)
+    std::vector<int32_t> &outputList, const ExecutionContext *executionContext)
     : probeOutputCols(probeOutputCols),
       probeOutputTypes(probeOutputTypes),
       buildOutputCols(buildOutputCols),
@@ -2922,7 +2953,8 @@ LookupJoinOutputBuilder::LookupJoinOutputBuilder(std::vector<int32_t> &probeOutp
       buildOutputTypes(buildOutputTypes)
 {
     // if the probe and build do not have output columns, the row size is setted to DEFAULT_ROW_SIZE
-    this->maxRowCount = OperatorUtil::GetMaxRowCount((outputRowSize != 0) ? outputRowSize : DEFAULT_ROW_SIZE);
+    this->maxRowCount = OperatorUtil::GetConfiguredMaxRowCount(
+        (outputRowSize != 0) ? outputRowSize : DEFAULT_ROW_SIZE, &executionContext->queryConfigRef());
     if (!probeOutputCols.empty() || !buildOutputCols.empty()) {
         probePositions.reserve(maxRowCount);
         buildRefs.reserve(maxRowCount);
@@ -3221,7 +3253,7 @@ template <bool isInnerJoin>
 static NO_INLINE BaseVector *ConstructBuildStructColumn(
     BaseVector *** *arrays, uint64_t *refs, uint32_t outputCol, int32_t numRows, RowType* structType)
 {
-    auto *ret = new RowVector(numRows);
+    auto ret = std::make_unique<RowVector>(numRows);
 
     const auto& childrenTypes = structType->Children();
     size_t childrenSize = structType->Size();
@@ -3231,6 +3263,25 @@ static NO_INLINE BaseVector *ConstructBuildStructColumn(
         // create an empty vector for each child type
         BaseVector *childVector = vec::VectorHelper::CreateComplexVector(childType, numRows);
         ret->AddChild(childVector);
+    }
+
+    std::vector<copy::VectorRow> rows;
+    rows.reserve(numRows);
+    for (int32_t i = 0; i < numRows; ++i) {
+        auto *array = arrays[i];
+        if constexpr (!isInnerJoin) {
+            if (array == nullptr) {
+                rows.push_back({nullptr, 0});
+                continue;
+            }
+        }
+        const auto address = refs[i];
+        const auto batchIndex = LookupJoinOutputBuilder::DecodeVectorBatchId(address);
+        const auto rowIndex = LookupJoinOutputBuilder::DecodeRowId(address);
+        rows.push_back({array[outputCol][batchIndex], static_cast<int32_t>(rowIndex)});
+    }
+    if (copy::TryAppendRows(rows, ret.get())) {
+        return ret.release();
     }
 
     for (int32_t i = 0; i < numRows; i++) {
@@ -3270,7 +3321,7 @@ static NO_INLINE BaseVector *ConstructBuildStructColumn(
         }
         delete srcVector;
     }
-    return ret;
+    return ret.release();
 }
 
 template<bool isInnerJoin>
@@ -3377,10 +3428,10 @@ void LookupJoinOutputBuilder::ConstructBuildColumnWithTaper(VectorBatch *vectorB
 template <bool isInnerJoin, bool isShuffleExchangeBuildPlan>
 void NO_INLINE LookupJoinOutputBuilder::ConstructBuildColumns(VectorBatch *vectorBatch, int32_t rowCount)
 {
-#ifdef OMNI_USE_TAPER_JOIN
-    ConstructBuildColumnWithTaper<isInnerJoin, isShuffleExchangeBuildPlan>(vectorBatch, rowCount);
-    return;
-#endif
+    if (useTaperOutput_) {
+        ConstructBuildColumnWithTaper<isInnerJoin, isShuffleExchangeBuildPlan>(vectorBatch, rowCount);
+        return;
+    }
     // preprocess the pointer to build table vectors -- doing a few levels of
     // pointer chasing first
     BaseVector *** *arrays = buildArrays.data() + probeRowOffset;

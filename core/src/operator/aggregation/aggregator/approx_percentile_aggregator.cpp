@@ -35,19 +35,32 @@ inline void WriteHeader(char* out, size_t& off, type::DataTypeId valueTypeId, co
     off += sizeof(double);
 }
 /** Reads header from serialized partial; advances off to start of KLL bytes. */
-inline void ReadHeader(const char* data, size_t& off, type::DataTypeId& valueTypeId, std::vector<double>& percentiles,
-    double& accuracy) {
-    valueTypeId = static_cast<type::DataTypeId>(*reinterpret_cast<const int32_t*>(data + off));
-    off += sizeof(int32_t);
-    int32_t numPercentiles = *reinterpret_cast<const int32_t*>(data + off);
-    off += sizeof(int32_t);
-    percentiles.resize(numPercentiles);
-    for (int32_t idx = 0; idx < numPercentiles; ++idx) {
-        percentiles[idx] = *reinterpret_cast<const double*>(data + off);
-        off += sizeof(double);
+inline void ReadHeader(const char* data, size_t length, size_t& off, type::DataTypeId& valueTypeId,
+    std::vector<double>& percentiles, double& accuracy) {
+    int32_t typeId, count;
+    kll::detail::read(data, length, off, typeId);
+    kll::detail::read(data, length, off, count);
+    switch (typeId) {
+        case OMNI_BYTE:
+        case OMNI_SHORT:
+        case OMNI_INT:
+        case OMNI_LONG:
+        case OMNI_FLOAT:
+        case OMNI_DOUBLE:
+            valueTypeId = static_cast<DataTypeId>(typeId);
+            break;
+        default:
+            throw exception::OmniException("UNSUPPORTED_ERROR", "ApproxPercentile unsupported value type");
     }
-    accuracy = *reinterpret_cast<const double*>(data + off);
-    off += sizeof(double);
+    if (count < 0 || length - off < sizeof(double) ||
+        static_cast<size_t>(count) > (length - off - sizeof(double)) / sizeof(double)) {
+        throw exception::OmniException("UNSUPPORTED_ERROR", "Invalid ApproxPercentile partial header");
+    }
+    percentiles.resize(count);
+    for (auto& percentile : percentiles) {
+        kll::detail::read(data, length, off, percentile);
+    }
+    kll::detail::read(data, length, off, accuracy);
 }
 
 /**
@@ -145,30 +158,30 @@ struct ApproxPercentileAccumulator {
         }
     }
 
-    void mergeDeserialized(const char* data) {
+    void mergeDeserialized(const char* data, size_t length) {
         size_t readOffset = 0;
         DataTypeId mergedValueTypeId;
         std::vector<double> mergedPercentiles;
         double mergedAccuracy;
-        ReadHeader(data, readOffset, mergedValueTypeId, mergedPercentiles, mergedAccuracy);
+        ReadHeader(data, length, readOffset, mergedValueTypeId, mergedPercentiles, mergedAccuracy);
         uint32_t k = kll::kDefaultK;
         if (std::isfinite(mergedAccuracy) && mergedAccuracy > 0) {
             double eps = (mergedAccuracy >= 1.0) ? (1.0 / mergedAccuracy) : mergedAccuracy;
             if (eps > 0.0 && eps < 1.0) k = kll::kFromEpsilon(eps);
         }
         ensureSketch(mergedValueTypeId, k);
-        if (percentiles.empty()) {
-            percentiles = mergedPercentiles;
-            accuracy = mergedAccuracy;
-        }
         switch (valueTypeId) {
-            case type::OMNI_BYTE: reinterpret_cast<kll::KllSketch<int8_t>*>(sketch)->mergeDeserialized(data + readOffset); break;
-            case type::OMNI_SHORT: reinterpret_cast<kll::KllSketch<int16_t>*>(sketch)->mergeDeserialized(data + readOffset); break;
-            case type::OMNI_INT: reinterpret_cast<kll::KllSketch<int32_t>*>(sketch)->mergeDeserialized(data + readOffset); break;
-            case type::OMNI_LONG: reinterpret_cast<kll::KllSketch<int64_t>*>(sketch)->mergeDeserialized(data + readOffset); break;
-            case type::OMNI_FLOAT: reinterpret_cast<kll::KllSketch<float>*>(sketch)->mergeDeserialized(data + readOffset); break;
-            case type::OMNI_DOUBLE: reinterpret_cast<kll::KllSketch<double>*>(sketch)->mergeDeserialized(data + readOffset); break;
+            case type::OMNI_BYTE: reinterpret_cast<kll::KllSketch<int8_t>*>(sketch)->mergeDeserialized(data + readOffset, length - readOffset); break;
+            case type::OMNI_SHORT: reinterpret_cast<kll::KllSketch<int16_t>*>(sketch)->mergeDeserialized(data + readOffset, length - readOffset); break;
+            case type::OMNI_INT: reinterpret_cast<kll::KllSketch<int32_t>*>(sketch)->mergeDeserialized(data + readOffset, length - readOffset); break;
+            case type::OMNI_LONG: reinterpret_cast<kll::KllSketch<int64_t>*>(sketch)->mergeDeserialized(data + readOffset, length - readOffset); break;
+            case type::OMNI_FLOAT: reinterpret_cast<kll::KllSketch<float>*>(sketch)->mergeDeserialized(data + readOffset, length - readOffset); break;
+            case type::OMNI_DOUBLE: reinterpret_cast<kll::KllSketch<double>*>(sketch)->mergeDeserialized(data + readOffset, length - readOffset); break;
             default: break;
+        }
+        if (percentiles.empty()) {
+            percentiles = std::move(mergedPercentiles);
+            accuracy = mergedAccuracy;
         }
     }
 
@@ -474,7 +487,7 @@ void ApproxPercentileAggregator<IN_ID, OUT_ID>::ProcessFinalMerge(AggregateState
         if (nullMap && (*nullMap)[row]) continue;
         std::string_view sv = VectorHelper::GetFlatValue<type::OMNI_VARBINARY>(vector, row);
         if (sv.empty()) continue;
-        acc->mergeDeserialized(sv.data());
+        acc->mergeDeserialized(sv.data(), sv.size());
     }
 }
 
@@ -521,7 +534,7 @@ void ApproxPercentileAggregator<IN_ID, OUT_ID>::ProcessGroupUnspill(std::vector<
         std::string_view sv = VectorHelper::GetFlatValue<type::OMNI_VARBINARY>(varbinaryVec, unspillRow.rowIdx);
         if (sv.empty()) continue;
         auto* acc = reinterpret_cast<ApproxPercentileAccumulator*>(aggState->accumulatorPtr);
-        if (acc) acc->mergeDeserialized(sv.data());
+        if (acc) acc->mergeDeserialized(sv.data(), sv.size());
     }
 }
 

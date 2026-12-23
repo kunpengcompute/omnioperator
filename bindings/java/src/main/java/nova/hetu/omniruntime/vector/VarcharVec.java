@@ -104,15 +104,15 @@ public class VarcharVec extends VariableWidthVec {
         if (needCapacityInBytes < 0) {
             return;
         }
-        int toCapacityInBytes = (capacityInBytes > 0) ? capacityInBytes : INIT_CAPACITY_IN_BYTES;
-        // the capacity is doubled for each calculation
+        long toCapacityInBytes = (capacityInBytes > 0) ? capacityInBytes : INIT_CAPACITY_IN_BYTES;
+        // the capacity is doubled for each calculation, clamped to int range to avoid overflow
         while (toCapacityInBytes < needCapacityInBytes) {
-            toCapacityInBytes *= EXPAND_FACTOR;
+            toCapacityInBytes = Math.min(toCapacityInBytes * EXPAND_FACTOR, (long) Integer.MAX_VALUE);
         }
         if (toCapacityInBytes != capacityInBytes) {
             // expand Data Capacity
-            long newValuesAddress = expandDataCapacity(getNativeVector(), toCapacityInBytes);
-            capacityInBytes = toCapacityInBytes;
+            long newValuesAddress = expandDataCapacity(getNativeVector(), (int) toCapacityInBytes);
+            capacityInBytes = (int) toCapacityInBytes;
             // update data address
             valuesBuf = OmniBufferFactory.create(newValuesAddress, capacityInBytes);
         }

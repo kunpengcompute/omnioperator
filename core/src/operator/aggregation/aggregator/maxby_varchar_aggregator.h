@@ -145,6 +145,12 @@ public:
     void ExtractValuesForSpill(std::vector<AggregateState *> &groupStates, std::vector<BaseVector *> &vectors) override;
     void InitState(AggregateState *state) override;
     void InitStates(std::vector<AggregateState *> &groupStates) override;
+    void DestroyState(AggregateState *state) override
+    {
+        auto *s = MaxByVarcharState<targetValueType>::CastState(state + aggStateOffset);
+        s->ReleaseSortKey();
+        s->ReleaseTargetValueIfOwned();
+    }
     std::vector<DataTypePtr> GetSpillType() override;
     size_t GetStateSize() override
     {

@@ -16,10 +16,8 @@
 #include "operator/hashmap/column_marshaller.h"
 #include "operator/hashmap/array_map.h"
 #include "operator/hashmap/vector_analyzer.h"
-#ifdef OMNI_SVEHT32_HASH_AGG
 #include "operator/hashmap/sve_agg_aos_hash_table32.h"
 #include "operator/hashmap/sve_agg_aos_hash_table32_pair.h"
-#endif
 #include "operator/aggregation/aggregator/aggregator_factory.h"
 #include "operator/config/operator_config.h"
 #include "operator/filter/filter_and_project.h"
@@ -42,7 +40,8 @@ public:
         std::vector<std::unique_ptr<Aggregator>> &&aggs, std::vector<bool> &inputRaws,
         std::vector<bool> &outputPartials, const std::vector<int8_t> &hasAggFilters,
         const OperatorConfig &operatorConfig, std::vector<uint32_t> aggFuncTypesVector, AggregationNode::Step step,
-        bool mixedInputExpected = false, bool mixedOutputEnabled = false)
+        bool mixedInputExpected = false, bool mixedOutputEnabled = false,
+        const config::QueryConfig &queryConfig = config::QueryConfig{})
         : AggregationCommonOperator(std::move(aggs), inputRaws, outputPartials),
           groupByCols(groupByCols),
           aggInputCols(aggInputCols),
@@ -50,11 +49,10 @@ public:
           aggInputTypes(aggInputTypes),
           aggOutputTypes(aggOutputTypes),
           hasAggFilters(hasAggFilters),
-          operatorConfig(operatorConfig),
-          aggregationStep(step),
-          mixedInputExpected(mixedInputExpected),
-          mixedOutputEnabled(mixedOutputEnabled)
+          operatorConfig(operatorConfig), aggregationStep(step),
+          mixedInputExpected(mixedInputExpected), mixedOutputEnabled(mixedOutputEnabled)
     {
+        executionContext->SetConfig(queryConfig);
         isStepPartials = isPartialOutput(step) && !groupByCols.empty();
         for (auto i : aggFuncTypesVector) {
             if (i == OMNI_AGGREGATION_TYPE_FIRST_IGNORENULL || i == OMNI_AGGREGATION_TYPE_FIRST_INCLUDENULL
@@ -88,12 +86,6 @@ public:
     template<typename T, typename GroupMap>
     void InsertValueToArrayMap(GroupMap &arrayMap, BaseVector *groupVector,
                                int32_t rowIdx);
-
-#ifdef OMNI_SVEHT32_HASH_AGG
-    int32_t OutputFixedInt32SveAos(VectorBatch **outputVecBatch);
-
-    int32_t OutputFixedInt32PairSveAos(VectorBatch **outputVecBatch);
-#endif
 
     uint64_t GetSpilledBytes() override;
 
@@ -149,31 +141,34 @@ private:
 
     void ProcessStates(VectorBatch *vecBatch);
 
-#ifdef OMNI_SVEHT32_HASH_AGG
+    void PrepareSerializeMarshallers(BaseVector **groupVectors, int32_t groupColNum);
+    void PrepareSerializeHandlers(BaseVector **groupVectors, int32_t groupColNum);
+    int32_t AddMixedInput(MixedVectorBatch *mixedBatch);
+    int32_t OutputMixed(VectorBatch **outputVecBatch);
+    int32_t OutputMixedFromDisk(VectorBatch **outputVecBatch);
+    VectorBatch *BuildMixedBatchFromDiskGroups(int32_t rowCount,
+        const std::vector<std::string> &groupKeys,
+        const std::vector<AggregateState *> &groupStates);
+    VectorBatch *AlignSchemaMixed(VectorBatch *inputVecBatch);
+    bool CanUseMixedStateSerde() const;
+
+    int32_t OutputFixedInt32SveAos(VectorBatch **outputVecBatch);
+    int32_t OutputFixedInt32PairSveAos(VectorBatch **outputVecBatch);
+
     void EmplaceFixedInt32SveAos(VectorBatch *vecBatch, BaseVector *groupVector);
-
     void EmplaceFixedInt32PairSveAos(VectorBatch *vecBatch, BaseVector *groupVector0, BaseVector *groupVector1);
-
     AggregateState *AllocateAggState();
-
     AggregateState *GetOrCreateNullGroupState32(std::vector<AggregateState *> &newGroupStates);
-
     uint32_t RegisterSveAggState(AggregateState *state);
-
     uint32_t RegisterSvePairAggState(AggregateState *state);
-
     bool HasSveAggData() const;
-
     bool HasSvePairAggData() const;
-
     bool IsActiveSveHandle() const;
-
     void FallbackSveAggToFixedInt32();
-
     void FallbackSvePairAggToSerializeIfEmpty();
-
     void ProcessStatesWithNewGroups(VectorBatch *vecBatch, std::vector<AggregateState *> &newGroupStates);
-#endif
+    void FallbackNormalizeKeyToSerialize(BaseVector **groupVectors, int32_t groupColNum);
+    bool TryEmplaceNormalizeKey(VectorBatch *vecBatch, BaseVector **groupVectors, int32_t groupColNum);
 
     template<typename T>
     inline void InsertAggStatesToArrayMap(T *hashes, int32_t vecLanes, bool *isAssigned,
@@ -186,12 +181,6 @@ private:
     void ResizeArrayMap(int64_t oldMin);
 
     void MoveEntryArrayTableToHashMap(int64_t minValue);
-
-    void PrepareSerializeMarshallers(BaseVector **groupVectors, int32_t groupColNum);
-
-    void FallbackNormalizeKeyToSerialize(BaseVector **groupVectors, int32_t groupColNum);
-
-    bool TryEmplaceNormalizeKey(VectorBatch *vecBatch, BaseVector **groupVectors, int32_t groupColNum);
 
     template<bool hasAgg, typename T>
     void TraverseArrayMapGetOutput(BaseVector *groupVector,
@@ -212,22 +201,6 @@ private:
 
     void CalcAndSetStatesSize();
 
-    void PrepareSerializeHandlers(BaseVector **groupVectors, int32_t groupColNum);
-
-    int32_t AddMixedInput(MixedVectorBatch *mixedBatch);
-
-    int32_t OutputMixed(VectorBatch **outputVecBatch);
-
-    int32_t OutputMixedFromDisk(VectorBatch **outputVecBatch);
-
-    VectorBatch *BuildMixedBatchFromDiskGroups(int32_t rowCount,
-        const std::vector<std::string> &groupKeys,
-        const std::vector<AggregateState *> &groupStates);
-
-    VectorBatch *AlignSchemaMixed(VectorBatch *inputVecBatch);
-
-    bool CanUseMixedStateSerde() const;
-
     ALWAYS_INLINE size_t GetElementsSize();
 
     ALWAYS_INLINE void ResetHashmap();
@@ -244,7 +217,10 @@ private:
 
     std::unique_ptr<TaperGroupbySingleFixHandler<int16_t>> fixedInt16 = nullptr;
     std::unique_ptr<TaperGroupbySingleFixHandler<int32_t>> fixedInt32 = nullptr;
-#ifdef OMNI_SVEHT32_HASH_AGG
+    std::unique_ptr<NormalizeKeyHandler<
+        TaperFixedKeyMap<omniruntime::type::int128_t, AggregateState *>>> normalizeKey = nullptr;
+    std::unique_ptr<NormalizeKeyWithoutAggHandler<
+        TaperFixedKeySet<omniruntime::type::int128_t>>> normalizeKeyWithoutAgg = nullptr;
     std::unique_ptr<hashmap::SveAggAosHashTable32> fixedInt32SveAos = nullptr;
     std::vector<AggregateState *> fixedInt32SveAosStates;
     AggregateState *nullGroupState32 = nullptr;
@@ -254,15 +230,10 @@ private:
     std::unique_ptr<hashmap::SveAggAosHashTable32Pair> fixedInt32PairSveAos = nullptr;
     std::vector<AggregateState *> fixedInt32PairSveAosStates;
     bool svePairFallbackToSerialize = false;
-#endif
     std::unique_ptr<TaperGroupbySingleFixHandler<int64_t>> fixedInt64 = nullptr;
     std::unique_ptr<TaperGroupbySingleFixHandler<int32_t, true>> packedInt32 = nullptr;
     std::unique_ptr<TaperGroupbySingleFixHandler<int64_t, true>> packedInt64 = nullptr;
     std::unique_ptr<TaperGroupbySingleFixHandler<omniruntime::type::int128_t, true>> packedInt128 = nullptr;
-    std::unique_ptr<NormalizeKeyHandler<
-        TaperFixedKeyMap<omniruntime::type::int128_t, AggregateState *>>> normalizeKey = nullptr;
-    std::unique_ptr<NormalizeKeyWithoutAggHandler<
-        TaperFixedKeySet<omniruntime::type::int128_t>>> normalizeKeyWithoutAgg = nullptr;
     bool isInited = false;
 
     OutputState outputState;
@@ -305,9 +276,7 @@ private:
     std::vector<AggregateState *> currentRowStates;
     std::vector<AggregateState *> newGroupStates;
     int8_t resizeArrayMapCnt = 0;
-
-    // 缓存 agg merge ops/sizes，跨批次复用
-    std::vector<const MixedStateSerdeOps*> cachedMergeOps_;
+    std::vector<const MixedStateSerdeOps *> cachedMergeOps_;
     std::vector<int32_t> cachedMergeStateSizes_;
     bool mergeOpsCached_ = false;
 };
@@ -330,7 +299,7 @@ public:
         std::vector<std::vector<uint32_t>> &aggsCols, std::vector<DataTypes> &aggInputTypes,
         std::vector<DataTypes> &aggOutputTypes, std::vector<uint32_t> &aggFuncTypes,
         std::vector<uint32_t> &maskColsVector, std::vector<bool> inputRaws, std::vector<bool> outputPartials,
-        const OperatorConfig &operatorConfig)
+        const OperatorConfig &operatorConfig, const config::QueryConfig &queryConfig = config::QueryConfig{})
         : AggregationCommonOperatorFactory(inputRaws, outputPartials, maskColsVector,
         operatorConfig.GetOverflowConfig()->IsOverflowAsNull(), operatorConfig.IsStatisticalAggregate()),
           groupByColsVector(groupByCol),
@@ -340,13 +309,16 @@ public:
           aggOutputTypes(aggOutputTypes),
           aggFuncTypesVector(aggFuncTypes),
           operatorConfig(operatorConfig)
-    {}
+    {
+        this->queryConfig_ = queryConfig;
+    }
 
     HashAggregationOperatorFactory(std::vector<uint32_t> &groupByCol, const DataTypes &groupInputTypes,
         std::vector<std::vector<uint32_t>> &aggsCols, std::vector<DataTypes> &aggInputTypes,
         std::vector<DataTypes> &aggOutputTypes, std::vector<uint32_t> &aggFuncTypes,
         std::vector<uint32_t> &maskColsVector, std::vector<bool> inputRaws, std::vector<bool> outputPartials,
-        bool overflowAsNull = false, bool isStatisticalAggregate = false)
+        bool overflowAsNull = false, bool isStatisticalAggregate = false,
+        const config::QueryConfig &queryConfig = config::QueryConfig{})
         : AggregationCommonOperatorFactory(inputRaws, outputPartials, maskColsVector, overflowAsNull),
           groupByColsVector(groupByCol),
           groupByTypes(groupInputTypes),
@@ -354,7 +326,9 @@ public:
           aggInputTypes(aggInputTypes),
           aggOutputTypes(aggOutputTypes),
           aggFuncTypesVector(aggFuncTypes)
-    {}
+    {
+        this->queryConfig_ = queryConfig;
+    }
 
     /*
      * @param groupByCol      the col index which is used as group column in VectorBatch
@@ -375,7 +349,7 @@ public:
         std::vector<DataTypes> &aggOutputTypes, std::vector<uint32_t> &aggFuncTypes,
         std::vector<uint32_t> &maskColsVector, std::vector<bool> inputRaws, std::vector<bool> outputPartials,
         const std::vector<int8_t> &hasAggFilters, const OperatorConfig &operatorConfig, AggregationNode::Step step,
-        bool mixedInputExpected = false, bool mixedOutputEnabled = false,
+        const config::QueryConfig &queryConfig = config::QueryConfig{},
         const std::vector<std::string> &aggUdafNames = {})
         : AggregationCommonOperatorFactory(inputRaws, outputPartials, maskColsVector,
         operatorConfig.GetOverflowConfig()->IsOverflowAsNull(), operatorConfig.IsStatisticalAggregate()),
@@ -388,10 +362,10 @@ public:
           aggUdafNamesVector(aggUdafNames),
           hasAggFilters(hasAggFilters),
           operatorConfig(operatorConfig),
-          step(step),
-          mixedInputExpected(mixedInputExpected),
-          mixedOutputEnabled(mixedOutputEnabled)
-    {}
+          step(step)
+    {
+        this->queryConfig_ = queryConfig;
+    }
 
     ~HashAggregationOperatorFactory() override = default;
 
@@ -400,11 +374,6 @@ public:
     OmniStatus Init() override;
 
     OmniStatus Close() override;
-
-    void SetNormalizedKeyEnabledForFactory(bool enabled)
-    {
-        normalizedKeyEnabled = enabled;
-    }
 
 private:
     std::vector<uint32_t> groupByColsVector;
@@ -422,9 +391,10 @@ private:
     std::vector<int8_t> hasAggFilters;
     OperatorConfig operatorConfig;
     AggregationNode::Step step;
-    bool normalizedKeyEnabled = false;
     bool mixedInputExpected = false;
     bool mixedOutputEnabled = false;
+    bool normalizedKeyEnabled = false;
+    bool sveHashAggEnabled = true;
     void ChooseGroupByType();
 };
 } // end of namespace omniruntime::op

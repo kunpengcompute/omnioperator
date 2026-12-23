@@ -129,7 +129,7 @@ void CastFunction::CastToBoolean(BaseVector* input, BaseVector*& result, Executi
             }
             case OMNI_DECIMAL128:
             {
-                Decimal128 temp(static_cast<ConstVector<std::string_view> *>(input)->GetConstValue());
+                Decimal128 temp = static_cast<ConstVector<Decimal128> *>(input)->GetConstValue();
                 boolValue = !temp.IsZero();
                 break;
             }
@@ -233,7 +233,7 @@ void CastFunction::CastToByte(BaseVector* input, BaseVector*& result, ExecutionC
             }
             case OMNI_DECIMAL128:
             {
-                Decimal128 temp(static_cast<ConstVector<std::string_view> *>(input)->GetConstValue());
+                Decimal128 temp = static_cast<ConstVector<Decimal128> *>(input)->GetConstValue();
                 auto scale = static_cast<DecimalDataType *>(fromType_.get())->GetScale();
                 try {
                     byteValue = static_cast<int8_t>(Decimal128Wrapper(temp).ReScale(-scale, RoundingMode::ROUND_FLOOR).ToInt128());
@@ -357,7 +357,7 @@ void CastFunction::CastToShort(BaseVector* input, BaseVector*& result, Execution
             }
             case OMNI_DECIMAL128:
             {
-                Decimal128 temp(static_cast<ConstVector<std::string_view> *>(input)->GetConstValue());
+                Decimal128 temp = static_cast<ConstVector<Decimal128> *>(input)->GetConstValue();
                 auto scale = static_cast<DecimalDataType *>(fromType_.get())->GetScale();
                 try {
                     shortValue = static_cast<int16_t>(Decimal128Wrapper(temp).ReScale(-scale, RoundingMode::ROUND_FLOOR).ToInt128());
@@ -481,7 +481,7 @@ void CastFunction::CastToInt(BaseVector* input, BaseVector*& result, ExecutionCo
             }
             case OMNI_DECIMAL128:
             {
-                Decimal128 temp(static_cast<ConstVector<std::string_view> *>(input)->GetConstValue());
+                Decimal128 temp = static_cast<ConstVector<Decimal128> *>(input)->GetConstValue();
                 auto scale = static_cast<DecimalDataType *>(fromType_.get())->GetScale();
                 try {
                     intValue = static_cast<int32_t>(Decimal128Wrapper(temp).ReScale(-scale, RoundingMode::ROUND_FLOOR).ToInt128());
@@ -605,7 +605,7 @@ void CastFunction::CastToLong(BaseVector* input, BaseVector*& result, ExecutionC
             }
             case OMNI_DECIMAL128:
             {
-                Decimal128 temp(static_cast<ConstVector<std::string_view> *>(input)->GetConstValue());
+                Decimal128 temp = static_cast<ConstVector<Decimal128> *>(input)->GetConstValue();
                 auto scale = static_cast<DecimalDataType *>(fromType_.get())->GetScale();
                 try {
                     longValue = static_cast<int64_t>(Decimal128Wrapper(temp).ReScale(-scale, RoundingMode::ROUND_FLOOR).ToInt128());
@@ -735,7 +735,7 @@ void CastFunction::CastToFloat(BaseVector* input, BaseVector*& result, Execution
             case OMNI_DECIMAL128:
             {
                 double doubleValue;
-                Decimal128 temp(static_cast<ConstVector<std::string_view> *>(input)->GetConstValue());
+                Decimal128 temp = static_cast<ConstVector<Decimal128> *>(input)->GetConstValue();
                 auto scale = static_cast<DecimalDataType *>(fromType_.get())->GetScale();
                 Decimal128Wrapper input(temp);
                 ConvertStringToDouble(doubleValue, input.SetScale(scale).ToString());
@@ -856,7 +856,7 @@ void CastFunction::CastToDouble(BaseVector* input, BaseVector*& result, Executio
             }
             case OMNI_DECIMAL128:
             {
-                Decimal128 temp(static_cast<ConstVector<std::string_view> *>(input)->GetConstValue());
+                Decimal128 temp = static_cast<ConstVector<Decimal128> *>(input)->GetConstValue();
                 auto scale = static_cast<DecimalDataType *>(fromType_.get())->GetScale();
                 Decimal128Wrapper input(temp);
                 ConvertStringToDouble(doubleValue, input.SetScale(scale).ToString());
@@ -980,12 +980,17 @@ void CastFunction::CastNumericToString(BaseVector* input, BaseVector*& result, E
     result = VectorHelper::CreateFlatVector(toType_->GetId(), size);
     if (input->GetEncoding() == OMNI_ENCODING_CONST) {
         auto *constVec = static_cast<ConstVector<T> *>(input);
-        const auto castResult = type::util::Converter<OMNI_VARCHAR>::tryCast(constVec->GetConstValue());
-        if (castResult.hasError()) {
-            result->SetNulls(0, true, size);
-            return;
+        std::string strValue;
+        if constexpr (std::is_same_v<T, float>) {
+            strValue = codegen::function::DoubleToString::FloatToStringConverter(constVec->GetConstValue());
+        } else {
+            const auto castResult = type::util::Converter<OMNI_VARCHAR>::tryCast(constVec->GetConstValue());
+            if (castResult.hasError()) {
+                result->SetNulls(0, true, size);
+                return;
+            }
+            strValue = castResult.value();
         }
-        std::string strValue = castResult.value();
         std::string_view strView(strValue);
         for (int32_t row = 0; row < size; ++row) {
             dynamic_cast<Vector<LargeStringContainer<std::string_view>> *>(result)->SetValue(row,strView);
@@ -1000,6 +1005,8 @@ void CastFunction::CastNumericToString(BaseVector* input, BaseVector*& result, E
             std::string strValue;
             if constexpr (std::is_same_v<T, double>) {
                 strValue = codegen::function::DoubleToString::DoubleToStringConverter(value);
+            } else if constexpr (std::is_same_v<T, float>) {
+                strValue = codegen::function::DoubleToString::FloatToStringConverter(value);
             } else {
                 const auto castResult = type::util::Converter<OMNI_VARCHAR>::tryCast(value);
                 if (castResult.hasError()) {
@@ -1062,6 +1069,10 @@ void CastFunction::CastTimestampToString(BaseVector* input, BaseVector*& result,
     };
 
     if (input->GetEncoding() == OMNI_ENCODING_CONST) {
+        if (input->IsNull(0)) {
+            result->SetNulls(0, true, size);
+            return;
+        }
         Timestamp inputValue = Timestamp::fromMicros(static_cast<ConstVector<int64_t> *>(input)->GetConstValue());
         auto strView = formatTimestamp(inputValue);
         for (int32_t row = 0; row < size; ++row) {
@@ -1109,7 +1120,7 @@ void CastFunction::CastDecimal128ToString(BaseVector* input, BaseVector*& result
     auto size = context->GetResultRowSize();
     result = VectorHelper::CreateFlatVector(OMNI_VARCHAR, size);
     if (input->GetEncoding() == OMNI_ENCODING_CONST) {
-        Decimal128 value(static_cast<ConstVector<std::string_view> *>(input)->GetConstValue());
+        Decimal128 value = static_cast<ConstVector<Decimal128> *>(input)->GetConstValue();
         std::string str = Decimal128Wrapper(value).SetScale(dataType->GetScale()).ToString();
         auto strView(str);
         for (int32_t row = 0; row < size; ++row) {
@@ -1357,7 +1368,7 @@ void CastFunction::CastToDecimal64(BaseVector* input, BaseVector*& result, Execu
             }
             case OMNI_DECIMAL128:
             {
-                Decimal128 temp(static_cast<ConstVector<std::string_view> *>(input)->GetConstValue());
+                Decimal128 temp = static_cast<ConstVector<Decimal128> *>(input)->GetConstValue();
                 auto fromPrecision = static_cast<DecimalDataType *>(fromType_.get())->GetPrecision();
                 auto fromScale = static_cast<DecimalDataType *>(fromType_.get())->GetScale();
                 const auto status = DecimalOperations::rescaleWithRoundUp<int128_t, int64_t>(temp.ToInt128(), fromPrecision, fromScale, toPrecision, toScale, decimal64Value);
@@ -1623,7 +1634,7 @@ void CastFunction::CastToDecimal128(BaseVector* input, BaseVector*& result, Exec
             }
             case OMNI_DECIMAL128:
             {
-                Decimal128 temp(static_cast<ConstVector<std::string_view> *>(input)->GetConstValue());
+                Decimal128 temp = static_cast<ConstVector<Decimal128> *>(input)->GetConstValue();
                 auto fromPrecision = static_cast<DecimalDataType *>(fromType_.get())->GetPrecision();
                 auto fromScale = static_cast<DecimalDataType *>(fromType_.get())->GetScale();
                 const auto status = DecimalOperations::rescaleWithRoundUp<int128_t, int128_t>(temp.ToInt128(), fromPrecision, fromScale, toPrecision, toScale, decimal128Value);

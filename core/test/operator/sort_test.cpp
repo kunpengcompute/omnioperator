@@ -2,6 +2,8 @@
  * @Copyright: Copyright (c) Huawei Technologies Co., Ltd. 2021-2024. All rights reserved.
  * @Description: sort operator test implementations
  */
+#include <cmath>
+#include <limits>
 #include <thread>
 #include <ctime>
 #include <vector>
@@ -3841,6 +3843,83 @@ TEST(NativeOmniSortTest, TestSortStructNestedArrayAsc)
     DeleteSortOperatorFactory(operatorFactory);
 }
 
+TEST(NativeOmniSortTest, StructSpillAcrossReusedBuffersAndMergeBatches)
+{
+    using namespace omniruntime::type;
+    auto rowType = std::make_shared<RowType>(
+        std::vector<DataTypePtr>{VarcharType(), std::make_shared<omniruntime::type::ArrayType>(IntType())},
+        std::vector<std::string>{"text", "array"});
+    DataTypes types(std::vector<DataTypePtr>{IntType(), rowType});
+    int32_t outputCols[] = {0, 1}, sortCols[] = {0, 1}, ascending[] = {1, 1}, nullFirst[] = {1, 1};
+    // Each input produces two spill batches, including reuse of the writer's Struct output column.
+    const int rowsPerInput = OperatorUtil::GetMaxRowCount(types.Get(), outputCols, 2) + 3;
+    SparkSpillConfig spillConfig(GenerateSpillPath(), 64L << 20, 1);
+    // Two sort keys also keep this test on the ordinary PagesIndex path when radix sort is enabled.
+    auto *factory = SortOperatorFactory::CreateSortOperatorFactory(types, outputCols, 2, sortCols,
+        ascending, nullFirst, 2, OperatorConfig(spillConfig));
+    auto *op = static_cast<SortOperator *>(CreateTestOperator(factory));
+    for (int batch = 0; batch < 2; ++batch) {
+        auto *input = new VectorBatch(rowsPerInput);
+        auto *keys = new Vector<int32_t>(rowsPerInput);
+        auto *payload = static_cast<RowVector *>(VectorHelper::CreateComplexVector(rowType.get(), rowsPerInput));
+        auto *text = static_cast<VarcharVector *>(payload->ChildAt(0).get());
+        auto *array = static_cast<ArrayVector *>(payload->ChildAt(1).get());
+        auto *elements = static_cast<Vector<int32_t> *>(array->GetElementVector().get());
+        elements->Expand(rowsPerInput * 2);
+        int element = 0;
+        for (int row = 0; row < rowsPerInput; ++row) {
+            int key = (rowsPerInput - 1 - row) * 2 + batch;
+            keys->SetValue(row, key);
+            if (key % 11 == 0) {
+                payload->SetNull(row);
+                continue;
+            }
+            text->SetValue(row, std::to_string(key));
+            if (key % 7 == 0) {
+                array->SetNull(row);
+            } else {
+                array->SetSize(row, key % 3);
+                for (int i = 0; i < key % 3; ++i) {
+                    elements->SetValue(element++, key + i);
+                }
+            }
+        }
+        input->Append(keys);
+        input->Append(payload);
+        op->AddInput(input);
+    }
+    op->noMoreInput();
+    int expected = 0;
+    while (expected < rowsPerInput * 2) {
+        VectorBatch *output = nullptr;
+        op->GetOutput(&output);
+        ASSERT_NE(output, nullptr);
+        ASSERT_GT(output->GetRowCount(), 0);
+        auto *keys = static_cast<Vector<int32_t> *>(output->Get(0));
+        auto *payload = static_cast<RowVector *>(output->Get(1));
+        auto *array = static_cast<ArrayVector *>(payload->ChildAt(1).get());
+        for (int row = 0; row < output->GetRowCount(); ++row, ++expected) {
+            ASSERT_EQ(keys->GetValue(row), expected);
+            EXPECT_EQ(payload->IsNull(row), expected % 11 == 0);
+            const bool arrayNull = expected % 11 == 0 || expected % 7 == 0;
+            EXPECT_EQ(array->IsNull(row), arrayNull);
+            EXPECT_EQ(array->GetSize(row), arrayNull ? 0 : expected % 3);
+            if (expected % 11 != 0) {
+                EXPECT_EQ(static_cast<VarcharVector *>(payload->ChildAt(0).get())->GetValue(row),
+                    std::to_string(expected));
+            }
+            for (int i = 0; i < array->GetSize(row); ++i) {
+                EXPECT_EQ(static_cast<Vector<int32_t> *>(array->GetElementVector().get())->GetValue(
+                    array->GetOffset(row) + i), expected + i);
+            }
+        }
+        VectorHelper::FreeVecBatch(output);
+    }
+    EXPECT_GT(op->GetSpilledBytes(), 0);
+    omniruntime::op::Operator::DeleteOperator(op);
+    DeleteSortOperatorFactory(factory);
+}
+
 // Sort with ConstVector as non-sort data column
 TEST(NativeOmniSortTest, TestSortWithConstVectorDataColumn)
 {
@@ -3966,6 +4045,159 @@ TEST(NativeOmniSortTest, TestSortWithConstVectorVarchar)
     VectorHelper::FreeVecBatch(expectVecBatch);
     omniruntime::op::Operator::DeleteOperator(sortOperator);
     DeleteSortOperatorFactory(operatorFactory);
+}
+
+TEST(NativeOmniSortTest, TestSortDistinguishesNullConstVarcharFromEmptyString)
+{
+    constexpr int32_t dataSize = 2;
+    DataTypes sourceTypes(std::vector<DataTypePtr>({ VarcharType(10), LongType() }));
+    int32_t outputCols[] = {0, 1};
+    int32_t sortCols[] = {0, 1};
+    int32_t ascendings[] = {true, true};
+    int32_t nullFirsts[] = {false, true};
+    auto operatorFactory =
+        SortOperatorFactory::CreateSortOperatorFactory(sourceTypes, outputCols, 2, sortCols, ascendings, nullFirsts, 2);
+    auto sortOperator = CreateTestOperator(operatorFactory);
+
+    for (bool isNull : {true, false}) {
+        auto *key = new ConstVector<std::string_view>(std::string_view(), OMNI_VARCHAR, dataSize);
+        if (isNull) {
+            key->SetNulls(0, true, dataSize);
+        }
+        auto *id = new Vector<int64_t>(dataSize);
+        id->SetValue(0, isNull ? 2 : 4);
+        id->SetValue(1, isNull ? 1 : 3);
+        auto *batch = new VectorBatch(dataSize);
+        batch->Append(key);
+        batch->Append(id);
+        sortOperator->AddInput(batch);
+    }
+    sortOperator->noMoreInput();
+    VectorBatch *output = nullptr;
+    sortOperator->GetOutput(&output);
+
+    std::string expectedKeys[] = {"", "", "", ""};
+    int64_t expectedIds[] = {3, 4, 1, 2};
+    auto *expected = CreateVectorBatch(sourceTypes, 2 * dataSize, expectedKeys, expectedIds);
+    auto *expectedKey = static_cast<VarcharVector *>(expected->Get(0));
+    expectedKey->SetNull(2);
+    expectedKey->SetNull(3);
+    EXPECT_TRUE(VecBatchMatch(output, expected));
+
+    VectorHelper::FreeVecBatch(output);
+    VectorHelper::FreeVecBatch(expected);
+    omniruntime::op::Operator::DeleteOperator(sortOperator);
+    DeleteSortOperatorFactory(operatorFactory);
+}
+
+// Spark ordering for double: NaN is greater than any other value, including +Infinity
+static bool SparkDoubleLess(double left, double right)
+{
+    if (std::isnan(left)) {
+        return false;
+    }
+    return std::isnan(right) || left < right;
+}
+
+// More than QUICK_SORT_SMALL_LEN rows with NaN at the median sample positions, so the quick sort
+// would pick NaN as pivot.
+static void RunDoubleSortWithNaNTest(bool ascending, bool nullFirst, bool singleColumn)
+{
+    constexpr int32_t dataSize = 40;
+    const double inf = std::numeric_limits<double>::infinity();
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    std::vector<double> doubles(dataSize);
+    for (int32_t i = 0; i < dataSize; ++i) {
+        doubles[i] = static_cast<double>((i * 7) % 13) - 6.0;
+    }
+    for (int32_t idx : {5, 19, 20, 21, 30}) {
+        doubles[idx] = nan;
+    }
+    doubles[10] = inf;
+    doubles[25] = inf;
+    doubles[15] = -inf;
+    doubles[35] = std::numeric_limits<double>::max();
+    doubles[36] = -std::numeric_limits<double>::max();
+    const std::vector<int32_t> nullRows = {3, 33};
+
+    std::vector<int32_t> keys(dataSize, 0);
+    DataTypes sourceTypes(singleColumn ? std::vector<DataTypePtr>({ DoubleType() }) :
+                                         std::vector<DataTypePtr>({ IntType(), DoubleType() }));
+    VectorBatch *vecBatch = singleColumn ? CreateVectorBatch(sourceTypes, dataSize, doubles.data()) :
+                                           CreateVectorBatch(sourceTypes, dataSize, keys.data(), doubles.data());
+    const int32_t doubleCol = singleColumn ? 0 : 1;
+    for (int32_t row : nullRows) {
+        vecBatch->Get(doubleCol)->SetNull(row);
+    }
+
+    std::vector<double> expected;
+    for (int32_t i = 0; i < dataSize; ++i) {
+        if (std::find(nullRows.begin(), nullRows.end(), i) == nullRows.end()) {
+            expected.push_back(doubles[i]);
+        }
+    }
+    if (ascending) {
+        std::stable_sort(expected.begin(), expected.end(), SparkDoubleLess);
+    } else {
+        std::stable_sort(expected.begin(), expected.end(), [](double l, double r) { return SparkDoubleLess(r, l); });
+    }
+
+    const int32_t colCount = singleColumn ? 1 : 2;
+    int32_t outputCols[] = {0, 1};
+    int32_t sortCols[] = {0, 1};
+    int32_t ascendings[] = {ascending, ascending};
+    int32_t nullFirsts[] = {nullFirst, nullFirst};
+    auto operatorFactory = SortOperatorFactory::CreateSortOperatorFactory(sourceTypes, outputCols, colCount, sortCols,
+        ascendings, nullFirsts, colCount);
+    auto sortOperator = CreateTestOperator(operatorFactory);
+    sortOperator->AddInput(vecBatch);
+    sortOperator->noMoreInput();
+    VectorBatch *outputVecBatch = nullptr;
+    sortOperator->GetOutput(&outputVecBatch);
+
+    ASSERT_NE(outputVecBatch, nullptr);
+    ASSERT_EQ(outputVecBatch->GetRowCount(), dataSize);
+    auto *result = static_cast<DoubleVector *>(outputVecBatch->Get(doubleCol));
+    const int32_t nullCount = static_cast<int32_t>(nullRows.size());
+    const int32_t nonNullStart = nullFirst ? nullCount : 0;
+    const int32_t nullStart = nullFirst ? 0 : dataSize - nullCount;
+    for (int32_t i = 0; i < nullCount; ++i) {
+        EXPECT_TRUE(result->IsNull(nullStart + i)) << "row " << nullStart + i;
+    }
+    for (int32_t i = 0; i < static_cast<int32_t>(expected.size()); ++i) {
+        int32_t row = nonNullStart + i;
+        ASSERT_FALSE(result->IsNull(row)) << "row " << row;
+        double actual = result->GetValue(row);
+        if (std::isnan(expected[i])) {
+            EXPECT_TRUE(std::isnan(actual)) << "row " << row << " actual " << actual;
+        } else {
+            EXPECT_EQ(actual, expected[i]) << "row " << row;
+        }
+    }
+
+    VectorHelper::FreeVecBatch(outputVecBatch);
+    omniruntime::op::Operator::DeleteOperator(sortOperator);
+    DeleteSortOperatorFactory(operatorFactory);
+}
+
+TEST(NativeOmniSortTest, TestSortDoubleWithNaNAscNullFirst)
+{
+    RunDoubleSortWithNaNTest(true, true, false);
+}
+
+TEST(NativeOmniSortTest, TestSortDoubleWithNaNDescNullLast)
+{
+    RunDoubleSortWithNaNTest(false, false, false);
+}
+
+TEST(NativeOmniSortTest, TestSortDoubleWithNaNSingleColumnAsc)
+{
+    RunDoubleSortWithNaNTest(true, true, true);
+}
+
+TEST(NativeOmniSortTest, TestSortDoubleWithNaNSingleColumnDesc)
+{
+    RunDoubleSortWithNaNTest(false, false, true);
 }
 
 } // namespace SortTest

@@ -7,6 +7,7 @@
 
 #include "Year.h"
 #include "vector/vector.h"
+#include "vector/decoded_vector.h"
 #include "../VectorFunction.h"
 #include "vectorization/SelectivityVector.h"
 #include "type/date32.h"
@@ -66,18 +67,20 @@ public:
 
         auto *resultNulls = reinterpret_cast<uint64_t *>(unsafe::UnsafeBaseVector::GetNulls(result));
         const auto *inputNulls = reinterpret_cast<uint64_t *>(unsafe::UnsafeBaseVector::GetNulls(inputArg));
-        auto nullsSize = BitUtil::Nbytes(size);
-        memcpy(resultNulls, inputNulls, nullsSize);
+
+        const bool inputIsFlat = (inputArg->GetEncoding() == OMNI_FLAT);
+        // A constant vector only holds a single slot of null flags, so the null bitmap must not be
+        // copied row by row for it.
+        const bool inputIsConst = (inputArg->GetEncoding() == OMNI_ENCODING_CONST);
 
         SelectivityVector rows(size);
-        rows.setFromBitsNegate(inputNulls, size);
+        if (!inputIsConst) {
+            memcpy(resultNulls, inputNulls, BitUtil::Nbytes(size));
+            rows.setFromBitsNegate(inputNulls, size);
+        }
 
         if (inputTypeId == OMNI_DATE32 || inputTypeId == OMNI_INT) {
-            auto *inputVector = reinterpret_cast<Vector<int32_t> *>(inputArg);
-            const auto *inputRaw = unsafe::UnsafeVector::GetRawValues(inputVector);
-
-            rows.applyToSelected([&](vector_size_t i) {
-                int32_t daysSinceEpoch = inputRaw[i];
+            auto setYearFromDays = [&](int32_t daysSinceEpoch, vector_size_t i) {
                 int64_t seconds = static_cast<int64_t>(daysSinceEpoch) * kSecondsPerDay;
 
                 std::tm tmValue;
@@ -87,20 +90,50 @@ public:
                 } else {
                     result->SetNull(i);
                 }
-            });
-        } else if (inputTypeId == OMNI_TIMESTAMP || inputTypeId == OMNI_LONG) {
-            auto *inputVector = reinterpret_cast<Vector<int64_t> *>(inputArg);
-            const auto *inputRaw = unsafe::UnsafeVector::GetRawValues(inputVector);
+            };
 
+            if (inputIsFlat) {
+                auto *inputVector = reinterpret_cast<Vector<int32_t> *>(inputArg);
+                const auto *inputRaw = unsafe::UnsafeVector::GetRawValues(inputVector);
+                rows.applyToSelected([&](vector_size_t i) { setYearFromDays(inputRaw[i], i); });
+            } else {
+                // Non-flat encodings (CONST/DICTIONARY) do not lay out their values like Vector<T>,
+                // so the plain reinterpret_cast above would read a bogus values pointer.
+                DecodedVector decoded;
+                decoded.Decode(inputArg, size);
+                for (int32_t i = 0; i < size; ++i) {
+                    if (decoded.IsNull(i)) {
+                        result->SetNull(i);
+                        continue;
+                    }
+                    setYearFromDays(decoded.GetValue<int32_t>(i), i);
+                }
+            }
+        } else if (inputTypeId == OMNI_TIMESTAMP || inputTypeId == OMNI_LONG) {
             const tz::TimeZone *sessionTz = getTimeZoneFromConfig(context->queryConfig());
 
-            rows.applyToSelected([&](vector_size_t i) {
-                int64_t microseconds = inputRaw[i];
+            auto setYearFromMicros = [&](int64_t microseconds, vector_size_t i) {
                 Timestamp ts = Timestamp::fromMicros(microseconds);
                 std::tm tmValue = util::GetDateTime(ts, sessionTz);
                 resultRaw[i] = static_cast<int32_t>(tmValue.tm_year + 1900);
                 result->SetNotNull(i);
-            });
+            };
+
+            if (inputIsFlat) {
+                auto *inputVector = reinterpret_cast<Vector<int64_t> *>(inputArg);
+                const auto *inputRaw = unsafe::UnsafeVector::GetRawValues(inputVector);
+                rows.applyToSelected([&](vector_size_t i) { setYearFromMicros(inputRaw[i], i); });
+            } else {
+                DecodedVector decoded;
+                decoded.Decode(inputArg, size);
+                for (int32_t i = 0; i < size; ++i) {
+                    if (decoded.IsNull(i)) {
+                        result->SetNull(i);
+                        continue;
+                    }
+                    setYearFromMicros(decoded.GetValue<int64_t>(i), i);
+                }
+            }
         }
         delete inputArg;
     }

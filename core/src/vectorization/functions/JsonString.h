@@ -35,6 +35,9 @@ public:
     void Apply(std::stack<BaseVector *> &args, const DataTypePtr &outputType,
         BaseVector *&result, ExecutionContext *context) const override;
 
+    // Popped arguments stay owned by the caller.
+    bool ReleasesInputs() const override { return false; }
+
     // --- Public serialization helpers (shared with JsonObjectFunction) ---
     // Recursively serialize vec[row] (logical type `type`) as JSON text appended to `out`.
     // When `type` is nullptr, falls back to the vector's own type id.

@@ -918,8 +918,8 @@ void DoubleToString::Dtoa(int binExp, long fractBits, int nSignificantBits, bool
                 low = false;
             }
             while (!low && !high) {
-                b = 10 * (b % s);
                 q = b / s;
+                b = 10 * (b % s);
                 bool overflow = __builtin_mul_overflow(m, 10, &m);
                 if (!overflow) {
                     low = (b < m);

@@ -54,7 +54,7 @@ public:
         WindowFunctionOptions *windowFunctionOptionsField = nullptr);
 
     static WindowWithExprOperatorFactory *CreateWindowWithExprOperatorFactory(std::shared_ptr<const WindowNode> planNode,
-        const config::QueryConfig &queryConfig);
+        const config::QueryConfig &queryConfig, int32_t rowNumberLimit = 0);
 
     Operator *CreateOperator() override;
 
@@ -63,6 +63,7 @@ private:
     std::vector<int32_t> argumentChannels;
     std::vector<std::unique_ptr<Projection>> projections;
     WindowOperatorFactory *operatorFactory;
+    int32_t rowNumberLimit_ = 0;
 };
 
 class WindowWithExprOperator : public Operator {

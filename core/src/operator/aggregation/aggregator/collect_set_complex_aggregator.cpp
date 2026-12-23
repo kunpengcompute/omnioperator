@@ -133,7 +133,9 @@ static void AddComplexSliceToSet(ComplexSetType *set, BaseVector *slice, type::D
 static void MergeArrayRowIntoSet(ComplexSetType *set, BaseVector *rowSlice, type::DataTypeId colTypeId,
     type::DataType *colDataType)
 {
-    if (rowSlice == nullptr || IsComplexSliceNull(rowSlice, colTypeId)) {
+    // rowSlice is a list of aggregate values, not one nullable value. Each
+    // element's NULL bit is handled separately below.
+    if (rowSlice == nullptr) {
         return;
     }
     int32_t n = 0;
@@ -154,8 +156,10 @@ static void MergeArrayRowIntoSet(ComplexSetType *set, BaseVector *rowSlice, type
             auto *arr = static_cast<ArrayVector *>(rowSlice);
             n = static_cast<int32_t>(arr->GetSize());
             for (int32_t j = 0; j < n; j++) {
+                if (arr->IsNull(j)) continue;
                 BaseVector *elem = arr->GetValue(j);
                 AddComplexSliceToSet(set, elem, colTypeId, colDataType);
+                delete elem;
             }
             break;
         }
@@ -279,7 +283,7 @@ void CollectSetComplexAggregator::ExtractValues(const AggregateState *state, std
         type::DataTypePtr outputType = GetOutputTypes().GetType(0);
         type::DataType *elemType = GetLeafElementTypeFromOutput(outputType);
         if (elemType == nullptr) {
-            v->SetNull(rowIndex);
+            VectorHelper::SetNull(v, rowIndex);
             return;
         }
         BaseVector *elemVec = VectorHelper::CreateComplexVector(elemType, 0);
@@ -298,7 +302,7 @@ void CollectSetComplexAggregator::ExtractValues(const AggregateState *state, std
     type::DataTypePtr outputType = GetOutputTypes().GetType(0);
     type::DataType *elemType = GetLeafElementTypeFromOutput(outputType);
     if (elemType == nullptr) {
-        v->SetNull(rowIndex);
+        VectorHelper::SetNull(v, rowIndex);
         return;
     }
     int32_t totalElem = 0;

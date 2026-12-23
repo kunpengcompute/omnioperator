@@ -11,9 +11,11 @@ namespace omniruntime::vectorization {
 using namespace omniruntime::vec;
 
 namespace {
-class IsNullFunction : public VectorFunction {
+class IsNullFunction : public ReadOnlyVectorFunction {
 public:
-    void Apply(std::stack<BaseVector *> &args, const DataTypePtr &outputType, BaseVector *&result,
+    IsNullFunction() : ReadOnlyVectorFunction(1, true) {}
+
+    void ApplyBorrowed(std::stack<BaseVector *> &args, const DataTypePtr &outputType, BaseVector *&result,
         op::ExecutionContext *context) const override
     {
         auto *arg = args.top();
@@ -27,9 +29,6 @@ public:
         SelectivityVector rows(size);
         rows.setFromBits(nullBits, size);
         rows.applyToSelected([&](vector_size_t i) { raw[i] = true; });
-        if (arg != nullptr && !arg->GetIsField()) {
-            delete arg;
-        }
     }
 };
 }

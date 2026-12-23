@@ -13,6 +13,7 @@
 #include "vector/vector_helper.h"
 #include "util/operator_util.h"
 #include "operator/memory_builder.h"
+#include "operator/row_address.h"
 
 namespace omniruntime {
 namespace op {
@@ -66,6 +67,15 @@ public:
     void GetOutput(int32_t *outputCols, int32_t outputColsCount, omniruntime::vec::VectorBatch *outputVecBatch,
         const int32_t *sourceTypes, int32_t offset, int32_t length, int32_t outputIndex = 0) const;
 
+    // Explicit opt-in for independently allocated, sequentially built output vectors.
+    void GetOutputWithStructCopy(int32_t *outputCols, int32_t outputColsCount,
+        omniruntime::vec::VectorBatch *outputVecBatch, const int32_t *sourceTypes,
+        int32_t offset, int32_t length, int32_t outputIndex = 0) const;
+
+    void GatherOutputWithStructCopy(int32_t *outputCols, int32_t outputColsCount,
+        omniruntime::vec::VectorBatch *outputVecBatch, const int32_t *sourceTypes,
+        uint64_t *addresses, int32_t length) const;
+
     void GetOutputInplaceSort(int32_t *outputCols, int32_t outputColsCount,
         omniruntime::vec::VectorBatch *outputVecBatch, const int32_t *sourceTypes, int32_t offset,
         int32_t length) const;
@@ -114,6 +124,10 @@ public:
     }
 
 private:
+    void GetOutputImpl(int32_t *outputCols, int32_t outputColsCount,
+        omniruntime::vec::VectorBatch *outputVecBatch, const int32_t *sourceTypes,
+        uint64_t *addresses, int32_t length, int32_t outputIndex, bool structCopyOutput) const;
+
     void ColumnarSort(const int32_t *sortCols, const int32_t *sortAscendings, const int32_t *sortNullFirsts,
         int32_t sortColCount, int64_t *values, std::vector<uint32_t> &varcharLength, int32_t from, int32_t to,
         int32_t currentCol);
@@ -215,25 +229,8 @@ private:
     omniruntime::vec::BaseVector *inplaceSortColumn = nullptr;
 };
 
-constexpr uint32_t SHIFT_SIZE_32 = 32;
-
-static ALWAYS_INLINE uint64_t EncodeSyntheticAddress(uint32_t sliceIndex, uint32_t sliceOffset)
-{
-    return (static_cast<uint64_t>(sliceIndex) << SHIFT_SIZE_32) | sliceOffset;
-}
-
-static ALWAYS_INLINE uint32_t DecodeSliceIndex(uint64_t sliceAddress)
-{
-    return static_cast<uint32_t>(sliceAddress >> SHIFT_SIZE_32);
-}
-
-static ALWAYS_INLINE uint32_t DecodePosition(uint64_t sliceAddress)
-{
-    return static_cast<uint32_t>(sliceAddress);
-}
-
 template <bool columnsNullFlag, int32_t sortAscendings>
-static int32_t ALWAYS_INLINE Compare(const int32_t sortNullFirsts, const uint64_t *valueAddresses,
+ALWAYS_INLINE int32_t Compare(const int32_t sortNullFirsts, const uint64_t *valueAddresses,
     omniruntime::vec::BaseVector **columns, int32_t leftPosition, int32_t rightPosition,
     omniruntime::op::OperatorUtil::CompareFunc compareFunc)
 {

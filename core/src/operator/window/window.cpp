@@ -4,7 +4,11 @@
  */
 
 #include "window.h"
+#include <numeric>
+#include <cmath>
 #include "lead_lag_function.h"
+#include "vector/map_vector.h"
+#include "util/debug.h"
 
 using namespace std;
 using namespace omniruntime::vec;
@@ -19,7 +23,7 @@ WindowOperatorFactory::WindowOperatorFactory(const DataTypes &sourceTypes, int32
     const DataTypes &allTypes, int32_t *argumentChannels, int32_t argumentChannelsCount, int32_t *windowFrameTypesField,
     int32_t *windowFrameStartTypesField, int32_t *windowFrameStartChannelsField, int32_t *windowFrameEndTypesField,
     int32_t *windowFrameEndChannelsField, const OperatorConfig &operatorConfig,
-    WindowFunctionOptions *windowFunctionOptionsField)
+    WindowFunctionOptions *windowFunctionOptionsField, const config::QueryConfig &queryConfig)
     : sourceTypes(sourceTypes),
       outputColsCount(outputColsCount),
       windowFunctionCount(windowFunctionCount),
@@ -32,6 +36,7 @@ WindowOperatorFactory::WindowOperatorFactory(const DataTypes &sourceTypes, int32
       argumentChannelsCount(argumentChannelsCount),
       operatorConfig(operatorConfig)
 {
+    this->queryConfig_ = queryConfig;
     this->outputCols.insert(this->outputCols.begin(), outputCols, outputCols + outputColsCount);
     this->windowFunctionTypes.insert(this->windowFunctionTypes.begin(), windowFunctionTypes,
         windowFunctionTypes + windowFunctionCount);
@@ -101,14 +106,16 @@ WindowOperatorFactory *WindowOperatorFactory::CreateWindowOperatorFactory(const 
     int32_t expectedPositionsField, const DataTypes &allTypesField, int32_t *argumentChannelsField,
     int32_t argumentChannelsCountField, int32_t *windowFrameTypesField, int32_t *windowFrameStartTypesField,
     int32_t *windowFrameStartChannelsField, int32_t *windowFrameEndTypesField, int32_t *windowFrameEndChannelsField,
-    const OperatorConfig &operatorConfig, WindowFunctionOptions *windowFunctionOptionsField)
+    const OperatorConfig &operatorConfig, WindowFunctionOptions *windowFunctionOptionsField,
+    const config::QueryConfig &queryConfig)
 {
     auto operatorFactory = new WindowOperatorFactory(sourceTypesField, outputColsField, outputColsCountField,
         windowFunctionTypesField, windowFunctionCountField, partitionColsField, partitionCountField,
         preGroupedColsField, preGroupedCountField, sortColsField, sortAscendingsField, sortNullFirstsField,
         sortColCountField, preSortedChannelPrefixField, expectedPositionsField, allTypesField, argumentChannelsField,
         argumentChannelsCountField, windowFrameTypesField, windowFrameStartTypesField, windowFrameStartChannelsField,
-        windowFrameEndTypesField, windowFrameEndChannelsField, operatorConfig, windowFunctionOptionsField);
+        windowFrameEndTypesField, windowFrameEndChannelsField, operatorConfig, windowFunctionOptionsField,
+        queryConfig);
     operatorFactory->Init();
     return operatorFactory;
 }
@@ -119,7 +126,7 @@ Operator *WindowOperatorFactory::CreateOperator()
         windowFunctionCount, partitionCols, partitionCount, preGroupedCols, preGroupedCount, sortCols, sortAscendings,
         sortNullFirsts, sortColCount, preSortedChannelPrefix, expectedPositions, allTypes, argumentChannels,
         argumentChannelsCount, windowFrameTypes, windowFrameStartTypes, windowFrameStartChannels, windowFrameEndTypes,
-        windowFrameEndChannels, windowFunctionOptions, operatorConfig);
+        windowFrameEndChannels, windowFunctionOptions, operatorConfig, queryConfig_);
     windowOperator->Init();
     return windowOperator;
 }
@@ -133,7 +140,8 @@ WindowOperator::WindowOperator(const type::DataTypes &sourceTypes, std::vector<i
     int32_t argumentChannelsCount, const std::vector<int32_t> &windowFrameTypes,
     const std::vector<int32_t> &windowFrameStartTypes, const std::vector<int32_t> &windowFrameStartChannels,
     const std::vector<int32_t> &windowFrameEndTypes, const std::vector<int32_t> &windowFrameEndChannels,
-    const std::vector<WindowFunctionOptions> &windowFunctionOptions, const OperatorConfig &operatorConfig)
+    const std::vector<WindowFunctionOptions> &windowFunctionOptions, const OperatorConfig &operatorConfig,
+    const config::QueryConfig &queryConfig)
     : sourceTypes(sourceTypes),
       typesCount(sourceTypes.GetSize()),
       outputCols(outputCols),
@@ -162,6 +170,7 @@ WindowOperator::WindowOperator(const type::DataTypes &sourceTypes, std::vector<i
       windowFunctionOptions(windowFunctionOptions),
       operatorConfig(operatorConfig)
 {
+    executionContext->SetConfig(queryConfig);
     for (int32_t i = 0; i < partitionCount; i++) {
         this->sortCols.push_back(partitionCols[i]);
         this->sortAscendings.push_back(true);
@@ -325,7 +334,8 @@ void WindowOperator::PrepareOutput()
     }
 
     // next, get output
-    maxRowCount = OperatorUtil::GetMaxRowCount(allTypes.Get(), finalOutputCols, finalOutputColsCount);
+    maxRowCount = OperatorUtil::GetConfiguredMaxRowCount(
+        allTypes.Get(), finalOutputCols, finalOutputColsCount, &executionContext->queryConfigRef());
 
     outputTypes.reserve(finalOutputColsCount);
     for (int colIdx = 0; colIdx < finalOutputColsCount; ++colIdx) {
@@ -339,7 +349,8 @@ void WindowOperator::PrepareOutput()
         }
         FinishPagesIndex();
     } else {
-        maxRowCountPerVecBatch = OperatorUtil::GetMaxRowCount(sourceTypes.GetSize());
+        maxRowCountPerVecBatch =
+            OperatorUtil::GetConfiguredMaxRowCount(sourceTypes.GetSize(), &executionContext->queryConfigRef());
     }
     inputVecBatchForAgg = make_unique<VectorBatch>(totalRowCount);
     inputVecBatchForAgg->ResizeVectorCount(1);
@@ -381,6 +392,8 @@ int32_t WindowOperator::GetOutput(VectorBatch **outputVecBatch)
 
     if (hasSpill) {
         GetOutputFromDisk(outputVecBatch);
+    } else if (rowNumberLimit_ > 0) {
+        GetLimitedRowNumberOutput(outputVecBatch);
     } else {
         GetOutputFromMemory(outputVecBatch);
     }
@@ -393,6 +406,8 @@ int32_t WindowOperator::GetOutput(VectorBatch **outputVecBatch)
     if (totalRowCount == rowCountOutputted) {
         totalRowCount = 0;
         rowCountOutputted = 0;
+        rowNumberPartitionStart_ = 0;
+        rowNumberPartitionEnd_ = 0;
         hasPrepare = false;
         inputVecBatchForAgg->SetVector(0, nullptr);
         // reset
@@ -439,12 +454,56 @@ void WindowOperator::GetOutputFromMemory(VectorBatch **outputVecBatch)
     rowCountOutputted += rowCount;
 }
 
+void WindowOperator::GetLimitedRowNumberOutput(VectorBatch **outputVecBatch)
+{
+    const auto capacity = std::min(maxRowCount, totalRowCount - rowCountOutputted);
+    retainedAddresses_.clear();
+    retainedAddresses_.reserve(capacity);
+    retainedRowNumbers_.clear();
+    retainedRowNumbers_.reserve(capacity);
+
+    const auto *addresses = pagesIndex->GetValueAddresses();
+    auto position = rowCountOutputted;
+    while (position < totalRowCount && retainedAddresses_.size() < capacity) {
+        if (position == rowNumberPartitionEnd_) {
+            rowNumberPartitionStart_ = position;
+            rowNumberPartitionEnd_ = FindGroupEnd(
+                pagesIndex.get(), unGroupedPartitionHashStrategy.get(), static_cast<int32_t>(position));
+        }
+        // Keep a prefix of the existing sorted order, including its ordering of ties.
+        const auto end = std::min(rowNumberPartitionStart_ + rowNumberLimit_, rowNumberPartitionEnd_);
+        const auto count = std::min(end - position, capacity - retainedAddresses_.size());
+        retainedAddresses_.insert(retainedAddresses_.end(), addresses + position, addresses + position + count);
+        const auto first = retainedRowNumbers_.size();
+        retainedRowNumbers_.resize(first + count);
+        std::iota(retainedRowNumbers_.begin() + first, retainedRowNumbers_.end(),
+            static_cast<int32_t>(position - rowNumberPartitionStart_ + 1));
+        position += count;
+        if (position == end) {
+            position = rowNumberPartitionEnd_;
+        }
+    }
+
+    const auto rowCount = static_cast<int32_t>(retainedAddresses_.size());
+    auto output = std::make_unique<VectorBatch>(rowCount);
+    VectorHelper::AppendVectors(output.get(), DataTypes(outputTypes), rowCount);
+    pagesIndex->GatherOutputWithStructCopy(outputCols.data(), outputColsCount, output.get(), sourceTypes.GetIds(),
+        retainedAddresses_.data(), rowCount);
+    auto *numbers = output->Get(outputColsCount);
+    for (int32_t i = 0; i < rowCount; ++i) {
+        int64_t number = retainedRowNumbers_[i];
+        VectorHelper::SetValue(numbers, i, &number);
+    }
+    rowCountOutputted = position;
+    *outputVecBatch = output.release();
+}
+
 void WindowOperator::ProcessData(VectorBatch *&outputVecBatch, int32_t rowCount)
 {
     // build the output data with original input vecBatch, input data are not changed in window operator
     // we add extra columns of window result to the output vecBatch in window partition
-    pagesIndex->GetOutput(outputCols.data(), outputColsCount, outputVecBatch, sourceTypes.GetIds(), rowCountOutputted,
-        rowCount);
+    pagesIndex->GetOutputWithStructCopy(outputCols.data(), outputColsCount, outputVecBatch, sourceTypes.GetIds(),
+        rowCountOutputted, rowCount);
 
     for (int32_t j = 0; j < rowCount; j++) {
         if (partition == nullptr || !partition->HasNext()) {
@@ -643,7 +702,7 @@ void WindowOperator::ProcessDataFromDisk(VectorBatch *&outputVecBatch, int32_t r
     bool needClear = true;
     if (partition != nullptr && partition->HasNext()) {
         int32_t outputCount = min(partitionRowCount - partitionOutputted, rowCount);
-        pagesIndex->GetOutput(outputCols.data(), outputColsCount, outputVecBatch, sourceTypes.GetIds(),
+        pagesIndex->GetOutputWithStructCopy(outputCols.data(), outputColsCount, outputVecBatch, sourceTypes.GetIds(),
             partitionOutputted, outputCount);
     }
 
@@ -662,7 +721,7 @@ void WindowOperator::ProcessDataFromDisk(VectorBatch *&outputVecBatch, int32_t r
             inputVecBatchForAgg = make_unique<VectorBatch>(partitionRowCount);
             inputVecBatchForAgg->ResizeVectorCount(1);
             int32_t outputCount = min(partitionRowCount, rowCount - i);
-            pagesIndex->GetOutput(outputCols.data(), outputColsCount, outputVecBatch, sourceTypes.GetIds(), 0,
+            pagesIndex->GetOutputWithStructCopy(outputCols.data(), outputColsCount, outputVecBatch, sourceTypes.GetIds(), 0,
                 outputCount, i);
         }
         partition->ProcessNextRow(inputVecBatchForAgg.get(), outputVecBatch, i);
@@ -766,21 +825,11 @@ static ALWAYS_INLINE bool ValueEqualsLastValue(vec::VectorBatch *partitionVecBat
     } else if constexpr (std::is_same_v<T, double>) {
         double lastValue = static_cast<Vector<double> *>(partitionVector)->GetValue(lastIdx);
         double nextValue = static_cast<Vector<double> *>(currentVector)->GetValue(nextIdx);
-
-        if (std::abs(lastValue - nextValue) < __DBL_EPSILON__) {
-            return true;
-        } else {
-            return false;
-        }
+        return lastValue == nextValue || (std::isnan(lastValue) && std::isnan(nextValue));
     } else if constexpr (std::is_same_v<T, float>) {
         float lastValue = static_cast<Vector<float> *>(partitionVector)->GetValue(lastIdx);
         float nextValue = static_cast<Vector<float> *>(currentVector)->GetValue(nextIdx);
-
-        if (std::abs(lastValue - nextValue) < __DBL_EPSILON__) {
-            return true;
-        } else {
-            return false;
-        }
+        return lastValue == nextValue || (std::isnan(lastValue) && std::isnan(nextValue));
     } else {
         T lastValue = static_cast<Vector<T> *>(partitionVector)->GetValue(lastIdx);
         T nextValue = static_cast<Vector<T> *>(currentVector)->GetValue(nextIdx);
@@ -861,6 +910,16 @@ bool WindowOperator::IsSamePartition(VectorBatch *lastBatch, int32_t lastIdx)
 void WindowOperator::PaddingPartitionVecBatch(vec::VectorBatch *partitionVecBatch, int32_t rowIdx)
 {
     auto outputColSize = static_cast<int32_t>(sourceTypes.GetSize());
+    if (rowIdx == 0 && IsDebugEnable()) {
+        std::string colTypes;
+        for (int32_t i = 0; i < outputColSize; i++) {
+            colTypes += std::to_string(static_cast<int>(sourceTypes.GetType(i)->GetId()));
+            if (i + 1 < outputColSize) {
+                colTypes += ",";
+            }
+        }
+        LogDebug("WindowOperator::PaddingPartitionVecBatch begin padding spilled batch: colTypes=%s", colTypes.c_str());
+    }
     for (int32_t i = 0; i < outputColSize; i++) {
         auto partitionVector = partitionVecBatch->Get(i);
         auto typeId = sourceTypes.GetType(i)->GetId();
@@ -875,6 +934,8 @@ void WindowOperator::PaddingPartitionVecBatch(vec::VectorBatch *partitionVecBatc
             case OMNI_LONG:
             case OMNI_DECIMAL64:
             case OMNI_TIMESTAMP:
+            case OMNI_DATE64:
+            case OMNI_TIME64:
                 PaddingPartitionVector<int64_t>(partitionVector, rowIdx, i);
                 break;
             case OMNI_DOUBLE:
@@ -894,14 +955,23 @@ void WindowOperator::PaddingPartitionVecBatch(vec::VectorBatch *partitionVecBatc
                 break;
             case OMNI_VARCHAR:
             case OMNI_CHAR:
+            case OMNI_VARBINARY:
                 PaddingPartitionVector<std::string_view>(partitionVector, rowIdx, i);
                 break;
             case OMNI_ARRAY:
                 PaddingPartitionArrayVector(partitionVector, rowIdx, i);
                 break;
+            case OMNI_MAP:
+                PaddingPartitionMapVector(partitionVector, rowIdx, i);
+                break;
             case OMNI_ROW:
                 PaddingPartitionRowVector(partitionVector, rowIdx, i);
                 break;
+            default:
+                // Fail fast instead of silently leaving pass-through rows unfilled.
+                throw omniruntime::exception::OmniException("OPERATOR_RUNTIME_ERROR",
+                    "WindowOperator::PaddingPartitionVecBatch unsupported pass-through column type: "
+                        + std::to_string(static_cast<int>(typeId)) + ", colIdx=" + std::to_string(i));
         }
     }
 }
@@ -928,6 +998,21 @@ void WindowOperator::PaddingPartitionVector(vec::BaseVector *groupedVector, int3
     }
 }
 
+void WindowOperator::CheckPartitionPaddingOffsets(int64_t startOffset, int64_t endOffset, int32_t rowIdx,
+    int32_t colIdx, const char *vectorKind)
+{
+    if (UNLIKELY(endOffset < startOffset)) {
+        LogError("WindowOperator::PaddingPartitionVecBatch non-monotonic offsets after padding %s: "
+            "rowIdx=%d colIdx=%d startOffset=%lld endOffset=%lld srcRowIdx=%d",
+            vectorKind, rowIdx, colIdx, static_cast<long long>(startOffset), static_cast<long long>(endOffset),
+            currentRowIdx);
+        throw omniruntime::exception::OmniException("OPERATOR_RUNTIME_ERROR",
+            std::string("WindowOperator padding produced non-monotonic offsets for ") + vectorKind
+                + ": rowIdx=" + std::to_string(rowIdx) + ", colIdx=" + std::to_string(colIdx)
+                + ", startOffset=" + std::to_string(startOffset) + ", endOffset=" + std::to_string(endOffset) + ".");
+    }
+}
+
 void WindowOperator::PaddingPartitionArrayVector(vec::BaseVector *groupedVector, int32_t rowIdx, int32_t colIdx)
 {
     auto *srcArray = static_cast<ArrayVector *>(currentBatch->Get(colIdx));
@@ -940,6 +1025,24 @@ void WindowOperator::PaddingPartitionArrayVector(vec::BaseVector *groupedVector,
         dstArray->SetValue(rowIdx, arraySlice);
         delete arraySlice;  // GetValue返回的是新分配的向量，需要手动释放
     }
+    CheckPartitionPaddingOffsets(dstArray->GetOffset(rowIdx), dstArray->GetOffset(rowIdx + 1), rowIdx, colIdx,
+        "ArrayVector");
+}
+
+void WindowOperator::PaddingPartitionMapVector(vec::BaseVector *groupedVector, int32_t rowIdx, int32_t colIdx)
+{
+    auto *srcMap = static_cast<MapVector *>(currentBatch->Get(colIdx));
+    auto *dstMap = static_cast<MapVector *>(groupedVector);
+    if (srcMap->IsNull(currentRowIdx)) {
+        dstMap->SetNull(rowIdx);
+    } else {
+        // 对齐ArrayVector：Slice获取单行MapVector，SetValue内部按offset追加key/value并维护offsets
+        MapVector *mapSlice = srcMap->Slice(currentRowIdx, 1);
+        dstMap->SetValue(rowIdx, mapSlice);
+        delete mapSlice;  // Slice返回新分配的向量，需要手动释放
+    }
+    CheckPartitionPaddingOffsets(dstMap->GetOffset(rowIdx), dstMap->GetOffset(rowIdx + 1), rowIdx, colIdx,
+        "MapVector");
 }
 
 void WindowOperator::PaddingPartitionRowVector(vec::BaseVector *groupedVector, int32_t rowIdx, int32_t colIdx)
@@ -956,7 +1059,8 @@ void WindowOperator::PaddingPartitionRowVector(vec::BaseVector *groupedVector, i
             
             // Copy the value from source to destination
             if (srcField->IsNull(currentRowIdx)) {
-                dstField->SetNull(rowIdx);
+                // BaseVector::SetNull is non-virtual; complex fields need their own overload to keep offsets monotonic.
+                VectorHelper::SetNull(dstField, rowIdx);
             } else {
                 // 对齐Velox：使用Slice获取指定行的数据，然后Append
                 BaseVector* srcSlice = srcField->Slice(currentRowIdx, 1);

@@ -354,7 +354,27 @@ namespace common {
         }
 
         PredicateResult compute(std::vector<BaseVector *> &vecBatch) override {
-            auto vector = vecBatch[index];
+            BaseVector *vector = nullptr;
+            if (index >= 0 && static_cast<size_t>(index) < vecBatch.size()) {
+                vector = vecBatch[index];
+            }
+            if (vector == nullptr) {
+                // Defensive: the column referenced by this leaf is unavailable in
+                // the current batch (index mis-alignment from struct expansion, or
+                // a missing file column). Treat the predicate as always-true so no
+                // row is wrongly filtered out; filtering is delegated to the upper
+                // layer, and we must never dereference an out-of-range pointer.
+                int32_t fallbackSize = bitSize;
+                if (fallbackSize <= 0 && !vecBatch.empty() && vecBatch[0] != nullptr) {
+                    fallbackSize = vecBatch[0]->GetSize();
+                }
+                int32_t byteLen = BitUtil::Nbytes(fallbackSize);
+                memset(bitMark, -1, byteLen);
+                memset(unknownMark, 0, byteLen);
+                clearUnusedTailBits(bitMark, fallbackSize);
+                clearUnusedTailBits(unknownMark, fallbackSize);
+                return {bitMark, unknownMark};
+            }
             auto vectorSize = vector->GetSize();
             int32_t byteLen = BitUtil::Nbytes(vectorSize);
             switch (op) {

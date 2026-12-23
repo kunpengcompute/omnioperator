@@ -4,6 +4,7 @@
  */
 
 #include "row_vector.h"
+#include <algorithm>
 #include "vector_helper.h"
 #include "util/debug.h"
 
@@ -43,6 +44,27 @@ namespace {
         }
     }
 
+    void SetChildNullRange(BaseVector *child, int32_t start, int32_t length)
+    {
+        if (child == nullptr) {
+            return;
+        }
+        const auto type = child->GetTypeId();
+        if (type == type::OMNI_ROW) {
+            static_cast<RowVector *>(child)->SetNullRange(start, length);
+            return;
+        }
+        child->SetNulls(start, true, length);
+        if (type == type::OMNI_ARRAY || type == type::OMNI_MAP) {
+            auto *offsets = type == type::OMNI_ARRAY ? static_cast<ArrayVector *>(child)->GetOffsets()
+                                                    : static_cast<MapVector *>(child)->GetOffsets();
+            std::fill_n(offsets + start + 1, length, offsets[start]);
+        } else if (type == type::OMNI_VARCHAR || type == type::OMNI_CHAR || type == type::OMNI_VARBINARY) {
+            // The string container fills its pending offsets up to this row.
+            static_cast<Vector<LargeStringContainer<std::string_view>> *>(child)->SetNull(start + length - 1);
+        }
+    }
+
 } // namespace
 
     void RowVector::SetNull(int64_t index)
@@ -56,6 +78,17 @@ namespace {
         }
     }
 
+    void RowVector::SetNullRange(int32_t start, int32_t length)
+    {
+        SetNulls(start, true, length);
+        for (const auto &child : children_) {
+            SetChildNullRange(child.get(), start, length);
+        }
+        for (auto *child : rawChildren_) {
+            SetChildNullRange(child, start, length);
+        }
+    }
+
     RowVector *RowVector::Slice(int positionOffset, int length, bool isCopy)
     {
         if (UNLIKELY(positionOffset + length > size)) {
@@ -63,7 +96,7 @@ namespace {
                                 size);
             throw OmniException("OPERATOR_RUNTIME_ERROR", message);
         }
-        auto sliced = new RowVector(length);
+        auto sliced = std::make_unique<RowVector>(length);
         sliced->offset = offset + positionOffset; // update offset
         sliced->isSliced = true;
         for (int i = 0; i < length; ++i) {
@@ -74,49 +107,41 @@ namespace {
         for (int i = 0; i < children_.size(); ++i) {
             sliced->AddChild(std::shared_ptr<BaseVector>(ChildAt(i)->Slice(positionOffset, length, isCopy)));
         }
-        return sliced;
+        return sliced.release();
     }
 
     void RowVector::Expand(int32_t needCapacity)
     {
+        CheckRequestedCapacity(needCapacity);
         if (needCapacity <= size) {
             return;
         }
-
-        if (needCapacity <= capacity) {
-            size = needCapacity;
-            for (auto &child : children_) {
-                if (child) {
-                    child->Expand(needCapacity);
-                }
-            }
-            return;
-        }
-
-        int32_t newCapacity = std::max(capacity * 2, needCapacity);
-        int32_t oldSize = size;
-
-        auto oldNullsBuffer = nullsBuffer;
-        nullsBuffer = std::make_shared<NullsBuffer>(newCapacity);
-        if (oldNullsBuffer != nullptr) {
-            nullsBuffer->SetNulls(0, oldNullsBuffer.get(), oldSize);
-        } else {
-            nullsBuffer->SetNulls(0, false, newCapacity);
-        }
-
-        capacity = newCapacity;
-        size = needCapacity;
 
         for (auto &child : children_) {
             if (child) {
                 child->Expand(needCapacity);
             }
         }
+
+        if (needCapacity > capacity) {
+            const int32_t newCapacity = ExpandedCapacity(capacity, needCapacity);
+            auto newNullsBuffer = std::make_shared<NullsBuffer>(newCapacity);
+            if (nullsBuffer != nullptr) {
+                newNullsBuffer->SetNulls(0, nullsBuffer.get(), size);
+            }
+            nullsBuffer = std::move(newNullsBuffer);
+            capacity = newCapacity;
+        }
+        size = needCapacity;
     }
 
     RowVector *RowVector::CopyPositions(const int *positions, int positionOffset, int length)
     {
         if (UNLIKELY((positions == nullptr) || (length < 0))) {
+            LogError("RowVector::CopyPositions invalid input: positions=%p positionOffset=%d length=%d vectorSize=%d "
+                "childCount=%zu",
+                static_cast<const void *>(positions), positionOffset, length, static_cast<int>(GetSize()),
+                children_.size());
             std::string message = "StructVector positions is null or the input length is incorrect: " + std::to_string(length) + ".";
             throw OmniException("OPERATOR_RUNTIME_ERROR", message);
         }
@@ -125,7 +150,8 @@ namespace {
         const int* startPositions = positions + positionOffset;
         for (int32_t i = 0; i < length; i++) {
             int position = startPositions[i];
-            if (UNLIKELY(IsNull(position))) {
+            // position == -1 means that this position in newRowVector should be set to NULL.
+            if (UNLIKELY(position == -1) || UNLIKELY(IsNull(position))) {
                 newRowVector->SetNull(i);
             }
         }
@@ -217,13 +243,18 @@ namespace {
             throw OmniException("OPERATOR_RUNTIME_ERROR", message);
         }
         auto childSize = ChildSize();
-        std::vector<BaseVector*> childs(childSize);
-        for (auto i = 0; i < childSize; i++) {
-            auto child = ChildAt(i);
-            BaseVector* baseVector = child.get()->Slice(index, 1, false);
-            childs[i] = baseVector;
+        std::vector<BaseVector*> children(childSize, nullptr);
+        try {
+            for (int32_t i = 0; i < childSize; ++i) {
+                children[i] = ChildAt(i)->Slice(index, 1, false);
+            }
+        } catch (...) {
+            for (auto *child : children) {
+                delete child;
+            }
+            throw;
         }
-        return childs;
+        return children;
     }
 
     void RowVector::SetValue(int index, RowVector* value)

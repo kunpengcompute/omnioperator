@@ -158,20 +158,21 @@ void MaxByAggregator<COL1_ID, COL2_ID>::ProcessSingleInternal(AggregateState *st
         throw omniruntime::exception::OmniException("Error in MaxByAggregator::ProcessSingleInternal():", omniExceptionInfo);
     }
 
-    for (int i = 0; i < col2Size; i++) {
-        if (nullMap != nullptr && (*nullMap)[i]) {
+    for (int32_t idx = 0; idx < rowCount; ++idx) {
+        const int32_t rowIdx = rowOffset + idx;
+        if (nullMap != nullptr && (*nullMap)[idx]) {
             continue;
         }
-        if (col2Vector->IsNull(rowOffset + i)) {
+        if (col2Vector->IsNull(rowIdx)) {
             continue;  // Spark: NULL values are ignored from processing by aggregate functions
         }
-        sortKeyType key = VectorHelper::GetFlatValue<COL2_ID>(col2Vector, rowOffset + i);
+        sortKeyType key = VectorHelper::GetFlatValue<COL2_ID>(col2Vector, rowIdx);
         if (key >= maxByState->sortKey) {
             maxByState->isEmpty = false;
             maxByState->sortKey = key;
-            maxByState->targetIsNull = col1Vector->IsNull(rowOffset + i);
+            maxByState->targetIsNull = col1Vector->IsNull(rowIdx);
             if (!maxByState->targetIsNull) {
-                auto targetVal = VectorHelper::GetFlatValue<COL1_ID>(col1Vector, rowOffset + i);
+                auto targetVal = VectorHelper::GetFlatValue<COL1_ID>(col1Vector, rowIdx);
                 if constexpr (IsSupportedStringMaxByType(COL1_ID)) {
                     if (this->arenaAllocator != nullptr) {
                         char *copy = reinterpret_cast<char *>(this->arenaAllocator->Allocate(targetVal.size()));

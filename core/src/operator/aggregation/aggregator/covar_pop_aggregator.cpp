@@ -219,22 +219,32 @@ void CovarPopAggregator<IN_ID, OUT_ID>::ProcessSingleInternal(AggregateState *st
         auto *col2 = curVectorBatch->Get(channels[1]);
         bool col1Const = (col1->GetEncoding() == vec::OMNI_ENCODING_CONST);
         bool col2Const = (col2->GetEncoding() == vec::OMNI_ENCODING_CONST);
+        bool col1Dict = (col1->GetEncoding() == vec::OMNI_DICTIONARY);
+        bool col2Dict = (col2->GetEncoding() == vec::OMNI_DICTIONARY);
         InType constVal1{}, constVal2{};
-        InType *p1 = nullptr, *p2 = nullptr;
+        const InType *p1 = nullptr, *p2 = nullptr;
+        const int32_t *ids1 = nullptr, *ids2 = nullptr;
         if (col1Const) {
             constVal1 = static_cast<vec::ConstVector<InType> *>(col1)->GetConstValue();
+        } else if (col1Dict) {
+            p1 = reinterpret_cast<const InType *>(GetValuesFromDict<IN_ID>(col1));
+            ids1 = GetIdsFromDict<IN_ID>(col1) + rowOffset;
         } else {
-            p1 = reinterpret_cast<InType *>(GetValuesFromVector<IN_ID>(col1)) + rowOffset;
+            p1 = reinterpret_cast<const InType *>(GetValuesFromVector<IN_ID>(col1)) + rowOffset;
         }
         if (col2Const) {
             constVal2 = static_cast<vec::ConstVector<InType> *>(col2)->GetConstValue();
+        } else if (col2Dict) {
+            p2 = reinterpret_cast<const InType *>(GetValuesFromDict<IN_ID>(col2));
+            ids2 = GetIdsFromDict<IN_ID>(col2) + rowOffset;
         } else {
-            p2 = reinterpret_cast<InType *>(GetValuesFromVector<IN_ID>(col2)) + rowOffset;
+            p2 = reinterpret_cast<const InType *>(GetValuesFromVector<IN_ID>(col2)) + rowOffset;
         }
         for (int32_t i = 0; i < rowCount; i++) {
             if (nullMap && (*nullMap)[i]) continue;
             if (col1->IsNull(rowOffset + i) || col2->IsNull(rowOffset + i)) continue;
-            s->Update(col1Const ? constVal1 : p1[i], col2Const ? constVal2 : p2[i]);
+            s->Update(col1Const ? constVal1 : (col1Dict ? p1[ids1[i]] : p1[i]),
+                col2Const ? constVal2 : (col2Dict ? p2[ids2[i]] : p2[i]));
         }
         if (s->count > 0 && !s->IsOverFlowed()) {
             s->valueState = AggValueState::NORMAL;
@@ -266,24 +276,34 @@ void CovarPopAggregator<IN_ID, OUT_ID>::ProcessGroupInternal(std::vector<Aggrega
         auto *col2 = curVectorBatch->Get(channels[1]);
         bool col1Const = (col1->GetEncoding() == vec::OMNI_ENCODING_CONST);
         bool col2Const = (col2->GetEncoding() == vec::OMNI_ENCODING_CONST);
+        bool col1Dict = (col1->GetEncoding() == vec::OMNI_DICTIONARY);
+        bool col2Dict = (col2->GetEncoding() == vec::OMNI_DICTIONARY);
         InType constVal1{}, constVal2{};
-        InType *p1 = nullptr, *p2 = nullptr;
+        const InType *p1 = nullptr, *p2 = nullptr;
+        const int32_t *ids1 = nullptr, *ids2 = nullptr;
         if (col1Const) {
             constVal1 = static_cast<vec::ConstVector<InType> *>(col1)->GetConstValue();
+        } else if (col1Dict) {
+            p1 = reinterpret_cast<const InType *>(GetValuesFromDict<IN_ID>(col1));
+            ids1 = GetIdsFromDict<IN_ID>(col1) + rowOffset;
         } else {
-            p1 = reinterpret_cast<InType *>(GetValuesFromVector<IN_ID>(col1)) + rowOffset;
+            p1 = reinterpret_cast<const InType *>(GetValuesFromVector<IN_ID>(col1)) + rowOffset;
         }
         if (col2Const) {
             constVal2 = static_cast<vec::ConstVector<InType> *>(col2)->GetConstValue();
+        } else if (col2Dict) {
+            p2 = reinterpret_cast<const InType *>(GetValuesFromDict<IN_ID>(col2));
+            ids2 = GetIdsFromDict<IN_ID>(col2) + rowOffset;
         } else {
-            p2 = reinterpret_cast<InType *>(GetValuesFromVector<IN_ID>(col2)) + rowOffset;
+            p2 = reinterpret_cast<const InType *>(GetValuesFromVector<IN_ID>(col2)) + rowOffset;
         }
         const size_t rowCount = rowStates.size();
         for (size_t i = 0; i < rowCount; i++) {
             if (nullMap && (*nullMap)[i]) continue;
             if (col1->IsNull(rowOffset + i) || col2->IsNull(rowOffset + i)) continue;
             auto *s = CovarPartialState::CastState(rowStates[i] + aggStateOffset);
-            s->Update(col1Const ? constVal1 : p1[i], col2Const ? constVal2 : p2[i]);
+            s->Update(col1Const ? constVal1 : (col1Dict ? p1[ids1[i]] : p1[i]),
+                col2Const ? constVal2 : (col2Dict ? p2[ids2[i]] : p2[i]));
             if (!s->IsOverFlowed()) {
                 s->valueState = AggValueState::NORMAL;
             }

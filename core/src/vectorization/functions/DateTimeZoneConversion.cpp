@@ -5,15 +5,26 @@
 
 #include "DateTimeZoneConversion.h"
 
+#include <algorithm>
 #include <limits>
 #include <utility>
 
+#include "type/RebaseDate.h"
 #include "type/Timestamp.h"
+#include "type/tzdb/date.h"
+#include "util/config/QueryConfig.h"
 #include "util/omni_exception.h"
 
 namespace omniruntime::vectorization::datetime {
 
 namespace {
+
+// tz::validateRange accepts whole calendar years. Fixed-offset rules can
+// extend beyond both ends of this range.
+constexpr std::chrono::seconds kFirstSupportedSecond =
+    date::sys_days(date::year::min() / date::January / 1).time_since_epoch();
+constexpr std::chrono::seconds kSupportedEnd =
+    date::sys_days(date::year::max() / date::December / 31).time_since_epoch() + date::days{1};
 
 bool TrySubtract(
     std::chrono::seconds value,
@@ -49,6 +60,20 @@ std::chrono::seconds SaturatingAdd(
     return std::chrono::seconds(valueCount + offsetCount);
 }
 
+// Java renders historical local-mean-time periods with the zone's standard abbreviation
+// (e.g. Asia/Shanghai reports "CST" where tzdb has "LMT"), so resolve the standard-time
+// abbreviation from a recent instant. The smaller of the January/July offsets is standard time.
+std::string StandardTimeAbbreviation(const tz::TimeZone &timeZone)
+{
+    const auto january = timeZone.getInfo(std::chrono::seconds{1705276800}, true); // 2024-01-15T00:00:00Z
+    const auto july = timeZone.getInfo(std::chrono::seconds{1721001600}, true);    // 2024-07-15T00:00:00Z
+    const auto &standard = january.offset <= july.offset ? january : july;
+    if (standard.abbreviation.empty() || standard.abbreviation == "LMT") {
+        return {};
+    }
+    return standard.abbreviation;
+}
+
 } // namespace
 
 ResolvedTimeZone ResolveTimeZone(std::string_view timeZoneName, bool failOnError)
@@ -61,6 +86,56 @@ ResolvedTimeZone ResolveTimeZone(std::string_view timeZoneName, bool failOnError
         : std::string(timeZoneName);
     const tz::TimeZone *timeZone = tz::locateZone(normalizedId, failOnError);
     return {timeZone, std::move(normalizedId)};
+}
+
+std::optional<int64_t> ConvertSparkLegacyHistoricalUnixTimestamp(
+    int64_t localSeconds, const tz::TimeZone *sessionTimeZone, const config::QueryConfig &config)
+{
+    constexpr int64_t secondsPerDay = 86400;
+    constexpr int64_t javaZoneInfoStart = -2208988800LL; // 1900-01-01 00:00:00 UTC
+    if (localSeconds >= javaZoneInfoStart + secondsPerDay) {
+        return std::nullopt;
+    }
+
+    const auto jvmTimeZone = config.SparkJvmTimezone();
+    if (jvmTimeZone.empty()) {
+        return std::nullopt;
+    }
+    const auto firstOffset = sessionTimeZone == nullptr ? 0 :
+        sessionTimeZone->getInfo(std::chrono::seconds(javaZoneInfoStart), false).offset.count();
+    if (localSeconds >= javaZoneInfoStart + firstOffset) {
+        return std::nullopt;
+    }
+
+    // java.util.TimeZone uses the raw offset before its first transition.
+    // The supported region session zone (Asia/Shanghai) uses its raw offset at the Unix epoch.
+    const auto sessionRawOffset = sessionTimeZone == nullptr ? 0 :
+        sessionTimeZone->getInfo(std::chrono::seconds(0), false).offset.count();
+    const auto localDay = static_cast<int32_t>(
+        (localSeconds - (secondsPerDay - 1)) / secondsPerDay);
+    const auto hybridSeconds = localSeconds +
+        (common::rebaseGregorianToJulianDays(localDay) - localDay) * secondsPerDay;
+    const auto hybridUtc = hybridSeconds - sessionRawOffset;
+
+    // Spark rebases the parsed instant in the executor's default calendar and zone.
+    const auto jvmZone = ResolveTimeZone(jvmTimeZone, false).timeZone;
+    const auto jvmRawOffset = config.SparkJvmRawOffsetSeconds();
+    const auto jvmLegacyOffset = jvmZone != nullptr && hybridUtc >= javaZoneInfoStart ?
+        jvmZone->getInfo(std::chrono::seconds(hybridUtc), false).offset.count() : jvmRawOffset;
+    const auto jvmLocalHybrid = hybridUtc + jvmLegacyOffset;
+    const auto jvmHybridDay = static_cast<int32_t>(
+        (jvmLocalHybrid - (secondsPerDay - 1)) / secondsPerDay);
+    // The day-rebase API predates this use and does not mark its lookup method const.
+    thread_local common::JulianGregorianRebaseDays rebaseDays;
+    const auto gregorianLocal = std::chrono::seconds(jvmLocalHybrid +
+        (rebaseDays.RebaseJulianToGregorianDays(jvmHybridDay) - jvmHybridDay) * secondsPerDay);
+    if (jvmZone == nullptr) {
+        return gregorianLocal.count() - jvmRawOffset;
+    }
+
+    // Before 1900, the legacy zone has no transitions. Spark takes the later offset on overlap.
+    return jvmZone->to_sys(jvmZone->correct_nonexistent_time(gregorianLocal),
+        tz::TimeZone::TChoose::kLatest).count();
 }
 
 std::chrono::seconds ConvertLocalToUtc(
@@ -108,7 +183,9 @@ std::chrono::seconds ConvertLocalToUtc(
 
         auto localBegin = SaturatingAdd(info.begin, info.offset);
         const auto localEnd = SaturatingAdd(info.end, info.offset);
-        if (info.begin != std::chrono::seconds::min()) {
+        // The first tzdb rule starts at the minimum calendar year, so it
+        // has no queryable predecessor even when begin is not seconds::min().
+        if (info.begin > kFirstSupportedSecond) {
             const auto previousInfo =
                 timeZone->getInfo(info.begin - std::chrono::seconds(1), false);
             const auto previousLocalEnd =
@@ -174,8 +251,8 @@ bool ToCalendar(
             }
             if (state != nullptr) {
                 state->timeZone = timeZone.timeZone;
-                state->begin = info.begin;
-                state->end = info.end;
+                state->begin = std::max(info.begin, kFirstSupportedSecond);
+                state->end = std::min(info.end, kSupportedEnd);
                 state->offset = info.offset;
                 state->abbreviation = abbreviation;
                 state->hasAbbreviation = requiresZoneName;
@@ -195,12 +272,62 @@ bool ToCalendar(
                 result.zoneAbbreviation = timeZone.displayId;
             } else {
                 result.zoneAbbreviation = std::move(abbreviation);
+                if (result.zoneAbbreviation == "LMT") {
+                    auto standardAbbreviation = StandardTimeAbbreviation(*timeZone.timeZone);
+                    if (!standardAbbreviation.empty()) {
+                        result.zoneAbbreviation = std::move(standardAbbreviation);
+                    }
+                }
             }
         }
     } else if (requiresZoneName) {
         result.zoneAbbreviation = "GMT";
     }
     return Timestamp::epochToCalendarUtc(localSeconds, result.calendar);
+}
+
+bool ToSparkLegacyFromUnixTimeCalendar(
+    int64_t utcSeconds,
+    int32_t microsOfSecond,
+    const ResolvedTimeZone &timeZone,
+    const config::QueryConfig &config,
+    CalendarTime &result,
+    bool requiresZoneName)
+{
+    constexpr int64_t javaZoneInfoStart = -2208988800LL;
+    if (utcSeconds >= javaZoneInfoStart || timeZone.timeZone == nullptr) {
+        return false;
+    }
+    const auto jvmName = config.SparkJvmTimezone();
+    if (jvmName.empty()) {
+        return false;
+    }
+    const auto jvmZone = ResolveTimeZone(jvmName, false).timeZone;
+    if (jvmZone == nullptr) {
+        return false;
+    }
+
+    // Spark's LEGACY formatter rebases the instant in the executor JVM's
+    // default zone, then formats it using java.util.TimeZone's pre-1900 raw
+    // offset for the SQL session zone. tzdb instead applies historical LMT
+    // offsets (for example Shanghai +08:05:43), so retain only the JVM's
+    // historical-vs-raw offset delta on top of the session raw offset.
+    const int64_t jvmHistoricalOffset = jvmZone->getInfo(std::chrono::seconds(utcSeconds), false).offset.count();
+    const int64_t jvmRawOffset = config.SparkJvmRawOffsetSeconds();
+    const int64_t sessionRawOffset = timeZone.timeZone->getInfo(std::chrono::seconds(0), false).offset.count();
+    const int64_t localSeconds = utcSeconds + sessionRawOffset + (jvmHistoricalOffset - jvmRawOffset);
+    result = {};
+    result.microsOfSecond = microsOfSecond;
+    result.offsetSeconds = static_cast<int32_t>(sessionRawOffset);
+    if (!Timestamp::epochToCalendarUtc(localSeconds, result.calendar)) {
+        return false;
+    }
+    if (requiresZoneName) {
+        result.zoneAbbreviation = timeZone.displayId.rfind("GMT", 0) == 0
+            ? timeZone.displayId
+            : timeZone.timeZone->getInfo(std::chrono::seconds(0), true).abbreviation;
+    }
+    return true;
 }
 
 } // namespace omniruntime::vectorization::datetime

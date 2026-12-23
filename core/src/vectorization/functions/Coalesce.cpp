@@ -4,8 +4,10 @@
  */
 
 #include "Coalesce.h"
+#include "vectorization/functions/ComplexVectorGather.h"
 #include "vector/vector.h"
 #include <algorithm>
+#include <numeric>
 
 namespace omniruntime::vectorization {
     using namespace omniruntime::type;
@@ -220,98 +222,25 @@ void CoalesceFunction::CoalesceMap(const std::vector<BaseVector *> &argVectors,
 void CoalesceFunction::CoalesceRow(const std::vector<BaseVector *> &argVectors,
                                    BaseVector *&result, const DataTypePtr &outputType) const {
     auto size = argVectors[0]->GetSize();
-
-    std::vector<int32_t> sourceIdx(size, -1);
+    if (argVectors[0]->GetNullCount() == 0) {
+        std::vector<int32_t> positions(size);
+        std::iota(positions.begin(), positions.end(), 0);
+        result = argVectors[0]->CopyPositions(positions.data(), 0, size);
+        return;
+    }
+    std::vector<SelectedComplexValue> selected;
+    selected.reserve(size);
     for (int32_t row = 0; row < size; ++row) {
+        BaseVector *source = nullptr;
         for (size_t argIdx = 0; argIdx < argVectors.size(); ++argIdx) {
             if (!argVectors[argIdx]->IsNull(row)) {
-                sourceIdx[row] = static_cast<int32_t>(argIdx);
+                source = argVectors[argIdx];
                 break;
             }
         }
+        selected.emplace_back(source, row);
     }
-
-    result = VectorHelper::CreateComplexVector(outputType.get(), size);
-    auto *resultRow = static_cast<RowVector *>(result);
-
-    for (int32_t row = 0; row < size; ++row) {
-        if (sourceIdx[row] < 0) {
-            resultRow->SetNull(row);
-            for (int32_t childIdx = 0; childIdx < resultRow->ChildSize(); ++childIdx) {
-                resultRow->ChildAt(childIdx)->SetNull(row);
-            }
-            continue;
-        }
-
-        auto *srcRow = static_cast<RowVector *>(argVectors[sourceIdx[row]]);
-
-        for (int32_t childIdx = 0; childIdx < resultRow->ChildSize(); ++childIdx) {
-            BaseVector *srcChild = srcRow->ChildAt(childIdx).get();
-            BaseVector *dstChild = resultRow->ChildAt(childIdx).get();
-
-            if (srcChild->IsNull(row)) {
-                dstChild->SetNull(row);
-            } else {
-                DataTypeId childTypeId = srcChild->GetTypeId();
-                switch (childTypeId) {
-                    case OMNI_BOOLEAN: {
-                        auto val = static_cast<Vector<bool> *>(srcChild)->GetValue(row);
-                        static_cast<Vector<bool> *>(dstChild)->SetValue(row, val);
-                        break;
-                    }
-                    case OMNI_BYTE: {
-                        auto val = static_cast<Vector<int8_t> *>(srcChild)->GetValue(row);
-                        static_cast<Vector<int8_t> *>(dstChild)->SetValue(row, val);
-                        break;
-                    }
-                    case OMNI_SHORT: {
-                        auto val = static_cast<Vector<int16_t> *>(srcChild)->GetValue(row);
-                        static_cast<Vector<int16_t> *>(dstChild)->SetValue(row, val);
-                        break;
-                    }
-                    case OMNI_INT:
-                    case OMNI_DATE32: {
-                        auto val = static_cast<Vector<int32_t> *>(srcChild)->GetValue(row);
-                        static_cast<Vector<int32_t> *>(dstChild)->SetValue(row, val);
-                        break;
-                    }
-                    case OMNI_LONG:
-                    case OMNI_TIMESTAMP:
-                    case OMNI_DECIMAL64: {
-                        auto val = static_cast<Vector<int64_t> *>(srcChild)->GetValue(row);
-                        static_cast<Vector<int64_t> *>(dstChild)->SetValue(row, val);
-                        break;
-                    }
-                    case OMNI_FLOAT: {
-                        auto val = static_cast<Vector<float> *>(srcChild)->GetValue(row);
-                        static_cast<Vector<float> *>(dstChild)->SetValue(row, val);
-                        break;
-                    }
-                    case OMNI_DOUBLE: {
-                        auto val = static_cast<Vector<double> *>(srcChild)->GetValue(row);
-                        static_cast<Vector<double> *>(dstChild)->SetValue(row, val);
-                        break;
-                    }
-                    case OMNI_VARCHAR:
-                    case OMNI_CHAR:
-                    case OMNI_VARBINARY: {
-                        std::string_view strVal = GetStringValueFromVector(srcChild, row);
-                        SetStringValueToVector(dstChild, row, strVal);
-                        break;
-                    }
-                    case OMNI_DECIMAL128: {
-                        auto val = static_cast<Vector<Decimal128> *>(srcChild)->GetValue(row);
-                        static_cast<Vector<Decimal128> *>(dstChild)->SetValue(row, val);
-                        break;
-                    }
-                    default:
-                        OMNI_THROW("Coalesce function Error",
-                                   "Unsupported child type in ROW: " +
-                                   TypeUtil::TypeToString(childTypeId));
-                }
-            }
-        }
-    }
+    result = GatherComplexValues(selected, outputType);
 }
 
 template<typename T>

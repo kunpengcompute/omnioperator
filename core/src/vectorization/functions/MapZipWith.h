@@ -119,7 +119,14 @@ namespace omniruntime::vectorization {
             }
 
             if (totalMergedElements == 0) {
-                VectorHelper::EmptyMapProjection(dstMap, keyTypeId, leftValueTypeId);
+                auto outMapType = std::dynamic_pointer_cast<MapType>(outputType);
+                DataTypePtr outKeyType = outMapType != nullptr ? outMapType->Key() : nullptr;
+                DataTypePtr outValueType = outMapType != nullptr ? outMapType->Value() : nullptr;
+                if (outKeyType != nullptr && outValueType != nullptr) {
+                    VectorHelper::EmptyMapProjection(dstMap, outKeyType, outValueType);
+                } else {
+                    VectorHelper::EmptyMapProjection(dstMap, keyTypeId, leftValueTypeId);
+                }
                 delete leftMap;
                 delete rightMap;
                 return;
@@ -163,13 +170,13 @@ namespace omniruntime::vectorization {
             mergedLeftValues->SetIsField(true);
             mergedRightValues->SetIsField(true);
 
+            context->SetResultRowSize(totalMergedElements);
             ExprEval lambdaEval(context);
             lambdaEval.paramNameToIdxMap = lambdaExpr->paramNameToIdxMap_;
             lambdaEval.lambdaParams_.push_back(mergedKeys);
             lambdaEval.lambdaParams_.push_back(mergedLeftValues);
             lambdaEval.lambdaParams_.push_back(mergedRightValues);
 
-            context->SetResultRowSize(totalMergedElements);
             lambdaBody->Accept(lambdaEval);
             context->SetResultRowSize(rowSize);
             BaseVector *lambdaResult = lambdaEval.GetResult();

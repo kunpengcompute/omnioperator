@@ -1065,7 +1065,8 @@ std::string valueToString(int64_t value)
     const int64_t seconds = remainMillis / kMillisInSecond;
     remainMillis -= seconds * kMillisInSecond;
     char buf[64];
-    snprintf(buf, sizeof(buf), kIntervalFormat, sign.c_str(), days, hours, minutes, seconds, remainMillis);
+    snprintf(buf, sizeof(buf), kIntervalFormat, sign.c_str(), static_cast<long long>(days),
+        static_cast<int>(hours), static_cast<int>(minutes), static_cast<int>(seconds), static_cast<int>(remainMillis));
 
     return buf;
 }

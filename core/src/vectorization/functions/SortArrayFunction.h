@@ -24,6 +24,7 @@ using namespace omniruntime::op;
 /// When ascendingOrder is omitted, the default is true (ascending).
 /// Supports element types: BYTE, SHORT, INT, LONG, FLOAT, DOUBLE, BOOLEAN,
 /// VARCHAR, CHAR, VARBINARY, DECIMAL64, DECIMAL128, DATE32, TIMESTAMP.
+/// ROW and ARRAY elements are compared recursively in natural lexicographic order.
 /// For FLOAT/DOUBLE types, NaN values are treated as greater than any other
 /// non-null value (consistent with Spark behavior).
 class SortArrayFunction : public VectorFunction {

@@ -6,6 +6,7 @@
 #include "util/type_util.h"
 #include "util/debug.h"
 #include "vector/vector_helper.h"
+#include "vector/vector_copy.h"
 #include "operator/util/operator_util.h"
 #include "util/omni_exception.h"
 
@@ -15,24 +16,29 @@ using namespace omniruntime::vec;
 
 SortOperatorFactory::SortOperatorFactory(const DataTypes &dataTypes, int32_t *outputCols, int32_t outputColCount,
     int32_t *sortCols, int32_t *sortAscendings, int32_t *sortNullFirsts, int32_t sortColCount,
-    const OperatorConfig &operatorConfig)
+    const OperatorConfig &operatorConfig, const config::QueryConfig &queryConfig)
     : sourceTypes(dataTypes),
       outputCols(outputCols, outputCols + outputColCount),
       sortCols(sortCols, sortCols + sortColCount),
       sortAscendings(sortAscendings, sortAscendings + sortColCount),
       sortNullFirsts(sortNullFirsts, sortNullFirsts + sortColCount),
       operatorConfig(operatorConfig)
-{}
+{
+    this->queryConfig_ = queryConfig;
+}
 
 SortOperatorFactory::SortOperatorFactory(const type::DataTypes &dataTypes, std::vector<int32_t> outputCols,
     std::vector<int32_t> sortCols, std::vector<int32_t> sortAscendings, std::vector<int32_t> sortNullFirsts,
-    const OperatorConfig &&operatorConfig)
+    const OperatorConfig &&operatorConfig, const config::QueryConfig &queryConfig)
     : sourceTypes(dataTypes),
       outputCols(outputCols),
       sortCols(sortCols),
       sortAscendings(sortAscendings),
       sortNullFirsts(sortNullFirsts),
-      operatorConfig(operatorConfig) {}
+      operatorConfig(operatorConfig)
+{
+    this->queryConfig_ = queryConfig;
+}
 
 SortOperatorFactory::~SortOperatorFactory() = default;
 
@@ -46,10 +52,10 @@ SortOperatorFactory *SortOperatorFactory::CreateSortOperatorFactory(const DataTy
 
 SortOperatorFactory *SortOperatorFactory::CreateSortOperatorFactory(const DataTypes &dataTypes, int32_t *outputCols,
     int32_t outputColCount, int32_t *sortCols, int32_t *sortAscendings, int32_t *sortNullFirsts, int32_t sortColCount,
-    const OperatorConfig &operatorConfig)
+    const OperatorConfig &operatorConfig, const config::QueryConfig &queryConfig)
 {
     auto pOperatorFactory = new SortOperatorFactory(dataTypes, outputCols, outputColCount, sortCols, sortAscendings,
-        sortNullFirsts, sortColCount, operatorConfig);
+        sortNullFirsts, sortColCount, operatorConfig, queryConfig);
     return pOperatorFactory;
 }
 
@@ -65,20 +71,22 @@ SortOperatorFactory *SortOperatorFactory::CreateSortOperatorFactory(std::shared_
     auto sortAscending = planNode->GetSortAscending();
     auto sortNullFirsts = planNode->GetNullFirsts();
     auto pOperatorFactory = new SortOperatorFactory(*dataTypes.get(), outputCols, sortCols, sortAscending,
-        sortNullFirsts, std::move(OperatorConfig(spillConfig)));
+        sortNullFirsts, std::move(OperatorConfig(spillConfig)), queryConfig);
     return pOperatorFactory;
 }
 
 Operator *SortOperatorFactory::CreateOperator()
 {
     auto pSortOperator =
-        new SortOperator(sourceTypes, outputCols, sortCols, sortAscendings, sortNullFirsts, operatorConfig);
+        new SortOperator(sourceTypes, outputCols, sortCols, sortAscendings, sortNullFirsts, operatorConfig,
+            queryConfig_);
     return pSortOperator;
 }
 
 // function implements for class Sort
 SortOperator::SortOperator(const DataTypes &dataTypes, std::vector<int32_t> &outputCols, std::vector<int32_t> &sortCols,
-    std::vector<int32_t> &sortAscendings, std::vector<int32_t> &sortNullFirsts, const OperatorConfig &operatorConfig)
+    std::vector<int32_t> &sortAscendings, std::vector<int32_t> &sortNullFirsts, const OperatorConfig &operatorConfig,
+    const config::QueryConfig &queryConfig)
     : sourceTypes(dataTypes),
       outputCols(outputCols),
       sortCols(sortCols),
@@ -87,10 +95,13 @@ SortOperator::SortOperator(const DataTypes &dataTypes, std::vector<int32_t> &out
       pagesIndex(std::make_unique<PagesIndex>(sourceTypes)),
       operatorConfig(operatorConfig)
 {
+    executionContext->SetConfig(queryConfig);
     for (auto outputCol : outputCols) {
         outputTypes.emplace_back(dataTypes.GetType(outputCol));
     }
-    maxRowCountPerBatch = OperatorUtil::GetMaxRowCount(dataTypes.Get(), outputCols.data(), outputCols.size());
+    maxRowCountPerBatch =
+        OperatorUtil::GetConfiguredMaxRowCount(
+            dataTypes.Get(), outputCols.data(), outputCols.size(), &executionContext->queryConfigRef());
     maxRowCountPerBatch = maxRowCountPerBatch == 0 ? 1 : maxRowCountPerBatch;
     if (sourceTypes.GetSize() == 1) {
         const auto &firstSourceTypeId = sourceTypes.GetType(0)->GetId();
@@ -116,8 +127,8 @@ int32_t SortOperator::AddInput(VectorBatch *vecBatch)
         ResetInputVecBatch();
         return 0;
     }
-    totalRowCount += rowCount;
     pagesIndex->AddVecBatch(vecBatch);
+    totalRowCount += rowCount;
     ResetInputVecBatch();
     if (operatorConfig.GetSpillConfig()->NeedSpill(pagesIndex.get())) {
         auto result = SpillToDisk();
@@ -298,7 +309,7 @@ void SortOperator::PrepareSort()
     }
 }
 
-void SortOperator::GetOutputFromMemory(VectorBatch **outputVecBatch)
+int32_t SortOperator::PrepareMemoryOutput()
 {
     if (!hasSorted) {
         // first step prepare for sort
@@ -321,6 +332,47 @@ void SortOperator::GetOutputFromMemory(VectorBatch **outputVecBatch)
         rowCountToOutput = std::min(remaining, fallbackMaxRows);
     }
 
+    return rowCountToOutput;
+}
+
+bool SortOperator::GetIndexedOutput(const IndexedSortPlan &plan, IndexedSortBatch &batch)
+{
+    if (!noMoreInput_ || hasSpill || totalRowCount == rowCountOutputted) {
+        return false;
+    }
+    const int32_t rows = PrepareMemoryOutput();
+    if (canInplaceSort || canRadixSort) {
+        return false;
+    }
+
+    const size_t columnCount = plan.outputChannels.size();
+    std::vector<int32_t> columns;
+    columns.reserve(columnCount);
+    batch.indexed.resize(columnCount);
+    batch.materialized = std::make_unique<VectorBatch>(rows);
+    batch.outputColumnCount = static_cast<int32_t>(outputCols.size());
+    auto ***pages = pagesIndex->GetColumns();
+    const auto *addresses = pagesIndex->GetValueAddresses() + rowCountOutputted;
+    for (size_t channel = 0; channel < columnCount; ++channel) {
+        const auto source = outputCols[plan.outputChannels[channel]];
+        columns.push_back(source);
+        if (plan.indexed[channel]) {
+            batch.indexed[channel] = {pages[source], addresses};
+            batch.materialized->Append(nullptr);
+        } else {
+            batch.materialized->Append(VectorHelper::CreateComplexVector(sourceTypes.GetType(source).get(), rows));
+        }
+    }
+    pagesIndex->GetOutputWithStructCopy(columns.data(), static_cast<int32_t>(columnCount), batch.materialized.get(),
+        sourceTypes.GetIds(), rowCountOutputted, rows);
+    rowCountOutputted += rows;
+    // Leave the pages alive until the next GetOutput, after synchronous consumption.
+    return true;
+}
+
+void SortOperator::GetOutputFromMemory(VectorBatch **outputVecBatch)
+{
+    const int32_t rowCountToOutput = PrepareMemoryOutput();
     auto result = std::make_unique<VectorBatch>(rowCountToOutput);
     auto resultPtr = result.get();
     DataTypes outputDataTypes(outputTypes);
@@ -333,8 +385,8 @@ void SortOperator::GetOutputFromMemory(VectorBatch **outputVecBatch)
         pagesIndex->GetOutputRadixSort(outputCols.data(), outputCols.size(), resultPtr, sourceTypes.GetIds(),
             rowCountOutputted, rowCountToOutput);
     } else {
-        pagesIndex->GetOutput(outputCols.data(), outputCols.size(), resultPtr, sourceTypes.GetIds(), rowCountOutputted,
-            rowCountToOutput);
+        pagesIndex->GetOutputWithStructCopy(outputCols.data(), outputCols.size(), resultPtr, sourceTypes.GetIds(),
+            rowCountOutputted, rowCountToOutput);
     }
 
     rowCountOutputted += rowCountToOutput;
@@ -445,6 +497,12 @@ void SortOperator::SetSpillOutputVecBatch(VectorBatch *outputVecBatch, int32_t &
             case OMNI_ARRAY:
                 SetSpillOutputArrayVector(outputVector, offset, rowCount, outputCol);
                 break;
+            case OMNI_ROW:
+                SetSpillOutputRowVector(outputVector, offset, rowCount, outputCol);
+                break;
+            case OMNI_MAP:
+                SetSpillOutputMapVector(outputVector, offset, rowCount, outputCol);
+                break;
             default:
                 std::string errStr = "Do not support the data type" + std::to_string(outputTypeId) + " in SetSpillOutputVecBatch.";
                 throw omniruntime::exception::OmniException("OPERATOR_RUNTIME_ERROR", errStr);
@@ -493,6 +551,57 @@ void SortOperator::SetSpillOutputArrayVector(BaseVector *outputVector, int32_t o
             static_cast<ArrayVector *>(outputVector)->SetNull(outputRowIdx);
         } else {
             static_cast<ArrayVector *>(outputVector)->SetValue(outputRowIdx, inputVector->GetValue(inputRowIdx));
+        }
+        outputRowIdx++;
+    }
+}
+
+void SortOperator::SetSpillOutputRowVector(BaseVector *outputVector, int32_t outputRowIdx, int32_t outputRowCount,
+    int32_t outputCol)
+{
+    // Copy before the caller advances the merger: Pop may reuse or release these batches.
+    std::vector<vec::copy::VectorRow> rows;
+    rows.reserve(outputRowCount);
+    for (int32_t i = 0; i < outputRowCount; ++i) {
+        rows.push_back({batches[i]->Get(outputCol), rowIdxes[i]});
+    }
+    if (vec::copy::TryAppendRows(rows, outputVector, outputRowIdx)) {
+        return;
+    }
+    for (int32_t i = 0; i < outputRowCount; i++) {
+        auto batch = batches[i];
+        auto inputRowIdx = rowIdxes[i];
+        auto inputVector = static_cast<RowVector *>(batch->Get(outputCol));
+        if (inputVector->IsNull(inputRowIdx)) {
+            static_cast<RowVector *>(outputVector)->SetNull(outputRowIdx);
+        } else {
+            auto childSize = inputVector->ChildSize();
+            std::vector<std::shared_ptr<BaseVector>> tempChildren(childSize);
+            for (auto c = 0; c < childSize; c++) {
+                tempChildren[c] = std::shared_ptr<BaseVector>(
+                    inputVector->ChildAt(c)->Slice(inputRowIdx, 1, false));
+            }
+            RowVector tempRow(1, tempChildren);
+            static_cast<RowVector *>(outputVector)->SetValue(outputRowIdx, &tempRow);
+        }
+        outputRowIdx++;
+    }
+}
+
+void SortOperator::SetSpillOutputMapVector(BaseVector *outputVector, int32_t outputRowIdx, int32_t outputRowCount,
+    int32_t outputCol)
+{
+    for (int32_t i = 0; i < outputRowCount; i++) {
+        auto batch = batches[i];
+        auto inputRowIdx = rowIdxes[i];
+        auto inputVector = static_cast<MapVector *>(batch->Get(outputCol));
+        if (inputVector->IsNull(inputRowIdx)) {
+            static_cast<MapVector *>(outputVector)->SetNull(outputRowIdx);
+        } else {
+            auto keyValueVec = inputVector->GetValue(inputRowIdx);
+            MapVector tempMap(1, std::shared_ptr<BaseVector>(keyValueVec.first),
+                std::shared_ptr<BaseVector>(keyValueVec.second));
+            static_cast<MapVector *>(outputVector)->SetValue(outputRowIdx, &tempMap);
         }
         outputRowIdx++;
     }

@@ -72,6 +72,14 @@ public class ArrayVec extends ComplexVec {
             (length + 1) * Long.BYTES);
     }
 
+    private ArrayVec(ArrayVec vector, int[] positions, int offset, int length) {
+        super(vector, positions, offset, length,
+            getComplexCapacityNative(vector.getNativeVector(), OMNI_ENCODING_ARRAY.ordinal()));
+        this.elementVec = createVec(getElementsAddrNative(nativeVector), ((ArrayDataType) getType()).getElementType());
+        this.offsetsBuf = OmniBufferFactory.create(getValueOffsetsNative(getNativeVector()),
+            (length + 1) * Long.BYTES);
+    }
+
     @Override
     public ArrayVec slice(int start, int length) {
         return new ArrayVec(this, start, length);
@@ -84,7 +92,7 @@ public class ArrayVec extends ComplexVec {
 
     @Override
     public Vec copyPositions(int[] positions, int offset, int length) {
-        return null;
+        return new ArrayVec(this, positions, offset, length);
     }
 
     @Override

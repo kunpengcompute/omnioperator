@@ -62,6 +62,7 @@ SortWithExprOperatorFactory::SortWithExprOperatorFactory(const type::DataTypes &
     sortKeys, sortAscendings, sortNullFirsts, sortKeysCount, operatorConfig)
 {
     this->queryConfig_ = queryConfig;
+    sortOperatorFactory->SetQueryConfig(queryConfig);
 }
 
 SortWithExprOperatorFactory *SortWithExprOperatorFactory::CreateSortWithExprOperatorFactory(
@@ -130,6 +131,16 @@ int32_t SortWithExprOperator::GetOutput(VectorBatch **outputVecBatch)
 
     SetStatus(sortOperator->GetStatus());
     return status;
+}
+
+bool SortWithExprOperator::GetIndexedOutput(const IndexedSortPlan &plan, IndexedSortBatch &batch)
+{
+    if (!sortOperator->GetIndexedOutput(plan, batch)) {
+        return false;
+    }
+    UpdateGetOutputInfo(batch.materialized->GetRowCount());
+    SetStatus(sortOperator->GetStatus());
+    return true;
 }
 
 OmniStatus SortWithExprOperator::Close()

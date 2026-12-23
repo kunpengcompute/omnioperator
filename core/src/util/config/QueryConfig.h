@@ -144,6 +144,9 @@ public:
     /// User provided session timezone. Stores a string with the actual timezone
     /// name, e.g: "America/Los_Angeles".
     static constexpr const char *kSessionTimezone = "session_timezone";
+    static constexpr const char *kSparkJvmTimezone = "spark_jvm_timezone";
+    static constexpr const char *kSparkJvmRawOffsetSeconds = "spark_jvm_raw_offset_seconds";
+    static constexpr const char *kSparkLegacyTimeParserPolicy = "spark_legacy_time_parser_policy";
 
     /// If true, timezone-less timestamp conversions (e.g. string to timestamp,
     /// when the string does not specify a timezone) will be adjusted to the user
@@ -160,6 +163,7 @@ public:
     static constexpr const char *KRowShuffleEnabled = "rowShuffle_enabled";
     static constexpr const char *KMaxBatchSizeInBytes = "maxBatchSizeInBytes";
     static constexpr const char *KMaxRowCount = "maxRowCount";
+    static constexpr const char *KMaxBatchRowCount = "maxBatchRowCount";
     static constexpr const char *KMaxBatchSize = "max_batch_size";
     static constexpr const char *KAqeShuffle = "aqe_shuffle";
     static constexpr const char *KShuffleSpillBatchRowNum = "shuffleSpillBatchRowNum";
@@ -182,6 +186,9 @@ public:
     static constexpr const char *KAdaptivePartialAggregationRatio = "adaptive_partial_aggregation_ratio";
     static constexpr const char *KPreferVectorizationExpression = "prefer_vectorization_expression";
     static constexpr const char *KHashAggNormalizedKeyEnabled = "hashagg_normalized_key_enabled";
+    static constexpr const char *kTaperEnabled = "taper_enabled";
+    static constexpr const char *kSveJoinEnabled = "sve_join_enabled";
+    static constexpr const char *kSveHashAggEnabled = "sve_hashagg_enabled";
     static constexpr const char *KEnableMixedStorage = "enable_mixed_storage";
 
     /// Spark partition id for deterministic per-partition behavior (e.g. rand(seed)). Aligned with Velox "spark.partition_id".
@@ -193,6 +200,12 @@ public:
     {
         static constexpr uint64_t kDefault = 12UL << 20;
         return get<uint64_t>(KMaxRowCount, kDefault);
+    }
+
+    uint64_t maxBatchRowCount() const
+    {
+        static constexpr uint64_t kDefault = 0;
+        return get<uint64_t>(KMaxBatchRowCount, kDefault);
     }
 
     uint64_t MaxBatchSize() const
@@ -416,6 +429,21 @@ public:
         return get<std::string>(kSessionTimezone, "");
     }
 
+    std::string SparkJvmTimezone() const
+    {
+        return get<std::string>(kSparkJvmTimezone, "");
+    }
+
+    int32_t SparkJvmRawOffsetSeconds() const
+    {
+        return get<int32_t>(kSparkJvmRawOffsetSeconds, 0);
+    }
+
+    std::string SparkLegacyTimeParserPolicy() const
+    {
+        return get<std::string>(kSparkLegacyTimeParserPolicy, "CORRECTED");
+    }
+
     bool AdjustTimestampToTimezone() const
     {
         return get<bool>(kAdjustTimestampToTimezone, false);
@@ -430,6 +458,21 @@ public:
     bool HashAggNormalizedKeyEnabled() const
     {
         return get<bool>(KHashAggNormalizedKeyEnabled, false);
+    }
+
+    bool TaperEnabled() const
+    {
+        return get<bool>(kTaperEnabled, true);
+    }
+
+    bool SveJoinEnabled() const
+    {
+        return get<bool>(kSveJoinEnabled, true);
+    }
+
+    bool SveHashAggEnabled() const
+    {
+        return get<bool>(kSveHashAggEnabled, true);
     }
 
     bool EnableMixedStorage() const

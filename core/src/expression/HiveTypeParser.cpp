@@ -17,6 +17,7 @@
 #include "HiveTypeParser.h"
 
 #include <cctype>
+#include <algorithm>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -82,47 +83,47 @@ HiveTypeParser::HiveTypeParser()
 
 DataTypePtr HiveTypeParser::parse(const std::string &ser)
 {
-    remaining_ = folly::StringPiece(ser);
-    Result result = parseType();
-    OMNI_CHECK(remaining_.empty() || TokenType::EndOfStream == lookAhead(),
-        "Input remaining after parsing the Hive type \"{}\"\n" "Remaining: \"{}\"", ser, remaining_.toString());
+    folly::StringPiece remaining(ser);
+    Result result = parseType(remaining);
+    OMNI_CHECK(remaining.empty() || TokenType::EndOfStream == lookAhead(remaining),
+        "Input remaining after parsing the Hive type \"{}\"\n" "Remaining: \"{}\"", ser, remaining.toString());
     return result.type;
 }
 
-Result HiveTypeParser::parseType()
+Result HiveTypeParser::parseType(folly::StringPiece &remaining) const
 {
-    Token nt = nextToken();
+    Token nt = readToken(remaining);
     OMNI_CHECK(!nt.isEOS(), "Unexpected end of stream parsing type!!!");
 
     if (!nt.isValidType()) {
-        OMNI_THROW("Unexpected token {} at {}. typeKind = {}", nt.value.toString(), remaining_.toString(),
+        OMNI_THROW("Unexpected token {} at {}. typeKind = {}", nt.value.toString(), remaining.toString(),
             nt.typeKind());
     }
 
     if (nt.isPrimitiveType()) {
         if (nt.metadata->tokenString[0] == "decimal") {
-            eatToken(TokenType::LeftRoundBracket);
-            Token precision = nextToken();
+            eatToken(remaining, TokenType::LeftRoundBracket);
+            Token precision = readToken(remaining);
             OMNI_CHECK(isPositiveInteger(precision.value.toString()), "Decimal precision must be a positive integer");
-            eatToken(TokenType::Comma);
-            Token scale = nextToken();
+            eatToken(remaining, TokenType::Comma);
+            Token scale = readToken(remaining);
             OMNI_CHECK(isPositiveInteger(scale.value.toString()), "Decimal scale must be a positive integer");
-            eatToken(TokenType::RightRoundBracket);
+            eatToken(remaining, TokenType::RightRoundBracket);
             return Result{DECIMAL(std::atoi(precision.value.data()), std::atoi(scale.value.data()))};
         } else if (nt.metadata->tokenString[0] == "date") {
             return Result{std::make_shared<Date64DataType>()};
         }
         auto scalarType = std::make_shared<DataType>(nt.typeKind());
         OMNI_CHECK(scalarType!=nullptr, "Returned a null scalar type for ", nt.typeKind());
-        if (nt.metadata->tokenType == TokenType::String && lookAhead() == TokenType::LeftRoundBracket) {
-            eatToken(TokenType::LeftRoundBracket);
-            Token length = nextToken();
+        if (nt.metadata->tokenType == TokenType::String && lookAhead(remaining) == TokenType::LeftRoundBracket) {
+            eatToken(remaining, TokenType::LeftRoundBracket);
+            Token length = readToken(remaining);
             OMNI_CHECK(isPositiveInteger(length.value.toString()), "Varchar length must be a positive integer");
-            eatToken(TokenType::RightRoundBracket);
+            eatToken(remaining, TokenType::RightRoundBracket);
         }
         return Result{scalarType};
     } else {
-        ResultList resultList = parseTypeList(OMNI_ROW == nt.typeKind());
+        ResultList resultList = parseTypeList(remaining, OMNI_ROW == nt.typeKind());
         switch (nt.typeKind()) {
             case OMNI_ROW:
                 return Result{std::make_shared<RowType>(resultList.typelist, resultList.names)};
@@ -139,58 +140,61 @@ Result HiveTypeParser::parseType()
     }
 }
 
-ResultList HiveTypeParser::parseTypeList(bool hasFieldNames)
+ResultList HiveTypeParser::parseTypeList(folly::StringPiece &remaining, bool hasFieldNames) const
 {
     std::vector<DataTypePtr> subTypeList{};
     std::vector<std::string> names{};
-    eatToken(TokenType::StartSubType);
+    eatToken(remaining, TokenType::StartSubType);
     while (true) {
-        if (TokenType::EndSubType == lookAhead()) {
-            eatToken(TokenType::EndSubType);
+        if (TokenType::EndSubType == lookAhead(remaining)) {
+            eatToken(remaining, TokenType::EndSubType);
             return ResultList{std::move(subTypeList), std::move(names)};
         }
 
         if (hasFieldNames) {
             folly::StringPiece fieldName;
-            fieldName = eatToken(TokenType::Identifier, true).value;
-            eatToken(TokenType::Colon);
+            fieldName = eatToken(remaining, TokenType::Identifier, true).value;
+            eatToken(remaining, TokenType::Colon);
             names.push_back(fieldName.toString());
         }
 
-        Result result = parseType();
+        Result result = parseType(remaining);
         subTypeList.push_back(result.type);
-        if (TokenType::Comma == lookAhead()) {
-            eatToken(TokenType::Comma);
+        if (TokenType::Comma == lookAhead(remaining)) {
+            eatToken(remaining, TokenType::Comma);
+            OMNI_CHECK(lookAhead(remaining) != TokenType::EndSubType, "Trailing comma in Hive type");
+        } else {
+            OMNI_CHECK(lookAhead(remaining) == TokenType::EndSubType, "Missing comma or closing bracket in Hive type");
         }
     }
 }
 
-TokenType HiveTypeParser::lookAhead() const
+TokenType HiveTypeParser::lookAhead(folly::StringPiece remaining) const
 {
-    return nextToken(remaining_).tokenType();
+    return nextToken(remaining).tokenType();
 }
 
-Token HiveTypeParser::eatToken(TokenType tokenType, bool ignorePredefined)
+Token HiveTypeParser::eatToken(folly::StringPiece &remaining, TokenType tokenType, bool ignorePredefined) const
 {
-    TokenAndRemaining token = nextToken(remaining_, ignorePredefined);
+    TokenAndRemaining token = nextToken(remaining, ignorePredefined);
     if (token.tokenType() == tokenType) {
-        remaining_ = token.remaining;
+        remaining = token.remaining;
         return static_cast<Token>(token);
     }
 
     OMNI_FAIL("Unexpected token " + token.remaining.toString());
 }
 
-Token HiveTypeParser::nextToken(bool ignorePredefined)
+Token HiveTypeParser::readToken(folly::StringPiece &remaining) const
 {
-    TokenAndRemaining token = nextToken(remaining_, ignorePredefined);
-    remaining_ = token.remaining;
+    TokenAndRemaining token = nextToken(remaining);
+    remaining = token.remaining;
     return static_cast<Token>(token);
 }
 
 TokenAndRemaining HiveTypeParser::nextToken(folly::StringPiece sp, bool ignorePredefined) const
 {
-    while (!sp.empty() && isspace(sp.front())) {
+    while (!sp.empty() && std::isspace(static_cast<unsigned char>(sp.front()))) {
         sp.advance(1);
     }
 
@@ -203,6 +207,15 @@ TokenAndRemaining HiveTypeParser::nextToken(folly::StringPiece sp, bool ignorePr
             for (auto &token : metadata->tokenString) {
                 folly::StringPiece match(token);
                 if (!match.empty() && sp.startsWith(match, folly::AsciiCaseInsensitive{})) {
+                    // A primitive name must end at a token boundary (e.g. "intx"
+                    // is not the type "int" followed by another type).
+                    if (std::isalnum(static_cast<unsigned char>(token.back())) &&
+                        sp.size() > match.size()) {
+                        const auto next = static_cast<unsigned char>(sp[match.size()]);
+                        if (std::isalnum(next) || isSupportedSpecialChar(next)) {
+                            continue;
+                        }
+                    }
                     return makeExtendedToken(metadata.get(), sp, match.size());
                 }
             }
@@ -211,7 +224,8 @@ TokenAndRemaining HiveTypeParser::nextToken(folly::StringPiece sp, bool ignorePr
 
     auto iter = sp.cbegin();
     size_t len = 0;
-    while (isalnum(*iter) || isSupportedSpecialChar(*iter)) {
+    while (iter != sp.cend() &&
+        (std::isalnum(static_cast<unsigned char>(*iter)) || isSupportedSpecialChar(*iter))) {
         ++len;
         ++iter;
     }

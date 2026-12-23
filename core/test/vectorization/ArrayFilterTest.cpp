@@ -87,6 +87,57 @@ TEST(ArrayFilterTest, BasicFilterGreaterThan)
     delete result;
 }
 
+TEST(ArrayFilterTest, CapturesOuterColumnForFilterAndTransform)
+{
+    int32_t elements[] = {1, 5, 3, 8};
+    std::vector<int32_t> offsets = {0, 2, 4};
+    auto makeInput = [&]() {
+        auto input = std::unique_ptr<VectorBatch>(CreateIntArrayVectorBatchForFilter(2, 4, elements, offsets));
+        auto *threshold = new Vector<int32_t>(2, OMNI_INT);
+        threshold->SetValue(0, 2);
+        threshold->SetValue(1, 6);
+        input->Append(threshold);
+        return input;
+    };
+
+    auto makeLambda = [](bool filter) {
+        auto *body = new BinaryExpr(filter ? expressions::Operator::GT : expressions::Operator::ADD,
+            new ParamRefExpr("x", IntType()), new FieldExpr(1, IntType()),
+            filter ? BooleanType() : IntType());
+        return new LambdaExpr(body, {IntType()}, {{"x", 0}}, filter ? BooleanType() : IntType());
+    };
+    ExecutionContext filterContext;
+    filterContext.SetResultRowSize(2);
+    auto filterInput = makeInput();
+    FuncExpr filterExpr("filter", {new FieldExpr(0, std::make_shared<ArrayType>(IntType())), makeLambda(true)},
+        std::make_shared<ArrayType>(IntType()));
+    ExprEval filterEval(filterInput.get(), &filterContext);
+    filterEval.VisitExpr(filterExpr);
+    std::unique_ptr<BaseVector> filterResult(filterEval.GetResult());
+    auto *filtered = static_cast<ArrayVector *>(filterResult.get());
+    ASSERT_EQ(filtered->GetOffset(1), 1);
+    ASSERT_EQ(filtered->GetOffset(2) - filtered->GetOffset(1), 1);
+    auto *filteredElements = static_cast<Vector<int32_t> *>(filtered->GetElementVector().get());
+    EXPECT_EQ(filteredElements->GetValue(0), 5);
+    EXPECT_EQ(filteredElements->GetValue(1), 8);
+
+    ExecutionContext transformContext;
+    transformContext.SetResultRowSize(2);
+    auto transformInput = makeInput();
+    FuncExpr transformExpr("transform", {new FieldExpr(0, std::make_shared<ArrayType>(IntType())), makeLambda(false)},
+        std::make_shared<ArrayType>(IntType()));
+    ExprEval transformEval(transformInput.get(), &transformContext);
+    transformEval.VisitExpr(transformExpr);
+    std::unique_ptr<BaseVector> transformResult(transformEval.GetResult());
+    auto *transformed = static_cast<ArrayVector *>(transformResult.get());
+    auto *transformedElements = static_cast<Vector<int32_t> *>(transformed->GetElementVector().get());
+    EXPECT_EQ(transformedElements->GetValue(0), 3);
+    EXPECT_EQ(transformedElements->GetValue(1), 7);
+    EXPECT_EQ(transformedElements->GetValue(2), 9);
+    EXPECT_EQ(transformedElements->GetValue(3), 14);
+
+}
+
 TEST(ArrayFilterTest, FilterNonePass)
 {
     int rowSize = 2;

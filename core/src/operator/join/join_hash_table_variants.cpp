@@ -5,10 +5,8 @@
 #include "join_hash_table_variants.h"
 #include "operator/util/operator_util.h"
 #include "vector/unsafe_vector.h"
-#ifdef SVEHT
 #include <cstdio>
 #include "simd/sve.h"
-#endif
 
 namespace omniruntime {
 namespace op {
@@ -21,7 +19,7 @@ static constexpr uint8_t MIN_DEGREE = 5;
 template <typename KeyType, typename RowRefListType>
 JoinHashTableVariants<KeyType, RowRefListType>::JoinHashTableVariants(uint32_t hashTableCount,
     DataTypes *buildDataTypes, std::vector<int32_t> &buildHashCols,
-    JoinType joinType, BuildSide buildSide, bool isMultiCols)
+    JoinType joinType, BuildSide buildSide, bool isMultiCols, bool forceSve32)
     : hashTableCount(hashTableCount),
       hashTableSize(0),
       probeTypes(nullptr),
@@ -32,13 +30,12 @@ JoinHashTableVariants<KeyType, RowRefListType>::JoinHashTableVariants(uint32_t h
       columns(std::vector<omniruntime::vec::BaseVector ***>(hashTableCount)),
       joinType(joinType),
       buildSide(buildSide),
-      isMultiCols(isMultiCols)
+      isMultiCols(isMultiCols),
+      forceSve32(forceSve32)
 {
     hashTables = std::vector<std::unique_ptr<JoinHashTableVariant<KeyType, RowRefListType>>>(hashTableCount);
-#ifdef SVEHT
     sve32HashTables = std::vector<std::unique_ptr<SveJoinHashTable32<uint32_t, uint32_t>>>(hashTableCount);
     sve32RowRefPools = std::vector<std::vector<RowRefListType *>>(hashTableCount);
-#endif
     arrayTables = std::vector<std::unique_ptr<DefaultArrayMap<RowRefListType>>>(hashTableCount);
     hashTableTypes = std::vector<HashTableImplementationType>(hashTableCount);
     maxMins = std::vector<std::pair<int64_t, int64_t>>(hashTableCount);
@@ -226,7 +223,6 @@ InsertResult<RowRefListType *> JoinHashTableVariants<KeyType, RowRefListType>::F
     }
 }
 
-#ifdef SVEHT
 template <typename KeyType, typename RowRefListType>
 int32_t JoinHashTableVariants<KeyType, RowRefListType>::ProbeBatchSVE32(
     const uint32_t *probeKeys,
@@ -247,7 +243,6 @@ int32_t JoinHashTableVariants<KeyType, RowRefListType>::ProbeBatchSVE32(
             outputProbePayloads);
     }
 }
-#endif
 
 template<typename KeyType, typename RowRefListType>
 KeyType JoinHashTableVariants<KeyType, RowRefListType>::GetKeyValue(BaseVector **probeHashColumns,
@@ -781,7 +776,7 @@ void JoinHashTableVariants<KeyType, RowRefListType>::BuildHashTable(int32_t part
     auto initDegree = static_cast<uint8_t>(std::ceil(log2(totalRowCount[partitionIndex] / LOAD_FACTOR)));
     auto lengthOfArrayHT = static_cast<int64_t>(std::pow(2, initDegree));
     bool shouldBuildArrayTable = false;
-    if (buildHashCols.size() == 1) {
+    if (!forceSve32 && buildHashCols.size() == 1) {
         switch (buildTypes->GetIds()[buildHashCols[0]]) {
             case omniruntime::type::OMNI_INT:
             case omniruntime::type::OMNI_DATE32: {
@@ -820,9 +815,8 @@ void JoinHashTableVariants<KeyType, RowRefListType>::BuildHashTable(int32_t part
     }
 
     if (!shouldBuildArrayTable) {
-#ifdef SVEHT
         if constexpr (std::is_same_v<KeyType, int32_t> || std::is_same_v<KeyType, uint32_t>) {
-            if (!isMultiCols && joinType == OMNI_JOIN_TYPE_INNER && hashTableCount == 1) {
+            if (forceSve32 && !isMultiCols && joinType == OMNI_JOIN_TYPE_INNER && hashTableCount == 1) {
                 auto sveInitDegree =
                     static_cast<uint8_t>(std::ceil(log2(totalRowCount[partitionIndex] / SVE_LOAD_FACTOR)));
                 auto sveHashTable =
@@ -917,7 +911,6 @@ void JoinHashTableVariants<KeyType, RowRefListType>::BuildHashTable(int32_t part
                 return;
             }
         }
-#endif
 
         if (isFixedKeys) {
             BuildNormalHashTableWithFixedKey(partitionIndex, initDegree);
@@ -936,10 +929,13 @@ bool JoinHashTableVariants<KeyType, RowRefListType>::TryToBuildArrayTable(uint32
     int32_t vecBatchCount = vecBatchesOnePartition.size();
     max = std::numeric_limits<T>::min();
     min = std::numeric_limits<T>::max();
-    int64_t uint32Max = UINT32_MAX;
+    const auto maxDenseSpan = static_cast<__int128>(rangeUpperBound) * ARRAY_THRESHOLD;
     for (int32_t vecBatchIdx = 0; vecBatchIdx < vecBatchCount; ++vecBatchIdx) {
         VectorBatch *vecBatch = vecBatchesOnePartition[vecBatchIdx];
         auto rowCount = static_cast<uint32_t>(vecBatch->GetRowCount());
+        if (rowCount == 0) {
+            continue;
+        }
         auto vector = vecBatch->Get(colIndex);
         if (vector->GetEncoding() == OMNI_ENCODING_CONST) {
             if (!vector->IsNull(0)) {
@@ -964,12 +960,11 @@ bool JoinHashTableVariants<KeyType, RowRefListType>::TryToBuildArrayTable(uint32
                 max = std::max(max, *maxPtr);
                 min = std::min(min, *minPtr);
             }
-            // to prevent max - min overflow
-            if (max > 0 && min < 0 && min + ARRAY_THRESHOLD * rangeUpperBound < max) {
-                return false;
-            }
-            if (max - min > uint32Max) {
-                return false;
+            if (max >= min) {
+                const auto span = static_cast<__int128>(max) - min;
+                if (span > UINT32_MAX || (max > 0 && min < 0 && span > maxDenseSpan)) {
+                    return false;
+                }
             }
         } else {
             return false;
@@ -979,18 +974,17 @@ bool JoinHashTableVariants<KeyType, RowRefListType>::TryToBuildArrayTable(uint32
     if (max < min) { // vecBatchCount might be 0, so max and min stay unchanged.
         return false;
     }
-    if (min < 0 && std::numeric_limits<T>::max() + min < max) {
-        return false;
-    }
-    if (max - min > uint32Max || max - min > ARRAY_THRESHOLD * rangeUpperBound) {
+    const auto span = static_cast<__int128>(max) - min;
+    // Preserve the native key-minus-min index range used by insertion and probing.
+    if (span > std::numeric_limits<T>::max() || span > UINT32_MAX || span > maxDenseSpan) {
         return false;
     }
 
-    rangeUpperBound = max - min + 1;
+    const auto arraySize = static_cast<int64_t>(span + 1);
     if (isNeedNullKeyTable) {
-        EmplaceKeyToArrayTable(min, max, rangeUpperBound, partitionIndex);
+        EmplaceKeyToArrayTable(min, max, arraySize, partitionIndex);
     } else {
-        EmplaceNotNullKeyToArrayTable(min, max, rangeUpperBound, partitionIndex);
+        EmplaceNotNullKeyToArrayTable(min, max, arraySize, partitionIndex);
     }
     return true;
 }

@@ -31,6 +31,7 @@
 #pragma once
 
 #include <cmath>
+#include <limits>
 #include <memory>
 #include <stack>
 #include <string>
@@ -458,7 +459,7 @@ public:
     void Apply(std::stack<vec::BaseVector *> &args, const type::DataTypePtr &outputType,
         vec::BaseVector *&result, op::ExecutionContext *context) const override
     {
-        auto input = args.top();
+        std::unique_ptr<vec::BaseVector> input(args.top());
         args.pop();
 
         const int32_t size = context->GetResultRowSize();
@@ -473,30 +474,35 @@ public:
         } else {
             outDt = std::make_shared<type::Decimal128DataType>(precision, scale);
         }
-        result = vec::VectorHelper::CreateFlatVector(id, size);
-        vec::VectorHelper::SetVectorDataType(result, outDt.get());
+        std::unique_ptr<vec::BaseVector> output(vec::VectorHelper::CreateFlatVector(id, size));
+        vec::VectorHelper::SetVectorDataType(output.get(), outDt.get());
 
         if (id == type::OMNI_DECIMAL64) {
-            auto resultVec = static_cast<vec::Vector<int64_t> *>(result);
+            auto resultVec = static_cast<vec::Vector<int64_t> *>(output.get());
             for (int32_t row = 0; row < size; ++row) {
                 if (input->IsNull(isConst ? 0 : row)) {
-                    result->SetNull(row);
+                    output->SetNull(row);
                     continue;
                 }
-                int64_t v = vec::VectorHelper::GetValueFromVector<int64_t>(input, row);
+                int64_t v = vec::VectorHelper::GetValueFromVector<int64_t>(input.get(), row);
+                if (UNLIKELY(v == std::numeric_limits<int64_t>::min())) {
+                    context->SetStatus(row, Status::UserError("Decimal overflow"));
+                    output->SetNull(row);
+                    continue;
+                }
                 if (v < 0) {
                     v = -v;
                 }
                 resultVec->SetValue(row, v);
             }
         } else {
-            auto resultVec = static_cast<vec::Vector<type::Decimal128> *>(result);
+            auto resultVec = static_cast<vec::Vector<type::Decimal128> *>(output.get());
             for (int32_t row = 0; row < size; ++row) {
                 if (input->IsNull(isConst ? 0 : row)) {
-                    result->SetNull(row);
+                    output->SetNull(row);
                     continue;
                 }
-                __int128 v = vec::VectorHelper::GetValueFromVector<type::Decimal128>(input, row).ToInt128();
+                __int128 v = vec::VectorHelper::GetValueFromVector<type::Decimal128>(input.get(), row).ToInt128();
                 if (v < 0) {
                     v = -v;
                 }
@@ -504,9 +510,7 @@ public:
             }
         }
 
-        if (input != nullptr) {
-            delete input;
-        }
+        result = output.release();
     }
 
 private:

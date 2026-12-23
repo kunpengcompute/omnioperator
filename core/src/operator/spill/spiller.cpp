@@ -31,9 +31,9 @@ ErrorCode Spiller::Spill(AggregationSort *aggregationSort, Operator* op, bool co
     auto lockedStats = op != nullptr ? &op->stats() : nullptr;
 
     // create spill writer object
-    auto writer = new SpillWriter(dataTypes, dirPaths[0], writeBufferSize, isSpillCompressEnabled);
-    writers.emplace_back(writer);
+    auto writer = std::make_unique<SpillWriter>(dataTypes, dirPaths[0], writeBufferSize, isSpillCompressEnabled);
 
+    try {
     int64_t totalRowOffset = 0;
     int32_t vecBatchCount = OperatorUtil::GetVecBatchCount(totalRowCount, maxRowCountPerBatch);
     int32_t maxRowCount = 0; // for reuse vector batch memory
@@ -51,9 +51,11 @@ ErrorCode Spiller::Spill(AggregationSort *aggregationSort, Operator* op, bool co
         auto vecBatchSize = CollectVecBatchSize(spillVecBatchPtr);
         if (isSpillCompressEnabled) {
             if (writer->getTotalCompressBytes() + vecBatchSize> UINT64_MAX) {
+                spillFiles.emplace_back(writer->GetSpillFileInfo());
                 return ErrorCode::EXCEED_SPILL_THRESHOLD;
             }
         } else if (spillTracker->CheckIfExceedAndReserve(vecBatchSize)) {
+            spillFiles.emplace_back(writer->GetSpillFileInfo());
             return ErrorCode::EXCEED_SPILL_THRESHOLD;
         }
 
@@ -66,11 +68,19 @@ ErrorCode Spiller::Spill(AggregationSort *aggregationSort, Operator* op, bool co
             lockedStats->AddSpilledBytes(vecBatchSize, rowCount, cpuTimeSegment);
         }
         if (result != ErrorCode::SUCCESS) {
+            spillFiles.emplace_back(writer->GetSpillFileInfo());
             return result;
         }
         totalRowOffset += rowCount;
     }
-    return writer->Close();
+    auto result = writer->Close();
+    spillFiles.emplace_back(writer->GetSpillFileInfo());
+    writer.reset();
+    return result;
+    } catch (...) {
+        spillFiles.emplace_back(writer->GetSpillFileInfo());
+        throw;
+    }
 }
 
 ErrorCode Spiller::Spill(PagesIndex *pagesIndex, bool canInplaceSort, bool canRadixSort, Operator* op)
@@ -83,9 +93,9 @@ ErrorCode Spiller::Spill(PagesIndex *pagesIndex, bool canInplaceSort, bool canRa
     auto lockedStats = op != nullptr ? &op->stats() : nullptr;
 
     // create spill writer object
-    auto writer = new SpillWriter(dataTypes, dirPaths[0], writeBufferSize, isSpillCompressEnabled);
-    writers.emplace_back(writer);
+    auto writer = std::make_unique<SpillWriter>(dataTypes, dirPaths[0], writeBufferSize, isSpillCompressEnabled);
 
+    try {
     int64_t totalRowOffset = 0;
     int32_t vecBatchCount = OperatorUtil::GetVecBatchCount(totalRowCount, maxRowCountPerBatch);
     int32_t maxRowCount = 0; // for reuse vector batch memory
@@ -97,6 +107,17 @@ ErrorCode Spiller::Spill(PagesIndex *pagesIndex, bool canInplaceSort, bool canRa
             maxRowCount = rowCount;
         } else {
             spillVecBatch->Resize(rowCount);
+            // Struct copies append into fresh buffers; Resize does not reset nested offsets or children.
+            for (int32_t col = 0; col < dataTypes.GetSize(); ++col) {
+                auto dataType = dataTypes.GetType(col);
+                if (dataType->GetId() == OMNI_ROW) {
+                    std::unique_ptr<BaseVector> replacement(
+                        VectorHelper::CreateComplexVector(dataType.get(), rowCount));
+                    auto *previous = spillVecBatch->Get(col);
+                    spillVecBatch->SetVector(col, replacement.release());
+                    delete previous;
+                }
+            }
         }
 
         auto spillVecBatchPtr = spillVecBatch.get();
@@ -104,9 +125,11 @@ ErrorCode Spiller::Spill(PagesIndex *pagesIndex, bool canInplaceSort, bool canRa
         auto vecBatchSize = CollectVecBatchSize(spillVecBatchPtr);
         if (isSpillCompressEnabled) {
             if (writer->getTotalCompressBytes() + vecBatchSize> UINT64_MAX) {
+                spillFiles.emplace_back(writer->GetSpillFileInfo());
                 return ErrorCode::EXCEED_SPILL_THRESHOLD;
             }
         } else if (spillTracker->CheckIfExceedAndReserve(vecBatchSize)) {
+            spillFiles.emplace_back(writer->GetSpillFileInfo());
             return ErrorCode::EXCEED_SPILL_THRESHOLD;
         }
 
@@ -119,12 +142,20 @@ ErrorCode Spiller::Spill(PagesIndex *pagesIndex, bool canInplaceSort, bool canRa
         }
 
         if (result != ErrorCode::SUCCESS) {
+            spillFiles.emplace_back(writer->GetSpillFileInfo());
             return result;
         }
         totalRowOffset += rowCount;
     }
 
-    return writer->Close();
+    auto result = writer->Close();
+    spillFiles.emplace_back(writer->GetSpillFileInfo());
+    writer.reset();
+    return result;
+    } catch (...) {
+        spillFiles.emplace_back(writer->GetSpillFileInfo());
+        throw;
+    }
 }
 
 
@@ -145,28 +176,28 @@ uint64_t Spiller::CollectComplexVectorSize(const DataTypePtr& dataType, vec::Bas
 {
     switch (dataType->GetId()) {
     case OMNI_BOOLEAN:
-        return CollectVectorSize<bool>(vector);
+        return CollectVectorSize<bool>(vector, rowCount);
     case OMNI_INT:
     case OMNI_DATE32:
-        return CollectVectorSize<int32_t>(vector);
+        return CollectVectorSize<int32_t>(vector, rowCount);
     case OMNI_SHORT:
-        return CollectVectorSize<int16_t>(vector);
+        return CollectVectorSize<int16_t>(vector, rowCount);
     case OMNI_LONG:
     case OMNI_DECIMAL64:
     case OMNI_TIMESTAMP:
-        return CollectVectorSize<int64_t>(vector);
+        return CollectVectorSize<int64_t>(vector, rowCount);
     case OMNI_DOUBLE:
-        return CollectVectorSize<double>(vector);
+        return CollectVectorSize<double>(vector, rowCount);
     case OMNI_FLOAT:
-        return CollectVectorSize<float>(vector);
+        return CollectVectorSize<float>(vector, rowCount);
     case OMNI_DECIMAL128:
-        return CollectVectorSize<Decimal128>(vector);
+        return CollectVectorSize<Decimal128>(vector, rowCount);
     case OMNI_VARBINARY:
     case OMNI_VARCHAR:
     case OMNI_CHAR:
-        return CollectVectorSize<std::string_view>(vector);
+        return CollectVectorSize<std::string_view>(vector, rowCount);
     case OMNI_BYTE:
-        return CollectVectorSize<int8_t>(vector);
+        return CollectVectorSize<int8_t>(vector, rowCount);
     case OMNI_ARRAY:
         return CollectArrayVectorSize(dataType, vector, rowCount);
     case OMNI_MAP:
@@ -254,9 +285,8 @@ uint64_t Spiller::CollectRowVectorSize(const DataTypePtr &rowType, vec::BaseVect
         return isSpillCompressEnabled;
     }
 
-    template <typename T> uint64_t Spiller::CollectVectorSize(vec::BaseVector *vector)
+template <typename T> uint64_t Spiller::CollectVectorSize(vec::BaseVector *vector, int32_t rowCount)
 {
-    int32_t rowCount = vector->GetSize();
     uint64_t result = BitUtil::Nbytes(rowCount); // nulls byte size
     if constexpr (std::is_same_v<T, std::string_view>) {
         // offsets

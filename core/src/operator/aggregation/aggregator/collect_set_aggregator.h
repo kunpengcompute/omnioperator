@@ -28,7 +28,8 @@ namespace omniruntime::op {
             return reinterpret_cast<SetState<T> *>(state);
         }
 
-        // baseRowIndex is the row index of the base vector, it is normally 0.
+        // baseRowIndex is the row index in the source vector. The null map is
+        // already positioned at the current input window by TypedAggregator.
         void UpdatePartialState(BaseVector *vector, const int32_t rowCount, const std::shared_ptr<NullsHelper> nullMap, const bool isDictionary, int32_t baseRowIndex = 0)
         {
             DefaultHashMap<T, int8_t>* uniqueValues = reinterpret_cast<DefaultHashMap<T, int8_t> *>(uniqueValuesAddr);
@@ -37,18 +38,18 @@ namespace omniruntime::op {
                 T *valuePtr = unsafe::UnsafeDictionaryVector::GetDictionary(dictVector);
                 const int32_t *ids = unsafe::UnsafeDictionaryVector::GetIds(dictVector);
                 for (uint32_t i = 0; i < static_cast<uint32_t>(rowCount); i++) {
-                    if ((nullMap == nullptr || !(*nullMap)[baseRowIndex + i]) &&
+                    if ((nullMap == nullptr || !(*nullMap)[i]) &&
                         !vector->IsNull(static_cast<int32_t>(baseRowIndex + i))) {
-                        uniqueValues->Emplace(valuePtr[ids[i]]);
+                        uniqueValues->Emplace(valuePtr[ids[baseRowIndex + i]]);
                     }
                 }
             } else {
                 auto flatVector = reinterpret_cast<Vector<T> *>(vector);
                 T *valuePtr = unsafe::UnsafeVector::GetRawValues<T>(flatVector);
                 for (uint32_t i = 0; i < static_cast<uint32_t>(rowCount); i++) {
-                    if ((nullMap == nullptr || !(*nullMap)[baseRowIndex + i]) &&
+                    if ((nullMap == nullptr || !(*nullMap)[i]) &&
                         !vector->IsNull(static_cast<int32_t>(baseRowIndex + i))) {
-                        uniqueValues->Emplace(valuePtr[i]);
+                        uniqueValues->Emplace(valuePtr[baseRowIndex + i]);
                     }
                 }
             }
@@ -58,11 +59,13 @@ namespace omniruntime::op {
         {
             DefaultHashMap<T, int8_t>* uniqueValues = reinterpret_cast<DefaultHashMap<T, int8_t> *>(uniqueValuesAddr);
             for (uint32_t i = 0; i < static_cast<uint32_t>(rowCount); i++) {
-                if ((nullMap == nullptr || !(*nullMap)[baseRowIndex + i]) &&
+                if ((nullMap == nullptr || !(*nullMap)[i]) &&
                     !arrayVector->IsNull(static_cast<int32_t>(baseRowIndex + i))) {
-                    auto elementVector = arrayVector->GetArrayAt(i, false);
+                    auto elementVector = arrayVector->GetArrayAt(baseRowIndex + i, false);
                     auto elementSize = elementVector->GetSize();
-                    if (isDictionary) {
+                    // GetArrayAt returns the child vector for this array row;
+                    // inspect the child encoding rather than the parent ArrayVector.
+                    if (elementVector->GetEncoding() == OMNI_DICTIONARY) {
                         auto *dictVector = reinterpret_cast<Vector<DictionaryContainer<T>> *>(elementVector.get());
                         T *valuePtr = unsafe::UnsafeDictionaryVector::GetDictionary(dictVector);
                         const int32_t *ids = unsafe::UnsafeDictionaryVector::GetIds(dictVector);
