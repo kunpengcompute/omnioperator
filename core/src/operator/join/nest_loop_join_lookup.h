@@ -51,13 +51,14 @@ private:
     JoinType joinType;
     std::vector<int32_t> probeOutputCols; // output columns for probe
     Filter *filter;
-    Expr *filterExpr;
+    Expr *filterExpr = nullptr;
     DataTypes joinedTypes;
     int64_t buildOpFactoryAddr;
 };
 
 class NestLoopJoinLookupOperator : public Operator {
 public:
+    std::array<uint64_t, 3> StringViewFilterStats() const override { return filterStats_; }
     // Pool-bound ctors chain Operator(pool)
     NestLoopJoinLookupOperator(omniruntime::mem::OmniTaskMemoryPool *pool,
         JoinType joinType, std::vector<int32_t> &probeOutputCols, Filter *filter,
@@ -106,7 +107,7 @@ private:
     JoinType joinType;
     std::vector<int32_t> &probeOutputCols;
     Filter *filter;
-    Expr *filterExpr;
+    Expr *filterExpr = nullptr;
     int32_t curProbePosition;
     int32_t maxRowCount;
     std::vector<int32_t> probeResultOutputRows;
@@ -114,6 +115,7 @@ private:
     std::vector<int32_t> buildNullPosition;
     std::unique_ptr<VectorBatch> joinedVectorBatch;
     DataTypes joinedTypes;
+    std::array<uint64_t, 3> filterStats_{0, 0, 0};
     bool firstVecBatch = true;
     int32_t *selectedRows;
     // 0:not match, 1:matched

@@ -43,6 +43,12 @@ public:
     bool needsInput() override;
     OmniStatus Close() override;
 
+    std::array<uint64_t, 3> StringViewFilterStats() const override
+    {
+        return lookupJoinWithExprOperator ? lookupJoinWithExprOperator->StringViewFilterStats()
+                                         : std::array<uint64_t, 3>{0, 0, 0};
+    }
+
     bool hasPendingDynamicFilters() const override
     {
         return lookupJoinWithExprOperator != nullptr && lookupJoinWithExprOperator->hasPendingDynamicFilters();

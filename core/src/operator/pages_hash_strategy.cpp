@@ -140,6 +140,20 @@ static ALWAYS_INLINE bool VarcharValueEqualsValueIgnoreNulls(omniruntime::vec::B
     }
 }
 
+static ALWAYS_INLINE bool StringViewValueEqualsValueIgnoreNulls(omniruntime::vec::BaseVector *leftVector,
+    uint32_t leftIndex, omniruntime::vec::BaseVector *rightVector, uint32_t rightIndex)
+{
+    using DictionaryVector = Vector<DictionaryContainer<StringView>>;
+    using StringViewVector = Vector<StringView>;
+    const auto leftValue = leftVector->GetEncoding() == OMNI_DICTIONARY
+        ? static_cast<DictionaryVector *>(leftVector)->GetValue(leftIndex)
+        : static_cast<StringViewVector *>(leftVector)->GetValue(leftIndex);
+    const auto rightValue = rightVector->GetEncoding() == OMNI_DICTIONARY
+        ? static_cast<DictionaryVector *>(rightVector)->GetValue(rightIndex)
+        : static_cast<StringViewVector *>(rightVector)->GetValue(rightIndex);
+    return leftValue == rightValue;
+}
+
 bool ValueEqualsValueIgnoreNulls(int32_t dataType, BaseVector *leftVector, uint32_t leftRowIndex,
     BaseVector *rightVector, uint32_t rightRowIndex)
 {
@@ -164,6 +178,8 @@ bool ValueEqualsValueIgnoreNulls(int32_t dataType, BaseVector *leftVector, uint3
         case OMNI_VARCHAR:
         case OMNI_CHAR:
             return VarcharValueEqualsValueIgnoreNulls(leftVector, leftRowIndex, rightVector, rightRowIndex);
+        case OMNI_STRING_VIEW:
+            return StringViewValueEqualsValueIgnoreNulls(leftVector, leftRowIndex, rightVector, rightRowIndex);
         case OMNI_DECIMAL128:
             return ValueEqualsValueIgnoreNulls<Decimal128>(leftVector, leftRowIndex, rightVector, rightRowIndex);
         case OMNI_ARRAY:

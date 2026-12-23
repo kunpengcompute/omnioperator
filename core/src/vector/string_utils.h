@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <iostream>
+#include <memory>
 #include "util/compiler_util.h"
 #include "memory/omni_task_memory_pool.h"
 
@@ -35,7 +36,13 @@ public:
     {
         // Empty strings also need to allocate 1 byte of memory to deal with the null pointer exception.
         capacity = size == 0 ? 1 : size;
-        data.reserve(capacity);
+        // A fixed-size byte arena: callers track the write cursor in usedSize and grow by copying
+        // into a new buffer, so the storage never resizes. Data() must be non-null for StringView
+        // descriptors, which std::vector::reserve() does not guarantee; resize() did, but it zeroes
+        // the whole capacity -- 32KB (INITIAL_STRING_SIZE) for every VARCHAR and StringView vector,
+        // mostly on fresh pages. That memset and its page faults cost TPC-DS q24b about 20% CPU.
+        // new char[] (no parentheses) allocates without initializing.
+        data.reset(new char[capacity]);
         int64_t bufferCapacity = sizeof(LargeStringBuffer) + capacity;
         pool_->AddMemory(bufferCapacity);   // direct — no TLS
     }
@@ -46,7 +53,8 @@ public:
     explicit LargeStringBuffer(size_t size) : pool_(nullptr)
     {
         capacity = size == 0 ? 1 : size;
-        data.reserve(capacity);
+        // Same uninitialized fixed-size arena as the pool-bound ctor (Data() must be non-null).
+        data.reset(new char[capacity]);
         int64_t bufferCapacity = sizeof(LargeStringBuffer) + capacity;
     }
 
@@ -77,7 +85,7 @@ public:
 
     ALWAYS_INLINE char *Data()
     {
-        return data.data();
+        return data.get();
     };
 
     // Pool this buffer is bound to (nullptr for no-pool bridge instances). Lets
@@ -92,7 +100,7 @@ private:
     // Pool-bound memory tracker. Non-owning; set at ctor, never reassigned.
     // nullptr for no-pool bridge instances.
     omniruntime::mem::OmniTaskMemoryPool *pool_;
-    std::vector<char> data;
+    std::unique_ptr<char[]> data;
     uint64_t usedSize = 0;
     uint64_t capacity = 0;
     std::atomic<int32_t> referenceCount;

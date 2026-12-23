@@ -49,6 +49,13 @@ bool allSelectedColumnsAreSupported(const omniruntime::type::RowType &rowType)
             case omniruntime::type::OMNI_TIMESTAMP:
                 break;
             default:
+                // OMNI_STRING_VIEW deliberately lands here: returning false makes OrcReader turn
+                // filter-while-decode off for the entire scan whenever the projection holds a
+                // StringView column. That is a silent throughput cost, not a correctness one, and
+                // it is what currently keeps StringView away from the selective readers' filtered
+                // paths, which still materialise into the VARCHAR family. Adding a StringView case
+                // here must be done together with StringView support in those paths and measured
+                // on its own, since it changes how much of the scan is filtered during decode.
                 return false;
         }
     }

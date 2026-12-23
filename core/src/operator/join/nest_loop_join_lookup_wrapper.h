@@ -39,6 +39,12 @@ public:
     int32_t GetOutput(omniruntime::vec::VectorBatch **outputVecBatch) override;
     OmniStatus Close() override;
 
+    std::array<uint64_t, 3> StringViewFilterStats() const override
+    {
+        return nestLoopJoinLookupOperator ? nestLoopJoinLookupOperator->StringViewFilterStats()
+                                         : std::array<uint64_t, 3>{0, 0, 0};
+    }
+
     void noMoreInput() override
     {
         noMoreInput_ = true;

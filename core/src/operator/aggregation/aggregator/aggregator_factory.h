@@ -641,6 +641,9 @@ class CountColumnAggregatorFactory : public TypedAggregatorFactory<CountColumnAg
 public:
     CountColumnAggregatorFactory() : TypedAggregatorFactory<CountColumnAggregator>() {}
     ~CountColumnAggregatorFactory() override = default;
+
+    std::unique_ptr<Aggregator> CreateAggregator(const DataTypes &inputTypes, const DataTypes &outputTypes,
+        std::vector<int32_t> &channels, bool inputRaw, bool outputPartial, bool isOverflowAsNull) override;
 };
 
 class CountAllAggregatorFactory : public TypedAggregatorFactory<CountAllAggregator> {

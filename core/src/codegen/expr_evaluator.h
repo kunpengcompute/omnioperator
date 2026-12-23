@@ -62,6 +62,18 @@ typedef struct LiteralValue {
 void GetAddr(VectorBatch &vecBatch, intptr_t valueAddrs[], intptr_t nullAddrs[], intptr_t offsetAddrs[],
     intptr_t dictionaries[], const DataTypes &types);
 
+/* *
+ * Evaluates a boolean filter-result vector (as produced by ExprEval over a filter expression)
+ * into a per-row boolean selection mask, writing into a caller-owned buffer of size >= rowCount.
+ * Handles both a constant boolean result (broadcast to every row) and a per-row Vector<bool>
+ * result (nulls treated as not-selected). Returns the number of selected (true) rows.
+ * @param selectVector the boolean result vector from evaluating a filter expression
+ * @param rowCount number of rows to evaluate (may be less than selectVector's own row count)
+ * @param outMask caller-owned output buffer, must have capacity for at least rowCount bools
+ * @return number of rows where outMask[i] is true
+ */
+int32_t ComputeBooleanSelectMask(vec::BaseVector *selectVector, int32_t rowCount, bool *outMask);
+
 class Filter {
 public:
     explicit Filter(const Expr &expression, const DataTypes &inputDataTypes, OverflowConfig *overflowConfig);
@@ -98,7 +110,7 @@ private:
 class Projection {
 public:
     Projection(const Expr &expr, bool filter, DataTypePtr outType, const DataTypes &inputDataTypes,
-        OverflowConfig *overflowConfig);
+        OverflowConfig *overflowConfig, bool vectorOnly = false);
 
     ~Projection() = default;
 
@@ -168,7 +180,7 @@ private:
     ProjFunc projector;
     std::unique_ptr<vectorization::ExprEval> exprEval_ = std::make_unique<vectorization::ExprEval>();
 
-    bool Initialize(bool filter, const DataTypes &inputDataTypes, OverflowConfig *overflowConfig);
+    bool Initialize(bool filter, const DataTypes &inputDataTypes, OverflowConfig *overflowConfig, bool vectorOnly);
     BaseVector *ColumnProjectionProxy(VectorBatch *vecBatch, int32_t selectedRows[], int32_t numSelectedRows,
         const int32_t *typeIds) const;
 
@@ -307,6 +319,12 @@ private:
 
     std::unique_ptr<Filter> filter;
     std::vector<std::unique_ptr<Projection>> projections;
+    // Codegen mode only: per projection, whether to evaluate it with the vectorized ExprEval instead
+    // (see ProcessProject and the fused ProcessFilterAndProject). Computed on first use.
+    std::vector<bool> vectorizedInCodegenMode;
+    bool vectorizedInCodegenModeReady = false;
+
+    void InitVectorizedInCodegenMode();
 
     VectorBatch *ProcessFilterAndProject(VectorBatch *vecBatch, ExecutionContext *context,
         AlignedBuffer<int32_t> *selectedRowsBuffer, intptr_t *valueAddrs, intptr_t *nullAddrs, intptr_t *offsetAddrs,

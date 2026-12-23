@@ -10,6 +10,7 @@
 #include <type/data_type.h>
 #include <functional>
 #include <string>
+#include <vector/string_view.h>
 #include "crc_hasher.h"
 
 namespace omniruntime {
@@ -39,6 +40,17 @@ template <> struct GroupbyHashCalculator<std::string> {
 
 template <> struct GroupbyHashCalculator<std::string_view> {
     size_t operator () (const std::string_view &str) const
+    {
+        return static_cast<size_t>(omniruntime::op::HashUtil::HashValue(
+            reinterpret_cast<int8_t *>(const_cast<char *>(str.data())), static_cast<int32_t>(str.size())));
+    }
+};
+
+// StringView's 16-byte descriptor is not the grouping value: non-inline instances contain a
+// backing-buffer pointer, so equal strings from different batches would otherwise hash differently.
+// Hash the logical bytes exactly like VARCHAR.
+template <> struct GroupbyHashCalculator<omniruntime::vec::StringView> {
+    size_t operator () (const omniruntime::vec::StringView &str) const
     {
         return static_cast<size_t>(omniruntime::op::HashUtil::HashValue(
             reinterpret_cast<int8_t *>(const_cast<char *>(str.data())), static_cast<int32_t>(str.size())));

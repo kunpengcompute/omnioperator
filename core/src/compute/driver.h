@@ -25,6 +25,7 @@
 #include "operator/operator.h"
 #include "operator/operator_factory.h"
 #include "vector/vector_batch.h"
+#include "vector/string_view_audit.h"
 #include "compute/reason.h"
 #include "compute/pipeline_stats.h"
 #include "plannode/planNode.h"
@@ -116,6 +117,8 @@ public:
         lifetimeGuard_ = std::move(guard);
     }
 
+    void SetStringViewAudit(std::shared_ptr<vec::StringViewAudit> audit) { stringViewAudit_ = std::move(audit); }
+
     std::vector<std::shared_ptr<omniruntime::op::Operator>>* operators()
     {
         return &operators_;
@@ -161,6 +164,8 @@ public:
     bool shouldStop{false};
 
 private:
+    std::shared_ptr<vec::StringViewAudit> stringViewAudit_;
+    void AuditOutput(const op::Operator &op, vec::VectorBatch *&batch);
  
     StopReason RunInternal(
         std::shared_ptr<OmniDriver>& self,

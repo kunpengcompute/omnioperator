@@ -15,6 +15,7 @@
 
 #include "aggregator.h"
 #include "type/decimal_operations.h"
+#include "vector/string_view.h"
 
 namespace omniruntime {
 namespace op {
@@ -70,6 +71,23 @@ public:
         firstState->val = std::string_view(reinterpret_cast<const char *>(ptr), size);
     }
 
+    // For StringView: arena-copy the bytes before storing, same safety reasoning as
+    // UpdateFirstStateVarcharVal above -- a non-inline StringView's data() points into the input
+    // batch's own buffer (transient, may not outlive this aggregator's state), while an inline
+    // StringView (<=12 bytes) is self-contained. Copying unconditionally (rather than branching on
+    // isInline()) keeps this identical in shape to the VARCHAR path and costs nothing extra for the
+    // common inline case. Reconstructing via StringView(ptr, len) then does the right thing either
+    // way: inline sizes copy straight into the new StringView's own 16 bytes, non-inline sizes just
+    // point at the arena buffer, which is safe since the arena is owned by this aggregator, not the
+    // transient input batch.
+    void UpdateFirstStateStringViewVal(FirstState *firstState, const vec::StringView &firstStringViewValue)
+    {
+        auto size = firstStringViewValue.size();
+        auto ptr = arenaAllocator->Allocate(size);
+        memcpy(ptr, firstStringViewValue.data(), size);
+        firstState->val = vec::StringView(reinterpret_cast<const char *>(ptr), static_cast<int32_t>(size));
+    }
+
     void UpdateFirstStateVarchar(FirstState *firstState, BaseVector *vector, int32_t rowIndex)
     {
         if constexpr (INPUT_RAW) {
@@ -119,6 +137,62 @@ public:
                     auto varcharVector = static_cast<Vector<LargeStringContainer<std::string_view>> *>(vector);
                     auto varcharVal = varcharVector->GetValue(rowIndex);
                     return UpdateFirstStateVarcharVal(firstState, varcharVal);
+                }
+            }
+        }
+    }
+
+    // Mirrors UpdateFirstStateVarchar above, but StringView's own Vector<StringView> is the direct
+    // native representation (no LargeStringContainer wrapper, unlike VARCHAR).
+    void UpdateFirstStateStringView(FirstState *firstState, BaseVector *vector, int32_t rowIndex)
+    {
+        if constexpr (INPUT_RAW) {
+            if constexpr (IGNORE_NULL) {
+                firstState->valIsNull = false;
+                vec::StringView stringViewVal;
+                if (vector->GetEncoding() == OMNI_ENCODING_CONST) {
+                    stringViewVal = static_cast<vec::ConstVector<vec::StringView> *>(vector)->GetConstValue();
+                } else if (vector->GetEncoding() == OMNI_DICTIONARY) {
+                    auto sv = static_cast<Vector<DictionaryContainer<vec::StringView>> *>(vector);
+                    stringViewVal = sv->GetValue(rowIndex);
+                } else {
+                    auto sv = static_cast<Vector<vec::StringView> *>(vector);
+                    stringViewVal = sv->GetValue(rowIndex);
+                }
+                return UpdateFirstStateStringViewVal(firstState, stringViewVal);
+            } else {
+                firstState->valIsNull = vector->IsNull(rowIndex);
+                if (firstState->valIsNull) {
+                    return;
+                }
+                vec::StringView stringViewVal;
+                if (vector->GetEncoding() == OMNI_ENCODING_CONST) {
+                    stringViewVal = static_cast<vec::ConstVector<vec::StringView> *>(vector)->GetConstValue();
+                } else if (vector->GetEncoding() == OMNI_DICTIONARY) {
+                    auto sv = static_cast<Vector<DictionaryContainer<vec::StringView>> *>(vector);
+                    stringViewVal = sv->GetValue(rowIndex);
+                } else {
+                    auto sv = static_cast<Vector<vec::StringView> *>(vector);
+                    stringViewVal = sv->GetValue(rowIndex);
+                }
+                return UpdateFirstStateStringViewVal(firstState, stringViewVal);
+            }
+        } else {
+            if constexpr (IGNORE_NULL) {
+                firstState->valIsNull = false;
+            } else {
+                firstState->valIsNull = vector->IsNull(rowIndex);
+            }
+            if (firstState->valIsNull) {
+                return;
+            } else {
+                if (vector->GetEncoding() == OMNI_ENCODING_CONST) {
+                    auto stringViewVal = static_cast<vec::ConstVector<vec::StringView> *>(vector)->GetConstValue();
+                    return UpdateFirstStateStringViewVal(firstState, stringViewVal);
+                } else {
+                    auto sv = static_cast<Vector<vec::StringView> *>(vector);
+                    auto stringViewVal = sv->GetValue(rowIndex);
+                    return UpdateFirstStateStringViewVal(firstState, stringViewVal);
                 }
             }
         }
@@ -179,6 +253,36 @@ public:
 
                 if (!firstState->valueSet) {
                     UpdateFirstStateVarchar(firstState, firstVector, rowIndex);
+                }
+                bool intermediateState = reinterpret_cast<Vector<bool> *>(valueSetVector)->GetValue(rowIndex);
+                firstState->valueSet = firstState->valueSet || intermediateState;
+            }
+        } else if constexpr (std::is_same_v<InputType, vec::StringView>) {
+            // Must route through UpdateFirstStateStringView (arena-copying), NOT the generic
+            // UpdateFirstState path below: a non-inline StringView's GetValue() returns a 16-byte
+            // struct whose internal pointer still targets the transient input batch's own buffer,
+            // and firstState->val persists across many batches for the lifetime of this group's
+            // aggregation -- letting it fall through to the generic assignment would compile but
+            // produce a use-after-free once that batch is freed.
+            if constexpr (INPUT_RAW) {
+                BaseVector *vector = vectorBatch->Get(channels[0]);
+                if constexpr (IGNORE_NULL) {
+                    if (!firstState->valueSet && !vector->IsNull(rowIndex)) {
+                        firstState->valueSet = true;
+                        UpdateFirstStateStringView(firstState, vector, rowIndex);
+                    }
+                } else {
+                    if (!firstState->valueSet) {
+                        firstState->valueSet = true;
+                        UpdateFirstStateStringView(firstState, vector, rowIndex);
+                    }
+                }
+            } else {
+                BaseVector *firstVector = vectorBatch->Get(channels[0]);
+                BaseVector *valueSetVector = vectorBatch->Get(channels[1]);
+
+                if (!firstState->valueSet) {
+                    UpdateFirstStateStringView(firstState, firstVector, rowIndex);
                 }
                 bool intermediateState = reinterpret_cast<Vector<bool> *>(valueSetVector)->GetValue(rowIndex);
                 firstState->valueSet = firstState->valueSet || intermediateState;
@@ -245,6 +349,29 @@ public:
                         }
                     }
                 }
+            } else if constexpr (std::is_same_v<InputType, vec::StringView>) {
+                // Vector<StringView> is StringView's direct native representation (no
+                // LargeStringContainer wrapper); UpdateFirstStateStringViewVal arena-copies the
+                // bytes for the same lifetime reason as ProcessGroup above.
+                if constexpr (IGNORE_NULL) {
+                    if (!firstState->valueSet && !firstVector->IsNull(index)) {
+                        firstState->valueSet = true;
+                        firstState->valIsNull = false;
+                        auto stringViewVector = static_cast<Vector<vec::StringView> *>(firstVector);
+                        auto stringViewVal = stringViewVector->GetValue(index);
+                        UpdateFirstStateStringViewVal(firstState, stringViewVal);
+                    }
+                } else {
+                    if (!firstState->valueSet) {
+                        firstState->valIsNull = firstVector->IsNull(index);
+                        firstState->valueSet = true;
+                        if (not firstState->valIsNull) {
+                            auto stringViewVector = static_cast<Vector<vec::StringView> *>(firstVector);
+                            auto stringViewVal = stringViewVector->GetValue(index);
+                            UpdateFirstStateStringViewVal(firstState, stringViewVal);
+                        }
+                    }
+                }
             } else {
                 if constexpr (IGNORE_NULL) {
                     if (!firstState->valueSet && !firstVector->IsNull(index)) {
@@ -299,6 +426,12 @@ public:
                 }
             }
         } else {
+            // Covers vec::StringView too, intentionally: Vector<StringView> IS StringView's direct
+            // native representation (no wrapper needed, unlike VARCHAR's LargeStringContainer), and
+            // its SetValue() deep-copies into the destination vector's own buffer -- safe regardless
+            // of whether firstState->val's bytes are arena-owned or inline, so no dedicated
+            // StringView branch is needed on this output side (unlike the input side in ProcessGroup/
+            // ProcessGroupUnspill, where a dedicated arena-copying path is required).
             auto firstVector = reinterpret_cast<Vector<InputType> *>(vectors[0]);
             for (int32_t rowIndex = 0; rowIndex < rowCount; rowIndex++) {
                 auto *firstState = FirstState::CastState(groupStates[rowIndex] + aggStateOffset);
@@ -340,6 +473,9 @@ public:
                 }
             }
         } else {
+            // Covers vec::StringView too -- see ExtractValuesForSpill's comment above for why the
+            // generic Vector<InputType>::SetValue path is already safe and correct for StringView on
+            // this output side.
             auto firstVector = reinterpret_cast<Vector<InputType> *>(vectors[0]);
             const auto *firstState = FirstState::ConstCastState(state + aggStateOffset);
             if constexpr (OUT_PARTIAL) {
@@ -391,6 +527,7 @@ public:
                 }
             }
         } else {
+            // Covers vec::StringView too -- see ExtractValuesForSpill's comment above.
             auto firstVector = reinterpret_cast<Vector<InputType> *>(vectors[0]);
             auto valueSetVector = reinterpret_cast<Vector<bool> *>(vectors[1]);
             for (int32_t rowIndex = 0; rowIndex < rowCount; rowIndex++) {

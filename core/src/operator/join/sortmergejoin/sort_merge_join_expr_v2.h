@@ -59,6 +59,11 @@ private:
 
 class StreamedTableWithExprOperatorV2 : public Operator {
 public:
+    std::array<uint64_t, 3> StringViewFilterStats() const override
+    {
+        return smjOperator->StringViewFilterStats();
+    }
+
     // Pool-bound ctor chains Operator(pool)
     StreamedTableWithExprOperatorV2(omniruntime::mem::OmniTaskMemoryPool *pool, const type::DataTypes &streamedTypes,
         std::vector<std::unique_ptr<Projection>> &projections, std::shared_ptr<SortMergeJoinOperator> smjOperator);

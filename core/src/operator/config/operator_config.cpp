@@ -42,6 +42,7 @@ OperatorConfig::OperatorConfig(const OperatorConfig &operatorConfig)
     this->overflowConfig = std::make_shared<OverflowConfig>(operatorConfig.GetOverflowConfig()->GetOverflowConfigId());
     this->adaptivityThreshold = operatorConfig.GetAdaptivityThreshold();
     this->isRowOutput = operatorConfig.IsRowOutput();
+    this->preferVectorizationExpression = operatorConfig.PreferVectorizationExpression();
     this->pdqSortEnabled = operatorConfig.PdqSortEnabled();
     this->inplacePdqSortEnabled = operatorConfig.InplacePdqSortEnabled();
     this->timSortEnabled = operatorConfig.TimSortEnabled();
@@ -55,6 +56,7 @@ OperatorConfig OperatorConfig::DeserializeOperatorConfig(const std::string &conf
     int adaptThreshold = -1;
     bool curIsRowOutput = false;
     bool isStatisticalAggregate = false;
+    bool curPreferVectorizationExpression = false;
 
     auto result = nlohmann::json::parse(configString);
     if (result.contains("overflowConfig")) {
@@ -106,7 +108,11 @@ OperatorConfig OperatorConfig::DeserializeOperatorConfig(const std::string &conf
     if (result.contains("statisticalAggregate")) {
         isStatisticalAggregate = result.at("statisticalAggregate").get<bool>();
     }
-    return OperatorConfig{resultSpillConfig, resultOverflowConfig, needSkipVerify, adaptThreshold, curIsRowOutput, isStatisticalAggregate};
+    if (result.contains("preferVectorizationExpression")) {
+        curPreferVectorizationExpression = result.at("preferVectorizationExpression").get<bool>();
+    }
+    return OperatorConfig{resultSpillConfig, resultOverflowConfig, needSkipVerify, adaptThreshold, curIsRowOutput,
+        isStatisticalAggregate, curPreferVectorizationExpression};
 }
 
 void CheckHasEnoughDiskSpace(const char *spillPathChars, SpillConfig &spillConfig)

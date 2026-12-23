@@ -121,6 +121,11 @@ public:
         op::ExecutionContext *context) const override
     {
         result = VectorHelper::CreateFlatVector(context->GetPool(), outputType->GetId(), context->GetResultRowSize());
+        // Decimal precision/scale are part of the physical vector contract, not
+        // merely Expr metadata.  Preserve them for a following vectorized
+        // expression (for example decimal divide inside a HashAggregate
+        // projection) instead of falling back to legacy codegen.
+        VectorHelper::SetVectorDataType(result, outputType.get());
         auto rows = std::make_shared<SelectivityVector>(context->GetResultRowSize());
         ApplyContext applyContext(rows.get(), outputType, context);
         unpackSpecializeForAllEncodings<0>(applyContext, result, args);

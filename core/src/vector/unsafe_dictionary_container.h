@@ -6,6 +6,7 @@
 #define OMNI_RUNTIME_UNSAFE_DICTIONARY_CONTAINER_H
 
 #include "dictionary_container.h"
+#include "util/omni_exception.h"
 
 namespace omniruntime::vec::unsafe {
 /**
@@ -17,12 +18,28 @@ public:
     template <typename DATA_TYPE>
     static ALWAYS_INLINE DATA_TYPE *GetDictionary(DictionaryContainer<DATA_TYPE> *container)
     {
+        // container->dictionary is a required constructor param with no null-permitting default,
+        // but nothing enforces that every caller passes a non-empty shared_ptr (e.g. a
+        // dictionary-encoded column reconstructed/reused across an AQE shuffle-exchange stage
+        // boundary whose underlying dictionary vector didn't survive the reuse). Dereferencing a
+        // null shared_ptr here crashes with a native SIGSEGV that's indistinguishable from
+        // reading a wild pointer; failing loudly instead gives callers (in particular the JNI
+        // getDictionaryNative binding) a catchable, diagnosable exception instead of taking down
+        // the whole JVM process.
+        if (UNLIKELY(container->dictionary == nullptr)) {
+            throw omniruntime::exception::OmniException("OPERATOR_RUNTIME_ERROR",
+                "DictionaryContainer::dictionary is null; cannot get dictionary buffer");
+        }
         return container->dictionary->GetBuffer() + container->dictOffset;
     }
 
     static ALWAYS_INLINE char *GetVarCharDictionary(
         DictionaryContainer<std::string_view, LargeStringContainer> *container)
     {
+        if (UNLIKELY(container->dictionary == nullptr)) {
+            throw omniruntime::exception::OmniException("OPERATOR_RUNTIME_ERROR",
+                "DictionaryContainer::dictionary is null; cannot get varchar dictionary buffer");
+        }
         return unsafe::UnsafeStringContainer::GetValues(container->dictionary.get());
     }
 

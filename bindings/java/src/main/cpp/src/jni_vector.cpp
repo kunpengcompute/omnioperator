@@ -2,9 +2,13 @@
  * Copyright (c) Huawei Technologies Co., Ltd. 2021-2024. All rights reserved.
  * Description: JNI Vector Operations Source File
  */
+#include <cstring>
 #include "jni_vector.h"
 #include <atomic>
 #include <cstdint>
+#include <limits>
+#include <stdexcept>
+#include <vector>
 #include "memory/memory_pool.h"
 #include "memory/omni_task_memory_pool.h"
 #include "memory/global_mem_tracker.h"   // process-global accounting
@@ -119,6 +123,165 @@ JNIEXPORT void JNICALL Java_nova_hetu_omniruntime_vector_Vec_freeVectorNative(JN
             static_cast<void *>(pool), static_cast<long>(before),
             static_cast<long>(pool == nullptr ? 0 : pool->currentBytes()));
     }
+}
+
+JNIEXPORT void JNICALL Java_nova_hetu_omniruntime_vector_StringViewVec_setNative(JNIEnv *env, jclass jcls,
+    jlong jNativeVector, jint index, jbyteArray value)
+{
+    JNI_METHOD_START
+    auto *nativeVector = reinterpret_cast<Vector<StringView> *>(TransformVector(jNativeVector));
+    jsize length = env->GetArrayLength(value);
+    if (length == 0) {
+        nativeVector->SetValue(index, StringView("", 0));
+    } else {
+        jbyte *bytes = env->GetByteArrayElements(value, nullptr);
+        // SetValue deep-copies the bytes into the vector's own LargeStringBuffer, so it is
+        // safe to release the JNI-pinned array immediately after.
+        nativeVector->SetValue(index, StringView(reinterpret_cast<const char *>(bytes), static_cast<int32_t>(length)));
+        env->ReleaseByteArrayElements(value, bytes, JNI_ABORT);
+    }
+    JNI_METHOD_END()
+}
+
+JNIEXPORT void JNICALL Java_nova_hetu_omniruntime_vector_StringViewVec_setBatchNative(JNIEnv *env, jclass jcls,
+    jlong jNativeVector, jbyteArray jOffsets, jbyteArray jValues)
+{
+    JNI_METHOD_START
+    auto *nativeVector = reinterpret_cast<Vector<StringView> *>(TransformVector(jNativeVector));
+    int32_t rowCount = nativeVector->GetSize();
+    jsize offsetsSize = env->GetArrayLength(jOffsets);
+    jsize valuesSize = env->GetArrayLength(jValues);
+    if (static_cast<int64_t>(offsetsSize) !=
+        (static_cast<int64_t>(rowCount) + 1) * static_cast<int64_t>(sizeof(uint32_t))) {
+        throw std::invalid_argument("Invalid StringView offsets length");
+    }
+
+    // Offsets are small ((rows + 1) * 4 bytes); copy them so validation and sizing run outside
+    // any JNI critical region.
+    std::vector<jbyte> offsets(static_cast<size_t>(offsetsSize));
+    env->GetByteArrayRegion(jOffsets, 0, offsetsSize, offsets.data());
+    if (env->ExceptionCheck()) {
+        return;
+    }
+
+    const auto *offsetBytes = reinterpret_cast<const uint8_t *>(offsets.data());
+    auto offsetAt = [offsetBytes](int32_t index) -> uint32_t {
+        const auto *p = offsetBytes + static_cast<size_t>(index) * sizeof(uint32_t);
+        return static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8) |
+            (static_cast<uint32_t>(p[2]) << 16) | (static_cast<uint32_t>(p[3]) << 24);
+    };
+    // Validate the whole batch and size the non-inline payload before writing any value.
+    uint64_t nonInlineBytes = 0;
+    for (int32_t i = 0; i < rowCount; ++i) {
+        uint32_t start = offsetAt(i);
+        uint32_t end = offsetAt(i + 1);
+        if (start > end || end > static_cast<uint32_t>(valuesSize)) {
+            throw std::invalid_argument("Invalid StringView value offsets");
+        }
+        // Short values need no arena storage.  Avoid a null-bitmap lookup for
+        // every short broadcast key while sizing the non-inline allocation.
+        if (end - start > StringView::kInlineSize && !nativeVector->IsNull(i)) {
+            nonInlineBytes += end - start;
+        }
+    }
+
+    // One arena allocation for the whole vector (grows the string buffer at most once), instead
+    // of a per-row SetValue append that re-checks capacity and relocates every descriptor on
+    // each growth. Allocate before entering the critical region: no allocation or JNI call may
+    // happen while the Java array is pinned.
+    char *dest = nonInlineBytes > 0 ? nativeVector->AllocateStringBytes(nonInlineBytes) : nullptr;
+    auto *descriptors = nativeVector->GetValuesBuffer();
+    if (valuesSize == 0) {
+        for (int32_t i = 0; i < rowCount; ++i) {
+            descriptors[i] = StringView("", 0);
+        }
+        nativeVector->MarkVerifiedOwnedPayload();
+        return;
+    }
+
+    // Read the Java payload in place (no intermediate std::vector copy). Everything below until
+    // the release is plain memory work that cannot throw: offsets were validated above and the
+    // destination range was reserved for exactly nonInlineBytes.
+    auto *src = static_cast<const char *>(env->GetPrimitiveArrayCritical(jValues, nullptr));
+    if (src == nullptr) {
+        return; // OutOfMemoryError is pending in the JVM.
+    }
+    for (int32_t i = 0; i < rowCount; ++i) {
+        if (nativeVector->IsNull(i)) {
+            descriptors[i] = StringView("", 0);
+            continue;
+        }
+        uint32_t start = offsetAt(i);
+        uint32_t length = offsetAt(i + 1) - start;
+        if (length <= StringView::kInlineSize) {
+            // Inline values are copied into the 16-byte descriptor itself.
+            descriptors[i] = StringView(length == 0 ? "" : src + start, static_cast<int32_t>(length));
+            continue;
+        }
+        std::memcpy(dest, src + start, length);
+        descriptors[i] = StringView(dest, static_cast<int32_t>(length));
+        dest += length;
+    }
+    env->ReleasePrimitiveArrayCritical(jValues, const_cast<char *>(src), JNI_ABORT);
+    nativeVector->MarkVerifiedOwnedPayload();
+    JNI_METHOD_END()
+}
+
+JNIEXPORT jbyteArray JNICALL Java_nova_hetu_omniruntime_vector_StringViewVec_getBatchNative(JNIEnv *env,
+    jclass jcls, jlong jNativeVector)
+{
+    JNI_METHOD_START
+    auto *nativeVector = reinterpret_cast<Vector<StringView> *>(TransformVector(jNativeVector));
+    const int32_t rowCount = nativeVector->GetSize();
+    const bool hasNull = nativeVector->HasNull();
+    // Portable layout read back by setBatchNative: (rows + 1) little-endian uint32 offsets, then
+    // the concatenated payload. NULL rows contribute no bytes.
+    const uint64_t offsetsBytes = (static_cast<uint64_t>(rowCount) + 1) * sizeof(uint32_t);
+    uint64_t valuesBytes = 0;
+    for (int32_t i = 0; i < rowCount; ++i) {
+        if (!(hasNull && nativeVector->IsNull(i))) {
+            valuesBytes += nativeVector->GetValueRef(i).size();
+        }
+    }
+    if (offsetsBytes + valuesBytes > static_cast<uint64_t>(std::numeric_limits<jsize>::max())) {
+        throw std::invalid_argument("StringView batch exceeds the Java array size limit");
+    }
+
+    jbyteArray result = env->NewByteArray(static_cast<jsize>(offsetsBytes + valuesBytes));
+    if (result == nullptr) {
+        return nullptr; // OutOfMemoryError is pending in the JVM.
+    }
+    // Everything until the release is plain memory work that cannot throw: the sizes were
+    // computed above and no allocation or JNI call happens while the array is pinned.
+    auto *out = static_cast<uint8_t *>(env->GetPrimitiveArrayCritical(result, nullptr));
+    if (out == nullptr) {
+        return nullptr;
+    }
+    auto putOffset = [out](int32_t index, uint32_t value) {
+        uint8_t *p = out + static_cast<size_t>(index) * sizeof(uint32_t);
+        p[0] = static_cast<uint8_t>(value);
+        p[1] = static_cast<uint8_t>(value >> 8);
+        p[2] = static_cast<uint8_t>(value >> 16);
+        p[3] = static_cast<uint8_t>(value >> 24);
+    };
+    uint8_t *values = out + offsetsBytes;
+    uint32_t offset = 0;
+    for (int32_t i = 0; i < rowCount; ++i) {
+        putOffset(i, offset);
+        if (hasNull && nativeVector->IsNull(i)) {
+            continue;
+        }
+        const StringView &value = nativeVector->GetValueRef(i);
+        const auto length = static_cast<uint32_t>(value.size());
+        if (length != 0) {
+            std::memcpy(values + offset, value.data(), length);
+            offset += length;
+        }
+    }
+    putOffset(rowCount, offset);
+    env->ReleasePrimitiveArrayCritical(result, out, 0);
+    return result;
+    JNI_METHOD_END(nullptr)
 }
 
 JNIEXPORT jint JNICALL Java_nova_hetu_omniruntime_vector_Vec_getCapacityInBytesNative(JNIEnv *env, jclass jcls,
@@ -312,14 +475,50 @@ JNIEXPORT void JNICALL Java_nova_hetu_omniruntime_vector_VecBatch_freeVectorBatc
 }
 
 JNIEXPORT jlong JNICALL Java_nova_hetu_omniruntime_vector_DictionaryVec_getDictionaryNative(JNIEnv *env, jclass jcls,
-    jlong jNativeVector)
+    jlong jNativeVector, jint jDataTypeId)
 {
+    void *dictionaryAddr = nullptr;
+    // Previously missing JNI_METHOD_START/END on this function meant any exception thrown below
+    // (including from the callee's own null-pointer guards) unwound as a raw C++ exception across
+    // the JNI boundary -- undefined behavior that reliably crashes the JVM with a native SIGSEGV
+    // indistinguishable from a genuine wild-pointer read, instead of surfacing as a catchable Java
+    // exception. This is a strong suspect for the StringView-dictionary shuffle-read crash tracked
+    // in gluten's e55b3288/1f988970e: whatever native-side bug leaves the dictionary in a bad
+    // state (e.g. under AQE shuffle-exchange reuse) would previously take the whole process down
+    // with zero diagnostic info instead of throwing something debuggable.
+    JNI_METHOD_START
     BaseVector *nativeVector = TransformVector(jNativeVector);
-    auto dictionaryAddr = VectorHelper::UnsafeGetDictionary(nativeVector);
+    // jDataTypeId was accepted by the Java declaration (DictionaryVec.java's
+    // `getDictionaryNative(long, int)`) but silently dropped here -- this function's native and
+    // Java signatures have never matched (Java (JI)J vs. this (J)J), which is itself undefined
+    // behavior when the JVM invokes a native method through a function-pointer type built from
+    // the Java-declared signature. Now that the arities match, use the parameter for a real
+    // consistency check: if the caller's believed type disagrees with the vector's own type, that
+    // is exactly the class of bug (stale/mismatched Vec wrapper for a native pointer) this crash
+    // has been suspected of, and it's far better to say so than to let UnsafeGetDictionary
+    // static_cast the vector to the wrong DictionaryContainer<T> specialization.
+    auto actualTypeId = nativeVector->GetTypeId();
+    auto javaTypeId = static_cast<omniruntime::type::DataTypeId>(jDataTypeId);
+    // DictionaryVector historically stores a logical VARCHAR dictionary using the CHAR
+    // physical container.  Java keeps the logical VARCHAR id on its Vec wrapper, so accept
+    // only this well-defined storage alias.  In particular, StringView (26) must still match
+    // exactly: allowing a broad "string family" conversion here would mask a stale native
+    // pointer and could select the wrong DictionaryContainer specialization.
+    bool varcharCharStorageAlias =
+        (javaTypeId == omniruntime::type::OMNI_VARCHAR && actualTypeId == omniruntime::type::OMNI_CHAR) ||
+        (javaTypeId == omniruntime::type::OMNI_CHAR && actualTypeId == omniruntime::type::OMNI_VARCHAR);
+    if (UNLIKELY(actualTypeId != javaTypeId && !varcharCharStorageAlias)) {
+        throw omniruntime::exception::OmniException("GET_DICTIONARY_NATIVE_FAILED",
+            "type mismatch getting dictionary address: Java believes dataTypeId=" +
+            std::to_string(jDataTypeId) + " but native vector's actual typeId=" +
+            std::to_string(static_cast<int32_t>(actualTypeId)));
+    }
+    dictionaryAddr = VectorHelper::UnsafeGetDictionary(nativeVector);
     if (UNLIKELY(dictionaryAddr == nullptr)) {
         throw omniruntime::exception::OmniException("GET_DICTIONARY_NATIVE_FAILED",
             "return a null pointer when getting dictionary address");
     }
+    JNI_METHOD_END(0)
     return reinterpret_cast<uintptr_t>(dictionaryAddr);
 }
 

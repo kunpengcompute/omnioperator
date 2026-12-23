@@ -6,8 +6,10 @@
 #include "StringViewSliceFunctions.h"
 
 #include <limits>
+#include <memory>
 #include "vectorization/functions/String.h" // SubstrComputeRange / {Trim,LTrim,RTrim}ComputeRange
 #include "vector/vector.h"
+#include "vector/vector_helper.h"
 #include "util/debug.h"
 
 namespace omniruntime::vectorization {
@@ -16,11 +18,15 @@ using namespace omniruntime::vec;
 using namespace omniruntime::op;
 
 namespace {
-// Reads an INT argument value for a row (const vector -> single value; flat -> per-row).
+// Reads an INT argument value for a row (const / dictionary / flat).
 ALWAYS_INLINE int32_t ReadInt(BaseVector *vec, int32_t row)
 {
-    if (vec->GetEncoding() == OMNI_ENCODING_CONST) {
+    const Encoding encoding = vec->GetEncoding();
+    if (encoding == OMNI_ENCODING_CONST) {
         return static_cast<ConstVector<int32_t> *>(vec)->GetConstValue();
+    }
+    if (encoding == OMNI_DICTIONARY) {
+        return static_cast<Vector<DictionaryContainer<int32_t>> *>(vec)->GetValue(row);
     }
     return static_cast<Vector<int32_t> *>(vec)->GetValue(row);
 }
@@ -31,14 +37,35 @@ ALWAYS_INLINE int32_t NullIdx(BaseVector *vec, int32_t row)
     return (vec->GetEncoding() == OMNI_ENCODING_CONST) ? 0 : row;
 }
 
-// The output shares this vector's string buffer, so it must be a real Vector<StringView>
-// (flat or sliced). Const/dictionary SV inputs are not supported here (documented limitation);
-// they would need a copy path. This matches the common scan/projection input (flat or Slice).
-ALWAYS_INLINE Vector<StringView> *AsStringViewColumn(BaseVector *vec)
+// The output shares the source's string buffer, so the source must be a real Vector<StringView>
+// (flat or sliced). A dictionary or constant StringView input (e.g. a dictionary-encoded ORC column
+// or a join probe column, TPC-DS q8 substr(ca_zip, 1, 5)) is first decoded into a flat temporary
+// that owns copies of the payload; `decoded` keeps it and the caller deletes it after the output
+// has taken its (refcounted) reference to the temporary's string buffer.
+Vector<StringView> *AsStringViewColumn(BaseVector *vec, int32_t size, std::unique_ptr<BaseVector> &decoded)
 {
-    if (vec->GetTypeId() != OMNI_STRING_VIEW || vec->GetEncoding() == OMNI_DICTIONARY ||
-        vec->GetEncoding() == OMNI_ENCODING_CONST) {
-        OMNI_THROW("StringView SV-out Error", "SV-out substr/trim requires a flat StringView string column");
+    if (vec->GetTypeId() != OMNI_STRING_VIEW) {
+        OMNI_THROW("StringView SV-out Error", "SV-out substr/trim requires a StringView string column");
+    }
+    const Encoding encoding = vec->GetEncoding();
+    if (encoding == OMNI_DICTIONARY) {
+        decoded.reset(VectorHelper::DecodeDictionaryVector(vec));
+        return static_cast<Vector<StringView> *>(decoded.get());
+    }
+    if (encoding == OMNI_ENCODING_CONST) {
+        auto *flat = new Vector<StringView>(size);
+        decoded.reset(flat);
+        if (vec->IsNull(0)) {
+            for (int32_t row = 0; row < size; ++row) {
+                flat->SetNull(row);
+            }
+        } else {
+            const StringView &value = static_cast<ConstVector<StringView> *>(vec)->GetConstValueRef();
+            for (int32_t row = 0; row < size; ++row) {
+                flat->SetValue(row, value);
+            }
+        }
+        return flat;
     }
     return static_cast<Vector<StringView> *>(vec);
 }
@@ -62,7 +89,8 @@ void SubstrStringViewFunction::Apply(std::stack<BaseVector *> &args, const DataT
     args.pop();
 
     const int32_t size = context->GetResultRowSize();
-    Vector<StringView> *src = AsStringViewColumn(stringVec);
+    std::unique_ptr<BaseVector> decoded;
+    Vector<StringView> *src = AsStringViewColumn(stringVec, size, decoded);
     // Shares src's string buffer (refcounted) so SetNoCopy sub-views stay valid after src is freed.
     auto *out = new Vector<StringView>(size, *src);
 
@@ -97,7 +125,8 @@ void TrimStringViewFunction::Apply(std::stack<BaseVector *> &args, const DataTyp
     args.pop();
 
     const int32_t size = context->GetResultRowSize();
-    Vector<StringView> *src = AsStringViewColumn(stringVec);
+    std::unique_ptr<BaseVector> decoded;
+    Vector<StringView> *src = AsStringViewColumn(stringVec, size, decoded);
     auto *out = new Vector<StringView>(size, *src);
 
     for (int32_t row = 0; row < size; ++row) {

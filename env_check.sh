@@ -8,10 +8,9 @@ set -e
 print_usage() {
   echo "
   Usage:
-    build.sh [--stringview-enable] [type]
+    build.sh [type]
 
   Types:
-    --stringview-enable                = Enable optional StringView native support
     [default]                          = Enable Default Options (equivalent to Release)
     package                            = Enable Package
     release                            = Enable Release

@@ -217,6 +217,7 @@ namespace omniruntime {
         testType(VarcharType(10));
         testType(CharType(10));
         testType(VarBinaryType(10));
+        testType(StringViewType());
         testType(std::make_shared<ArrayType>(IntType()));
         testType(std::make_shared<MapType>(IntType(), IntType()));
         std::vector<DataTypePtr> fieldTypes = {IntType()};

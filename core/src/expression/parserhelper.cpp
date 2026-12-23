@@ -67,6 +67,9 @@ omniruntime::expressions::LiteralExpr *ParserHelper::GetDefaultValueForType(Data
             case OMNI_VARBINARY:
                 return new LiteralExpr(new string(CHAR_DEFAULT_VALUE),
                                        std::make_shared<VarBinaryDataType>(CHAR_DEFAULT_WIDTH));
+            case OMNI_STRING_VIEW:
+                // Null StringView literal (e.g. the nulled-out grouping column of an Expand).
+                return new LiteralExpr(new string(CHAR_DEFAULT_VALUE), std::move(destType));
             case OMNI_NONE:
                 return new LiteralExpr(INT_DEFAULT_VALUE, std::move(destType));
             case OMNI_ROW:

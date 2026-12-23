@@ -496,21 +496,20 @@ namespace common {
                     break;
                 }
                 case OMNI_STRING_VIEW: {
-#ifdef STRINGVIEW_ENABLE
-                    // The reader emits a flat Vector<StringView> (dictionary columns are materialized
-                    // to flat StringView vectors in the reader), so only the flat path is needed here.
-                    // It mirrors the VARCHAR flat path, but both input and output are Vector<StringView>.
-                    // Without this branch the default path throws "No such 26 type support", causing
-                    // filterData to fail, the predicate to be silently skipped, and incorrect results.
-                    auto svVector = dynamic_cast<Vector<StringView> *>(baseVector);
-                    SetStringVectorValue(rowCount, svVector,
-                        dynamic_cast<Vector<StringView> *>(selectedBaseVector), bitMark,
-                        isAllNull, isAllNotNull);
+                    // A selective ORC scan keeps low-cardinality StringView columns dictionary encoded.
+                    // This routine deliberately materializes every selected column as OMNI_FLAT; do not
+                    // reinterpret Dictionary<StringView> as Vector<StringView>, whose flat descriptor
+                    // buffer is null.  That used to crash before the native filter could hand its batch
+                    // to the vectorized pipeline.
+                    auto selectedSv = static_cast<Vector<StringView> *>(selectedBaseVector);
+                    if (baseVector->GetEncoding() == OMNI_DICTIONARY) {
+                        auto dictSv = static_cast<Vector<DictionaryContainer<StringView>> *>(baseVector);
+                        SetStringVectorValue(rowCount, dictSv, selectedSv, bitMark, isAllNull, isAllNotNull);
+                    } else {
+                        auto flatSv = static_cast<Vector<StringView> *>(baseVector);
+                        SetStringVectorValue(rowCount, flatSv, selectedSv, bitMark, isAllNull, isAllNotNull);
+                    }
                     break;
-#else
-                    throw omniruntime::exception::OmniException("STRING_VIEW_DISABLED",
-                        "StringView reader predicate was requested but this native build was configured with STRINGVIEW_ENABLE=OFF");
-#endif
                 }
                 default: {
                     LogError("No such %d type support", dataType);

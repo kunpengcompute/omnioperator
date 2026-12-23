@@ -72,6 +72,25 @@ int64_t HashVarcharColumn(omniruntime::vec::BaseVector *col, int32_t row)
     return HashUtil::HashValue(data, static_cast<int32_t>(value.size()));
 }
 
+int64_t HashStringViewColumn(omniruntime::vec::BaseVector *col, int32_t row)
+{
+    using namespace omniruntime::vec;
+    const auto enc = col->GetEncoding();
+    StringView value;
+    if (enc == OMNI_ENCODING_CONST) {
+        value = static_cast<ConstVector<StringView> *>(col)->GetConstValueRef();
+    } else if (enc == OMNI_DICTIONARY) {
+        value = static_cast<Vector<DictionaryContainer<StringView>> *>(col)->GetValue(row);
+    } else if (enc == OMNI_FLAT) {
+        value = static_cast<Vector<StringView> *>(col)->GetValueRef(row);
+    } else {
+        throw omniruntime::exception::OmniException("UNSUPPORTED_ERROR",
+            "Unsupported STRING_VIEW join key vector encoding " + std::to_string(static_cast<int32_t>(enc)));
+    }
+    auto *data = reinterpret_cast<int8_t *>(const_cast<char *>(value.data()));
+    return HashUtil::HashValue(data, static_cast<int32_t>(value.size()));
+}
+
 int64_t HashKeyColumn(omniruntime::vec::BaseVector *col, int32_t row, int32_t typeId)
 {
     switch (typeId) {
@@ -84,10 +103,12 @@ int64_t HashKeyColumn(omniruntime::vec::BaseVector *col, int32_t row, int32_t ty
             return HashPrimitiveColumn<int64_t>(col, row);
         case omniruntime::type::OMNI_VARCHAR:
             return HashVarcharColumn(col, row);
+        case omniruntime::type::OMNI_STRING_VIEW:
+            return HashStringViewColumn(col, row);
         default:
             throw omniruntime::exception::OmniException("UNSUPPORTED_ERROR",
                 "Unsupported join key type id " + std::to_string(typeId) +
-                " (supported: BOOLEAN, INT, LONG, DATE32, VARCHAR).");
+                " (supported: BOOLEAN, INT, LONG, DATE32, VARCHAR, STRING_VIEW).");
     }
 }
 

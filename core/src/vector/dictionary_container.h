@@ -21,14 +21,21 @@ class DictionaryContainer {
 
 public:
     DictionaryContainer(const int32_t *values, int32_t valueSize, std::shared_ptr<DictType> dictionary,
-        int32_t dictSize, int32_t dictOffset = 0)
+        int32_t dictSize, int32_t dictOffset = 0,
+        std::shared_ptr<LargeStringBuffer> stringBuffer = nullptr)
         : valueSize(valueSize),
           dictionary(std::move(dictionary)),
           dictSize(dictSize),
           dictOffset(dictOffset),
-          isSliced(false)
+          isSliced(false),
+          stringBuffer(std::move(stringBuffer))
     {
-        this->values.reserve(valueSize);
+        // `values` is indexed below and later read by the vectorized dictionary
+        // decode path.  reserve() only allocates capacity; it leaves size() at zero
+        // and makes every indexed access undefined behavior.  This is particularly
+        // visible for StringView lookup-join output because HashAggregate consumes
+        // the dictionary after the join source batch has gone away.
+        this->values.resize(valueSize);
         // init values
         for (int32_t i = 0; i < valueSize; i++) {
             this->values[i] = values[i];
@@ -36,13 +43,15 @@ public:
     }
 
     DictionaryContainer(std::vector<int32_t> &values, int32_t valueSize, std::shared_ptr<DictType> dictionary,
-        int32_t dictSize, int32_t dictOffset = 0)
+        int32_t dictSize, int32_t dictOffset = 0,
+        std::shared_ptr<LargeStringBuffer> stringBuffer = nullptr)
         : values(std::move(values)),
           valueSize(valueSize),
           dictionary(std::move(dictionary)),
           dictSize(dictSize),
           dictOffset(dictOffset),
-          isSliced(true)
+          isSliced(true),
+          stringBuffer(std::move(stringBuffer))
     {}
 
     ~DictionaryContainer() = default;
@@ -54,7 +63,7 @@ public:
             newValues[i] = values[positions[i]];
         }
         return std::make_shared<DictionaryContainer<RAW_DATA_TYPE, CONTAINER>>(newValues, length, dictionary, dictSize,
-            dictOffset);
+            dictOffset, stringBuffer);
     }
 
     ALWAYS_INLINE typename PARAM_TYPE<RAW_DATA_TYPE>::type GetValue(int32_t index)
@@ -95,6 +104,11 @@ private:
 
     // dictionary can be reused, e.g. copy on write would be a perfect
     std::shared_ptr<DictType> dictionary;
+    // StringView descriptors in `dictionary` point into Vector<StringView>'s
+    // external byte arena. Keep that arena alive when a lookup join emits a
+    // dictionary vector that outlives the source batch. It is unused for
+    // scalar/VARCHAR dictionaries and intentionally stays null there.
+    std::shared_ptr<LargeStringBuffer> stringBuffer;
     int32_t dictSize;
     int32_t dictOffset;
     bool isSliced;

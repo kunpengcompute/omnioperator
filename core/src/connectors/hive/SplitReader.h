@@ -15,6 +15,7 @@
 #include "HiveConfig.h"
 #include "HiveConnectorSplit.h"
 #include "HiveConnectorUtil.h"
+#include "PartitionVectorUtil.h"
 #include "vector/vector.h"
 #include "type/data_type.h"
 #include "TableHandle.h"
@@ -225,6 +226,8 @@ protected:
                 result = new vec::ConstVector<omniruntime::type::Decimal128>(
                     omniruntime::type::Decimal128(0), dataTypeId, batchRowSize, taskPool_);
                 break;
+            case omniruntime::type::OMNI_STRING_VIEW:
+                return CreateStringViewPartitionVector(batchRowSize, nullptr);
             default:
                 LogError("createNullConstVec: unsupported data type %d", dataTypeId);
                 return nullptr;
@@ -233,9 +236,9 @@ protected:
         return result;
     }
 
-    // NOTE: For VARCHAR/CHAR types, the returned ConstVector<std::string_view> holds a
-    // view into the string data owned by hiveSplit_->partitionKeys. Callers must ensure
-    // that hiveSplit_ outlives the returned vector.
+    // NOTE: For VARCHAR/CHAR types, ConstVector<std::string_view> copies the value into its own
+    // storage (ConstVector::MakeOwnedCopy). StringView partition columns get a flat
+    // Vector<StringView> that owns its bytes. Neither depends on hiveSplit_ outliving the vector.
     vec::BaseVector* createConstPartitionVec(omniruntime::type::DataTypeId dataTypeId,
         int32_t batchRowSize, const std::string &val) {
         switch (dataTypeId) {
@@ -276,6 +279,9 @@ protected:
             case omniruntime::type::OMNI_VARBINARY: {
                 return new vec::ConstVector<std::string_view>(
                     std::string_view(val), dataTypeId, batchRowSize, taskPool_);
+            }
+            case omniruntime::type::OMNI_STRING_VIEW: {
+                return CreateStringViewPartitionVector(batchRowSize, &val);
             }
             case omniruntime::type::OMNI_DECIMAL64: {
                 auto decimal = omniruntime::type::Decimal128(val);

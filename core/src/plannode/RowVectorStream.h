@@ -130,6 +130,15 @@ public:
         return finished_;
     }
 
+    // End the stream before it is read, as if its iterator were empty: no HasNext/Next call
+    // reaches the iterator. LocalPlanner uses this for a broadcast build input whose hash table
+    // comes from the executor cache, because the prebuilt HashBuilder would discard every batch
+    // and Gluten deserializes each batch only when it is pulled.
+    void SkipInput()
+    {
+        finished_ = true;
+    }
+
 private:
     bool finished_ = false;
     std::unique_ptr<RowVectorStream> rvStream_;

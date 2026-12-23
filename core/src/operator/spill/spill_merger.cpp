@@ -124,6 +124,45 @@ template <typename T> ErrorCode SpillReader::ReadVector(BaseVector *vector, int3
                 return ErrorCode::READ_FAILED;
             }
         }
+    } else if constexpr (std::is_same_v<T, StringView>) {
+        // StringView has no shared offset buffer to read directly into (see the write-side
+        // ComputeStringViewOffsets/WriteStringViewValues helpers in spiller.cpp for why) -- read
+        // nulls/offsets/values into local scratch buffers, then reconstruct each row's 16-byte
+        // struct via SetValue, which deep-copies non-inline payload bytes into this vector's own
+        // string buffer (vector.h's Vector<StringView>::SetValue) so the scratch buffers below can
+        // be safely dropped once this function returns.
+        auto resultVector = static_cast<Vector<StringView> *>(vector);
+
+        uint8_t *nulls = unsafe::UnsafeBaseVector::GetNulls(resultVector);
+        int32_t nullsSize = BitUtil::Nbytes(rowCount);
+        if (Read(nulls, nullsSize) != ErrorCode::SUCCESS) {
+            LogError("Read value nulls from %s failed.", filePath.c_str());
+            return ErrorCode::READ_FAILED;
+        }
+
+        std::vector<int32_t> offsets(static_cast<size_t>(rowCount) + 1);
+        auto offsetSize = static_cast<ssize_t>(offsets.size() * sizeof(int32_t));
+        if (Read(offsets.data(), offsetSize) != ErrorCode::SUCCESS) {
+            LogError("Read value offsets from %s failed.", filePath.c_str());
+            return ErrorCode::READ_FAILED;
+        }
+
+        auto length = offsets[rowCount];
+        std::vector<char> valuesBuf;
+        if (length > 0) {
+            valuesBuf.resize(static_cast<size_t>(length));
+            if (Read(valuesBuf.data(), length) != ErrorCode::SUCCESS) {
+                LogError("Read values from %s failed.", filePath.c_str());
+                return ErrorCode::READ_FAILED;
+            }
+        }
+        for (int32_t i = 0; i < rowCount; i++) {
+            if (resultVector->IsNull(i)) {
+                continue;
+            }
+            resultVector->SetValue(i,
+                StringView(valuesBuf.data() + offsets[i], offsets[i + 1] - offsets[i]));
+        }
     } else {
         auto resultVector = static_cast<Vector<T> *>(vector);
 
@@ -310,6 +349,9 @@ ErrorCode SpillReader::ReadComplexVector(const DataTypePtr &dataType, BaseVector
         case OMNI_CHAR:
             result = ReadVector<std::string_view>(vector, rowCount);
             break;
+        case OMNI_STRING_VIEW:
+            result = ReadVector<StringView>(vector, rowCount);
+            break;
         case OMNI_DECIMAL128:
             result = ReadVector<Decimal128>(vector, rowCount);
             break;
@@ -461,6 +503,15 @@ const std::vector<SortOrder> &sortOrders, std::vector<OperatorUtil::CompareFuncW
                 SetCompareFunctionWithHashVal<std::string_view>(isAscending, isNullsFirst, sortCompareFuncs);
             break;
 
+            case OMNI_STRING_VIEW:
+                // T = StringView (not std::string_view) takes CompareFlatTemplateWithHashVal's
+                // generic branch, which reads via Vector<StringView>::GetValue and compares with
+                // StringView's own operator>/operator< -- correct without any VARCHAR-specific
+                // handling, unlike the std::string_view branch above (which is hardcoded to
+                // reinterpret_cast to VarcharVector and would corrupt memory if used for this type).
+                SetCompareFunctionWithHashVal<StringView>(isAscending, isNullsFirst, sortCompareFuncs);
+            break;
+
             default:
                 std::string errStr = "Do not support the data type" + std::to_string(typeId) +
                     " in SetCompareFunctions.";
@@ -504,6 +555,11 @@ void SpillMerger::SetCompareFunctions(const type::DataTypes &dataTypes, const st
             case OMNI_CHAR:
             case OMNI_VARCHAR:
                 SetCompareFunction<std::string_view>(isAscending, isNullsFirst, sortCompareFuncs);
+                break;
+            case OMNI_STRING_VIEW:
+                // Same reasoning as SetCompareFunctionsWithHashVal's OMNI_STRING_VIEW case: T =
+                // StringView takes CompareFlatTemplate's generic (non-VARCHAR-hardcoded) branch.
+                SetCompareFunction<StringView>(isAscending, isNullsFirst, sortCompareFuncs);
                 break;
             case OMNI_DECIMAL128:
                 SetCompareFunction<Decimal128>(isAscending, isNullsFirst, sortCompareFuncs);

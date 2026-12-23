@@ -5,6 +5,7 @@
 #include "join_hash_table_variants.h"
 #include "join_spill_state.h"
 #include "operator/util/operator_util.h"
+#include "vector/unsafe_vector.h"
 #include "type/data_type.h"
 #include "util/debug.h"
 #include "util/omni_exception.h"
@@ -46,6 +47,7 @@ JoinHashTableVariants<KeyType, RowRefListType>::JoinHashTableVariants(uint32_t h
     hashTableTypes = std::vector<HashTableImplementationType>(hashTableCount);
     maxMins = std::vector<std::pair<int64_t, int64_t>>(hashTableCount);
     incrementalTable_ = std::vector<uint8_t>(hashTableCount, 0);
+    builtBatchCounts_ = std::vector<int64_t>(hashTableCount, TABLE_NOT_BUILT);
     sizeOfRowRefList = sizeof(RowRefListType);
     // POOL-BOUND (C): no-arg ExecutionContext => SimpleArenaAllocator uses Allocator::GetAllocator().
     // Task-pool SetPool must rebuild these with the per-task pool allocator before BuildHashTable.
@@ -61,7 +63,10 @@ JoinHashTableVariants<KeyType, RowRefListType>::JoinHashTableVariants(uint32_t h
     for (const int32_t buildHashCol : buildHashCols) {
         auto type = buildTypes->GetIds()[buildHashCol];
         if (type == OMNI_VARCHAR || type == OMNI_CHAR || type == OMNI_VARBINARY || type == OMNI_ARRAY ||
-            type == OMNI_ROW) {
+            type == OMNI_ROW || type == OMNI_STRING_VIEW) {
+            // OMNI_STRING_VIEW is a variable-width key (serialize by content), NOT a fixed key — even
+            // though StringViewDataType is a FixedWidthDataType (its 16B struct is fixed). Without this,
+            // an SV join key routes to the FixedKeys serializer center (nullptr at index 26) -> SIGSEGV.
             isFixedKeys = false;
             break;
         }
@@ -157,6 +162,7 @@ uint64_t JoinHashTableVariants<KeyType, RowRefListType>::ReleaseBuildState()
     for (auto &context : executionContexts) {
         context.reset();
     }
+    std::fill(builtBatchCounts_.begin(), builtBatchCounts_.end(), TABLE_NOT_BUILT);
     hashTableSize.store(0, std::memory_order_release);
     buildStateReleased = true;
 
@@ -207,6 +213,7 @@ void JoinHashTableVariants<KeyType, RowRefListType>::ReclaimBuildPartition(int32
     const bool hadTable = (hashTables[partitionIndex] != nullptr && !incrementalTable_[partitionIndex]) ||
         arrayTables[partitionIndex] != nullptr;
     incrementalTable_[partitionIndex] = 0;
+    builtBatchCounts_[partitionIndex] = TABLE_NOT_BUILT;
     hashTables[partitionIndex].reset();
     arrayTables[partitionIndex].reset();
     if (hadTable && hashTableSize > 0) {
@@ -367,6 +374,27 @@ void JoinHashTableVariants<KeyType, RowRefListType>::SetPool(
     }
 }
 
+template <typename KeyType, typename RowRefListType>
+void JoinHashTableVariants<KeyType, RowRefListType>::RebindEmptyBuildToPool(
+    omniruntime::mem::OmniTaskMemoryPool *pool)
+{
+    for (uint32_t partition = 0; partition < hashTableCount; ++partition) {
+        if (!inputVecBatches[partition].empty() || hashTables[partition] != nullptr ||
+            arrayTables[partition] != nullptr || columns[partition] != nullptr) {
+            throw omniruntime::exception::OmniException("OPERATOR_RUNTIME_ERROR",
+                "Only an empty join build can move to another pool");
+        }
+    }
+    // The arenas are empty after reclaim; dropping them returns their blocks
+    // to the old pool, which is still alive.
+    pool_ = pool;
+    executionContexts.clear();
+    executionContexts.reserve(hashTableCount);
+    for (uint32_t i = 0; i < hashTableCount; ++i) {
+        executionContexts.emplace_back(std::make_unique<ExecutionContext>(4096, pool));
+    }
+}
+
 template <typename T>
 static inline T GetVectorValue(BaseVector *vec, int32_t index)
 {
@@ -376,6 +404,70 @@ static inline T GetVectorValue(BaseVector *vec, int32_t index)
         return reinterpret_cast<Vector<DictionaryContainer<T>> *>(vec)->GetValue(index);
     } else {
         return reinterpret_cast<Vector<T> *>(vec)->GetValue(index);
+    }
+}
+
+template <typename KeyType, typename RowRefListType>
+void JoinHashTableVariants<KeyType, RowRefListType>::MaterializeStringViewColumns(VectorBatch *vecBatch)
+{
+    const int32_t rowCount = vecBatch->GetRowCount();
+    for (int32_t col = 0; col < vecBatch->GetVectorCount(); ++col) {
+        auto *source = vecBatch->Get(col);
+        if (source == nullptr || source->GetTypeId() != OMNI_STRING_VIEW) {
+            continue;
+        }
+
+        // A flat StringView vector owns its descriptors and normally owns the
+        // non-inline byte arena as well.  The hash table retains this entire
+        // input batch, so copying an already-owned column only doubles memory
+        // for every broadcast build task.  Some sources contain borrowed
+        // Arrow/ORC pointers, however; retain those on the copying path.
+        if (source->GetEncoding() == OMNI_FLAT) {
+            auto *flat = static_cast<Vector<StringView> *>(source);
+            // setBatchNative already validated every offset and copied all
+            // non-inline payloads into this vector's own arena.  Re-scanning
+            // millions of broadcast rows for every build task is redundant.
+            if (flat->HasVerifiedOwnedPayload()) {
+                continue;
+            }
+            const auto arena = flat->GetStringBuffer();
+            const uintptr_t arenaBegin = arena == nullptr ? 0 :
+                reinterpret_cast<uintptr_t>(arena->Data());
+            const uintptr_t arenaEnd = arenaBegin + (arena == nullptr ? 0 : arena->Size());
+            bool selfContained = true;
+            for (int32_t row = 0; row < rowCount; ++row) {
+                if (source->IsNull(row)) {
+                    continue;
+                }
+                const auto value = flat->GetValue(row);
+                if (value.isInline()) {
+                    continue;
+                }
+                const uintptr_t address = reinterpret_cast<uintptr_t>(value.data());
+                if (address < arenaBegin || address >= arenaEnd ||
+                    value.size() > arenaEnd - address) {
+                    selfContained = false;
+                    break;
+                }
+            }
+            if (selfContained) {
+                continue;
+            }
+        }
+
+        // SetValue copies non-inline bytes into the destination vector's own
+        // LargeStringBuffer.  Do not use SetNoCopy here: its pointer could refer
+        // to a released Arrow/ORC batch after BroadcastExchange completes.
+        auto *owned = new Vector<StringView>(rowCount);
+        for (int32_t row = 0; row < rowCount; ++row) {
+            if (source->IsNull(row)) {
+                owned->SetNull(row);
+            } else {
+                owned->SetValue(row, GetVectorValue<StringView>(source, row));
+            }
+        }
+        delete source;
+        vecBatch->SetVector(col, owned);
     }
 }
 
@@ -474,12 +566,23 @@ InsertResult<RowRefListType *> JoinHashTableVariants<KeyType, RowRefListType>::F
 
     KeyType key;
     if (isMultiCols) {
-        if constexpr (std::is_same_v<KeyType, int8_t> || std::is_same_v<KeyType, int16_t> ||
-                      std::is_same_v<KeyType, int32_t> || std::is_same_v<KeyType, int64_t> ||
-                      std::is_same_v<KeyType, int128_t>) {
+        if constexpr (std::is_same_v<KeyType, type::StringRef>) {
+            // A variable-width composite key is serialized into the same byte sequence used
+            // by EmplaceVariableKey on the build side. ComputeMultiColKey only packs fixed-width
+            // integer keys; calling it for StringRef leaves an empty key and makes every probe
+            // miss (notably INTERSECT's StringView + isnull(string) key pair).
+            auto &arenaAllocator = *(probeArena->GetArena());
+            for (int32_t colIdx = 0; colIdx < probeHashColCount; ++colIdx) {
+                auto curVector = probeHashColumns[colIdx];
+                auto &curFunc = probeSerializers[colIdx];
+                curFunc(curVector, probePosition, arenaAllocator, key);
+            }
+        } else if constexpr (std::is_same_v<KeyType, int8_t> || std::is_same_v<KeyType, int16_t> ||
+                             std::is_same_v<KeyType, int32_t> || std::is_same_v<KeyType, int64_t> ||
+                             std::is_same_v<KeyType, int128_t>) {
             key = 0;
+            ComputeMultiColKey(probeHashColumns, probeHashColCount, probePosition, key);
         }
-        ComputeMultiColKey(probeHashColumns, probeHashColCount, probePosition, key);
         // Multi-col always uses hashTables (never arrayTables) — check that pointer.
         const void *usePtr =
             (partition < hashTableCount) ? static_cast<const void *>(hashTables[partition].get()) : nullptr;
@@ -545,6 +648,35 @@ template<typename KeyType, typename RowRefListType>
 KeyType JoinHashTableVariants<KeyType, RowRefListType>::GetKeyValue(BaseVector **probeHashColumns,
     int32_t probePosition)
 {
+    // The simple-key fast path is selected from the logical join schema.  A
+    // VARCHAR key can however arrive from an exchange as a physical
+    // StringView vector.  Reinterpreting that vector as Vector<StringRef>
+    // reads the StringView payload as a LargeStringContainer and crashes.
+    // Preserve a StringRef view over the StringView-owned bytes for the
+    // immediate hash-table lookup instead.
+    if constexpr (std::is_same_v<KeyType, type::StringRef>) {
+        if (probeHashColumns[0]->GetTypeId() == type::OMNI_STRING_VIEW) {
+            // Take a reference into vector-owned storage (never a local StringView copy): for an
+            // inline (<=12B) payload, StringView::data() points inside the descriptor itself, so
+            // returning a StringRef into a local copy would dangle after GetKeyValue returns.
+            const vec::StringView *valuePtr = nullptr;
+            if (probeHashColumns[0]->GetEncoding() == OMNI_ENCODING_CONST) {
+                valuePtr = &static_cast<ConstVector<vec::StringView> *>(probeHashColumns[0])->GetConstValueRef();
+            } else if (probeHashColumns[0]->GetEncoding() != OMNI_DICTIONARY) {
+                valuePtr = &static_cast<Vector<vec::StringView> *>(probeHashColumns[0])->GetValueRef(probePosition);
+            } else {
+                auto *dictVec = static_cast<Vector<DictionaryContainer<vec::StringView>> *>(probeHashColumns[0]);
+                const auto *dictValues = vec::unsafe::UnsafeDictionaryVector::GetDictionary(dictVec);
+                const auto *dictIds = vec::unsafe::UnsafeDictionaryVector::GetIds(dictVec);
+                valuePtr = &dictValues[dictIds[probePosition]];
+            }
+            // StringRef predates const-correct string storage and accepts a
+            // mutable pointer, but this lookup-only reference never writes
+            // the StringView-owned backing bytes.
+            return KeyType(const_cast<char *>(valuePtr->data()), valuePtr->size());
+        }
+    }
+
     KeyType key;
     if (probeHashColumns[0]->GetEncoding() == OMNI_ENCODING_CONST) {
         key = static_cast<ConstVector<KeyType> *>(probeHashColumns[0])->GetConstValue();
@@ -882,7 +1014,7 @@ void JoinHashTableVariants<KeyType, RowRefListType>::BuildNormalHashTableWithFix
         EmplaceBatch<kGrowing>(partitionIndex, vecBatchesOnePartition[j], j);
     }
     hashTableTypes[partitionIndex] = HashTableImplementationType::NORMAL_HASH_TABLE;
-    hashTableSize++;
+    MarkTableBuilt(partitionIndex);
 }
 
 template <typename KeyType, typename RowRefListType>
@@ -1062,7 +1194,7 @@ bool JoinHashTableVariants<KeyType, RowRefListType>::FinishIncrementalTable(int3
     }
     incrementalTable_[partitionIndex] = 0;
     hashTableTypes[partitionIndex] = HashTableImplementationType::NORMAL_HASH_TABLE;
-    hashTableSize++;
+    MarkTableBuilt(partitionIndex);
     return true;
 }
 
@@ -1191,6 +1323,9 @@ bool JoinHashTableVariants<KeyType, RowRefListType>::TryBuildHashTableParallel(i
     }
     if (numThreads <= 1 || !isFixedKeys || isMultiCols || hashTableCount != 1 || incrementalTable_[partitionIndex]) {
         return false;
+    }
+    if (IsTableBuilt(partitionIndex)) {
+        return false; // The serial fallback is a no-op for a finished table.
     }
     if (totalRowCount[partitionIndex] < minRowsPerPartition) {
         return false;
@@ -1344,7 +1479,7 @@ bool JoinHashTableVariants<KeyType, RowRefListType>::TryBuildHashTableParallel(i
 
     hashTables[partitionIndex] = std::move(hashTable);
     hashTableTypes[partitionIndex] = HashTableImplementationType::NORMAL_HASH_TABLE;
-    hashTableSize++;
+    MarkTableBuilt(partitionIndex);
     return true;
 }
 
@@ -1408,9 +1543,31 @@ bool JoinHashTableVariants<KeyType, RowRefListType>::IsArrayTableEligible(uint32
 }
 
 template <typename KeyType, typename RowRefListType>
+void JoinHashTableVariants<KeyType, RowRefListType>::MarkTableBuilt(int32_t partitionIndex)
+{
+    builtBatchCounts_[partitionIndex] = static_cast<int64_t>(inputVecBatches[partitionIndex].size());
+    hashTableSize++;
+}
+
+template <typename KeyType, typename RowRefListType>
+bool JoinHashTableVariants<KeyType, RowRefListType>::IsTableBuilt(int32_t partitionIndex) const
+{
+    const int64_t builtBatchCount = builtBatchCounts_[partitionIndex];
+    if (builtBatchCount == TABLE_NOT_BUILT) {
+        return false;
+    }
+    // Skipping would lose the new rows, and rebuilding would invalidate a table the probe already uses.
+    if (builtBatchCount != static_cast<int64_t>(inputVecBatches[partitionIndex].size())) {
+        throw omniruntime::exception::OmniException("OPERATOR_RUNTIME_ERROR",
+            "Join build input changed after its hash table was built");
+    }
+    return true;
+}
+
+template <typename KeyType, typename RowRefListType>
 void JoinHashTableVariants<KeyType, RowRefListType>::BuildHashTable(int32_t partitionIndex)
 {
-    if (buildStateReleased || FinishIncrementalTable(partitionIndex)) {
+    if (buildStateReleased || IsTableBuilt(partitionIndex) || FinishIncrementalTable(partitionIndex)) {
         return;
     }
     /// if build size partition is an empty partition, we need to provide a empty HashTable for probe size.
@@ -1476,7 +1633,7 @@ void JoinHashTableVariants<KeyType, RowRefListType>::BuildHashTable(int32_t part
 template <typename KeyType, typename RowRefListType>
 void JoinHashTableVariants<KeyType, RowRefListType>::BuildHashTableAdaptive(int32_t partitionIndex)
 {
-    if (buildStateReleased || FinishIncrementalTable(partitionIndex)) {
+    if (buildStateReleased || IsTableBuilt(partitionIndex) || FinishIncrementalTable(partitionIndex)) {
         return;
     }
     const uint8_t initDegree = AdaptiveInitDegree();
@@ -1484,6 +1641,19 @@ void JoinHashTableVariants<KeyType, RowRefListType>::BuildHashTableAdaptive(int3
         BuildNormalHashTableWithFixedKey<true>(partitionIndex, initDegree);
     } else {
         BuildNormalHashTableWithVariableKey<true>(partitionIndex, initDegree);
+    }
+}
+
+template <typename KeyType, typename RowRefListType>
+void JoinHashTableVariants<KeyType, RowRefListType>::EnsureHashTablesBuilt()
+{
+    std::lock_guard<std::mutex> lock(hashTableBuildMutex);
+    for (uint32_t partition = 0; partition < hashTableCount; ++partition) {
+        if (hashTables[partition] != nullptr || arrayTables[partition] != nullptr) {
+            continue;
+        }
+        Prepare(static_cast<int32_t>(partition));
+        BuildHashTable(static_cast<int32_t>(partition));
     }
 }
 
@@ -1594,7 +1764,7 @@ void JoinHashTableVariants<KeyType, RowRefListType>::EmplaceNotNullKeyToArrayTab
     arrayTables[partitionIndex] = std::move(hashTable);
     hashTableTypes[partitionIndex] = HashTableImplementationType::ARRAY_HASH_TABLE;
     maxMins[partitionIndex] = std::make_pair(max, min);
-    hashTableSize++;
+    MarkTableBuilt(partitionIndex);
 }
 
 template <typename KeyType, typename RowRefListType>
@@ -1657,13 +1827,27 @@ void JoinHashTableVariants<KeyType, RowRefListType>::EmplaceKeyToArrayTable(T &m
     arrayTables[partitionIndex] = std::move(hashTable);
     hashTableTypes[partitionIndex] = HashTableImplementationType::ARRAY_HASH_TABLE;
     maxMins[partitionIndex] = std::make_pair(max, min);
-    hashTableSize++;
+    MarkTableBuilt(partitionIndex);
 }
 
 template <typename KeyType, typename RowRefListType>
 void JoinHashTableVariants<KeyType, RowRefListType>::Prepare(int32_t partitionIndex)
 {
     if (buildStateReleased) {
+        return;
+    }
+    // Prepare is idempotent per build generation. EnsureHashTablesBuilt may
+    // materialize a partition from the probe pipeline before the build driver
+    // reaches HashBuilderOperator's BuildOnePartition, which then calls Prepare
+    // again for the same partition; overwriting this->columns there leaks the
+    // previous arrays. Skipping, rather than freeing and reallocating, is what
+    // keeps that safe: InitBuildFilterCols caches the inner BaseVector** arrays
+    // in tableBuildFilterColPtrs, so freeing them would leave those cached
+    // pointers dangling. A partition's build input is sealed once the probe
+    // pipeline starts, so the existing arrays already mirror inputVecBatches;
+    // ReleaseBuildState and ReclaimBuildPartition reset the slot to nullptr and
+    // let the next generation rebuild it.
+    if (this->columns[partitionIndex] != nullptr) {
         return;
     }
     auto &vecBatchesOnePartition = inputVecBatches[partitionIndex];

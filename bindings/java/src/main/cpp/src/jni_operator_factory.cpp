@@ -559,6 +559,8 @@ Java_nova_hetu_omniruntime_operator_project_OmniProjectOperatorFactory_createPro
     auto overflowConfig = operatorConfig.GetOverflowConfig();
     std::unordered_map<std::string, std::string> configs = {};
     configs[config::QueryConfig::KIsOverFlowASNull] = overflowConfig->IsOverflowAsNull() ? "true" : "false";
+    configs[config::QueryConfig::KPreferVectorizationExpression] =
+        operatorConfig.PreferVectorizationExpression() ? "true" : "false";
     config::QueryConfig queryConfig(configs);
     bool isSkipVerify = operatorConfig.IsSkipVerify();
     env->ReleaseStringUTFChars(jOperatorConfig, operatorConfigChars);

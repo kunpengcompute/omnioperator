@@ -80,6 +80,38 @@ public:
         args.push(stringVec);
         ASSERT_NO_THROW(fn->Apply(args, outputType, result, &ctx));
     }
+
+    // Asserts the {OMNI_STRING_VIEW}->OMNI_STRING_VIEW overload (LowerUpperStringViewFunction) is selected.
+    // The SV-out function takes ownership of stringVec and deletes it, so callers must not.
+    static void ExecuteUpperSVOut(BaseVector* stringVec, BaseVector*& result) {
+        ASSERT_EQ(stringVec->GetTypeId(), OMNI_STRING_VIEW) << "input must be a StringView column";
+        std::vector<DataTypeId> inputTypeIds = {OMNI_STRING_VIEW};
+        auto sig = std::make_shared<FunctionSignature>("upper", inputTypeIds, OMNI_STRING_VIEW);
+        auto fn = VectorFunction::Find(sig);
+        ASSERT_NE(fn, nullptr) << "upper(StringView)->StringView overload not found — SV-out registration missing";
+        auto outputType = std::make_shared<DataType>(OMNI_STRING_VIEW);
+        ExecutionContext ctx(4096, nullptr);
+        ctx.SetResultRowSize(stringVec->GetSize());
+        std::stack<BaseVector*> args;
+        args.push(stringVec);
+        ASSERT_NO_THROW(fn->Apply(args, outputType, result, &ctx));
+    }
+
+    static void ValidateStringViewResult(BaseVector* result,
+                                         const std::vector<std::string>& expected,
+                                         int rowSize) {
+        auto* resultVec = dynamic_cast<Vector<StringView>*>(result);
+        ASSERT_NE(resultVec, nullptr) << "Result vector type mismatch (expected Vector<StringView>)";
+        for (int i = 0; i < rowSize; ++i) {
+            if (result->IsNull(i)) {
+                continue;
+            }
+            StringView actualSv = resultVec->GetValue(i);
+            std::string actual(actualSv.data(), actualSv.size());
+            std::string exp = expected[i];
+            EXPECT_EQ(actual, exp) << "Row " << i << " expected=\"" << exp << "\" actual=\"" << actual << "\"";
+        }
+    }
 };
 
 TEST(UpperTest, SVBasicAsciiInline) {
@@ -154,5 +186,66 @@ TEST(UpperTest, SVEmptyAndBoundary) {
     UpperFunctionTestHelper::ExecuteUpperSV(strVec, result);
     UpperFunctionTestHelper::ValidateStringResult(result, expected, 5);
     delete strVec;
+    delete result;
+}
+
+TEST(UpperTest, SVOutGreekUnicodeNonInline) {
+    std::vector<std::string> strings = {u8"πασα hello", u8"hello σ world"};
+    std::vector<std::string> expected = {u8"ΠΑΣΑ HELLO", u8"HELLO Σ WORLD"};
+    BaseVector* strVec = UpperFunctionTestHelper::CreateStringViewVector(strings);
+    BaseVector* result = nullptr;
+    UpperFunctionTestHelper::ExecuteUpperSVOut(strVec, result);
+    UpperFunctionTestHelper::ValidateStringViewResult(result, expected, 2);
+    delete result;
+}
+
+TEST(UpperTest, SVOutDictionaryEncoded) {
+    // Mix inline (<=12B) and non-inline (>12B) dictionary entries.
+    const std::vector<std::string> dictValues = {"Japan", "United States", "Canada"};
+    auto* source = new Vector<StringView>(dictValues.size());
+    for (size_t i = 0; i < dictValues.size(); ++i) {
+        source->SetValue(i, StringView(dictValues[i]));
+    }
+    int32_t ids[] = {2, 0, 1, 0};
+    BaseVector* dictVec = VectorHelper::CreateDictionary<StringView>(ids, 4, source);
+    ASSERT_EQ(dictVec->GetTypeId(), OMNI_STRING_VIEW);
+    ASSERT_EQ(dictVec->GetEncoding(), OMNI_DICTIONARY);
+
+    std::vector<std::string> expected = {"CANADA", "JAPAN", "UNITED STATES", "JAPAN"};
+    BaseVector* result = nullptr;
+    UpperFunctionTestHelper::ExecuteUpperSVOut(dictVec, result);
+    delete source;
+    UpperFunctionTestHelper::ValidateStringViewResult(result, expected, 4);
+    delete result;
+}
+
+TEST(UpperTest, SVOutDictionaryWithNulls) {
+    const std::vector<std::string> dictValues = {"abc", "mixed_case_LongValue"};
+    auto* source = new Vector<StringView>(dictValues.size());
+    for (size_t i = 0; i < dictValues.size(); ++i) {
+        source->SetValue(i, StringView(dictValues[i]));
+    }
+    source->SetNull(1);
+    int32_t ids[] = {0, 1, 0};
+    BaseVector* dictVec = VectorHelper::CreateDictionary<StringView>(ids, 3, source);
+    BaseVector* result = nullptr;
+    UpperFunctionTestHelper::ExecuteUpperSVOut(dictVec, result);
+    auto* resultVec = dynamic_cast<Vector<StringView>*>(result);
+    ASSERT_NE(resultVec, nullptr);
+    StringView val0 = resultVec->GetValue(0);
+    EXPECT_EQ(std::string(val0.data(), val0.size()), "ABC");
+    EXPECT_TRUE(resultVec->IsNull(1));
+    StringView val2 = resultVec->GetValue(2);
+    EXPECT_EQ(std::string(val2.data(), val2.size()), "ABC");
+    delete source;
+    delete result;
+}
+
+TEST(UpperTest, SVOutConstEncoded) {
+    auto* constVec = new ConstVector<StringView>(StringView("United States"), OMNI_STRING_VIEW, 3);
+    std::vector<std::string> expected = {"UNITED STATES", "UNITED STATES", "UNITED STATES"};
+    BaseVector* result = nullptr;
+    UpperFunctionTestHelper::ExecuteUpperSVOut(constVec, result);
+    UpperFunctionTestHelper::ValidateStringViewResult(result, expected, 3);
     delete result;
 }

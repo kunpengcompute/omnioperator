@@ -12,13 +12,28 @@ import nova.hetu.omniruntime.type.StringViewDataType;
  * @since 2026-05-26
  */
 public class StringViewVec extends Vec {
-    private static final int STRING_VIEW_BYTES = 16;
-    private static final int STRING_VIEW_DATA_OFFSET = Integer.BYTES;
-    private static final int STRING_VIEW_POINTER_OFFSET = 2 * Integer.BYTES;
-    private static final int INLINE_BYTES = 12;
+    // Package-private (not private): DictionaryVec.getBytes() reuses this layout to decode a
+    // StringView-typed dictionary's values, which are a raw native StringView[] array rather than a
+    // Vec subclass -- see the comment there.
+    static final int STRING_VIEW_BYTES = 16;
+    static final int STRING_VIEW_DATA_OFFSET = Integer.BYTES;
+    static final int STRING_VIEW_POINTER_OFFSET = 2 * Integer.BYTES;
+    static final int INLINE_BYTES = 12;
 
     public StringViewVec(int size) {
         super(STRING_VIEW_BYTES * size, size, VecEncoding.OMNI_VEC_ENCODING_FLAT, StringViewDataType.STRING_VIEW);
+    }
+
+    /**
+     * Pool-bound constructor: the native vector is charged to the per-task memory pool decoded from
+     * {@code nmmHandle} (0 means no pool), like {@link VarcharVec#VarcharVec(int, long)}.
+     *
+     * @param size row count
+     * @param nmmHandle native memory manager handle of the task
+     */
+    public StringViewVec(int size, long nmmHandle) {
+        super(STRING_VIEW_BYTES * size, size, VecEncoding.OMNI_VEC_ENCODING_FLAT, StringViewDataType.STRING_VIEW,
+                nmmHandle);
     }
 
     public StringViewVec(long nativeVector) {
@@ -50,6 +65,38 @@ public class StringViewVec extends Vec {
         return OmniBufferFactory.create(dataAddress, length).getBytes(0, length);
     }
 
+    /**
+     * Set a StringView value at the given index, copying the bytes into a
+     * native-owned buffer for non-inline values. Used to materialize a
+     * StringView vector from a deserialized offset+bytes broadcast/shuffle
+     * payload (see ProtoVecBatchSerializer.deserializeStringViewVec).
+     *
+     * @param index row index
+     * @param value raw content bytes
+     */
+    public void set(int index, byte[] value) {
+        setNative(nativeVector, index, value);
+    }
+
+    /**
+     * Materialize one portable offset+bytes vector with a single JNI transition.
+     * Non-inline values are copied into this vector's native-owned string buffer.
+     */
+    public void setBatch(byte[] offsets, byte[] values) {
+        setBatchNative(nativeVector, offsets, values);
+    }
+
+    /**
+     * Export the whole vector as one portable offset+bytes payload with a single JNI transition:
+     * (size + 1) little-endian int offsets followed by the concatenated values, the layout
+     * {@link #setBatch(byte[], byte[])} reads back. NULL rows contribute no bytes.
+     *
+     * @return offsets and values in one array
+     */
+    public byte[] getBatch() {
+        return getBatchNative(nativeVector);
+    }
+
     @Override
     public StringViewVec slice(int start, int length) {
         return new StringViewVec(this, start, length);
@@ -64,4 +111,10 @@ public class StringViewVec extends Vec {
     public int getRealValueBufCapacityInBytes() {
         return STRING_VIEW_BYTES * size;
     }
+
+    private static native void setNative(long nativeVector, int index, byte[] value);
+
+    private static native void setBatchNative(long nativeVector, byte[] offsets, byte[] values);
+
+    private static native byte[] getBatchNative(long nativeVector);
 }

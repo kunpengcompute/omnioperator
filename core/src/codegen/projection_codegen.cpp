@@ -204,6 +204,29 @@ intptr_t ProjectionCodeGen::CreateWrapper()
         auto call = builder->CreateCall(varcharVectorFunc, argVals, "wrap_varchar_vector");
         InlineFunctionInfo inlineFunctionInfo;
         InlineFunction(*call, inlineFunctionInfo);
+    } else if (expr->GetReturnTypeId() == OMNI_STRING_VIEW) {
+        // The row function returns a StringView* (ToLLVMType: I8PtrType), but outColPtr addresses the
+        // output Vector<StringView>'s flat 16-byte StringView[] (ToPointerType: I128PtrType). The
+        // generic store below wrote the 8-byte pointer itself at 8-byte stride, i.e. garbage
+        // descriptors (TPC-DS q86 with StringView rollup crashed hashing them in the next shuffle).
+        // Copy the 16 bytes, as CopyStringViewToFlat does on the batch path; a null value (or no
+        // value pointer) gets an all-zero descriptor, the valid empty inline StringView.
+        auto *i128Type = llvmTypes->I128Type();
+        gep = builder->CreateGEP(i128Type, outColPtr, curIndexVal, "OUTPUT_ADDRESS");
+        BasicBlock *svCopy = BasicBlock::Create(*context, "SV_COPY", funcDecl);
+        BasicBlock *svZero = BasicBlock::Create(*context, "SV_ZERO", funcDecl);
+        BasicBlock *svDone = BasicBlock::Create(*context, "SV_DONE", funcDecl);
+        Value *rowIsNull = builder->CreateLoad(llvmTypes->I1Type(), isNullPtr);
+        builder->CreateCondBr(builder->CreateOr(rowIsNull, builder->CreateIsNull(ret)), svZero, svCopy);
+        builder->SetInsertPoint(svCopy);
+        Value *descriptorPtr = builder->CreatePointerCast(ret, PointerType::getUnqual(i128Type));
+        Value *descriptor = builder->CreateAlignedLoad(i128Type, descriptorPtr, MaybeAlign(1), "SV_DESCRIPTOR");
+        builder->CreateAlignedStore(descriptor, gep, MaybeAlign(1));
+        builder->CreateBr(svDone);
+        builder->SetInsertPoint(svZero);
+        builder->CreateAlignedStore(ConstantInt::get(i128Type, 0), gep, MaybeAlign(1));
+        builder->CreateBr(svDone);
+        builder->SetInsertPoint(svDone);
     } else {
         // x* gep = gep x* outColPtr, i32 counter
         gep = builder->CreateGEP(ty, outColPtr, curIndexVal, "OUTPUT_ADDRESS");

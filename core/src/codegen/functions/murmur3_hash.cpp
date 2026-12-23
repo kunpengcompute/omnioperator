@@ -226,6 +226,21 @@ extern "C" DLLEXPORT int32_t Mm3String(char *val, int32_t valLen, bool isValNull
     return static_cast<int32_t>(HashUnsafeBytes(val, static_cast<uint32_t>(valLen), static_cast<uint32_t>(seed)));
 }
 
+extern "C" DLLEXPORT int32_t Mm3StringView(const omniruntime::vec::StringView *val, bool isValNull, int32_t seed,
+    bool isSeedNull)
+{
+    if (isSeedNull) {
+        seed = 0;
+    }
+    if (isValNull) {
+        return seed;
+    }
+    // StringView::data()/size() return real content for both inline (<=12B) and non-inline (>12B),
+    // so this hashes the same bytes as Mm3String(VARCHAR) -> identical partition assignment.
+    return static_cast<int32_t>(HashUnsafeBytes(const_cast<char *>(val->data()),
+        static_cast<uint32_t>(val->size()), static_cast<uint32_t>(seed)));
+}
+
 extern "C" DLLEXPORT int32_t Mm3Float(float val, bool isValNull, int32_t seed, bool isSeedNull)
 {
     union {

@@ -88,17 +88,12 @@ std::vector<BaseVector *> GetConstantInputs(const std::vector<Expr *> &arguments
                     constantInputs.push_back(new ConstVector(std::string_view(*literalExpr->stringVal), typeId));
                     break;
                 case OMNI_STRING_VIEW:
-#ifdef STRINGVIEW_ENABLE
                     // StringView 16B fixed-width constant: construct from (const char*, len) to avoid a temporary
                     // std::string_view triggering the deleted rvalue overload ambiguity (same handling as ExprEval::Visit(LiteralExpr)).
                     constantInputs.push_back(new ConstVector<StringView>(
                         StringView(literalExpr->stringVal->data(),
                             static_cast<int32_t>(literalExpr->stringVal->size())), typeId));
                     break;
-#else
-                    throw omniruntime::exception::OmniException("STRING_VIEW_DISABLED",
-                        "StringView expression was requested but this native build was configured with STRINGVIEW_ENABLE=OFF");
-#endif
                 default: LogError("Do not support such vector type %d", typeId);
             }
         } else {
@@ -835,12 +830,35 @@ InExpr::InExpr(std::vector<Expr *> args)
     // (compilation happens before operator instantiation). The resulting
     // `constantRowVec` is small (one element per IN-list literal) and lives the
     // duration of the plan, not per-batch.
-    auto vector = VectorHelper::CreateFlatVectorShared(nullptr, inputDataType->GetId(), arguments.size()-1);
+    const auto inputTypeId = inputDataType->GetId();
+    auto vector = VectorHelper::CreateFlatVectorShared(nullptr, inputTypeId, arguments.size()-1);
     for (int i = 1; i < arguments.size(); i++)
     {
         auto literalExpr = dynamic_cast<LiteralExpr *>(arguments[i]);
         if (literalExpr && !literalExpr->isNull) {
             auto typeId = arguments[i]->dataType->GetId();
+            // A SingularOrList is typed by its value expression.  Substrait
+            // producers may still encode its string literals as VARCHAR even
+            // when that value is OMNI_STRING_VIEW.  The set vector must always
+            // use the value's physical type; dispatching by the literal type
+            // here used to dynamic_cast a Vector<StringView> to a VARCHAR
+            // vector and dereference nullptr.
+            if (inputTypeId == OMNI_STRING_VIEW &&
+                (typeId == OMNI_STRING_VIEW || typeId == OMNI_VARCHAR || typeId == OMNI_CHAR ||
+                    typeId == OMNI_VARBINARY)) {
+                if (literalExpr->stringVal == nullptr) {
+                    throw omniruntime::exception::OmniException("IN_LITERAL_ERROR",
+                        "StringView IN literal has no string payload");
+                }
+                auto *stringViewVector = dynamic_cast<Vector<StringView> *>(vector.get());
+                if (stringViewVector == nullptr) {
+                    throw omniruntime::exception::OmniException("IN_LITERAL_ERROR",
+                        "StringView IN set vector has an unexpected physical type");
+                }
+                stringViewVector->SetValue(i - 1, StringView(literalExpr->stringVal->data(),
+                    static_cast<int32_t>(literalExpr->stringVal->size())));
+                continue;
+            }
             switch (typeId) {
                 case OMNI_BOOLEAN:
                     dynamic_cast<Vector<bool> *>(vector.get())->SetValue(i-1, literalExpr->boolVal);
@@ -868,6 +886,11 @@ InExpr::InExpr(std::vector<Expr *> args)
                     break;
                 case OMNI_VARCHAR:
                     dynamic_cast<Vector<LargeStringContainer<std::string_view>> *>(vector.get())->SetValue(i-1, *literalExpr->stringVal);
+                    break;
+                case OMNI_STRING_VIEW:
+                    dynamic_cast<Vector<StringView> *>(vector.get())->SetValue(i - 1,
+                        StringView(literalExpr->stringVal->data(),
+                            static_cast<int32_t>(literalExpr->stringVal->size())));
                     break;
                 case OMNI_DECIMAL128:
                     dynamic_cast<Vector<Decimal128> *>(vector.get())->SetValue(i-1, Decimal128(*literalExpr->stringVal));

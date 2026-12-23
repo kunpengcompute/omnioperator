@@ -184,4 +184,36 @@ TEST(OmniTaskMemoryPoolFailure, FatalReclaimIsNeverAdvisoryIncludingDonorOom) {
         EXPECT_EQ(listener.billed, 0);
     }
 }
+
+TEST(OmniTaskMemoryPoolFailure, FreeKeepsBoundedHeadroomForChurn) {
+    // q24b (SF1000) with the broadcast hash table cache: build-side batches were decoded and
+    // freed one by one, and each cycle borrowed from and repaid Spark under its global lock.
+    struct CountingListener final : public omniruntime::mem::PoolListener {
+        int64_t billed = 0;
+        int64_t calls = 0;
+        void allocationChanged(int64_t diff) override {
+            ++calls;
+            billed += diff;
+        }
+    } listener;
+    OmniTaskMemoryPool pool(&listener);
+    pool.setFreeRetainBytes(OmniTaskMemoryPool::kTaskFreeRetainBytes);
+    for (int i = 0; i < 1000; ++i) {
+        pool.AddMemory(4096);
+        pool.SubMemory(4096);
+    }
+    EXPECT_EQ(listener.calls, 1) << "churn under the retained headroom needs no up-call";
+    EXPECT_EQ(pool.currentBytes(), 0);
+    EXPECT_EQ(listener.billed, 4096);
+    EXPECT_EQ(pool.reservedBytes(), 4096);
+
+    pool.AddMemory(int64_t{20} << 20);
+    pool.SubMemory(int64_t{20} << 20);
+    EXPECT_EQ(listener.billed, OmniTaskMemoryPool::kTaskFreeRetainBytes) << "retained headroom is bounded";
+    EXPECT_EQ(pool.reservedBytes(), OmniTaskMemoryPool::kTaskFreeRetainBytes);
+
+    pool.releaseUnusedReservation();
+    EXPECT_EQ(listener.billed, 0);
+    EXPECT_EQ(pool.reservedBytes(), 0);
+}
 } // namespace omniruntime::mem::test

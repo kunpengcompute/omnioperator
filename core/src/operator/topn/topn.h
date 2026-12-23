@@ -122,6 +122,13 @@ private:
 
     std::vector<omniruntime::vec::VectorBatch *> resultVectorBatchList;
 
+    // A broadcast LookupJoin may preserve a type-26 probe column even when its
+    // logical output schema was materialized as VARCHAR at the broadcast edge.
+    // TopN retains rows, so every copy/compare must use the vector's physical
+    // representation rather than reinterpret that StringView storage as a
+    // LargeStringContainer.
+    void ReconcilePhysicalInputTypes(const omniruntime::vec::VectorBatch *vectorBatch);
+
     vec::VectorBatch *CreateSingleRowVecBatch(omniruntime::vec::VectorBatch *vectorBatch, int32_t position) const;
 
     void SetValueForVectorBatch(int32_t typeId, int64_t index, vec::BaseVector *pqVector,

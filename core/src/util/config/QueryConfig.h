@@ -599,6 +599,12 @@ public:
         return get<bool>(kDynamicFilterPushdownEnabledSpark, false);
     }
 
+    static constexpr const char *kStringViewAuditMode = "stringview_audit_mode";
+    std::string stringViewAuditMode() const
+    {
+        return get<std::string>(kStringViewAuditMode, "off");
+    }
+
     /// Test-only method to override the current query config properties.
     /// It is not thread safe.
     void testingOverrideConfigUnsafe(std::unordered_map<std::string, std::string> &&values);

@@ -2,11 +2,14 @@
  * Copyright (c) Huawei Technologies Co., Ltd. 2022-2023. All rights reserved.
  * Description: Expression evaluator
  */
+#include <algorithm>
+#include <cstring>
 #include <iostream>
 #include <memory>
 #include <sstream>
 #include <mutex>
 #include "expr_evaluator.h"
+#include "compacted_batch.h"
 #include "vectorization/ExprEval.h"
 #include "vectorization/registration/Register.h"
 #include "expression/expr_verifier.h"
@@ -72,6 +75,24 @@ int64_t GetRawAddr(const DataTypes &types, int32_t i, BaseVector *colVec)
     }
 }
 
+// GetRawAddr picks the buffer layout from the declared type. A StringView vector declared VARCHAR
+// (or the reverse) is read with the wrong layout and crashed with SIGSEGV (TPC-DS q83 when an
+// aggregate result was declared VARCHAR over a StringView key); report the column instead.
+static void CheckDeclaredStringLayout(const DataTypes &types, int32_t i, BaseVector *colVec)
+{
+    auto isVarcharFamily = [](DataTypeId id) {
+        return id == OMNI_VARCHAR || id == OMNI_CHAR || id == OMNI_VARBINARY;
+    };
+    const DataTypeId declared = types.GetIds()[i];
+    const DataTypeId actual = colVec->GetTypeId();
+    if ((declared == OMNI_STRING_VIEW && isVarcharFamily(actual)) ||
+        (isVarcharFamily(declared) && actual == OMNI_STRING_VIEW)) {
+        throw omniruntime::exception::OmniException("OPERATOR_RUNTIME_ERROR",
+            "Codegen input column " + std::to_string(i) + " is declared " + std::to_string(static_cast<int>(declared)) +
+            " but its vector is " + std::to_string(static_cast<int>(actual)) + " (26 = StringView, 15 = VARCHAR)");
+    }
+}
+
 void GetAddr(VectorBatch &vecBatch, intptr_t valueAddrs[], intptr_t nullAddrs[], intptr_t offsetAddrs[],
     intptr_t dictionaries[], const DataTypes &types)
 {
@@ -86,6 +107,7 @@ void GetAddr(VectorBatch &vecBatch, intptr_t valueAddrs[], intptr_t nullAddrs[],
         if (colVec->GetEncoding() == OMNI_DICTIONARY || colVec->GetEncoding() == OMNI_ENCODING_CONST) {
             dictVecAddress = reinterpret_cast<intptr_t>(reinterpret_cast<void *>(colVec));
         } else {
+            CheckDeclaredStringLayout(types, i, colVec);
             valuesAddress = GetRawAddr(types, i, colVec);
         }
 
@@ -214,7 +236,7 @@ bool Projection::SetLiteralValue(const LiteralExpr *literalExpr)
     return true;
 }
 
-bool Projection::Initialize(bool filter, const DataTypes &inputDataTypes, OverflowConfig *overflowConfig)
+bool Projection::Initialize(bool filter, const DataTypes &inputDataTypes, OverflowConfig *overflowConfig, bool vectorOnly)
 {
     std::lock_guard<std::mutex> lock(mtx);
     // short-circuit logic for column projections
@@ -258,6 +280,15 @@ bool Projection::Initialize(bool filter, const DataTypes &inputDataTypes, Overfl
             }
         }
         return false;
+    }
+
+    // The operator already selected ExprEval for this projection.  Do not instantiate a
+    // ProjectionCodeGen merely as a placeholder: that eagerly visits the whole expression tree
+    // and would route nested StringView predicates through LLVM before ProjectVec can evaluate
+    // them.  `Project()` is deliberately unavailable for this object; callers set vectorOnly
+    // only when their runtime configuration guarantees ProjectVec.
+    if (vectorOnly) {
+        return true;
     }
 
     intptr_t f;
@@ -308,7 +339,7 @@ bool Projection::Initialize(bool filter, const DataTypes &inputDataTypes, Overfl
 }
 
 Projection::Projection(const Expr &expr, bool filter, DataTypePtr outType, const DataTypes &inputDataTypes,
-    OverflowConfig *overflowConfig)
+    OverflowConfig *overflowConfig, bool vectorOnly)
     : expr(&expr), outType(std::move(outType)), projector(nullptr)
 {
 #ifdef DEBUG
@@ -317,7 +348,7 @@ Projection::Projection(const Expr &expr, bool filter, DataTypePtr outType, const
     expr.Accept(printExprTree);
     std::cout << std::endl;
 #endif
-    bool initialized = this->Initialize(filter, inputDataTypes, overflowConfig);
+    bool initialized = this->Initialize(filter, inputDataTypes, overflowConfig, vectorOnly);
     if (!initialized) {
         this->isSupported = false;
     }
@@ -428,6 +459,39 @@ BaseVector *Projection::ConstantArrayProjection(omniruntime::mem::OmniTaskMemory
     return arrVec;
 }
 
+// The generated code writes a computed StringView result as a 16-byte descriptor whose non-inline
+// payload still points at an input vector's buffer or at the evaluation arena, which is reset right
+// after projection. Copy those payloads into the output vector's own buffer (what VARCHAR output
+// gets from ProjectHelperVarWidth). Without this, TPC-DS q86 with StringView rollup crashed in the
+// shuffle partition hash on `CASE WHEN grouping-bit THEN i_category END`, whose cast/shift parts are
+// not vectorizable and so stay on codegen.
+static void OwnStringViewPayloads(Vector<StringView> *outVec, int32_t rowCount)
+{
+    uint64_t nonInlineBytes = 0;
+    for (int32_t i = 0; i < rowCount; ++i) {
+        if (!outVec->IsNull(i) && !outVec->GetValueRef(i).isInline()) {
+            nonInlineBytes += outVec->GetValueRef(i).size();
+        }
+    }
+    if (nonInlineBytes == 0) {
+        return;
+    }
+    char *dest = outVec->AllocateStringBytes(nonInlineBytes);
+    for (int32_t i = 0; i < rowCount; ++i) {
+        if (outVec->IsNull(i)) {
+            continue;
+        }
+        const StringView value = outVec->GetValue(i);
+        if (value.isInline()) {
+            continue;
+        }
+        const auto len = value.size();
+        std::memcpy(dest, value.data(), len);
+        outVec->SetNoCopy(i, StringView(dest, static_cast<int32_t>(len)));
+        dest += len;
+    }
+}
+
 BaseVector *Projection::Project(VectorBatch *vecBatch, int32_t selectedRows[], int32_t numSelectedRows,
     int64_t *valueAddrs, int64_t *nullAddrs, int64_t *offsetAddrs, ExecutionContext *context,
     int64_t *dictionaryVectors, const int32_t *typeIds)
@@ -470,6 +534,9 @@ BaseVector *Projection::Project(VectorBatch *vecBatch, int32_t selectedRows[], i
         } else {
             ProjectHelperFixedWidth(*vecBatch, valueAddrs, nullAddrs, offsetAddrs, outVec, numSelectedRows,
                 selectedRows, context, dictionaryVectors, outTypeId);
+            if (outTypeId == OMNI_STRING_VIEW) {
+                OwnStringViewPayloads(static_cast<Vector<StringView> *>(outVec), numSelectedRows);
+            }
         }
         context->GetArena()->Reset();
         return outVec;
@@ -905,7 +972,21 @@ VectorBatch *ExpressionEvaluator::ProcessProject(VectorBatch *vecBatch, Executio
             projectedVecs->Append(outCol);
         }
     } else {
+        InitVectorizedInCodegenMode();
         for (int32_t i = 0; i < projectVecCount; i++) {
+            if (vectorizedInCodegenMode[i]) {
+                context->SetResultRowSize(vecBatch->GetRowCount());
+                ExprEval e(vecBatch, context);
+                e.VisitExpr(*projExprs[i]);
+                auto outCol = e.GetResult();
+                if (context->HasError()) {
+                    context->GetArena()->Reset();
+                    std::string errorMessage = context->GetError();
+                    throw OmniException("OPERATOR_RUNTIME_ERROR", errorMessage);
+                }
+                projectedVecs->Append(outCol);
+                continue;
+            }
             BaseVector *outCol = projections[i]->Project(vecBatch, valueAddrs, nullAddrs, offsetAddrs, context,
                 dictionaries, GetInputDataTypes().GetIds());
             if (context->HasError()) {
@@ -918,6 +999,30 @@ VectorBatch *ExpressionEvaluator::ProcessProject(VectorBatch *vecBatch, Executio
     }
     context->GetArena()->Reset();
     return projectedVecs.release();
+}
+
+// One non-vectorizable expression (e.g. a decimal division) sends the whole projection list to
+// codegen. A computed StringView result must not take that path: codegen materializes StringView
+// descriptors that point into evaluation-scoped memory (TPC-DS q36: CASE WHEN grouping(i_class) = 0
+// THEN i_category END next to sum(..)/sum(..) crashed later in TopN / shuffle hashing). When
+// vectorization is preferred, evaluate each computed StringView-typed projection that is itself
+// fully vectorizable with ExprEval, which owns or shares its output payload. A bare StringView
+// column (FieldExpr) stays on codegen, which passes it through correctly (unchanged from v3).
+void ExpressionEvaluator::InitVectorizedInCodegenMode()
+{
+    if (vectorizedInCodegenModeReady) {
+        return;
+    }
+    vectorizedInCodegenMode.assign(projectVecCount, false);
+    for (int32_t i = 0; i < projectVecCount; i++) {
+        if (projExprs[i]->GetReturnTypeId() != OMNI_STRING_VIEW || projExprs[i]->GetType() == ExprType::FIELD_E) {
+            continue;
+        }
+        ExprVerifier verifier;
+        verifier.VisitExpr(*projExprs[i]);
+        vectorizedInCodegenMode[i] = preferVectorization && verifier.IsSupportVectorization();
+    }
+    vectorizedInCodegenModeReady = true;
 }
 
 template <typename T>
@@ -1002,6 +1107,9 @@ BaseVector *ColumnProjectionProxy(BaseVector *colVec, int32_t numSelectedRows, i
         case OMNI_DECIMAL128:
             return ColumnProjectionHelper<Decimal128>(colVec, numSelectedRows);
         case OMNI_STRING_VIEW:
+            // Preserve the physical type and the shared backing string buffer when a
+            // projection-only expression feeds a downstream operator (notably an
+            // expression-produced HashAggregate grouping key).
             return ColumnProjectionHelper<StringView>(colVec, numSelectedRows);
         case OMNI_VARCHAR:
         case OMNI_CHAR:
@@ -1018,88 +1126,209 @@ BaseVector *ColumnProjectionProxy(BaseVector *colVec, int32_t numSelectedRows, i
     }
 }
 
-VectorBatch *ExpressionEvaluator::ProcessFilterAndProject(VectorBatch *vecBatch, ExecutionContext *context)
+int32_t ComputeBooleanSelectMask(vec::BaseVector *selectVector, int32_t rowCount, bool *outMask)
 {
-    context->hasFilter = false;
-    context->SetIsSelectRow(nullptr);
-    const int rowCount = vecBatch->GetRowCount();
     int32_t numSelectedRows = 0;
-    context->SetResultRowSize(rowCount);
-    std::unique_ptr<BaseVector> selectVector;
-    std::unique_ptr<bool[]> selectMaskBuffer;
-    // Clear the borrowed selection before either backing owner is destroyed.
-    struct ResetFilterSelection {
-        ExecutionContext *context;
-        ~ResetFilterSelection()
-        {
-            context->hasFilter = false;
-            context->SetIsSelectRow(nullptr);
-        }
-    } resetFilterSelection {context};
-
-    ExprEval e(vecBatch, context);
-    e.VisitExpr(*filterExpr);
-    selectVector.reset(e.GetResult());
-    bool *selectAddr = nullptr;
     if (selectVector->GetEncoding() == OMNI_ENCODING_CONST) {
-        auto *constBoolSelectVec = dynamic_cast<vec::ConstVector<bool> *>(selectVector.get());
+        auto *constBoolSelectVec = dynamic_cast<vec::ConstVector<bool> *>(selectVector);
         if (constBoolSelectVec == nullptr) {
             throw OmniException("OPERATOR_RUNTIME_ERROR",
                 "Const filter result must be a boolean const vector.");
         }
 
-        selectMaskBuffer = std::make_unique<bool[]>(rowCount);
         const bool isNull = constBoolSelectVec->HasNull() && constBoolSelectVec->IsNull(0);
         const bool constantValue = !isNull && constBoolSelectVec->GetConstValue();
         for (int i = 0; i < rowCount; ++i) {
-            selectMaskBuffer[i] = constantValue;
+            outMask[i] = constantValue;
         }
-        selectAddr = selectMaskBuffer.get();
         numSelectedRows = constantValue ? rowCount : 0;
     } else {
-        selectAddr = static_cast<bool *>(VectorHelper::UnsafeGetValues(selectVector.get()));
+        auto *rawAddr = static_cast<bool *>(VectorHelper::UnsafeGetValues(selectVector));
         // FIXME: The null value check here is a temporary workaround.
         // The In expression relies on SimpleFunction.h which skips null value processing internally.
         // This check ensures nulls are properly filtered, but can be removed once the null handling logic in
         // SimpleFunction is updated to handle null values natively for In expressions.
-        auto *boolSelectVec = static_cast<vec::Vector<bool> *>(selectVector.get());
+        auto *boolSelectVec = static_cast<vec::Vector<bool> *>(selectVector);
         for (int i = 0; i < rowCount; i++) {
             if (boolSelectVec->IsNull(i)) {
-                selectAddr[i] = false;
+                outMask[i] = false;
             } else {
-                if (selectAddr[i]) {
+                outMask[i] = rawAddr[i];
+                if (outMask[i]) {
                     ++numSelectedRows;
                 }
             }
         }
+    }
+    return numSelectedRows;
+}
+
+namespace {
+// Top-level input columns referenced by a projection list. Unknown shapes (lambda bodies, parameter
+// references) mark every column so the caller compacts all of them.
+class ReferencedColumnCollector : public ExprVisitor {
+public:
+    explicit ReferencedColumnCollector(int32_t columnCount) : referenced_(columnCount, false) {}
+
+    const std::vector<bool> &Referenced() const { return referenced_; }
+
+    void Visit(const LiteralExpr &) override {}
+    void Visit(const FieldExpr &e) override
+    {
+        const FieldExpr *top = &e;
+        while (top->input != nullptr) {
+            auto *parent = dynamic_cast<const FieldExpr *>(top->input);
+            if (parent == nullptr) {
+                MarkAll();
+                return;
+            }
+            top = parent;
+        }
+        if (top->colVal >= 0 && top->colVal < static_cast<int32_t>(referenced_.size())) {
+            referenced_[top->colVal] = true;
+        } else {
+            MarkAll();
+        }
+    }
+    void Visit(const UnaryExpr &e) override { Accept(e.exp); }
+    void Visit(const BinaryExpr &e) override
+    {
+        Accept(e.left);
+        Accept(e.right);
+    }
+    void Visit(const InExpr &e) override { AcceptAll(e.arguments); }
+    void Visit(const BetweenExpr &e) override
+    {
+        Accept(e.value);
+        Accept(e.lowerBound);
+        Accept(e.upperBound);
+    }
+    void Visit(const IfExpr &e) override
+    {
+        Accept(e.condition);
+        Accept(e.trueExpr);
+        Accept(e.falseExpr);
+        AcceptAll(e.arguments);
+    }
+    void Visit(const CoalesceExpr &e) override
+    {
+        Accept(e.value1);
+        Accept(e.value2);
+        AcceptAll(e.arguments);
+    }
+    void Visit(const IsNullExpr &e) override { Accept(e.value); }
+    void Visit(const FuncExpr &e) override { AcceptAll(e.arguments); }
+    void Visit(const SwitchExpr &e) override
+    {
+        for (const auto &clause : e.whenClause) {
+            Accept(clause.first);
+            Accept(clause.second);
+        }
+        Accept(e.falseExpr);
+    }
+    void Visit(const ParamRefExpr &) override { MarkAll(); }
+    void Visit(const LambdaExpr &) override { MarkAll(); }
+
+private:
+    void Accept(const Expr *e)
+    {
+        if (e != nullptr) {
+            e->Accept(*this);
+        }
+    }
+    void AcceptAll(const std::vector<Expr *> &exprs)
+    {
+        for (const auto *e : exprs) {
+            Accept(e);
+        }
+    }
+    void MarkAll() { std::fill(referenced_.begin(), referenced_.end(), true); }
+
+    std::vector<bool> referenced_;
+};
+} // namespace
+
+VectorBatch *ExpressionEvaluator::ProcessFilterAndProject(VectorBatch *vecBatch, ExecutionContext *context)
+{
+    context->hasFilter = false;
+    const int rowCount = vecBatch->GetRowCount();
+    context->SetResultRowSize(rowCount);
+    ExprEval e(vecBatch, context);
+    e.VisitExpr(*filterExpr);
+
+    auto selectMaskBuffer = std::make_unique<bool[]>(rowCount);
+    BaseVector *selectVector = e.GetResult();
+    int32_t numSelectedRows = ComputeBooleanSelectMask(selectVector, rowCount, selectMaskBuffer.get());
+    // A computed filter result belongs to this caller; a bare field filter returns the input column itself.
+    if (filterExpr->GetType() != ExprType::FIELD_E && !selectVector->GetIsField()) {
+        delete selectVector;
     }
     if (numSelectedRows == 0) {
         return nullptr;
     }
     auto projectedVecs = std::make_unique<VectorBatch>(numSelectedRows);
 
-    context->hasFilter = true;
-    context->SetIsSelectRow(selectAddr);
+    // Projections are evaluated as a plain projection over the rows that passed: on the input batch
+    // itself when every row passed, otherwise on a batch holding only the selected rows of the
+    // referenced columns. Every vectorized function therefore reads and writes dense rows; nested
+    // expressions never mix compacted and uncompacted positions.
+    VectorBatch *evalBatch = vecBatch;
+    std::unique_ptr<CompactedBatch> compacted;
+    if (numSelectedRows != rowCount) {
+        std::vector<int32_t> selectedRows;
+        selectedRows.reserve(numSelectedRows);
+        const bool *mask = selectMaskBuffer.get();
+        for (int32_t row = 0; row < rowCount; ++row) {
+            if (mask[row]) {
+                selectedRows.push_back(row);
+            }
+        }
+        const int32_t columnCount = vecBatch->GetVectorCount();
+        ReferencedColumnCollector collector(columnCount);
+        for (auto *projExpr : projExprs) {
+            projExpr->Accept(collector);
+        }
+        compacted = std::make_unique<CompactedBatch>(numSelectedRows, columnCount);
+        for (int32_t col = 0; col < columnCount; ++col) {
+            BaseVector *source = vecBatch->Get(col);
+            BaseVector *column = nullptr;
+            if (collector.Referenced()[col]) {
+                column = ExprEval::CompactColumn(source, selectedRows.data(), numSelectedRows);
+                if (column == nullptr) {
+                    throw OmniException("OPERATOR_RUNTIME_ERROR", "Cannot compact projection input column " +
+                        std::to_string(col));
+                }
+            }
+            if (column != nullptr) {
+                compacted->AppendOwned(std::unique_ptr<BaseVector>(column));
+            } else {
+                // Unreferenced: only its type id is read while binding the batch.
+                compacted->AppendBorrowed(source);
+            }
+        }
+        evalBatch = compacted->Get();
+    }
+
     for (int32_t i = 0; i < projectVecCount; i++) {
-        if (projExprs[i]->GetType() == ExprType::FIELD_E && numSelectedRows != 0 && numSelectedRows == rowCount &&
-            dynamic_cast<FieldExpr *>(projExprs[i])->input == nullptr) {
+        if (projExprs[i]->GetType() == ExprType::FIELD_E && dynamic_cast<FieldExpr *>(projExprs[i])->input == nullptr) {
             auto colVal = dynamic_cast<FieldExpr *>(projExprs[i])->colVal;
             auto typeId = GetInputDataTypes().GetIds()[colVal];
-            auto colVec = vecBatch->Get(colVal);
-            projectedVecs->Append(ColumnProjectionProxy(colVec, numSelectedRows, typeId));
+            projectedVecs->Append(ColumnProjectionProxy(evalBatch->Get(colVal), numSelectedRows, typeId));
             continue;
         }
-        context->SetResultRowSize(vecBatch->GetRowCount());
-        ExprEval e2(vecBatch, context);
+        context->SetResultRowSize(numSelectedRows);
+        ExprEval e2(evalBatch, context);
         e2.VisitExpr(*projExprs[i]);
-        auto outCol = e2.GetResult();
+        std::unique_ptr<BaseVector> outCol(e2.GetResult());
         if (context->HasError()) {
             context->GetArena()->Reset();
             std::string errorMessage = context->GetError();
             throw OmniException("OPERATOR_RUNTIME_ERROR", errorMessage);
         }
-        projectedVecs->Append(outCol);
+        projectedVecs->Append(outCol.get());
+        outCol.release();
     }
+
     return projectedVecs.release();
 }
 
@@ -1110,33 +1339,83 @@ VectorBatch *ExpressionEvaluator::ProcessFilterAndProject(VectorBatch *vecBatch,
     if (!useCodegen) {
         return ProcessFilterAndProject(vecBatch, context);
     }
+    struct ResetScratchOnExit {
+        ExecutionContext *context;
+        ~ResetScratchOnExit() { context->GetArena()->Reset(); }
+    } resetScratch{context};
     const int rowCount = vecBatch->GetRowCount();
     auto selectedRows = selectedRowsBuffer->AllocateReuse(rowCount, false);
     int32_t numSelectedRows = filter->GetFilterFunc()(valueAddrs, rowCount, selectedRows, nullAddrs, offsetAddrs,
         reinterpret_cast<int64_t>(context), dictionaries);
     if (context->HasError()) {
-        context->GetArena()->Reset();
         std::string errorMessage = context->GetError();
         throw OmniException("OPERATOR_RUNTIME_ERROR", errorMessage);
     }
     if (numSelectedRows <= 0) {
-        context->GetArena()->Reset();
         return nullptr;
+    }
+
+    // A non-vectorizable sibling can select codegen for the whole Filter+Project.  StringView
+    // projections that are vectorizable must still use ExprEval: the generated projection can
+    // leave non-inline descriptors pointing into the arena reset below.  ExprEval expects dense
+    // row positions, so compact only the columns referenced by those projections first.
+    InitVectorizedInCodegenMode();
+    VectorBatch *evalBatch = vecBatch;
+    std::unique_ptr<CompactedBatch> compacted;
+    if (numSelectedRows != rowCount &&
+        std::any_of(vectorizedInCodegenMode.begin(), vectorizedInCodegenMode.end(), [](bool v) { return v; })) {
+        ReferencedColumnCollector collector(vecBatch->GetVectorCount());
+        for (int32_t i = 0; i < projectVecCount; ++i) {
+            if (vectorizedInCodegenMode[i]) {
+                projExprs[i]->Accept(collector);
+            }
+        }
+        compacted = std::make_unique<CompactedBatch>(numSelectedRows, vecBatch->GetVectorCount());
+        for (int32_t col = 0; col < vecBatch->GetVectorCount(); ++col) {
+            BaseVector *source = vecBatch->Get(col);
+            BaseVector *column = nullptr;
+            if (collector.Referenced()[col]) {
+                column = ExprEval::CompactColumn(source, selectedRows, numSelectedRows);
+                if (column == nullptr) {
+                    throw OmniException("OPERATOR_RUNTIME_ERROR", "Cannot compact StringView projection input.");
+                }
+                compacted->AppendOwned(std::unique_ptr<BaseVector>(column));
+            } else {
+                compacted->AppendBorrowed(source);
+            }
+        }
+        evalBatch = compacted->Get();
     }
 
     auto projectedVecs = std::make_unique<VectorBatch>(numSelectedRows);
     for (int32_t i = 0; i < projectVecCount; i++) {
-        BaseVector *col = projections[i]->Project(vecBatch, selectedRows, numSelectedRows, valueAddrs, nullAddrs,
-            offsetAddrs, context, dictionaries, GetInputDataTypes().GetIds());
+        if (vectorizedInCodegenMode[i]) {
+            // Only computed StringView projections are routed here (bare columns stay on codegen,
+            // see InitVectorizedInCodegenMode).
+            context->SetResultRowSize(numSelectedRows);
+            ExprEval e(evalBatch, context);
+            e.VisitExpr(*projExprs[i]);
+            std::unique_ptr<BaseVector> col(e.GetResult());
+            if (context->HasError()) {
+                const std::string errorMessage = context->GetError();
+                throw OmniException("OPERATOR_RUNTIME_ERROR", errorMessage);
+            }
+            projectedVecs->Append(col.get());
+            col.release();
+            continue;
+        }
+        std::unique_ptr<BaseVector> col(projections[i]->Project(vecBatch, selectedRows, numSelectedRows, valueAddrs, nullAddrs,
+            offsetAddrs, context, dictionaries, GetInputDataTypes().GetIds()));
         if (context->HasError()) {
-            context->GetArena()->Reset();
-            std::string errorMessage = context->GetError();
+            const std::string errorMessage = context->GetError();
             throw OmniException("OPERATOR_RUNTIME_ERROR", errorMessage);
         }
-        projectedVecs->Append(col);
+        projectedVecs->Append(col.get());
+        col.release();
     }
 
-    context->GetArena()->Reset();
+    // Output vectors share the compacted columns' backing buffers, as in the pure vectorized
+    // Filter+Project path above.
     return projectedVecs.release();
 }
 }

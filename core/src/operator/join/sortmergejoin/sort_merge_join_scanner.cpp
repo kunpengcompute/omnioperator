@@ -79,6 +79,14 @@ SortMergeJoinScanner::SortMergeJoinScanner(const DataTypes &streamedTableKeysTyp
             case OMNI_CHAR:
                 keyCompareFuncs[i] = (OperatorUtil::CompareValue<std::string_view, true, false, true>);
                 break;
+            case OMNI_STRING_VIEW:
+                // T = StringView (not std::string_view) takes CompareValue's generic branch, which
+                // dispatches on encoding (flat vs. dictionary) via Vector<T>::GetValue and compares
+                // with StringView's own operator>/operator< -- correct without any VARCHAR-specific
+                // handling, unlike the std::string_view branch above (hardcoded to reinterpret_cast
+                // to VarcharVector, which is incompatible with StringView's physical layout).
+                keyCompareFuncs[i] = (OperatorUtil::CompareValue<StringView, true, false, true>);
+                break;
             case OMNI_DECIMAL128:
                 keyCompareFuncs[i] = (OperatorUtil::CompareValue<Decimal128, true, false, true>);
                 break;

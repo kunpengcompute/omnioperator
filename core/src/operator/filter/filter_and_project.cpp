@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <iostream>
 #include "expression/jsonparser/jsonparser.h"
+#include "expression/expr_visitor.h"
 #include "operator/config/operator_config.h"
 #include "util/config/QueryConfig.h"
 #include "util/config_util.h"
@@ -97,7 +98,172 @@ void CollectStringViewComparisonFields(const Expr *expr, const DataTypes &source
             return;
     }
 }
+
+// Plain "does this expression tree reference OMNI_STRING_VIEW anywhere" scanner, used to
+// decide whether a SimpleFilter must route through a vectorized (ExprEval-based) evaluator
+// instead of its own (not StringView-safe) compiled codegen function. Recursion mirrors
+// ExprInfoExtractor (core/src/codegen/expr_info_extractor.cpp) exactly, so every child-pointer
+// shape for every Expr subtype stays in sync with that reference implementation.
+class StringViewExprScanner : public ExprVisitor {
+public:
+    bool Found() const { return found; }
+
+    void Visit(const LiteralExpr &e) override { CheckType(e); }
+    void Visit(const FieldExpr &e) override { CheckType(e); }
+    void Visit(const UnaryExpr &e) override
+    {
+        CheckType(e);
+        e.exp->Accept(*this);
+    }
+    void Visit(const BinaryExpr &e) override
+    {
+        CheckType(e);
+        e.left->Accept(*this);
+        e.right->Accept(*this);
+    }
+    void Visit(const InExpr &e) override
+    {
+        CheckType(e);
+        for (auto arg : e.arguments) {
+            arg->Accept(*this);
+        }
+    }
+    void Visit(const BetweenExpr &e) override
+    {
+        CheckType(e);
+        e.value->Accept(*this);
+        e.lowerBound->Accept(*this);
+        e.upperBound->Accept(*this);
+    }
+    void Visit(const IfExpr &e) override
+    {
+        CheckType(e);
+        e.condition->Accept(*this);
+        e.trueExpr->Accept(*this);
+        e.falseExpr->Accept(*this);
+    }
+    void Visit(const CoalesceExpr &e) override
+    {
+        CheckType(e);
+        e.value1->Accept(*this);
+        e.value2->Accept(*this);
+    }
+    void Visit(const IsNullExpr &e) override
+    {
+        CheckType(e);
+        e.value->Accept(*this);
+    }
+    void Visit(const FuncExpr &e) override
+    {
+        CheckType(e);
+        for (auto arg : e.arguments) {
+            arg->Accept(*this);
+        }
+    }
+    void Visit(const SwitchExpr &e) override
+    {
+        CheckType(e);
+        e.falseExpr->Accept(*this);
+        for (auto &when : e.whenClause) {
+            when.first->Accept(*this);
+            when.second->Accept(*this);
+        }
+    }
+    void Visit(const ParamRefExpr &e) override { CheckType(e); }
+    void Visit(const LambdaExpr &e) override { CheckType(e); }
+
+private:
+    void CheckType(const Expr &e)
+    {
+        if (e.GetReturnTypeId() == OMNI_STRING_VIEW) {
+            found = true;
+        }
+    }
+    bool found = false;
+};
+
+// Keep residual-filter column discovery separate from SimpleFilterCodeGen.  The latter must
+// never even visit a type-26 expression: constructing it walks the scalar LLVM visitor and
+// emits a StringView/non-StringView warning before the caller can select ExprEval.
+class FilterFieldIndexCollector : public ExprVisitor {
+public:
+    const std::set<int32_t> &Indexes() const { return indexes; }
+
+    void Visit(const LiteralExpr &) override {}
+    void Visit(const FieldExpr &e) override { indexes.insert(e.colVal); }
+    void Visit(const UnaryExpr &e) override { e.exp->Accept(*this); }
+    void Visit(const BinaryExpr &e) override
+    {
+        e.left->Accept(*this);
+        e.right->Accept(*this);
+    }
+    void Visit(const InExpr &e) override
+    {
+        for (auto *arg : e.arguments) {
+            arg->Accept(*this);
+        }
+    }
+    void Visit(const BetweenExpr &e) override
+    {
+        e.value->Accept(*this);
+        e.lowerBound->Accept(*this);
+        e.upperBound->Accept(*this);
+    }
+    void Visit(const IfExpr &e) override
+    {
+        e.condition->Accept(*this);
+        e.trueExpr->Accept(*this);
+        e.falseExpr->Accept(*this);
+    }
+    void Visit(const CoalesceExpr &e) override
+    {
+        e.value1->Accept(*this);
+        e.value2->Accept(*this);
+    }
+    void Visit(const IsNullExpr &e) override { e.value->Accept(*this); }
+    void Visit(const FuncExpr &e) override
+    {
+        for (auto *arg : e.arguments) {
+            arg->Accept(*this);
+        }
+    }
+    void Visit(const SwitchExpr &e) override
+    {
+        e.falseExpr->Accept(*this);
+        for (const auto &when : e.whenClause) {
+            when.first->Accept(*this);
+            when.second->Accept(*this);
+        }
+    }
+    void Visit(const ParamRefExpr &) override {}
+    void Visit(const LambdaExpr &) override {}
+
+private:
+    std::set<int32_t> indexes;
+};
+
+std::set<int32_t> CollectFilterFieldIndexes(const Expr &expr)
+{
+    FilterFieldIndexCollector collector;
+    expr.Accept(collector);
+    return collector.Indexes();
+}
+
+bool ExprReferencesStringView(const Expr *expr)
+{
+    if (expr == nullptr) {
+        return false;
+    }
+    StringViewExprScanner scanner;
+    expr->Accept(scanner);
+    return scanner.Found();
+}
 } // namespace
+
+bool ExpressionReferencesStringView(const Expr *expr)
+{
+    return ExprReferencesStringView(expr);
+}
 
 StringViewFilterValidationInfo ValidateStringViewFilterForRuntime(
     const Expr *filterExpr, const DataTypes &sourceTypes)
@@ -166,6 +332,8 @@ SimpleFilter::SimpleFilter(const SimpleFilter &simpleFilter)
     this->resultLength = new int(0);
     this->isResultNull = new bool(false);
     this->isColumnFilter = simpleFilter.isColumnFilter;
+    this->usesVectorizedStringViewFilter = simpleFilter.usesVectorizedStringViewFilter;
+    this->vectorIndexes = simpleFilter.vectorIndexes;
 }
 
 bool SimpleFilter::Initialize(OverflowConfig *overflowConfig)
@@ -178,6 +346,36 @@ bool SimpleFilter::Initialize(OverflowConfig *overflowConfig)
     if (this->expression->GetReturnTypeId() != OMNI_BOOLEAN) {
         LogWarn("Filter expression can only return boolean, current type: %d", this->expression->GetReturnTypeId());
         return false;
+    }
+
+    // SimpleFilterCodeGen's compiled function has no OMNI_STRING_VIEW handling (row-codegen never
+    // supports StringView, by established project convention). Compute this once, independent of
+    // codegen success/failure below, so callers can route StringView-touching filters through a
+    // vectorized evaluator instead of Evaluate() without re-deriving this from the expression tree.
+    //
+    // ExprEval does not implement every node type SimpleFilterCodeGen does (e.g. BetweenExpr,
+    // SwitchExpr have empty ExprEval::Visit overrides that push nothing, leaving GetResult() to
+    // pop an empty stack). Expr::supportVectorized() is the codebase's existing predicate for
+    // "ExprEval can evaluate this" (already used by AggFilterRequiredVectors' projection path) and
+    // is false exactly for those unimplemented nodes. A StringView filter that isn't vectorizable
+    // has no safe evaluator at all -- codegen is StringView-unsafe and ExprEval can't run it either
+    // -- so fail Initialize() here instead of silently falling through to one of the two broken
+    // paths.
+    bool referencesStringView = ExprReferencesStringView(this->expression);
+    if (referencesStringView && !this->expression->supportVectorized()) {
+        LogWarn("StringView filter expression uses an operator ExprEval cannot evaluate "
+                "(e.g. BETWEEN/CASE WHEN); no safe evaluator is available for it");
+        return false;
+    }
+    this->usesVectorizedStringViewFilter = referencesStringView;
+
+    // Consumers need the referenced slots to build their row/batch views.  Collecting them
+    // here avoids constructing SimpleFilterCodeGen for a StringView expression solely for its
+    // vectorIndexes side effect.
+    this->vectorIndexes = CollectFilterFieldIndexes(*this->expression);
+    if (this->usesVectorizedStringViewFilter) {
+        this->initialized = true;
+        return true;
     }
 
     this->codegen = std::make_unique<SimpleFilterCodeGen>("simple_row_expr_eval", *this->expression, overflowConfig);
@@ -199,10 +397,14 @@ bool SimpleFilter::Initialize(OverflowConfig *overflowConfig)
     return true;
 }
 
-set<int32_t> &SimpleFilter::GetVectorIndexes() { return this->codegen->vectorIndexes; }
+set<int32_t> &SimpleFilter::GetVectorIndexes() { return this->vectorIndexes; }
 
 bool SimpleFilter::Evaluate(int64_t *values, bool *isNulls, int32_t *lengths, int64_t executionContext)
 {
+    if (this->usesVectorizedStringViewFilter && this->func == nullptr) {
+        OMNI_THROW("EXPRESSION_NOT_SUPPORT",
+            "SimpleFilter::Evaluate called on a StringView filter routed to vectorized evaluation");
+    }
     auto result = this->func(values, isNulls, lengths, this->isResultNull, this->resultLength, executionContext);
     return !*this->isResultNull && result;
 }

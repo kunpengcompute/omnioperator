@@ -13,6 +13,7 @@
 #include <thread>
 #include "broadcast_hash_table_cache.h"
 #include "join_spill_state.h"
+#include "memory/reservation_denied.h"
 #include "operator/spill/spiller.h"
 #include "vector/vector_helper.h"
 #include "operator/reclaim_context.h"
@@ -148,7 +149,7 @@ HashTableVariants *HashBuilderOperatorFactory::InitVariant(int32_t buildHashCols
                 operatorCount, &(this->buildTypes), this->buildHashCols, joinType, buildSide, true };
         }
         return new HashTableVariants{ std::in_place_type<JoinHashTableVariants<StringRef, RowRefListType>>,
-            operatorCount, &(this->buildTypes), this->buildHashCols, joinType, buildSide };
+            operatorCount, &(this->buildTypes), this->buildHashCols, joinType, buildSide, true };
     }
 }
 
@@ -257,6 +258,17 @@ void HashBuilderOperatorFactory::PublishCachedVariants()
     slot->lease = std::move(prepared);
 }
 
+void HashBuilderOperatorFactory::AbandonCacheBuild()
+{
+    auto ticket = std::move(cacheBuildTicket_);
+    if (ticket == nullptr) {
+        return;
+    }
+    retainedCacheMemory_ = ticket->memory();
+    ticket->abandonDenied();
+    broadcastHashTableId_.clear();
+}
+
 void HashBuilderOperatorFactory::SetDistinctBuild(bool enabled)
 {
     if (prebuilt_ || hashTablesVariants == nullptr) {
@@ -308,6 +320,9 @@ void HashBuilderOperator::KeepJoinSpillState(std::shared_ptr<JoinSpillState> sta
 HashBuilderOperator::~HashBuilderOperator()
 {
     if (spillableRegistered_) pool()->unregisterSpillable(this);
+    for (auto *batch : pendingCacheInput_) {
+        VectorHelper::FreeVecBatch(batch);
+    }
 }
 
 HashBuilderOperator::HashBuilderOperator(omniruntime::mem::OmniTaskMemoryPool *pool,
@@ -649,15 +664,19 @@ int32_t HashBuilderOperator::AddInput(omniruntime::vec::VectorBatch *vecBatch)
         return 0;
     }
     UpdateAddInputInfo(rowCount);
-    if (!broadcastHashTableId_.empty()) {
-        // The cached table can outlive this task and its allocation listener.
-        auto cacheOwnedBatch = VectorHelper::CopyVectorBatchToPool(vecBatch, cachePool_);
-        VectorHelper::FreeVecBatch(vecBatch);
-        vecBatch = cacheOwnedBatch.release();
+    if (cachePool_ != nullptr) {
+        // Broadcast relations can arrive as tens of thousands of one-row batches (q24b, SF1000:
+        // ~74K). Copying each into the cache separately took ~10 s while every other task on the
+        // executor waited for this build; collect them and copy merged batches instead.
+        pendingCacheInput_.push_back(vecBatch);
+        pendingCacheRows_ += rowCount;
+        ResetInputVecBatch();
+        if (pendingCacheRows_ >= kCacheCoalesceRows) {
+            FlushPendingCacheInput();
+        }
+        return 0;
     }
-    // The build retains its input until the probe ends; do not let a filter or join
-    // dictionary view pin the whole upstream batch behind a few selected rows.
-    VectorHelper::CompactSparseDictionaries(vecBatch, broadcastHashTableId_.empty() ? pool() : cachePool_);
+    VectorHelper::CompactSparseDictionaries(vecBatch, pool());
     if (joinSpillEnabled_ && joinSpillState_ != nullptr) {
         // The target's single slot remains resident until pool reclaim or EOB admission.
         if (!buildSpillTriggered_) {
@@ -674,6 +693,93 @@ int32_t HashBuilderOperator::AddInput(omniruntime::vec::VectorBatch *vecBatch)
     EnsureDistinctInputFits(partitionIndex, vecBatch);
     AddBuildBatch(partitionIndex, vecBatch);
     return 0;
+}
+
+void HashBuilderOperator::FlushPendingCacheInput()
+{
+    if (pendingCacheInput_.empty()) {
+        return;
+    }
+    std::vector<VectorBatch *> batches;
+    batches.swap(pendingCacheInput_);
+    pendingCacheRows_ = 0;
+    if (cachePool_ != nullptr) {
+        // The cached table can outlive this task and its allocation listener.
+        std::unique_ptr<VectorBatch> merged;
+        try {
+            merged = VectorHelper::CopyVectorBatchesToPool(batches, cachePool_);
+            if (merged != nullptr) {
+                // The build retains its input until the probe ends; do not let a dictionary
+                // view pin the whole upstream batch behind a few selected rows.
+                VectorHelper::CompactSparseDictionaries(merged.get(), cachePool_);
+            }
+        } catch (const omniruntime::mem::ReservationDenied &) {
+            if (merged != nullptr) {
+                VectorHelper::FreeVecBatch(merged.release());
+            }
+            DegradeCacheBuildToTaskLocal("add-input");
+        }
+        if (merged != nullptr) {
+            for (auto *batch : batches) {
+                VectorHelper::FreeVecBatch(batch);
+            }
+            AddCachedBuildBatch(merged.release());
+            return;
+        }
+        if (cachePool_ != nullptr) {
+            // Columns the merge does not handle (complex types): copy batch by batch.
+            for (auto *batch : batches) {
+                AddCacheInputBatch(batch);
+            }
+            return;
+        }
+    }
+    // Task-local after a fallback: the input stays in the task pool.
+    for (auto *batch : batches) {
+        VectorHelper::CompactSparseDictionaries(batch, pool());
+        AddBuildBatch(partitionIndex, batch);
+    }
+}
+
+void HashBuilderOperator::AddCacheInputBatch(omniruntime::vec::VectorBatch *vecBatch)
+{
+    std::unique_ptr<VectorBatch> cacheOwnedBatch;
+    if (cachePool_ != nullptr) {
+        try {
+            cacheOwnedBatch = VectorHelper::CopyVectorBatchToPool(vecBatch, cachePool_);
+            VectorHelper::CompactSparseDictionaries(cacheOwnedBatch.get(), cachePool_);
+        } catch (const omniruntime::mem::ReservationDenied &) {
+            if (cacheOwnedBatch != nullptr) {
+                VectorHelper::FreeVecBatch(cacheOwnedBatch.release());
+            }
+            DegradeCacheBuildToTaskLocal("add-input");
+        }
+    }
+    if (cacheOwnedBatch != nullptr) {
+        VectorHelper::FreeVecBatch(vecBatch);
+        AddCachedBuildBatch(cacheOwnedBatch.release());
+        return;
+    }
+    VectorHelper::CompactSparseDictionaries(vecBatch, pool());
+    AddBuildBatch(partitionIndex, vecBatch);
+}
+
+void HashBuilderOperator::AddCachedBuildBatch(omniruntime::vec::VectorBatch *vecBatch)
+{
+    if (cachePool_ == nullptr) {
+        AddBuildBatch(partitionIndex, vecBatch);
+        return;
+    }
+    try {
+        // A distinct build grows its table in the cache pool while it adds input.
+        AddBuildBatch(partitionIndex, vecBatch);
+    } catch (const omniruntime::mem::ReservationDenied &) {
+        // AddVecBatch retains the batch only after adding it, so the batch is
+        // still ours and every column is still a valid vector. Like the resident
+        // input, it stays in the cache entry memory.
+        DegradeCacheBuildToTaskLocal("add-input-materialize");
+        AddBuildBatch(partitionIndex, vecBatch);
+    }
 }
 
 /// A distinct build inserts every batch into a growing table, so AddInput itself allocates: a
@@ -754,6 +860,9 @@ int32_t HashBuilderOperator::GetOutput(omniruntime::vec::VectorBatch **outputVec
         return 0;
     }
 
+    // Input collected for one merged copy into the broadcast cache.
+    FlushPendingCacheInput();
+
     if (joinSpillEnabled_ && joinSpillState_ != nullptr) {
         const int32_t rc = DriveHandoffRestore();
         refreshSpillStats();
@@ -763,6 +872,37 @@ int32_t HashBuilderOperator::GetOutput(omniruntime::vec::VectorBatch **outputVec
     const uint32_t rowCount = std::visit(
         [&](auto &&arg) { return arg.GetPartitionRowCount(partitionIndex); }, *hashTablesVariants);
     const uint64_t estimatedBuildBytes = static_cast<uint64_t>(rowCount) * 32;
+    if (cachePool_ == nullptr) {
+        BuildBroadcastTable(rowCount, estimatedBuildBytes);
+        refreshSpillStats();
+        return 0;
+    }
+    if (ownerFactory_ == nullptr) {
+        throw std::logic_error("Broadcast cache builder has no owning factory");
+    }
+    try {
+        // Reserve the table first: a refusal at this point leaves only the
+        // resident input to move. A refusal inside the build drops the
+        // partial table and rebuilds it task-local.
+        const int64_t headroom = static_cast<int64_t>(std::min<uint64_t>(
+            estimatedBuildBytes, static_cast<uint64_t>(std::numeric_limits<int64_t>::max())));
+        if (headroom > 0 && !cachePool_->maybeReserve(headroom)) {
+            throw omniruntime::mem::ReservationDenied("Spark denied broadcast cache build headroom");
+        }
+        BuildBroadcastTable(rowCount, estimatedBuildBytes);
+        // BHJ cache: publish the built hash table to the executor-level cache so that
+        // subsequent tasks on this executor can reuse it without rebuilding.
+        ownerFactory_->PublishCachedVariants();
+    } catch (const omniruntime::mem::ReservationDenied &) {
+        DegradeCacheBuildToTaskLocal("build");
+        BuildBroadcastTable(rowCount, estimatedBuildBytes);
+    }
+    refreshSpillStats();
+    return 0;
+}
+
+void HashBuilderOperator::BuildBroadcastTable(uint32_t rowCount, uint64_t estimatedBuildBytes)
+{
     const uint32_t numThreads = ComputeParallelBuildThreads(rowCount, estimatedBuildBytes);
     bool builtParallel = false;
     if (broadcastParallelBuildPolicy_.enabled && numThreads > 1) {
@@ -800,17 +940,41 @@ int32_t HashBuilderOperator::GetOutput(omniruntime::vec::VectorBatch **outputVec
     }
     SetStatus(OMNI_STATUS_FINISHED);
     std::visit([&](auto &&arg) { arg.SetStatus(OMNI_STATUS_FINISHED); }, *hashTablesVariants);
+}
 
-    // BHJ cache: publish the built hash table to the executor-level cache so that
-    // subsequent tasks on this executor can reuse it without rebuilding.
-    if (!broadcastHashTableId_.empty()) {
-        if (ownerFactory_ == nullptr) {
-            throw std::logic_error("Broadcast cache builder has no owning factory");
-        }
-        ownerFactory_->PublishCachedVariants();
+void HashBuilderOperator::DegradeCacheBuildToTaskLocal(const char *site)
+{
+    if (cachePool_ == nullptr || ownerFactory_ == nullptr) {
+        throw std::logic_error("Broadcast cache fallback without a cache build");
     }
-    refreshSpillStats();
-    return 0;
+    std::fprintf(stderr,
+        "[OmniRuntime][BroadcastCache] Spark storage refused the cached build of %s at %s; "
+        "building a task-local table\n",
+        broadcastHashTableId_.c_str(), site);
+    std::visit([&](auto &&table) {
+        // The resident input stays where it is. It is already charged to Spark
+        // storage, and the factory keeps the entry memory alive until the task
+        // ends. Copying it to the task pool would need a second full copy of the
+        // table in execution memory at once: on q24b that copy alone (~2 GB)
+        // exceeded the task's share and failed the task. Only the partial table
+        // and its arenas are dropped; the rebuild happens in the task pool.
+        auto batches = table.TakeOwnershipOfResidentBatches(partitionIndex);
+        table.ReclaimBuildPartition(partitionIndex);
+        table.RebindEmptyBuildToPool(pool());
+        size_t added = 0;
+        try {
+            for (; added < batches.size(); ++added) {
+                table.AddVecBatch(partitionIndex, batches[added]);
+            }
+        } catch (...) {
+            for (++added; added < batches.size(); ++added) {
+                VectorHelper::FreeVecBatch(batches[added]);
+            }
+            throw;
+        }
+    }, *hashTablesVariants);
+    cachePool_ = nullptr;
+    ownerFactory_->AbandonCacheBuild();
 }
 
 BlockingReason HashBuilderOperator::IsBlocked(ContinueFuture *future)

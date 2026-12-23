@@ -9,6 +9,7 @@ import static nova.hetu.omniruntime.vector.VariableWidthVec.getValueOffsetsNativ
 import com.google.common.annotations.VisibleForTesting;
 
 import nova.hetu.omniruntime.type.DataType;
+import nova.hetu.omniruntime.type.DataType.DataTypeId;
 import sun.misc.Unsafe;
 
 /**
@@ -126,6 +127,9 @@ public class DictionaryVec extends FixedWidthVec {
             case OMNI_CHAR:
                 setValue(size, (VarcharVec) vector);
                 break;
+            case OMNI_STRING_VIEW:
+                setValue(size, (StringViewVec) vector);
+                break;
             case OMNI_DECIMAL128:
                 setValue(size, (Decimal128Vec) vector);
                 break;
@@ -144,6 +148,16 @@ public class DictionaryVec extends FixedWidthVec {
     }
 
     private void setValue(int size, VarcharVec vector) {
+        for (int i = 0; i < size; i++) {
+            if (!vector.isNull(i)) {
+                vector.set(i, getBytes(i));
+            } else {
+                vector.setNull(i);
+            }
+        }
+    }
+
+    private void setValue(int size, StringViewVec vector) {
         for (int i = 0; i < size; i++) {
             if (!vector.isNull(i)) {
                 vector.set(i, getBytes(i));
@@ -318,11 +332,35 @@ public class DictionaryVec extends FixedWidthVec {
      * @return byte array
      */
     public byte[] getBytes(int index) {
+        int originIndex = getId(index);
+
+        // StringView-typed dictionary values are a raw native StringView[] array (fixed
+        // STRING_VIEW_BYTES-byte stride: 4-byte length + either up to INLINE_BYTES inline data bytes,
+        // or 4 bytes padding + an 8-byte pointer to out-of-line data) -- see
+        // core/src/vector/unsafe_vector.h's UnsafeDictionaryVector::GetDictionary<StringView> on the
+        // native side, and StringViewVec.get() for the same decode on the direct (non-dictionary)
+        // path. This has no value-offsets array at all, unlike VARCHAR, so it must not go through
+        // getValueOffsetsNative() below (that call fails with GET_OFFSETS_FAILED for a StringView
+        // vector -- the root cause of a real crash under AQE shuffle-exchange reuse of a
+        // dictionary-encoded StringView column).
+        if (getType().getId() == DataTypeId.OMNI_STRING_VIEW) {
+            long baseAddr = dataAddress + (long) originIndex * StringViewVec.STRING_VIEW_BYTES;
+            int length = JvmUtils.UNSAFE.getInt(baseAddr);
+            byte[] target = new byte[length];
+            if (length <= StringViewVec.INLINE_BYTES) {
+                JvmUtils.UNSAFE.copyMemory(null, baseAddr + StringViewVec.STRING_VIEW_DATA_OFFSET, target,
+                    Unsafe.ARRAY_BYTE_BASE_OFFSET, length);
+            } else {
+                long outOfLineAddr = JvmUtils.UNSAFE.getLong(baseAddr + StringViewVec.STRING_VIEW_POINTER_OFFSET);
+                JvmUtils.UNSAFE.copyMemory(null, outOfLineAddr, target, Unsafe.ARRAY_BYTE_BASE_OFFSET, length);
+            }
+            return target;
+        }
+
         if (offsetsAddress == 0) {
             offsetsAddress = getValueOffsetsNative(nativeVector);
         }
 
-        int originIndex = getId(index);
         final int stringLen = getValueOffset(originIndex + 1) - getValueOffset(originIndex);
         final long stringAddr = dataAddress + getValueOffset(originIndex);
         byte[] target = new byte[stringLen];

@@ -32,6 +32,11 @@ std::vector<Function> HashFunctionRegistry::GetFunctions()
             INPUT_DATA_AND_NULL),
         Function(reinterpret_cast<void *>(Mm3String), mm3FnStr, {}, { OMNI_VARCHAR, OMNI_INT }, retTypeInt,
             INPUT_DATA_AND_NULL),
+        // StringView partition hash. Scalar-codegen passes an OMNI_STRING_VIEW arg as `const StringView*`,
+        // so this must be Mm3StringView (pointer ABI), NOT Mm3String1
+        // (std::string_view-by-value — the vectorized HashFunctions ABI). Content-identical to VARCHAR.
+        Function(reinterpret_cast<void *>(Mm3StringView), mm3FnStr, {}, { OMNI_STRING_VIEW, OMNI_INT }, retTypeInt,
+            INPUT_DATA_AND_NULL),
         Function(reinterpret_cast<void *>(Mm3Decimal64), mm3FnStr, {}, { OMNI_DECIMAL64, OMNI_INT }, retTypeInt,
             INPUT_DATA_AND_NULL),
         Function(reinterpret_cast<void *>(Mm3Decimal128), mm3FnStr, {}, { OMNI_DECIMAL128, OMNI_INT }, retTypeInt,

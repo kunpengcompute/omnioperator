@@ -24,7 +24,7 @@ namespace omniruntime::vectorization {
 
     private:
         // Helper: Get string value from vector with different encodings
-        std::string_view GetStringValueFromVector(BaseVector *vec, int32_t row) const;
+        StringView GetStringValueFromVector(BaseVector *vec, int32_t row) const;
 
         // Helper: Set string value to vector
         void SetStringValueToVector(BaseVector *vec, int32_t row, std::string_view &value) const;

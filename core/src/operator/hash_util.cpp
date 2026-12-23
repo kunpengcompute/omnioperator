@@ -70,6 +70,9 @@ std::unique_ptr<::omniruntime::vec::Vector<int32_t>> HashUtil::ComputePartitionI
             case type::OMNI_VARCHAR:
                 Mm3String(vecs[col], rowCount, partitionIds);
                 break;
+            case type::OMNI_STRING_VIEW:
+                Mm3StringView(vecs[col], rowCount, partitionIds);
+                break;
             case type::OMNI_DECIMAL128:
                 Mm3Decimal128(vecs[col], rowCount, partitionIds);
                 break;

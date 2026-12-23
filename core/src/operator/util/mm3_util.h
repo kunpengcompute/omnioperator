@@ -659,6 +659,59 @@ static void Mm3String(omniruntime::vec::BaseVector* vec, int32_t &rowCount, std:
     }
 }
 
+static void Mm3StringView(omniruntime::vec::BaseVector* vec, int32_t &rowCount, std::vector<uint32_t> &partitionIds)
+{
+    // Shuffle partition hash for OMNI_STRING_VIEW. Reads content bytes (StringView::data()/size()),
+    // identical to Mm3String (VARCHAR), so a StringView column lands in the same partition as the
+    // equivalent VARCHAR column. FLAT uses GetValueRef (in-vector ref) so an inline (<=12B) view's
+    // data() stays valid; CONST/DICT values are hashed immediately, so a by-value read is safe.
+    if (vec->GetEncoding() == vec::OMNI_ENCODING_CONST) {
+        auto constVec = reinterpret_cast<vec::ConstVector<vec::StringView> *>(vec);
+        if (constVec->HasNull() && constVec->IsNull(0)) {
+            return;
+        }
+        auto constValue = constVec->GetConstValue();
+        for (auto row = 0; row < rowCount; row++) {
+            partitionIds[row] = HashUnsafeBytes(
+                const_cast<char *>(constValue.data()), constValue.size(), partitionIds[row]);
+        }
+    } else if (vec->GetEncoding() == vec::OMNI_DICTIONARY) {
+        auto currentCol = reinterpret_cast<vec::Vector<vec::DictionaryContainer<vec::StringView>> *>(vec);
+        if (UNLIKELY(currentCol->HasNull())) {
+            for (auto row = 0; row < rowCount; row++) {
+                if (!currentCol->IsNull(row)) {
+                    auto value = currentCol->GetValue(row);
+                    partitionIds[row] = HashUnsafeBytes(
+                        const_cast<char *>(value.data()), value.size(), partitionIds[row]);
+                }
+            }
+        } else {
+            for (auto row = 0; row < rowCount; row++) {
+                auto value = currentCol->GetValue(row);
+                partitionIds[row] = HashUnsafeBytes(
+                    const_cast<char *>(value.data()), value.size(), partitionIds[row]);
+            }
+        }
+    } else {
+        auto currentCol = reinterpret_cast<vec::Vector<vec::StringView> *>(vec);
+        if (UNLIKELY(currentCol->HasNull())) {
+            for (auto row = 0; row < rowCount; row++) {
+                if (!currentCol->IsNull(row)) {
+                    const vec::StringView &value = currentCol->GetValueRef(row);
+                    partitionIds[row] = HashUnsafeBytes(
+                        const_cast<char *>(value.data()), value.size(), partitionIds[row]);
+                }
+            }
+        } else {
+            for (auto row = 0; row < rowCount; row++) {
+                const vec::StringView &value = currentCol->GetValueRef(row);
+                partitionIds[row] = HashUnsafeBytes(
+                    const_cast<char *>(value.data()), value.size(), partitionIds[row]);
+            }
+        }
+    }
+}
+
 static void Mm3Decimal128(omniruntime::vec::BaseVector* vec, int32_t &rowCount, std::vector<uint32_t> &partitionIds)
 {
     if (vec->GetEncoding() == vec::OMNI_ENCODING_CONST) {

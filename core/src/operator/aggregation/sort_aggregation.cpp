@@ -13,6 +13,20 @@ namespace omniruntime {
 namespace op {
 using namespace omniruntime::type;
 
+namespace {
+ALWAYS_INLINE StringView ReadStringViewKey(BaseVector *colVector, int32_t rowIdx)
+{
+    const auto encoding = colVector->GetEncoding();
+    if (encoding == OMNI_DICTIONARY) {
+        return reinterpret_cast<Vector<DictionaryContainer<StringView>> *>(colVector)->GetValue(rowIdx);
+    }
+    if (encoding == OMNI_ENCODING_CONST) {
+        return reinterpret_cast<ConstVector<StringView> *>(colVector)->GetConstValueRef();
+    }
+    return reinterpret_cast<Vector<StringView> *>(colVector)->GetValueRef(rowIdx);
+}
+} // namespace
+
 OmniStatus SortAggregationOperatorFactory::Init()
 {
     for (auto groupByCol : groupByColsVector) {
@@ -159,6 +173,15 @@ bool SortAggregationOperator::CompareGroupKey(VectorBatch *vecBatch, int32_t row
                 return false;
             }
             offset += val.size();
+        } else if (typeId == OMNI_STRING_VIEW) {
+            const StringView val = ReadStringViewKey(colVector, rowIdx);
+            auto cachedStr = std::string_view(
+                reinterpret_cast<const char *>(cachedKeyData.data() + offset),
+                cachedKeyStringLengths[i]);
+            if (std::string_view(val.data(), val.size()) != cachedStr) {
+                return false;
+            }
+            offset += val.size();
         } else {
             int32_t typeSize = OperatorUtil::GetTypeSize(groupKeyTypes[i]);
             auto *rawValues = reinterpret_cast<uint8_t *>(VectorHelper::UnsafeGetValues(colVector));
@@ -194,6 +217,16 @@ void SortAggregationOperator::CacheGroupKey(VectorBatch *vecBatch, int32_t rowId
             size_t oldSize = cachedKeyData.size();
             cachedKeyData.resize(oldSize + strLen);
             memcpy(cachedKeyData.data() + oldSize, strData, strLen);
+        } else if (typeId == OMNI_STRING_VIEW) {
+            const StringView val = ReadStringViewKey(colVector, rowIdx);
+            const char *strData = val.data();
+            int32_t strLen = static_cast<int32_t>(val.size());
+            cachedKeyStringLengths[i] = static_cast<uint32_t>(strLen);
+            size_t oldSize = cachedKeyData.size();
+            cachedKeyData.resize(oldSize + strLen);
+            if (strLen > 0) {
+                memcpy(cachedKeyData.data() + oldSize, strData, strLen);
+            }
         } else {
             int32_t typeSize = OperatorUtil::GetTypeSize(groupKeyTypes[i]);
             auto *rawValues = reinterpret_cast<uint8_t *>(VectorHelper::UnsafeGetValues(colVector));
@@ -248,9 +281,8 @@ int32_t SortAggregationOperator::AddInput(VectorBatch *vecBatch)
         if (hasGroupStarted && !CompareGroupKey(vecBatch, rowIdx)) {
             FinalizeCurrentGroup();
             ResetAggStates();
-        }
-
-        if (!hasGroupStarted) {
+            CacheGroupKey(vecBatch, rowIdx);
+        } else if (!hasGroupStarted) {
             hasGroupStarted = true;
             CacheGroupKey(vecBatch, rowIdx);
         }
@@ -275,10 +307,6 @@ int32_t SortAggregationOperator::AddInput(VectorBatch *vecBatch)
                     aggregator->ProcessGroup(rowStates, vecBatch, rowIdx);
                 }
             }
-        }
-
-        if (rowIdx < rowCount - 1 && !CompareGroupKey(vecBatch, rowIdx + 1)) {
-            CacheGroupKey(vecBatch, rowIdx + 1);
         }
     }
 
@@ -318,6 +346,8 @@ int32_t SortAggregationOperator::GetOutput(VectorBatch **outputVecBatch)
         }
         if (typeId == OMNI_VARCHAR || typeId == OMNI_CHAR || typeId == OMNI_VARBINARY) {
             output->Append(new Vector<LargeStringContainer<std::string_view>>(outputRowCount, pool()));
+        } else if (typeId == OMNI_STRING_VIEW) {
+            output->Append(new Vector<StringView>(outputRowCount, pool()));
         } else {
             switch (typeId) {
                 case OMNI_INT:
@@ -377,6 +407,13 @@ int32_t SortAggregationOperator::GetOutput(VectorBatch **outputVecBatch)
                         reinterpret_cast<const char *>(group.keyData.data() + keyOffset),
                         group.stringLengths[i]);
                     strVec->SetValue(outRow, val);
+                    keyOffset += group.stringLengths[i];
+                } else if (typeId == OMNI_STRING_VIEW) {
+                    auto *svVec = reinterpret_cast<Vector<StringView> *>(outputVec);
+                    StringView val(
+                        reinterpret_cast<const char *>(group.keyData.data() + keyOffset),
+                        static_cast<int32_t>(group.stringLengths[i]));
+                    svVec->SetValue(outRow, val);
                     keyOffset += group.stringLengths[i];
                 } else {
                     int32_t typeSize = OperatorUtil::GetTypeSize(groupKeyTypes[i]);

@@ -5,6 +5,7 @@
 
 #include <string>
 #include "../functions/Arithmetic.h"
+#include "../functions/DecimalDivideFunction.h"
 #include "../functions/Comparisons.h"
 #include "../functions/IsNull.h"
 #include "../functions/MathFunctions.h"
@@ -18,12 +19,17 @@ void RegisterMathFunctions(const std::string &prefix)
 {
     RegisterIsNullFunction(prefix + "isnull");
     RegisterBinaryNumeric<PlusFunction>({prefix + "add"});
+    RegisterBinaryDecimal64<PlusFunction>({prefix + "add"});
     VectorFunction::RegisterVectorFunction("and", {OMNI_BOOLEAN, OMNI_BOOLEAN}, OMNI_BOOLEAN, std::make_shared<AndFunction>());
     VectorFunction::RegisterVectorFunction("or", {OMNI_BOOLEAN, OMNI_BOOLEAN}, OMNI_BOOLEAN, std::make_shared<OrFunction>());
     RegisterUnaryIntegral<Not>(prefix + "not");
     RegisterBinaryNumeric<MinusFunction>({prefix + "subtract"});
+    RegisterBinaryDecimal64<MinusFunction>({prefix + "subtract"});
     RegisterBinaryNumeric<MultiplyFunction>({prefix + "multiply"});
+    RegisterBinaryDecimal64<MultiplyFunction>({prefix + "multiply"});
     RegisterBinaryNumeric<DivideFunction>({prefix + "divide"});
+    VectorFunction::RegisterVectorFunction(
+        prefix + "divide", {OMNI_DECIMAL64, OMNI_DECIMAL64}, OMNI_DECIMAL64, std::make_shared<DecimalDivideFunction>());
     RegisterBinaryNumeric<RemainderFunction>({prefix + "modulus"});
     RegisterFunction<AbsFunction, int8_t, int8_t>(prefix + "abs", {OMNI_BYTE}, OMNI_BYTE);
     RegisterFunction<AbsFunction, int16_t, int16_t>(prefix + "abs", {OMNI_SHORT}, OMNI_SHORT);

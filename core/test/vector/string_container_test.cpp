@@ -339,4 +339,25 @@ TEST(vector2, string_vector_zero_capacity_init)
 {
     string_vector_zero_capacity_init<LargeStringContainer<std::string_view>>();
 }
+
+// LargeStringBuffer is a fixed-size arena allocated without zero-filling: Data() must be a usable,
+// non-null pointer over the whole capacity (StringView descriptors store it), including the
+// 1-byte buffer that backs a zero-capacity request.
+TEST(vector2, large_string_buffer_fixed_arena)
+{
+    LargeStringBuffer buffer(INITIAL_STRING_SIZE);
+    ASSERT_NE(buffer.Data(), nullptr);
+    EXPECT_EQ(buffer.Capacity(), static_cast<uint64_t>(INITIAL_STRING_SIZE));
+    EXPECT_EQ(buffer.Size(), 0U);
+    buffer.Data()[0] = 'a';
+    buffer.Data()[INITIAL_STRING_SIZE - 1] = 'z';
+    buffer.SetSize(INITIAL_STRING_SIZE);
+    EXPECT_EQ(buffer.Data()[0], 'a');
+    EXPECT_EQ(buffer.Data()[INITIAL_STRING_SIZE - 1], 'z');
+    EXPECT_EQ(buffer.Size(), static_cast<uint64_t>(INITIAL_STRING_SIZE));
+
+    LargeStringBuffer empty(0);
+    ASSERT_NE(empty.Data(), nullptr);
+    EXPECT_EQ(empty.Capacity(), 1U);
+}
 }

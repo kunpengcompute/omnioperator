@@ -249,19 +249,23 @@ struct ConstVectorReader {
 };
 
 struct StringVectorReader {
-    Vector<LargeStringContainer<std::string_view>> *vector;
+    BaseVector *vector;
+    Vector<LargeStringContainer<std::string_view>> *varcharVector;
+    Vector<StringView> *stringViewVector;
 
     explicit StringVectorReader(BaseVector *vec)
     {
-        vector = dynamic_cast<Vector<LargeStringContainer<std::string_view>> *>(vec);
-        if (vector == nullptr) {
+        vector = vec;
+        varcharVector = dynamic_cast<Vector<LargeStringContainer<std::string_view>> *>(vec);
+        stringViewVector = dynamic_cast<Vector<StringView> *>(vec);
+        if (varcharVector == nullptr && stringViewVector == nullptr) {
             throw std::invalid_argument("StringVectorReader: Input BaseVector pointer type does not match.");
         }
     }
 
     ~StringVectorReader()
     {
-        if (!vector->GetIsField()) {
+        if (vector != nullptr && !vector->GetIsField()) {
             delete vector;
         }
     }
@@ -271,8 +275,11 @@ struct StringVectorReader {
         if (vector == nullptr || offset >= vector->GetSize() || vector->IsNull(offset)) {
             return std::string_view();
         }
-        auto value = vector->GetValue(offset);
-        return value;
+        if (stringViewVector != nullptr) {
+            // Inline StringView bytes live in the vector slot; converting a copy would dangle.
+            return static_cast<std::string_view>(stringViewVector->GetValueRef(offset));
+        }
+        return varcharVector->GetValue(offset);
     }
 
     bool containsNull(int32_t offset) const

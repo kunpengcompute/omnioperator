@@ -30,6 +30,22 @@ vec::VectorBatch* OmniTask::Next(ContinueFuture* future)
             getSplitsStoreLocked(getScanNodeId(planFragment_.planNode)),
             pool_);
         std::reverse(drivers_.begin(), drivers_.end());
+        if (stringViewAudit_) {
+            std::unordered_map<std::string, type::DataTypesPtr> schemas;
+            std::function<void(const std::shared_ptr<const PlanNode> &)> declare = [&](const auto &node) {
+                schemas[node->Id()] = node->OutputType();
+                for (const auto &source : node->Sources()) declare(source);
+            };
+            declare(planFragment_.planNode);
+            std::unordered_set<std::string> declared;
+            for (auto &driver : drivers_) {
+                driver->SetStringViewAudit(stringViewAudit_);
+                for (const auto &op : *driver->operators()) {
+                    if (declared.insert(op->planNodeId()).second)
+                        stringViewAudit_->Declare(op->planNodeId() + "/output", *schemas.at(op->planNodeId()));
+                }
+            }
+        }
     }
     const auto numDrivers = drivers_.size();
     auto futures = OmniFuture::createValidFutures(numDrivers);

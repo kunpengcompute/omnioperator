@@ -7,6 +7,7 @@
 #include "vector/vector_helper.h"
 #include "operator/util/operator_util.h"
 #include "operator/omni_id_type_vector_traits.h"
+#include "util/type_util.h"
 
 namespace omniruntime {
 namespace op {
@@ -59,6 +60,83 @@ TopNOperator::~TopNOperator()
     resultVectorBatchList.clear();
 }
 
+void TopNOperator::ReconcilePhysicalInputTypes(const VectorBatch *vectorBatch)
+{
+    auto declaredIds = sourceTypes.GetIds();
+    bool hasPhysicalTypeCorrection = false;
+    auto physicalTypes = sourceTypes.Get();
+    const auto isI64Storage = [](type::DataTypeId id) {
+        return id == type::OMNI_LONG || id == type::OMNI_DECIMAL64;
+    };
+    for (int32_t col = 0; col < sourceTypesCount; ++col) {
+        const auto declared = static_cast<type::DataTypeId>(declaredIds[col]);
+        const auto actual = vectorBatch->Get(col)->GetTypeId();
+        const auto isStringStorage = [](type::DataTypeId id) {
+            return id == type::OMNI_VARCHAR || id == type::OMNI_CHAR || id == type::OMNI_STRING_VIEW;
+        };
+        if (actual != declared && isStringStorage(declared) && isStringStorage(actual)) {
+            const bool hasStringView =
+                declared == type::OMNI_STRING_VIEW || actual == type::OMNI_STRING_VIEW;
+            if (!hasStringView) {
+                // CHAR and VARCHAR share the LargeStringContainer layout. Keep
+                // the plan's stable physical output type so rows retained from
+                // different input batches are materialized consistently.
+                continue;
+            }
+            if (!pq.empty()) {
+                OMNI_THROW("TopN Error:", "StringView storage changed after TopN retained rows at column " +
+                    std::to_string(col) + ": retained=" + std::to_string(declared) +
+                    ", input=" + std::to_string(actual));
+            }
+            // The first batch establishes the only safe retained-row layout for
+            // a type-26 column. A later non-SV batch must be explicitly
+            // materialized before it reaches TopN rather than silently using a
+            // VARCHAR comparator on StringView descriptors.
+            physicalTypes[col] = actual == type::OMNI_STRING_VIEW ? type::StringViewType() :
+                (actual == type::OMNI_CHAR ? type::CharType() : type::VarcharType());
+            hasPhysicalTypeCorrection = true;
+        } else if (isI64Storage(actual) && isI64Storage(declared) && !pq.empty()) {
+            // Both vectors store unscaled int64_t values. Once rows are retained,
+            // sourceTypes (also referenced by heap comparators) must stay stable.
+            // Copy the new batch through the retained physical type instead.
+            continue;
+        } else if (actual == type::OMNI_LONG && declared == type::OMNI_DECIMAL64) {
+            // Partial decimal aggregate state is physically an unscaled i64.
+            // Preserve that physical state while TopN retains rows; treating it
+            // as DECIMAL64 changes the vector interpretation at the next native
+            // operator.
+            physicalTypes[col] = type::LongType();
+            hasPhysicalTypeCorrection = true;
+        } else if (actual == type::OMNI_INT && declared == type::OMNI_DATE32) {
+            // A native CASE/COALESCE over DateType can preserve Spark's logical
+            // date schema while materializing the day count in an INT vector.
+            // TopN owns retained rows, therefore it must copy and compare the
+            // producer's physical i32 vector rather than cast it to Date32
+            // storage at this boundary.  The surrounding plan still owns the
+            // logical DateType interpretation.
+            physicalTypes[col] = type::IntType();
+            hasPhysicalTypeCorrection = true;
+        } else if (actual == type::OMNI_DECIMAL64 && declared == type::OMNI_LONG) {
+            // Some aggregate expressions retain their DECIMAL64 vector while
+            // the enclosing logical schema has already exposed the unscaled
+            // result as BIGINT.  DECIMAL64 is still an i64, but its native
+            // vector identity controls allocation and copy dispatch, so retain
+            // the producer's physical representation in TopN.
+            physicalTypes[col] = type::Decimal64Type();
+            hasPhysicalTypeCorrection = true;
+        } else if (actual != declared) {
+            OMNI_THROW("TopN Error:", "input physical type does not match its plan schema at column " +
+                std::to_string(col) + ": declared=" + std::to_string(declared) +
+                ", actual=" + std::to_string(actual));
+        }
+    }
+    if (hasPhysicalTypeCorrection) {
+        sourceTypes = type::DataTypes(physicalTypes);
+        const int32_t eachRowSize = OperatorUtil::GetRowSize(sourceTypes.Get());
+        maxRowCount = OperatorUtil::GetMaxRowCount(eachRowSize);
+    }
+}
+
 int CompareVectorBatch(int32_t leftPosition, omniruntime::vec::VectorBatch *left, int32_t rightPosition,
     omniruntime::vec::VectorBatch *right, int32_t sortColCount, const int32_t *sortCols, const int32_t *sourceTypeIds,
     const int32_t *sortAscendings, const int32_t *sortNullFirsts)
@@ -71,6 +149,44 @@ int CompareVectorBatch(int32_t leftPosition, omniruntime::vec::VectorBatch *left
 
         BaseVector *leftVector = left->Get(sortCol);
         BaseVector *rightVector = right->Get(sortCol);
+
+        // TopN retains rows across input batches.  Do not reinterpret a later
+        // batch through the retained batch's schema: report the exact physical
+        // disagreement before the comparator can dereference incompatible
+        // storage.
+        const auto isVarcharStorage = [](int32_t typeId) {
+            return typeId == type::OMNI_VARCHAR || typeId == type::OMNI_CHAR;
+        };
+        const auto isI64Storage = [](int32_t typeId) {
+            return typeId == type::OMNI_LONG || typeId == type::OMNI_DECIMAL64;
+        };
+        if (isVarcharStorage(colTypeId) && isVarcharStorage(leftVector->GetTypeId()) &&
+            isVarcharStorage(rightVector->GetTypeId())) {
+            // CHAR and VARCHAR have identical vector storage. TopN's retained
+            // row uses the plan's canonical type, while a later producer may
+            // still tag a compatible batch as CHAR.
+            compare = OperatorUtil::CompareNull(
+                leftVector, leftPosition, rightVector, rightPosition, sortNullFirsts[i]);
+            if (compare == OperatorUtil::COMPARE_STATUS_OTHER) {
+                compare = OperatorUtil::CompareVarchar(leftVector, leftPosition, rightVector, rightPosition);
+                if (sortAscendings[i] == 0) {
+                    compare = -compare;
+                }
+            }
+            if (compare != OperatorUtil::COMPARE_STATUS_EQUAL) {
+                break;
+            }
+            continue;
+        }
+        const bool compatibleI64 = isI64Storage(colTypeId) &&
+            isI64Storage(leftVector->GetTypeId()) && isI64Storage(rightVector->GetTypeId());
+        if (!compatibleI64 &&
+            (leftVector->GetTypeId() != colTypeId || rightVector->GetTypeId() != colTypeId)) {
+            OMNI_THROW("TopN Error:", "sort column physical type mismatch at column " +
+                std::to_string(sortCol) + ": expected=" + std::to_string(colTypeId) +
+                ", left=" + std::to_string(leftVector->GetTypeId()) +
+                ", right=" + std::to_string(rightVector->GetTypeId()));
+        }
 
         compare = OperatorUtil::CompareNull(leftVector, leftPosition, rightVector, rightPosition, sortNullFirsts[i]);
         if (compare == OperatorUtil::COMPARE_STATUS_GREATER_THAN || compare == OperatorUtil::COMPARE_STATUS_LESS_THAN) {
@@ -100,6 +216,7 @@ int32_t TopNOperator::AddInput(VectorBatch *vectorBatch)
         return 0;
     }
 
+    ReconcilePhysicalInputTypes(vectorBatch);
     auto typeIds = sourceTypes.GetIds();
     int32_t position = 0;
     for (; (static_cast<int32_t>(pq.size()) < limit) && (position < vectorBatch->GetRowCount()); ++position) {
@@ -249,6 +366,15 @@ void TopNOperator::UpdateSingleRowVectorBatch(VectorBatch *vectorBatch, VectorBa
                 SetVarCharForSingleRowVecBatch(singleRowVecBatch, i, vector, position);
                 break;
             }
+            case OMNI_STRING_VIEW:
+                // TopN keeps the current worst rows in one-row batches.  When a
+                // later StringView key replaces a heap entry, copy its 16-byte
+                // descriptor through the StringView vector API (not the
+                // VARCHAR container path).  Omitting this case left the old
+                // descriptor in place, so correct comparisons still produced
+                // an arbitrary top-N result after the first replacement.
+                SetValueForSingleRowVecBatch<OMNI_STRING_VIEW>(singleRowVecBatch, i, vector, position);
+                break;
             case OMNI_DECIMAL128:
                 SetValueForSingleRowVecBatch<OMNI_DECIMAL128>(singleRowVecBatch, i, vector, position);
                 break;

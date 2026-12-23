@@ -85,6 +85,8 @@ bool MustStartNewPipeline(int sourceId) { return sourceId != 0; }
 /// No OMNI_CHAR: Spark normalizes char(N)/varchar(N) to StringType (CharVarcharUtils), so a char
 /// key reaches native as OMNI_VARCHAR. Target restore keeps one resident table slot;
 /// JoinSpillState serializes the projected build schema for expression keys.
+/// Join spill's on-disk format (spiller.cpp/spill_merger.cpp) and sub-partition key hashing
+/// (join_sub_partitioner.cpp) also support OMNI_STRING_VIEW keys.
 bool AreJoinSpillKeysSupported(const std::shared_ptr<const HashJoinNode> &joinNode)
 {
     auto keysOk = [](const std::vector<omniruntime::expressions::Expr *> &keys) {
@@ -99,7 +101,7 @@ bool AreJoinSpillKeysSupported(const std::shared_ptr<const HashJoinNode> &joinNo
             const auto id = key->GetReturnTypeId();
             if (id != omniruntime::type::OMNI_INT && id != omniruntime::type::OMNI_LONG &&
                 id != omniruntime::type::OMNI_DATE32 && id != omniruntime::type::OMNI_VARCHAR &&
-                id != omniruntime::type::OMNI_BOOLEAN) {
+                id != omniruntime::type::OMNI_BOOLEAN && id != omniruntime::type::OMNI_STRING_VIEW) {
                 return false;
             }
         }
@@ -138,6 +140,10 @@ bool UseJoinSpillSubPartitions(const std::shared_ptr<const HashJoinNode> &joinNo
     return !joinNode->IsBHJ() && joinNode->IsShuffle() && queryConfig.joinSpillEffective() && subPartCfg.IsEnabled() &&
         IsJoinSpillSupported(joinNode);
 }
+
+// True while the plan being made on this thread holds a broadcast build ticket.
+// LocalPlanner::plan scopes it to one plan.
+thread_local bool tlsPlanHoldsBroadcastBuild = false;
 } // namespace
 
 // Pool is threaded through from OmniTask::Next → LocalPlanner::plan(..., pool)
@@ -277,6 +283,30 @@ std::pair<OperatorFactory*, HashBuilderOperatorFactory*> createHashBuilderOperat
     }
 }
 
+// A plan that reads a cached broadcast table discards its build input: the prebuilt
+// HashBuilderOperator frees every batch it is given. The input still came through Gluten,
+// which deserializes a broadcast batch per Next(); for StringView columns that is
+// StringViewVec.setBatchNative, ~4000 task-thread-seconds per q31 run at SF1000 spent on
+// batches that were freed right away. End the build stream before it is read, so the build
+// pipeline runs as for an empty broadcast. Only a single build pipeline whose source is a
+// ValueStream is skipped; any other shape keeps reading its input.
+static bool SkipCachedBuildInput(const std::vector<std::shared_ptr<OmniDriver>>& buildDrivers)
+{
+    if (buildDrivers.size() != 1) {
+        return false;
+    }
+    auto* operators = buildDrivers[0]->operators();
+    if (operators->empty()) {
+        return false;
+    }
+    auto* stream = dynamic_cast<ValueStream*>((*operators)[0].get());
+    if (stream == nullptr) {
+        return false;
+    }
+    stream->SkipInput();
+    return true;
+}
+
 void planDetail(
     const std::shared_ptr<const PlanNode>& planNode,
     std::vector<std::shared_ptr<omniruntime::op::Operator>>* currentOperators,
@@ -315,6 +345,7 @@ void planDetail(
         // Determine factory pair: either fresh build or cache-reuse for BHJ.
         std::pair<OperatorFactory*, op::HashBuilderOperatorFactory*> res;
         std::shared_ptr<op::BroadcastCacheLeaseSlot> cacheLeaseSlot;
+        bool readsCachedTable = false;
 
         // Outer/full joins mutate per-row visited flags in the shared table.
         // Dynamic filter generation also mutates cached table metadata. Keep
@@ -322,8 +353,12 @@ void planDetail(
         if (isBHJ && joinNode->IsInnerJoin() &&
             !ResolveDynamicFilterPushdownEnabled(queryConfig) && buildOnce && !htId.empty()) {
             auto& cache = op::BroadcastHashTableCache::getInstance();
-            auto acquisition = cache.acquire(htId);
+            // A plan redeems its build tickets only when its drivers run. Once
+            // it holds one it must not wait on another build: q44 joins one
+            // broadcast twice in a task and waited on its own ticket forever.
+            auto acquisition = cache.acquire(htId, !tlsPlanHoldsBroadcastBuild);
             if (acquisition.builder != nullptr) {
+                tlsPlanHoldsBroadcastBuild = true;
                 cacheLeaseSlot = std::make_shared<op::BroadcastCacheLeaseSlot>();
                 res = createHashBuilderOperatorPairFactory(joinNode, queryConfig);
                 res.second->SetBroadcastHashTableId(htId);
@@ -334,8 +369,10 @@ void planDetail(
                 cacheLeaseSlot->lease = std::move(acquisition.reader);
                 res = createHashBuilderFromCachedVariants(
                     joinNode, queryConfig, cacheLeaseSlot->lease.get(), htId);
+                readsCachedTable = true;
             } else {
-                // Shutdown has stopped cache admission. Build for this task only.
+                // Shutdown stopped cache admission, Spark refused storage for
+                // this table, or this plan may not wait. Build for this task only.
                 res = createHashBuilderOperatorPairFactory(joinNode, queryConfig);
             }
         } else {
@@ -410,6 +447,10 @@ void planDetail(
         auto builderDriver = builderDrivers[1][0];
         if (cacheLeaseSlot != nullptr) {
             builderDriver->HoldLifetime(cacheLeaseSlot);
+        }
+        // The lease above keeps the cached table alive for this plan, so its input is not needed.
+        if (readsCachedTable) {
+            SkipCachedBuildInput(builderDrivers[1]);
         }
         builderDriver->operators()->emplace_back(createOperator(res.first, joinNode, pool));
         // With handoff, keep the HashBuilder factory on the build driver: operators hold a raw
@@ -504,6 +545,12 @@ void LocalPlanner::plan(
     std::shared_ptr<SplitsStore> splitsStore,
     omniruntime::mem::OmniTaskMemoryPool* pool)
 {
+    // Broadcast build tickets are tracked per plan.
+    struct PlanTicketScope {
+        bool saved = tlsPlanHoldsBroadcastBuild;
+        PlanTicketScope() { tlsPlanHoldsBroadcastBuild = false; }
+        ~PlanTicketScope() { tlsPlanHoldsBroadcastBuild = saved; }
+    } ticketScope;
     planDetail(fragment.planNode,
         nullptr,
         drivers,

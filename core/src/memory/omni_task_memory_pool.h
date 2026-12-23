@@ -21,6 +21,7 @@
 #define OMNI_RUNTIME_OMNI_TASK_MEMORY_POOL_H
 
 #include <functional>
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <memory>
@@ -184,8 +185,15 @@ public:
     // production behaviour intact. The `_OverrideForTests` suffix makes the test-only
     // intent clear at the call site.
     static std::atomic<bool> &ListenerIsCallable_OverrideForTests();
+    // Reservation headroom SubMemory may keep instead of repaying it to the listener at once
+    // (0, the default, keeps the exact repay-on-free accounting). A Spark task pool sets
+    // kTaskFreeRetainBytes so alloc/free churn does not take Spark's global memory lock per call.
+    static constexpr int64_t kTaskFreeRetainBytes = int64_t{8} << 20;
+    void setFreeRetainBytes(int64_t bytes) { freeRetainBytes_.store(std::max<int64_t>(0, bytes), std::memory_order_relaxed); }
+    int64_t freeRetainBytes() const { return freeRetainBytes_.load(std::memory_order_relaxed); }
 
 private:
+    std::atomic<int64_t> freeRetainBytes_{0};
     void UpdatePeak(int64_t newTotal);
     void AddMemoryWhileLocked(int64_t bytes);
     static uintptr_t CurrentAccountingThread()

@@ -68,32 +68,9 @@ public class ProtoVecBatchSerializer implements VecBatchSerializer {
                 .toByteArray();
     }
 
-    // Copies a StringView vector's string content into a fresh VARCHAR vector so it can be serialized
-    // through the existing VARCHAR proto path (the VecBatchSerde proto schema has no StringView type
-    // id). Caller closes the returned vector.
-    private static VarcharVec stringViewToVarchar(StringViewVec sv) {
-        int rows = sv.getSize();
-        VarcharVec varcharVec = new VarcharVec(rows);
-        for (int i = 0; i < rows; i++) {
-            if (sv.isNull(i)) {
-                varcharVec.setNull(i);
-            } else {
-                varcharVec.set(i, sv.get(i));
-            }
-        }
-        return varcharVec;
-    }
-
     private VecBatchSerde.Vec buildProtoVec(Vec vec, int[] ids) {
-        // StringView (OMNI_STRING_VIEW, id 26) has no proto DataTypeId. Serialize its content as a
-        // VARCHAR proto vec (offset+data): the native broadcast/shuffle consumer reads the build
-        // column by its runtime vector type, so a VARCHAR payload carrying a StringView-declared
-        // substrait type round-trips correctly.
         if (vec instanceof StringViewVec) {
-            VarcharVec asVarchar = stringViewToVarchar((StringViewVec) vec);
-            VecBatchSerde.Vec protoVec = buildProtoVec(asVarchar, ids);
-            asVarchar.close();
-            return protoVec;
+            return buildStringViewProtoVec((StringViewVec) vec, ids);
         }
         VecBatchSerde.Vec.Builder protoVecBuilder = VecBatchSerde.Vec.newBuilder();
         VecBatchSerde.DataTypeExt.Builder protoDataTypeExtBuild = VecBatchSerde.DataTypeExt.newBuilder();
@@ -202,6 +179,46 @@ public class ProtoVecBatchSerializer implements VecBatchSerializer {
             compactVec.close();
         }
         return protoVec;
+    }
+
+    /**
+     * Serializes StringView through a portable offsets+bytes payload, while retaining the native
+     * StringView type in the protocol. Raw StringView descriptors cannot cross a process boundary:
+     * non-inline descriptors contain process-local pointers. Do not route this through VarcharVec --
+     * that creates a second physical representation and has made ownership bugs at broadcast
+     * boundaries needlessly difficult to reason about.
+     */
+    private VecBatchSerde.Vec buildStringViewProtoVec(StringViewVec source, int[] ids) {
+        StringViewVec vec = source;
+        if (ids != null) {
+            vec = (StringViewVec) source.copyPositions(ids, 0, ids.length);
+        }
+        try {
+            int size = vec.getSize();
+            // One JNI call builds offsets and payload natively; a per-row get() here allocated a
+            // byte[] per value and dominated broadcast build time for wide string dimensions.
+            byte[] batch = vec.getBatch();
+            int offsetsLength = (size + 1) * Integer.BYTES;
+
+            ByteBuffer nulls = JvmUtils.directBuffer(vec.getValueNullsBuf());
+            nulls.limit(vec.getRealNullBufCapacityInBytes());
+            VecBatchSerde.DataTypeExt type = VecBatchSerde.DataTypeExt.newBuilder()
+                    .setId(VecBatchSerde.DataTypeExt.DataTypeId.OMNI_STRING_VIEW)
+                    .build();
+            return VecBatchSerde.Vec.newBuilder()
+                    .setTypeExt(type)
+                    .setVecEncoding(VecBatchSerde.VecEncoding.newBuilder()
+                            .setEncodingId(VecEncoding.OMNI_VEC_ENCODING_FLAT.ordinal()).build())
+                    .setSize(size)
+                    .setOffsets(ByteString.copyFrom(batch, 0, offsetsLength))
+                    .setValues(ByteString.copyFrom(batch, offsetsLength, batch.length - offsetsLength))
+                    .setNulls(ByteString.copyFrom(nulls))
+                    .build();
+        } finally {
+            if (vec != source) {
+                vec.close();
+            }
+        }
     }
 
     private void setProtoDataTypeExt(VecBatchSerde.DataTypeExt.Builder protoDataTypeExtBuild, DataType dataType) {
@@ -362,6 +379,9 @@ public class ProtoVecBatchSerializer implements VecBatchSerializer {
         int vecSize = protoVec.getSize();
         switch (vecEncoding) {
             case OMNI_VEC_ENCODING_FLAT: {
+                if (dataTypeId == VecBatchSerde.DataTypeExt.DataTypeId.OMNI_STRING_VIEW) {
+                    return deserializeStringViewVec(vecSize, protoVec, nmmHandle);
+                }
                 Vec vector = createFlatVec(vecSize, dataTypeId, protoVec, nmmHandle);
                 try {
                     vector.setValuesBuf(protoVec.getValues().toByteArray());
@@ -473,6 +493,23 @@ public class ProtoVecBatchSerializer implements VecBatchSerializer {
         }
     }
 
+    private StringViewVec deserializeStringViewVec(int vecSize, VecBatchSerde.Vec protoVec, long nmmHandle) {
+        final byte[] offsets = protoVec.getOffsets().toByteArray();
+        final byte[] values = protoVec.getValues().toByteArray();
+        if (offsets.length != (vecSize + 1) * Integer.BYTES) {
+            throw new IllegalStateException("Invalid StringView offsets length: " + offsets.length);
+        }
+        StringViewVec vec = new StringViewVec(vecSize, nmmHandle);
+        try {
+            vec.setNullsBuf(protoVec.getNulls().toByteArray());
+            vec.setBatch(offsets, values);
+            return vec;
+        } catch (RuntimeException | Error failure) {
+            vec.close();
+            throw failure;
+        }
+    }
+
     private Vec createFlatVec(int vecSize, VecBatchSerde.DataTypeExt.DataTypeId dataTypeId,
             VecBatchSerde.Vec protoVec, long nmmHandle) {
         Vec vec;
@@ -509,6 +546,10 @@ public class ProtoVecBatchSerializer implements VecBatchSerializer {
                 varcharVec.setOffsetsBuf(protoVec.getOffsets().toByteArray());
                 vec = varcharVec;
                 break;
+            case OMNI_STRING_VIEW:
+                // Handled before this method so the portable offset+bytes payload
+                // can be materialized through StringViewVec.set().
+                throw new IllegalStateException("StringView must use its portable serde path");
             case OMNI_DECIMAL128:
                 vec = new Decimal128Vec(vecSize, nmmHandle);
                 break;

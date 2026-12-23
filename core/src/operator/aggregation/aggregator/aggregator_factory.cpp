@@ -83,6 +83,7 @@ std::unique_ptr<Aggregator> CollectSetAggregatorFactory::CreateAggregator(const 
         case type::OMNI_VARCHAR:
         case type::OMNI_CHAR:
         case type::OMNI_VARBINARY:
+        case type::OMNI_STRING_VIEW:
             return std::make_unique<CollectSetVarcharAggregator>(inputTypes, outputTypes, channels, inputRaw, outputPartial, isOverflowAsNull);
         case type::OMNI_ARRAY:
         case type::OMNI_ROW:
@@ -147,6 +148,7 @@ std::unique_ptr<Aggregator> CollectListAggregatorFactory::CreateAggregator(const
         case type::OMNI_VARCHAR:
         case type::OMNI_CHAR:
         case type::OMNI_VARBINARY:
+        case type::OMNI_STRING_VIEW:
             return std::make_unique<CollectListVarcharAggregator>(inputTypes, outputTypes, channels, inputRaw, outputPartial, isOverflowAsNull);
         case type::OMNI_ARRAY:
         case type::OMNI_MAP:
@@ -170,6 +172,15 @@ std::unique_ptr<Aggregator> MinAggregatorFactory::CreateAggregator(const DataTyp
         return MinComplexAggregator::Create(inputTypes, outputTypes, channels, inputRaw, outputPartial,
             isOverflowAsNull, inputTypeId);
     }
+    // Routed directly (not through typedFactory_/TypedAggregatorFactory): that shared template
+    // instantiates T<IN_ID, OUT_ID> for every DataTypeId in its switch, and several sibling
+    // aggregators (Sum, Average, CountColumn, ...) use AggNativeAndVectorType<IN_ID>::type at class
+    // scope with no OMNI_STRING_VIEW specialization -- adding a case there would break compilation
+    // for all of them, not just Min. StringView min/max is only ever IN_ID == OUT_ID == STRING_VIEW.
+    if (inputTypeId == OMNI_STRING_VIEW) {
+        return MinStringViewAggregator<OMNI_STRING_VIEW, OMNI_STRING_VIEW>::Create(inputTypes, outputTypes, channels,
+            inputRaw, outputPartial, isOverflowAsNull);
+    }
     return typedFactory_.CreateAggregator(inputTypes, outputTypes, channels, inputRaw, outputPartial, isOverflowAsNull);
 }
 
@@ -182,7 +193,28 @@ std::unique_ptr<Aggregator> MaxAggregatorFactory::CreateAggregator(const DataTyp
         return MaxComplexAggregator::Create(inputTypes, outputTypes, channels, inputRaw, outputPartial,
             isOverflowAsNull, inputTypeId);
     }
+    // See the matching comment in MinAggregatorFactory::CreateAggregator: routed directly to avoid
+    // instantiating T<OMNI_STRING_VIEW, OUT_ID> for sibling aggregators via typedFactory_.
+    if (inputTypeId == OMNI_STRING_VIEW) {
+        return MaxStringViewAggregator<OMNI_STRING_VIEW, OMNI_STRING_VIEW>::Create(inputTypes, outputTypes, channels,
+            inputRaw, outputPartial, isOverflowAsNull);
+    }
     return typedFactory_.CreateAggregator(inputTypes, outputTypes, channels, inputRaw, outputPartial, isOverflowAsNull);
+}
+
+std::unique_ptr<Aggregator> CountColumnAggregatorFactory::CreateAggregator(const DataTypes &inputTypes,
+    const DataTypes &outputTypes, std::vector<int32_t> &channels, bool inputRaw, bool outputPartial,
+    bool isOverflowAsNull)
+{
+    // Do not add OMNI_STRING_VIEW to TypedAggregatorFactory::FromKnownOutput: that generic switch
+    // is shared by arithmetic aggregators which deliberately have no StringView specialization.
+    // COUNT only reads nullness, so a dedicated route is both sufficient and type-safe.
+    if (inputRaw && inputTypes.GetType(0)->GetId() == type::OMNI_STRING_VIEW) {
+        return CountColumnAggregator<type::OMNI_STRING_VIEW, type::OMNI_LONG>::Create(
+            inputTypes, outputTypes, channels, inputRaw, outputPartial, isOverflowAsNull);
+    }
+    return TypedAggregatorFactory<CountColumnAggregator>::CreateAggregator(
+        inputTypes, outputTypes, channels, inputRaw, outputPartial, isOverflowAsNull);
 }
 
 std::unique_ptr<AggregatorFactory> CreateAggregatorFactory(FunctionType aggType)
@@ -1052,6 +1084,10 @@ std::unique_ptr<Aggregator> FirstAggregatorFactory::CreateAggregator(const DataT
             return CreateFirstAggregatorHelper<std::string_view>(aggregateType, inputTypes, outputTypes, channels,
                 inputRaw, outputPartial, isOverflowAsNull);
         }
+        case OMNI_STRING_VIEW: {
+            return CreateFirstAggregatorHelper<vec::StringView>(aggregateType, inputTypes, outputTypes, channels,
+                inputRaw, outputPartial, isOverflowAsNull);
+        }
         case OMNI_ARRAY:
         case OMNI_MAP:
         case OMNI_ROW: {
@@ -1156,6 +1192,10 @@ std::unique_ptr<Aggregator> LastAggregatorFactory::CreateAggregator(const DataTy
         case OMNI_CHAR:
         case OMNI_VARBINARY: {
             return CreateLastAggregatorHelper<std::string_view>(aggregateType, inputTypes, outputTypes, channels,
+                inputRaw, outputPartial, isOverflowAsNull);
+        }
+        case OMNI_STRING_VIEW: {
+            return CreateLastAggregatorHelper<vec::StringView>(aggregateType, inputTypes, outputTypes, channels,
                 inputRaw, outputPartial, isOverflowAsNull);
         }
         case OMNI_ARRAY:

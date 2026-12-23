@@ -17,9 +17,8 @@
  * limitations under the License.
  */
 
-// Step 2: ORC reader producing StringView (OMNI_STRING_VIEW) for DICTIONARY-encoded string
-// columns. Plan A' — materialize to a FLAT Vector<StringView> (not a DictionaryVector), but
-// zero-copy: rows share the per-stripe StringView dictionary template's string buffer.
+// ORC reader producing DictionaryVector<StringView> for DICTIONARY-encoded string columns.
+// The dictionary retains StringView descriptors plus their non-inline byte arena; rows retain ids.
 
 #include "reader/orc/OmniWriter.hh"
 #include "reader/orc/OmniRowReaderImpl.hh"
@@ -39,6 +38,7 @@ using namespace omniruntime::writer;
 using namespace omniruntime::reader;
 
 using OmniStringViewVector = Vector<StringView>;
+using OmniStringViewDictionaryVector = Vector<DictionaryContainer<StringView>>;
 
 class StringViewDictReadTest : public testing::Test {
 protected:
@@ -119,7 +119,7 @@ protected:
 };
 
 // Dictionary STRING with mixed short (inline) + long (>12B arena) entries, requested as StringView.
-// Must materialize to a FLAT Vector<StringView> and resolve repeated indices correctly.
+// Must preserve dictionary ids and resolve repeated indices correctly.
 TEST_F(StringViewDictReadTest, ReadStringDictAsStringView)
 {
     int32_t numRows = 100;
@@ -142,14 +142,13 @@ TEST_F(StringViewDictReadTest, ReadStringDictAsStringView)
     ASSERT_EQ(readBatch.size(), 1);
 
     ASSERT_EQ(readBatch[0]->GetTypeId(), omniruntime::type::OMNI_STRING_VIEW);
-    ASSERT_EQ(readBatch[0]->GetEncoding(), OMNI_FLAT)
-        << "Plan A' materializes dictionary columns to a flat StringView vector";
+    ASSERT_EQ(readBatch[0]->GetEncoding(), OMNI_DICTIONARY);
 
-    auto *svVec = dynamic_cast<OmniStringViewVector *>(readBatch[0]);
-    ASSERT_NE(svVec, nullptr) << "Failed to cast to Vector<StringView>";
+    auto *svVec = dynamic_cast<OmniStringViewDictionaryVector *>(readBatch[0]);
+    ASSERT_NE(svVec, nullptr) << "Failed to cast to DictionaryVector<StringView>";
 
     for (int i = 0; i < numRows; ++i) {
-        std::string_view actual = svVec->GetValueRef(i);
+        std::string actual = svVec->GetValue(i).str();
         ASSERT_EQ(actual, data[i]) << "Mismatch at row " << i;
     }
 }
@@ -175,9 +174,9 @@ TEST_F(StringViewDictReadTest, ReadStringDictAsStringViewWithNulls)
     ScanFile(numRows, &svTypeId);
     ASSERT_EQ(readBatch.size(), 1);
     ASSERT_EQ(readBatch[0]->GetTypeId(), omniruntime::type::OMNI_STRING_VIEW);
-    ASSERT_EQ(readBatch[0]->GetEncoding(), OMNI_FLAT);
+    ASSERT_EQ(readBatch[0]->GetEncoding(), OMNI_DICTIONARY);
 
-    auto *svVec = dynamic_cast<OmniStringViewVector *>(readBatch[0]);
+    auto *svVec = dynamic_cast<OmniStringViewDictionaryVector *>(readBatch[0]);
     ASSERT_NE(svVec, nullptr);
 
     for (int i = 0; i < numRows; ++i) {
@@ -185,14 +184,14 @@ TEST_F(StringViewDictReadTest, ReadStringDictAsStringViewWithNulls)
             ASSERT_TRUE(svVec->IsNull(i)) << "Row " << i << " should be NULL";
         } else {
             ASSERT_FALSE(svVec->IsNull(i)) << "Row " << i << " should NOT be NULL";
-            std::string_view actual = svVec->GetValueRef(i);
+            std::string actual = svVec->GetValue(i).str();
             ASSERT_EQ(actual, data[i]) << "Mismatch at row " << i;
         }
     }
 }
 
 // Dictionary CHAR column as StringView, including a >12B entry (was blocked by the
-// OmniCharColumnWriter pad-length underflow, now fixed): materialize to flat SV with CHAR trim.
+// OmniCharColumnWriter pad-length underflow, now fixed): preserve dictionary SV with CHAR trim.
 TEST_F(StringViewDictReadTest, ReadCharDictAsStringView)
 {
     int32_t numRows = 60;
@@ -208,13 +207,13 @@ TEST_F(StringViewDictReadTest, ReadCharDictAsStringView)
     ScanFile(numRows, &svTypeId);
     ASSERT_EQ(readBatch.size(), 1);
     ASSERT_EQ(readBatch[0]->GetTypeId(), omniruntime::type::OMNI_STRING_VIEW);
-    ASSERT_EQ(readBatch[0]->GetEncoding(), OMNI_FLAT);
+    ASSERT_EQ(readBatch[0]->GetEncoding(), OMNI_DICTIONARY);
 
-    auto *svVec = dynamic_cast<OmniStringViewVector *>(readBatch[0]);
+    auto *svVec = dynamic_cast<OmniStringViewDictionaryVector *>(readBatch[0]);
     ASSERT_NE(svVec, nullptr);
 
     for (int i = 0; i < numRows; ++i) {
-        std::string_view actual = svVec->GetValueRef(i);
+        std::string actual = svVec->GetValue(i).str();
         ASSERT_EQ(actual, data[i]) << "CHAR trailing-space trim mismatch at row " << i;
     }
 }
@@ -235,10 +234,11 @@ TEST_F(StringViewDictReadTest, ReadCharDictAsStringViewShortOnly)
     ScanFile(numRows, &svTypeId);
     ASSERT_EQ(readBatch.size(), 1);
     ASSERT_EQ(readBatch[0]->GetTypeId(), omniruntime::type::OMNI_STRING_VIEW);
-    auto *svVec = dynamic_cast<OmniStringViewVector *>(readBatch[0]);
+    ASSERT_EQ(readBatch[0]->GetEncoding(), OMNI_DICTIONARY);
+    auto *svVec = dynamic_cast<OmniStringViewDictionaryVector *>(readBatch[0]);
     ASSERT_NE(svVec, nullptr);
     for (int i = 0; i < numRows; ++i) {
-        std::string_view actual = svVec->GetValueRef(i);
+        std::string actual = svVec->GetValue(i).str();
         ASSERT_EQ(actual, data[i]) << "row " << i;
     }
 }
@@ -285,11 +285,8 @@ TEST_F(StringViewDictReadTest, ReadStringDictDefaultStillDictVector)
     ASSERT_EQ(readBatch[0]->GetTypeId(), omniruntime::type::OMNI_VARCHAR);
 }
 
-// Plan A' lifetime safety (the critical zero-copy invariant): a StringView batch must stay valid
-// after the reader — and its per-stripe omniDictSV_ dictionary template — is destroyed. The output
-// vector shares omniDictSV_'s string buffer via shared_ptr, so arena-backed (>12B) values must not
-// dangle once that template/reader is gone. (Destroying the whole reader is strictly stronger than
-// the per-stripe reader.reset() that happens on stripe boundaries, so this covers cross-stripe too.)
+// Dictionary<StringView> lifetime safety: a batch must retain the descriptor buffer and its
+// non-inline byte arena after the reader and its per-stripe template are destroyed.
 TEST_F(StringViewDictReadTest, StringViewBatchOutlivesReader)
 {
     int32_t numRows = 100;
@@ -321,17 +318,18 @@ TEST_F(StringViewDictReadTest, StringViewBatchOutlivesReader)
     }
 
     ASSERT_EQ(batch.size(), 1);
-    auto *svVec = dynamic_cast<OmniStringViewVector *>(batch[0]);
+    ASSERT_EQ(batch[0]->GetEncoding(), OMNI_DICTIONARY);
+    auto *svVec = dynamic_cast<OmniStringViewDictionaryVector *>(batch[0]);
     ASSERT_NE(svVec, nullptr);
     for (int i = 0; i < numRows; ++i) {
-        std::string_view actual = svVec->GetValueRef(i);
+        std::string actual = svVec->GetValue(i).str();
         ASSERT_EQ(actual, data[i]) << "value dangled after reader destroyed, row " << i;
     }
     for (auto v : batch) delete v;
 }
 
 // Multi-column mixed schema, per-column omniTypeId dispatch: INT stays INT, one STRING column is
-// requested as StringView (flat SV), another STRING column as VARCHAR (dictionary vector) — all in
+// requested as StringView dictionary, another STRING column as VARCHAR dictionary — all in
 // the SAME batch. Proves StringView is per-column (not all-or-nothing) and non-string columns are
 // untouched. c1 includes a >12B (arena) value.
 TEST_F(StringViewDictReadTest, ReadMultiColMixedStringViewAndVarchar)
@@ -398,13 +396,13 @@ TEST_F(StringViewDictReadTest, ReadMultiColMixedStringViewAndVarchar)
         ASSERT_EQ(iv->GetValue(i), intData[i]) << "INT row " << i;
     }
 
-    // c1: requested StringView -> flat Vector<StringView>.
+    // c1: requested StringView -> DictionaryVector<StringView>.
     ASSERT_EQ(readBatch[1]->GetTypeId(), omniruntime::type::OMNI_STRING_VIEW);
-    ASSERT_EQ(readBatch[1]->GetEncoding(), OMNI_FLAT);
-    auto *sv = dynamic_cast<OmniStringViewVector *>(readBatch[1]);
+    ASSERT_EQ(readBatch[1]->GetEncoding(), OMNI_DICTIONARY);
+    auto *sv = dynamic_cast<OmniStringViewDictionaryVector *>(readBatch[1]);
     ASSERT_NE(sv, nullptr);
     for (int i = 0; i < numRows; ++i) {
-        std::string_view a = sv->GetValueRef(i);
+        std::string a = sv->GetValue(i).str();
         ASSERT_EQ(a, s1[i]) << "SV row " << i;
     }
 
@@ -494,6 +492,7 @@ TEST_F(StringViewDictReadTest, ReadMultiStripeBatchedStringView)
         }
         ASSERT_EQ(batch->size(), 1u);
         ASSERT_EQ((*batch)[0]->GetTypeId(), omniruntime::type::OMNI_STRING_VIEW);
+        ASSERT_EQ((*batch)[0]->GetEncoding(), OMNI_DICTIONARY);
         held.emplace_back((*batch)[0], got);
         total += got;
     }
@@ -503,10 +502,10 @@ TEST_F(StringViewDictReadTest, ReadMultiStripeBatchedStringView)
     // are checked post per-stripe reader.reset() (their StringView payloads must not dangle).
     int32_t row = 0;
     for (auto &entry : held) {
-        auto *sv = dynamic_cast<OmniStringViewVector *>(entry.first);
+        auto *sv = dynamic_cast<OmniStringViewDictionaryVector *>(entry.first);
         ASSERT_NE(sv, nullptr);
         for (uint64_t j = 0; j < entry.second; ++j) {
-            std::string_view actual = sv->GetValueRef(static_cast<int32_t>(j));
+            std::string actual = sv->GetValue(static_cast<int32_t>(j)).str();
             ASSERT_EQ(actual, data[row]) << "row " << row;
             ++row;
         }
@@ -517,8 +516,8 @@ TEST_F(StringViewDictReadTest, ReadMultiStripeBatchedStringView)
     }
 }
 
-// Non-ASCII / UTF-8 multibyte on the dictionary path: byte-exact round-trip through the flat
-// StringView materialization, mixing inline (<=12B) and arena (>12B) multibyte entries.
+// Non-ASCII / UTF-8 multibyte on the dictionary path: byte-exact round-trip through
+// Dictionary<StringView>, mixing inline (<=12B) and arena (>12B) multibyte entries.
 TEST_F(StringViewDictReadTest, ReadUtf8MultibyteDictStringView)
 {
     int32_t numRows = 60;
@@ -539,12 +538,12 @@ TEST_F(StringViewDictReadTest, ReadUtf8MultibyteDictStringView)
     ScanFile(numRows, &svTypeId);
     ASSERT_EQ(readBatch.size(), 1);
     ASSERT_EQ(readBatch[0]->GetTypeId(), omniruntime::type::OMNI_STRING_VIEW);
-    ASSERT_EQ(readBatch[0]->GetEncoding(), OMNI_FLAT);
+    ASSERT_EQ(readBatch[0]->GetEncoding(), OMNI_DICTIONARY);
 
-    auto *svVec = dynamic_cast<OmniStringViewVector *>(readBatch[0]);
+    auto *svVec = dynamic_cast<OmniStringViewDictionaryVector *>(readBatch[0]);
     ASSERT_NE(svVec, nullptr);
     for (int i = 0; i < numRows; ++i) {
-        std::string_view actual = svVec->GetValueRef(i);
+        std::string actual = svVec->GetValue(i).str();
         ASSERT_EQ(actual, data[i]) << "UTF-8 dict byte-exact mismatch at row " << i;
     }
 }

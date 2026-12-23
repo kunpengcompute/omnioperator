@@ -121,7 +121,7 @@ const std::vector<NewUniqueVectorFunction> newUniqueVectorFunctions {
     nullptr,                          // OMNI_ROW
     nullptr,                          // OMNI_UNKNOWN
     nullptr,                          // OMNI_FUNCTION
-    nullptr,                          // OMNI_OPAQUE
+    NewUniqueVector<OMNI_STRING_VIEW>, // [index 26] OMNI_STRING_VIEW (label-by-position; table indexed by raw DataTypeId)
     nullptr                           // OMNI_INVALID
 };
 

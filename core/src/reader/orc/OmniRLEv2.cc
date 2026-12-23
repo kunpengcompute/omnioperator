@@ -120,14 +120,10 @@ namespace omniruntime::reader {
                 return MakeVec<omniruntime::vec::LargeStringContainer<std::string_view>>(
                     numValues, pool, dataTypeId);
             case omniruntime::type::OMNI_STRING_VIEW:
-#ifdef STRINGVIEW_ENABLE
                 // StringView's upstream specialization does not yet expose a
                 // pool-bound constructor. Preserve the new reader path here;
                 // its allocator migration is handled with the specialization.
                 return std::make_unique<omniruntime::vec::Vector<omniruntime::vec::StringView>>(numValues);
-#else
-                throw std::runtime_error("StringView ORC reader was requested but this native build was configured with STRINGVIEW_ENABLE=OFF");
-#endif
             default:
                 throw std::runtime_error(
                     "MakeVarcharVector Not support vector for this type: " +

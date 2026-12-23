@@ -3,6 +3,8 @@
  */
 #include "broadcast_hash_table_cache.h"
 
+#include <algorithm>
+#include <cstdio>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -79,6 +81,19 @@ void BroadcastHashTableCache::BuildTicket::fail()
     }
 }
 
+std::shared_ptr<BroadcastEntryMemory> BroadcastHashTableCache::BuildTicket::memory() const
+{
+    return entry_->memory;
+}
+
+void BroadcastHashTableCache::BuildTicket::abandonDenied()
+{
+    if (active_) {
+        active_ = false;
+        cache_->abandonDenied(entry_);
+    }
+}
+
 BroadcastHashTableCache& BroadcastHashTableCache::getInstance()
 {
     static BroadcastHashTableCache cache;
@@ -101,7 +116,7 @@ void BroadcastHashTableCache::configureMemoryFactory(MemoryFactory factory)
     draining_ = false;
 }
 
-BroadcastHashTableCache::Acquisition BroadcastHashTableCache::acquire(const std::string& id)
+BroadcastHashTableCache::Acquisition BroadcastHashTableCache::acquire(const std::string& id, bool mayWait)
 {
     if (id.empty()) {
         return {};
@@ -114,6 +129,12 @@ BroadcastHashTableCache::Acquisition BroadcastHashTableCache::acquire(const std:
         const std::string exchangeKey = id.substr(0, signature);
         if (draining_ || !memoryFactory_ || retiredExchangeKeys_.count(exchangeKey) != 0) {
             result.retired = true;
+            resolved = true;
+            continue;
+        }
+        if (deniedIds_.count(id) != 0) {
+            // Spark refused storage for this table: every task builds its own copy.
+            result.denied = true;
             resolved = true;
             continue;
         }
@@ -136,6 +157,14 @@ BroadcastHashTableCache::Acquisition BroadcastHashTableCache::acquire(const std:
         }
         if (entry->state == EntryState::FAILED || entry->state == EntryState::RETIRED) {
             entries_.erase(it);
+            continue;
+        }
+        if (!mayWait) {
+            // The caller holds a build ticket it only redeems after planning.
+            // Waiting here could wait on itself (one plan joins the same
+            // broadcast twice) or on a task that waits on the caller.
+            result.contended = true;
+            resolved = true;
             continue;
         }
         cv_.wait(lock, [&] { return draining_ || entry->state != EntryState::BUILDING; });
@@ -170,11 +199,30 @@ void BroadcastHashTableCache::fail(const std::shared_ptr<Entry>& entry)
     cv_.notify_all();
 }
 
+void BroadcastHashTableCache::abandonDenied(const std::shared_ptr<Entry>& entry)
+{
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (entry->state == EntryState::BUILDING) {
+            entry->state = EntryState::FAILED;
+            auto it = entries_.find(entry->id);
+            if (it != entries_.end() && it->second == entry) {
+                entries_.erase(it);
+            }
+            // Keep waiters from taking turns at a build Spark will refuse again.
+            // Invalidation of the broadcast clears the mark.
+            deniedIds_.insert(entry->id);
+        }
+    }
+    cv_.notify_all();
+}
+
 void BroadcastHashTableCache::invalidate(const std::string& id)
 {
     std::shared_ptr<Entry> retired;
     {
         std::lock_guard<std::mutex> lock(mutex_);
+        deniedIds_.erase(id);
         auto it = entries_.find(id);
         if (it != entries_.end()) {
             retired = std::move(it->second);
@@ -204,6 +252,13 @@ void BroadcastHashTableCache::invalidatePrefix(const std::string& key)
         // admitted task may reach native planning after the driver ACKs SQL
         // cleanup, and must not create an unowned entry at that point.
         retiredExchangeKeys_.insert(exchangeKey);
+        for (auto it = deniedIds_.begin(); it != deniedIds_.end();) {
+            if (*it == exchangeKey || it->compare(0, prefix.size(), prefix) == 0) {
+                it = deniedIds_.erase(it);
+            } else {
+                ++it;
+            }
+        }
         for (auto it = entries_.begin(); it != entries_.end();) {
             if (it->first == exchangeKey || it->first.compare(0, prefix.size(), prefix) == 0) {
                 retired.push_back(std::move(it->second));
@@ -225,6 +280,7 @@ void BroadcastHashTableCache::retireAll()
         std::lock_guard<std::mutex> lock(mutex_);
         draining_ = true;
         memoryFactory_ = nullptr;
+        deniedIds_.clear();
         retired.swap(entries_);
         for (auto& item : retired) {
             item.second->state = EntryState::RETIRED;
@@ -232,6 +288,46 @@ void BroadcastHashTableCache::retireAll()
         retirements_ += retired.size();
     }
     cv_.notify_all();
+}
+
+int64_t BroadcastHashTableCache::evictIdle(int64_t targetBytes)
+{
+    if (targetBytes <= 0) {
+        return 0;
+    }
+    std::vector<std::shared_ptr<Entry>> evicted;
+    int64_t released = 0;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        for (auto it = entries_.begin(); it != entries_.end() && released < targetBytes;) {
+            auto& entry = it->second;
+            // Only the entry itself references an idle payload; every lease
+            // holds another reference.
+            if (entry->state != EntryState::READY || entry->payload == nullptr ||
+                entry->payload.use_count() != 1) {
+                ++it;
+                continue;
+            }
+            const auto& memory = entry->payload->memory;
+            if (memory != nullptr && memory->pool() != nullptr) {
+                released += std::max(memory->pool()->reservedBytes(), memory->pool()->currentBytes());
+            }
+            entry->state = EntryState::RETIRED;
+            evicted.push_back(std::move(entry));
+            it = entries_.erase(it);
+            ++retirements_;
+        }
+    }
+    if (!evicted.empty()) {
+        std::fprintf(stderr,
+            "[OmniRuntime][BroadcastCache] evicted %zu idle table(s), %ld bytes, for a task short of "
+            "execution memory (requested %ld)\n",
+            evicted.size(), static_cast<long>(released), static_cast<long>(targetBytes));
+    }
+    // The payloads, and with them the Spark storage reservations, are released
+    // here, outside the cache lock.
+    evicted.clear();
+    return released;
 }
 
 size_t BroadcastHashTableCache::size() const
@@ -264,6 +360,11 @@ void RetireAllBroadcastCacheEntries()
 BroadcastCacheStats GetBroadcastCacheStats()
 {
     return BroadcastHashTableCache::getInstance().stats();
+}
+
+int64_t EvictIdleBroadcastCacheEntries(int64_t targetBytes)
+{
+    return BroadcastHashTableCache::getInstance().evictIdle(targetBytes);
 }
 
 } // namespace op

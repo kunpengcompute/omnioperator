@@ -25,6 +25,111 @@ namespace omniruntime::op {
 using VarcharVector = Vector<LargeStringContainer<std::string_view>>;
 using DictionaryVarcharVector = Vector<DictionaryContainer<std::string_view>>;
 
+// OMNI_STRING_VIEW is the logical physical type.  During the migration to the
+// descriptor-backed vector, a few producer boundaries can still hand PagesIndex
+// a legacy large-string container tagged as type-26.  Keep this conversion at the
+// operator boundary so comparisons remain StringView comparisons, rather than
+// relying on an invalid reinterpret_cast of the container layout.
+static ALWAYS_INLINE StringView GetStringViewForPagesIndex(BaseVector *vector, int32_t index)
+{
+    if (vector->GetEncoding() == OMNI_ENCODING_CONST) {
+        if (auto *stringViewVector = dynamic_cast<ConstVector<StringView> *>(vector); stringViewVector != nullptr) {
+            return stringViewVector->GetConstValue();
+        }
+        if (auto *varcharVector = dynamic_cast<ConstVector<std::string_view> *>(vector); varcharVector != nullptr) {
+            auto value = varcharVector->GetConstValue();
+            return StringView(value.data(), value.length());
+        }
+    } else if (vector->GetEncoding() == OMNI_DICTIONARY) {
+        if (auto *stringViewVector = dynamic_cast<Vector<DictionaryContainer<StringView>> *>(vector);
+            stringViewVector != nullptr) {
+            return stringViewVector->GetValue(index);
+        }
+        if (auto *varcharVector = dynamic_cast<DictionaryVarcharVector *>(vector); varcharVector != nullptr) {
+            auto value = varcharVector->GetValue(index);
+            return StringView(value.data(), value.length());
+        }
+    } else {
+        if (auto *stringViewVector = dynamic_cast<Vector<StringView> *>(vector); stringViewVector != nullptr) {
+            return stringViewVector->GetValue(index);
+        }
+        if (auto *varcharVector = dynamic_cast<VarcharVector *>(vector); varcharVector != nullptr) {
+            auto value = varcharVector->GetValue(index);
+            return StringView(value.data(), value.length());
+        }
+    }
+    throw OmniException("OPERATOR_RUNTIME_ERROR",
+        "OMNI_STRING_VIEW PagesIndex received an unsupported vector container.");
+}
+
+static ALWAYS_INLINE void SetStringViewForPagesIndex(BaseVector *vector, int32_t index, StringView value)
+{
+    if (auto *stringViewVector = dynamic_cast<Vector<StringView> *>(vector); stringViewVector != nullptr) {
+        stringViewVector->SetValue(index, value);
+        return;
+    }
+    if (auto *varcharVector = dynamic_cast<VarcharVector *>(vector); varcharVector != nullptr) {
+        varcharVector->SetValue(index, std::string_view(value.data(), value.size()));
+        return;
+    }
+    throw OmniException("OPERATOR_RUNTIME_ERROR",
+        "OMNI_STRING_VIEW PagesIndex output has an unsupported vector container.");
+}
+
+static ALWAYS_INLINE void SetStringViewNullForPagesIndex(BaseVector *vector, int32_t index)
+{
+    if (auto *varcharVector = dynamic_cast<VarcharVector *>(vector); varcharVector != nullptr) {
+        varcharVector->SetNull(index);
+    } else {
+        vector->SetNull(index);
+    }
+}
+
+// True if an OMNI_STRING_VIEW page is backed by a real StringView container for its encoding, i.e. not one of the
+// legacy large-string containers GetStringViewForPagesIndex converts. Prepare() asks this once per page, so that the
+// per-row loops can read the page with static_cast.
+static bool IsNativeStringViewPage(BaseVector *vector)
+{
+    switch (vector->GetEncoding()) {
+        case OMNI_ENCODING_CONST:
+            return dynamic_cast<ConstVector<StringView> *>(vector) != nullptr;
+        case OMNI_DICTIONARY:
+            return dynamic_cast<Vector<DictionaryContainer<StringView>> *>(vector) != nullptr;
+        default:
+            return dynamic_cast<Vector<StringView> *>(vector) != nullptr;
+    }
+}
+
+// The output vector as a flat Vector<StringView>, or nullptr. Vector<DictionaryContainer<StringView>> inherits
+// Vector<StringView> without allocating its values, so the encoding has to be checked too.
+static Vector<StringView> *AsFlatStringViewOutput(BaseVector *vector)
+{
+    const auto encoding = vector->GetEncoding();
+    if (encoding == OMNI_ENCODING_CONST || encoding == OMNI_DICTIONARY) {
+        return nullptr;
+    }
+    return dynamic_cast<Vector<StringView> *>(vector);
+}
+
+// Reads one value of a StringView page. nativePages: every page of the column passed IsNativeStringViewPage.
+template <bool nativePages, bool hasDictionary>
+static ALWAYS_INLINE StringView ReadStringViewPage(BaseVector *vector, int32_t index)
+{
+    if constexpr (nativePages) {
+        if (UNLIKELY(vector->GetEncoding() == OMNI_ENCODING_CONST)) {
+            return static_cast<ConstVector<StringView> *>(vector)->GetConstValue();
+        }
+        if constexpr (hasDictionary) {
+            if (vector->GetEncoding() == OMNI_DICTIONARY) {
+                return static_cast<Vector<DictionaryContainer<StringView>> *>(vector)->GetValue(index);
+            }
+        }
+        return static_cast<Vector<StringView> *>(vector)->GetValue(index);
+    } else {
+        return GetStringViewForPagesIndex(vector, index);
+    }
+}
+
 static constexpr int32_t QUICK_SORT_SMALL_LEN = 16;
 static constexpr int32_t QUICK_SORT_BIG_LEN = 64;
 static constexpr int32_t QUICK_SORT_STEP_SIZE = 8;
@@ -35,6 +140,9 @@ template <type::DataTypeId dataTypeId>
 void ConstructVector(uint64_t *vaStart, int32_t length, BaseVector **inputVecBatch, bool hasNull, bool hasDictionary,
     BaseVector *outputVector, int32_t outputIndex);
 
+static void ConstructNativeStringViewVector(const uint64_t *vaStart, int32_t length, BaseVector **inputVecBatch,
+    bool hasNull, bool hasDictionary, Vector<StringView> *outputVector, int32_t outputIndex);
+
 template <type::DataTypeId dataTypeId>
 void ConstructVectorRadixSort(const uint8_t *vaStart, int32_t length, BaseVector **inputVectors, bool hasNull,
     bool hasDictionary, uint32_t radixRowWidth, BaseVector *outputVector);
@@ -43,7 +151,8 @@ void ConstructVectorRadixSort(const uint8_t *vaStart, int32_t length, BaseVector
 PagesIndex::PagesIndex(const DataTypes &types, bool pdqSortEnabled, bool inplacePdqSortEnabled,
     bool timSortEnabled, omniruntime::mem::OmniTaskMemoryPool *ownerPool)
     : ownerPool_(ownerPool), typesCount(types.GetSize()), hasDictionaries(typesCount, false),
-      hasNulls(typesCount, false), dataTypes(types), pdqSortEnabled(pdqSortEnabled),
+      hasNulls(typesCount, false), nativeStringViewColumns(typesCount, false), dataTypes(types),
+      pdqSortEnabled(pdqSortEnabled),
       inplacePdqSortEnabled(inplacePdqSortEnabled), timSortEnabled(timSortEnabled)
 {}
 
@@ -54,6 +163,15 @@ void ALWAYS_INLINE Swap(int64_t *values, uint64_t *addresses, int32_t a, int32_t
     values[a] = values[b];
     addresses[a] = addresses[b];
     values[b] = tmpValue;
+    addresses[b] = tmpAddr;
+}
+void ALWAYS_INLINE SwapStringView(StringView *values128, uint64_t *addresses, int32_t a, int32_t b)
+{
+    auto tmpValue = values128[a];
+    auto tmpAddr = addresses[a];
+    values128[a] = values128[b];
+    addresses[a] = addresses[b];
+    values128[b] = tmpValue;
     addresses[b] = tmpAddr;
 }
 
@@ -75,6 +193,24 @@ __attribute__((noinline)) void VectorSwap(int64_t *values, uint64_t *addresses, 
     }
 }
 
+__attribute__((noinline)) void StringViewVectorSwap(StringView *values128, uint64_t *addresses, int32_t from, int32_t l, int32_t s)
+{
+    int32_t i = 0;
+    for (; i < s - SWAP_STEP_SIZE; i += SWAP_STEP_SIZE, from += SWAP_STEP_SIZE, l += SWAP_STEP_SIZE) {
+        SwapStringView(values128, addresses, from, l);
+        SwapStringView(values128, addresses, from + 1, l + 1);
+        SwapStringView(values128, addresses, from + 2, l + 2);
+        SwapStringView(values128, addresses, from + 3, l + 3);
+        SwapStringView(values128, addresses, from + 4, l + 4);
+        SwapStringView(values128, addresses, from + 5, l + 5);
+        SwapStringView(values128, addresses, from + 6, l + 6);
+        SwapStringView(values128, addresses, from + 7, l + 7);
+    }
+    for (; i < s; i++, from++, l++) {
+        SwapStringView(values128, addresses, from, l);
+    }
+}
+
 void PagesIndex::AddVecBatch(omniruntime::vec::VectorBatch *vecBatch)
 {
     inputVecBatches.emplace_back(vecBatch);
@@ -90,6 +226,9 @@ void PagesIndex::Prepare()
     this->valueAddresses = new uint64_t[this->rowCount];
     std::fill(hasDictionaries.begin(), hasDictionaries.end(), false);
     std::fill(hasNulls.begin(), hasNulls.end(), false);
+    for (uint32_t colIdx = 0; colIdx < columnCount; ++colIdx) {
+        nativeStringViewColumns[colIdx] = dataTypes.GetIds()[colIdx] == OMNI_STRING_VIEW;
+    }
     this->columns = new BaseVector **[columnCount];
     for (uint32_t colIdx = 0; colIdx < columnCount; ++colIdx) {
         this->columns[colIdx] = new BaseVector *[vecBatchCount];
@@ -113,6 +252,9 @@ void PagesIndex::Prepare()
             }
             if (vector->GetEncoding() == OMNI_DICTIONARY) {
                 hasDictionaries[colIdx] = true;
+            }
+            if (nativeStringViewColumns[colIdx] && !IsNativeStringViewPage(vector)) {
+                nativeStringViewColumns[colIdx] = false;
             }
             this->columns[colIdx][vecBatchIdx] = vector;
         }
@@ -141,6 +283,7 @@ void PagesIndex::PrepareRadixSort(const bool ascending, const bool nullsFirst, c
     const uint32_t columnCount = this->typesCount;
     std::fill(hasDictionaries.begin(), hasDictionaries.end(), false);
     std::fill(hasNulls.begin(), hasNulls.end(), false);
+    std::fill(nativeStringViewColumns.begin(), nativeStringViewColumns.end(), false);
     this->columns = new BaseVector **[columnCount];
     for (uint32_t colIdx = 0; colIdx < columnCount; ++colIdx) {
         this->columns[colIdx] = new BaseVector *[vecBatchCount];
@@ -501,6 +644,215 @@ void QuickSortVarChar(int64_t *values, std::vector<uint32_t> &varcharLength, uin
 {
     std::array<int32_t, NMAX_SIZE + NMAX_SIZE> compareResult = {};
     QuickSortVarcharInternal<sortAscending>(values, varcharLength, addresses, from, to, compareResult.data());
+}
+
+template <int32_t sortAscending>
+static void ALWAYS_INLINE QuickSortStringViewSmall(StringView *values128, uint64_t *addresses, int32_t from, int32_t to)
+{
+    for (int32_t i = from + 1; i < to; ++i) {
+        StringView iValue = values128[i];
+        auto iAddr = addresses[i];
+        int32_t j = i - 1;
+        while (j >= from) {
+            StringView jValue = values128[j];
+			if constexpr (sortAscending == 0) {
+                // condition is jValue >= iValue
+                if (jValue >= iValue) {
+                    break;
+                }
+            } else {
+                // condition is jValue <= iValue
+                if (jValue <= iValue) {
+                    break;
+                }
+            }
+            values128[j + 1] = values128[j];
+            addresses[j + 1] = addresses[j];
+            --j;
+        }
+        values128[j + 1] = iValue;
+        addresses[j + 1] = iAddr;
+    }
+}
+
+template <int32_t sortAscending>
+static StringView ALWAYS_INLINE GetMedianStringView(StringView va, StringView vb, StringView vc)
+{
+    if constexpr (sortAscending == 1) {
+        return ((va < vb) ? (vb < vc ? vb : va < vc ? vc : va) : (vb > vc ? vb : va > vc ? vc : va));
+    }
+    else {
+        return ((va > vb) ? (vb > vc ? vb : va > vc ? vc : va) : (vb < vc ? vb : va < vc ? vc : va));
+    }
+}
+
+template <int32_t sortAscending>
+static StringView ALWAYS_INLINE GetMedianStringView(StringView *values128, int32_t a, int32_t b, int32_t c)
+{
+    StringView va = values128[a];
+    StringView vb = values128[b];
+    StringView vc = values128[c];
+
+    return GetMedianStringView<sortAscending>(va, vb, vc);
+}
+
+template <int32_t sortAscending>
+static StringView ALWAYS_INLINE GetMedianStringViewValue(StringView *values128, int32_t from, int32_t to, int32_t len)
+{
+    int32_t l = from;
+    int32_t n = to - 1;
+    int32_t m = from + len / QUICK_SORT_MIDDLE;
+
+    if (len > QUICK_SORT_BIG_LEN) {
+        int32_t s = len / QUICK_SORT_STEP_SIZE;
+        StringView vl = GetMedianStringView<sortAscending>(values128, l, l + s, l + QUICK_SORT_MIDDLE * s);
+        StringView vm = GetMedianStringView<sortAscending>(values128, m - s, m, m + s);
+        StringView vn = GetMedianStringView<sortAscending>(values128, n - QUICK_SORT_MIDDLE * s, n - s, n);
+        return GetMedianStringView<sortAscending>(vl, vm, vn);
+    }
+    return GetMedianStringView<sortAscending>(values128, l, m, n);
+}
+
+template<int32_t sortAscending>
+static int32_t ALWAYS_INLINE StringViewCompare(StringView left, StringView right){
+    if constexpr (sortAscending == 1) {
+        return left.compare(right);
+    } else {
+        return right.compare(left);
+    }
+}
+
+template <int32_t sortAscending>
+int32_t ALWAYS_INLINE GetNextCompareStringViewLeft(int32_t *compareTmp, int32_t &k, int32_t &limit, int32_t b, int32_t c,
+    StringView *values128, StringView &pivotValue)
+{
+    if (k < limit) {
+        return compareTmp[k++];
+    }
+    k = 1;
+
+    limit = std::min(c - b + 1, NMAX_SIZE);
+
+    int32_t i = b;
+    int32_t j = 0;
+    for (; j < limit - NSTEP; i += NSTEP, j += NSTEP) {
+        compareTmp[j] = StringViewCompare<sortAscending>(values128[i], pivotValue);
+        compareTmp[j + 1] = StringViewCompare<sortAscending>(values128[i + 1], pivotValue);
+        compareTmp[j + 2] = StringViewCompare<sortAscending>(values128[i + 2], pivotValue);
+        compareTmp[j + 3] = StringViewCompare<sortAscending>(values128[i + 3], pivotValue);
+        compareTmp[j + 4] = StringViewCompare<sortAscending>(values128[i + 4], pivotValue);
+        compareTmp[j + 5] = StringViewCompare<sortAscending>(values128[i + 5], pivotValue);
+        compareTmp[j + 6] = StringViewCompare<sortAscending>(values128[i + 6], pivotValue);
+        compareTmp[j + 7] = StringViewCompare<sortAscending>(values128[i + 7], pivotValue);
+        compareTmp[j + 8] = StringViewCompare<sortAscending>(values128[i + 8], pivotValue);
+        compareTmp[j + 9] = StringViewCompare<sortAscending>(values128[i + 9], pivotValue);
+        compareTmp[j + 10] = StringViewCompare<sortAscending>(values128[i + 10], pivotValue);
+        compareTmp[j + 11] = StringViewCompare<sortAscending>(values128[i + 11], pivotValue);
+    }
+    for (; j < limit; ++i, ++j) {
+        compareTmp[j] = StringViewCompare<sortAscending>(values128[i], pivotValue);
+    }
+    return compareTmp[0];
+}
+
+template <int32_t sortAscending>
+inline int32_t GetNextCompareStringViewRight(int32_t *compareTmp, int32_t &k, int32_t &limit, int32_t b, int32_t c,
+    StringView *values128, StringView &pivotValue)
+{
+    if (k < limit) {
+        return compareTmp[k++];
+    }
+    k = 1;
+    limit = std::min(c - b + 1, NMAX_SIZE);
+
+    int32_t i = c;
+    int32_t j = 0;
+    for (; j < limit - NSTEP; i -= NSTEP, j += NSTEP) {
+        compareTmp[j] = StringViewCompare<sortAscending>(values128[i], pivotValue);
+        compareTmp[j + 1] = StringViewCompare<sortAscending>(values128[i - 1], pivotValue);
+        compareTmp[j + 2] = StringViewCompare<sortAscending>(values128[i - 2], pivotValue);
+        compareTmp[j + 3] = StringViewCompare<sortAscending>(values128[i - 3], pivotValue);
+        compareTmp[j + 4] = StringViewCompare<sortAscending>(values128[i - 4], pivotValue);
+        compareTmp[j + 5] = StringViewCompare<sortAscending>(values128[i - 5], pivotValue);
+        compareTmp[j + 6] = StringViewCompare<sortAscending>(values128[i - 6], pivotValue);
+        compareTmp[j + 7] = StringViewCompare<sortAscending>(values128[i - 7], pivotValue);
+        compareTmp[j + 8] = StringViewCompare<sortAscending>(values128[i - 8], pivotValue);
+        compareTmp[j + 9] = StringViewCompare<sortAscending>(values128[i - 9], pivotValue);
+        compareTmp[j + 10] = StringViewCompare<sortAscending>(values128[i - 10], pivotValue);
+        compareTmp[j + 11] = StringViewCompare<sortAscending>(values128[i - 11], pivotValue);
+    }
+    for (; j < limit; --i, ++j) {
+        compareTmp[j] = StringViewCompare<sortAscending>(values128[i], pivotValue);
+    }
+    return compareTmp[0];
+}
+
+template <int32_t sortAscending>
+void QuickSortStringViewInternal(StringView* values128, uint64_t *addresses, int32_t from, int32_t to, int32_t *compareTmp)
+{
+    const int32_t len = to - from;
+    if (len <= QUICK_SORT_SMALL_LEN) {
+        QuickSortStringViewSmall<sortAscending>(values128, addresses, from, to);
+        return;
+    }
+
+    StringView pivotValue = GetMedianStringViewValue<sortAscending>(values128, from, to, len);
+
+    int32_t a = from;
+    int32_t b = a;
+    int32_t c = to - 1;
+    int32_t d = c;
+
+    int32_t bk = 0;
+    int32_t blim = 0;
+    int32_t ck = 0;
+    int32_t clim = 0;
+    int32_t *leftCompareTmp = compareTmp;
+    int32_t *rightCompareTmp = compareTmp + NMAX_SIZE;
+
+    while (b <= c) {
+        int32_t comparison;
+        while (b <= c && (comparison = GetNextCompareStringViewLeft<sortAscending>(leftCompareTmp, bk, blim, b, c,
+            values128, pivotValue)) <= 0) {
+            if (UNLIKELY(comparison == 0)) {
+                SwapStringView(values128, addresses, a++, b);
+            }
+            b++;
+        }
+
+        while (c >= b && (comparison = GetNextCompareStringViewRight<sortAscending>(rightCompareTmp, ck, clim, b, c,
+            values128, pivotValue)) >= 0) {
+            if (UNLIKELY(comparison == 0)) {
+                SwapStringView(values128, addresses, c, d--);
+            }
+            c--;
+        }
+        if (b > c) {
+            break;
+        }
+        SwapStringView(values128, addresses, b++, c--);
+    }
+
+    int32_t s;
+    int32_t n = to;
+    s = std::min(a - from, b - a);
+    StringViewVectorSwap(values128, addresses, from, b - s, s);
+    s = std::min(d - c, n - d - 1);
+    StringViewVectorSwap(values128, addresses, b, n - s, s);
+
+    if ((s = b - a) > 1) {
+        QuickSortStringViewInternal<sortAscending>(values128, addresses, from, from + s, compareTmp);
+    }
+    if ((s = d - c) > 1) {
+        QuickSortStringViewInternal<sortAscending>(values128, addresses, n - s, n, compareTmp);
+    }
+}
+
+template <int32_t sortAscending>
+void QuickSortStringView(StringView *values128, uint64_t *addresses, int32_t from, int32_t to)
+{
+    std::array<int32_t, NMAX_SIZE + NMAX_SIZE> compareResult = {};
+    QuickSortStringViewInternal<sortAscending>(values128, addresses, from, to, compareResult.data());
 }
 
 template <typename RawType> static bool ALWAYS_INLINE OnlyEqual(RawType &left, RawType &right)
@@ -1385,6 +1737,59 @@ void SortNullAndGetValue(BaseVector **sortColumn, int64_t *values, std::vector<u
     to = nonNullTo;
 }
 
+template <bool hasNull, bool hasDictionary, bool sortNullFirst, bool nativePages>
+void SortNullAndGetStringViewValueImpl(BaseVector **sortColumn, StringView *values128, uint64_t *addresses,
+    int32_t &from, int32_t &to)
+{
+    int32_t nonNullFrom = from;
+    int32_t nonNullTo = to;
+    int32_t i = from;
+    while (i < nonNullTo) {
+        uint64_t encodedIndex = addresses[i];
+        uint32_t vecBatchIdx = DecodeSliceIndex(encodedIndex);
+        uint32_t rowIdx = DecodePosition(encodedIndex);
+        auto column = sortColumn[vecBatchIdx];
+        // Handle ConstVector first: const value is never null, avoid IsNull on ConstVector's small NullsBuffer.
+        // A type-26 column can arrive from an older producer backed by the legacy large-string container.
+        // Do not reinterpret that container as Vector<StringView>: its first payload field is a shared_ptr,
+        // not a 16-byte StringView descriptor (see PagesIndex sort crash in range-partition sampling).
+        if (UNLIKELY(column->GetEncoding() == OMNI_ENCODING_CONST)) {
+            values128[i] = ReadStringViewPage<nativePages, hasDictionary>(column, static_cast<int32_t>(rowIdx));
+            ++i;
+            continue;
+        }
+        if constexpr (hasNull) {
+            if (UNLIKELY(column->IsNull(rowIdx))) {
+                // first, put all nulls at the first or at the last according sortNullFirst
+                if constexpr (sortNullFirst) {
+                    SwapStringView(values128, addresses, i++, nonNullFrom++); // [0, nonNullFrom)
+                } else { // swap the last nonNull element back to i--,need to CHECK the new i-th element again!
+                    SwapStringView(values128, addresses, i, --nonNullTo); // [i, nonNullTo)
+                }
+                continue;
+            }
+        }
+
+        values128[i] = ReadStringViewPage<nativePages, hasDictionary>(column, static_cast<int32_t>(rowIdx));
+        ++i;
+    }
+    from = nonNullFrom;
+    to = nonNullTo;
+}
+
+template <bool hasNull, bool hasDictionary, bool sortNullFirst>
+void SortNullAndGetStringViewValue(BaseVector **sortColumn, StringView *values128, uint64_t *addresses, int32_t &from,
+    int32_t &to, bool nativePages)
+{
+    if (nativePages) {
+        SortNullAndGetStringViewValueImpl<hasNull, hasDictionary, sortNullFirst, true>(sortColumn, values128,
+            addresses, from, to);
+    } else {
+        SortNullAndGetStringViewValueImpl<hasNull, hasDictionary, sortNullFirst, false>(sortColumn, values128,
+            addresses, from, to);
+    }
+}
+
 template <bool hasNull, bool hasDictionary, bool sortNullFirst>
 void SortNullAndGetVarcharValue(BaseVector **sortColumn, int64_t *values, std::vector<uint32_t> &varcharLength,
     uint64_t *addresses, int32_t &from, int32_t &to)
@@ -1464,7 +1869,7 @@ static void SortNullPartitionArray(BaseVector **sortColumn, int64_t *values, uin
 }
 
 void PagesIndex::ArrayColumnarSort(const int32_t *sortCols, const int32_t *sortAscendings,
-    const int32_t *sortNullFirsts, int32_t sortColCount, int64_t *values, std::vector<uint32_t> &varcharLength,
+    const int32_t *sortNullFirsts, int32_t sortColCount, int64_t *values, StringView *values128, std::vector<uint32_t> &varcharLength,
     int32_t from, int32_t to, int32_t currentCol)
 {
     const auto sortCol = sortCols[currentCol];
@@ -1515,10 +1920,10 @@ void PagesIndex::ArrayColumnarSort(const int32_t *sortCols, const int32_t *sortA
 
     const auto nextCol = currentCol + 1;
     if (nonNullFrom != from && from + 1 < nonNullFrom) {
-        ColumnarSort(sortCols, sortAscendings, sortNullFirsts, sortColCount, values, varcharLength, from, nonNullFrom,
+        ColumnarSort(sortCols, sortAscendings, sortNullFirsts, sortColCount, values, values128, varcharLength, from, nonNullFrom,
             nextCol);
     } else if (nonNullTo != to && nonNullTo + 1 < to) {
-        ColumnarSort(sortCols, sortAscendings, sortNullFirsts, sortColCount, values, varcharLength, nonNullTo, to,
+        ColumnarSort(sortCols, sortAscendings, sortNullFirsts, sortColCount, values, values128, varcharLength, nonNullTo, to,
             nextCol);
     }
 
@@ -1539,20 +1944,20 @@ void PagesIndex::ArrayColumnarSort(const int32_t *sortCols, const int32_t *sortA
             rightRowIdx, nullsFirst);
         if (c != 0) {
             if (start + 1 != i) {
-                ColumnarSort(sortCols, sortAscendings, sortNullFirsts, sortColCount, values, varcharLength, start, i,
+                ColumnarSort(sortCols, sortAscendings, sortNullFirsts, sortColCount, values, values128, varcharLength, start, i,
                     nextCol);
             }
             start = i;
         }
     }
     if (start + 1 != nonNullTo) {
-        ColumnarSort(sortCols, sortAscendings, sortNullFirsts, sortColCount, values, varcharLength, start, nonNullTo,
+        ColumnarSort(sortCols, sortAscendings, sortNullFirsts, sortColCount, values, values128, varcharLength, start, nonNullTo,
             nextCol);
     }
 }
 
 void PagesIndex::StructColumnarSort(const int32_t *sortCols, const int32_t *sortAscendings,
-    const int32_t *sortNullFirsts, int32_t sortColCount, int64_t *values, std::vector<uint32_t> &varcharLength,
+    const int32_t *sortNullFirsts, int32_t sortColCount, int64_t *values, StringView *values128, std::vector<uint32_t> &varcharLength,
     int32_t from, int32_t to, int32_t currentCol)
 {
     const auto sortCol = sortCols[currentCol];
@@ -1609,10 +2014,10 @@ void PagesIndex::StructColumnarSort(const int32_t *sortCols, const int32_t *sort
     const auto nextCol = currentCol + 1;
     // For groups of equal structs, recurse on next sort column.
     if (nonNullFrom != from && from + 1 < nonNullFrom) {
-        ColumnarSort(sortCols, sortAscendings, sortNullFirsts, sortColCount, values, varcharLength, from, nonNullFrom,
+        ColumnarSort(sortCols, sortAscendings, sortNullFirsts, sortColCount, values, values128, varcharLength, from, nonNullFrom,
             nextCol);
     } else if (nonNullTo != to && nonNullTo + 1 < to) {
-        ColumnarSort(sortCols, sortAscendings, sortNullFirsts, sortColCount, values, varcharLength, nonNullTo, to,
+        ColumnarSort(sortCols, sortAscendings, sortNullFirsts, sortColCount, values, values128, varcharLength, nonNullTo, to,
             nextCol);
     }
 
@@ -1634,21 +2039,21 @@ void PagesIndex::StructColumnarSort(const int32_t *sortCols, const int32_t *sort
             sortColumn[rightColIdx], static_cast<int32_t>(rightRowIdx), nullsFirst);
         if (c != 0) {
             if (start + 1 != i) {
-                ColumnarSort(sortCols, sortAscendings, sortNullFirsts, sortColCount, values, varcharLength, start, i,
+                ColumnarSort(sortCols, sortAscendings, sortNullFirsts, sortColCount, values, values128, varcharLength, start, i,
                     nextCol);
             }
             start = i;
         }
     }
     if (start + 1 != nonNullTo) {
-        ColumnarSort(sortCols, sortAscendings, sortNullFirsts, sortColCount, values, varcharLength, start, nonNullTo,
+        ColumnarSort(sortCols, sortAscendings, sortNullFirsts, sortColCount, values, values128, varcharLength, start, nonNullTo,
             nextCol);
     }
 }
 
 template <typename RawType>
 void PagesIndex::ColumnarSort(const int32_t *sortCols, const int32_t *sortAscendings, const int32_t *sortNullFirsts,
-    int32_t sortColCount, int64_t *values, std::vector<uint32_t> &varcharLength, int32_t from, int32_t to,
+    int32_t sortColCount, int64_t *values, StringView* values128, std::vector<uint32_t> &varcharLength, int32_t from, int32_t to,
     int32_t currentCol)
 {
     const auto sortCol = sortCols[currentCol];
@@ -1784,10 +2189,10 @@ void PagesIndex::ColumnarSort(const int32_t *sortCols, const int32_t *sortAscend
     // third, sort next column for the null range
     const auto nextCol = currentCol + 1;
     if (nonNullFrom != from && from + 1 < nonNullFrom) {
-        ColumnarSort(sortCols, sortAscendings, sortNullFirsts, sortColCount, values, varcharLength, from, nonNullFrom,
+        ColumnarSort(sortCols, sortAscendings, sortNullFirsts, sortColCount, values, values128, varcharLength, from, nonNullFrom,
             nextCol);
     } else if (nonNullTo != to && nonNullTo + 1 < to) {
-        ColumnarSort(sortCols, sortAscendings, sortNullFirsts, sortColCount, values, varcharLength, nonNullTo, to,
+        ColumnarSort(sortCols, sortAscendings, sortNullFirsts, sortColCount, values, values128, varcharLength, nonNullTo, to,
             nextCol);
     }
 
@@ -1807,7 +2212,7 @@ void PagesIndex::ColumnarSort(const int32_t *sortCols, const int32_t *sortAscend
             if (value != currentValue) {
                 currentValue = value;
                 if (start + 1 != i) { // sort next column when |equivalent class| > 1
-                    ColumnarSort(sortCols, sortAscendings, sortNullFirsts, sortColCount, values, varcharLength, start,
+                    ColumnarSort(sortCols, sortAscendings, sortNullFirsts, sortColCount, values, values128, varcharLength, start,
                         i, nextCol);
                 }
                 start = i;
@@ -1820,7 +2225,7 @@ void PagesIndex::ColumnarSort(const int32_t *sortCols, const int32_t *sortAscend
             if (!OnlyEqual<RawType>(value, currentValue) != 0) {
                 currentValue = value;
                 if (start + 1 != i) { // sort next column when |equivalent class| > 1
-                    ColumnarSort(sortCols, sortAscendings, sortNullFirsts, sortColCount, values, varcharLength, start,
+                    ColumnarSort(sortCols, sortAscendings, sortNullFirsts, sortColCount, values, values128, varcharLength, start,
                         i, nextCol);
                 }
                 start = i;
@@ -1829,13 +2234,108 @@ void PagesIndex::ColumnarSort(const int32_t *sortCols, const int32_t *sortAscend
     }
 
     if (start + 1 != nonNullTo) {
-        ColumnarSort(sortCols, sortAscendings, sortNullFirsts, sortColCount, values, varcharLength, start, nonNullTo,
+        ColumnarSort(sortCols, sortAscendings, sortNullFirsts, sortColCount, values, values128, varcharLength, start, nonNullTo,
+            nextCol);
+    }
+}
+
+void PagesIndex::StringViewColumnarSort(const int32_t *sortCols, const int32_t *sortAscendings, const int32_t *sortNullFirsts,
+    int32_t sortColCount, int64_t *values, StringView *values128, std::vector<uint32_t> &varcharLength, int32_t from, int32_t to,
+    int32_t currentCol)
+{
+    // This function uses vector<StringView> values128 instead of vector<int64_t> values
+    const auto sortCol = sortCols[currentCol];
+    const auto sortAscending = sortAscendings[currentCol];
+    const auto sortColumn = columns[sortCol];
+    const auto hasNull = hasNulls[sortCol];
+    const auto hasDictionary = hasDictionaries[sortCol];
+    const bool nativePages = nativeStringViewColumns[sortCol];
+    int32_t nonNullFrom = from;
+    int32_t nonNullTo = to; // [nonNullFrom, nonNullTo) mark the range of non-null values
+    // we are going to sort one column, so we extract all the rows of the column between from and to
+    if (sortNullFirsts[currentCol] == 0) {
+        if (hasNull && hasDictionary) {
+            SortNullAndGetStringViewValue<true, true, false>(sortColumn, values128, valueAddresses, nonNullFrom,
+                nonNullTo, nativePages);
+        } else if (hasNull) {
+            SortNullAndGetStringViewValue<true, false, false>(sortColumn, values128, valueAddresses, nonNullFrom,
+                nonNullTo, nativePages);
+        } else if (hasDictionary) {
+            SortNullAndGetStringViewValue<false, true, false>(sortColumn, values128, valueAddresses, nonNullFrom,
+                nonNullTo, nativePages);
+        } else {
+            SortNullAndGetStringViewValue<false, false, false>(sortColumn, values128, valueAddresses, nonNullFrom,
+                nonNullTo, nativePages);
+        }
+    } else {
+        if (hasNull && hasDictionary) {
+            SortNullAndGetStringViewValue<true, true, true>(sortColumn, values128, valueAddresses, nonNullFrom,
+                nonNullTo, nativePages);
+        } else if (hasNull) {
+            SortNullAndGetStringViewValue<true, false, true>(sortColumn, values128, valueAddresses, nonNullFrom,
+                nonNullTo, nativePages);
+        } else if (hasDictionary) {
+            SortNullAndGetStringViewValue<false, true, true>(sortColumn, values128, valueAddresses, nonNullFrom,
+                nonNullTo, nativePages);
+        } else {
+            SortNullAndGetStringViewValue<false, false, true>(sortColumn, values128, valueAddresses, nonNullFrom,
+                nonNullTo, nativePages);
+        }
+    }
+
+    if (nonNullFrom + 1 < nonNullTo) {
+        // second, sort all non-null values
+        if (sortAscending == 0) {
+            QuickSortStringView<0>(values128,  valueAddresses, nonNullFrom, nonNullTo);
+        } else {
+            QuickSortStringView<1>(values128, valueAddresses, nonNullFrom, nonNullTo);
+        }
+    }
+
+
+    if (currentCol == sortColCount - 1) {
+        // currently the last column has been sorted.
+        return;
+    }
+
+    // third, sort next column for the null range
+    const auto nextCol = currentCol + 1;
+    if (nonNullFrom != from && from + 1 < nonNullFrom) {
+        ColumnarSort(sortCols, sortAscendings, sortNullFirsts, sortColCount, values, values128, varcharLength, from, nonNullFrom,
+            nextCol);
+    } else if (nonNullTo != to && nonNullTo + 1 < to) {
+        ColumnarSort(sortCols, sortAscendings, sortNullFirsts, sortColCount, values, values128, varcharLength, nonNullTo, to,
+            nextCol);
+    }
+
+    if (nonNullFrom + 1 >= nonNullTo) {
+        // if the non-null range has only one or zero element, the sorting is not required.
+        return;
+    }
+
+    // fourth, divide ranges for non-null values first, and continue to sort the next column for each range
+    StringView currentValue = values128[nonNullFrom];
+    int32_t start = nonNullFrom;
+    for (int32_t i = nonNullFrom + 1; i < nonNullTo; ++i) {
+        StringView value = values128[i];
+        if (value != currentValue) {
+            currentValue = value;
+            if (start + 1 != i) { // sort next column when |equivalent class| > 1
+                ColumnarSort(sortCols, sortAscendings, sortNullFirsts, sortColCount, values, values128, varcharLength, start, i,
+                    nextCol);
+            }
+            start = i;
+        }
+    }
+
+    if (start + 1 != nonNullTo) {
+        ColumnarSort(sortCols, sortAscendings, sortNullFirsts, sortColCount, values, values128, varcharLength, start, nonNullTo,
             nextCol);
     }
 }
 
 void PagesIndex::VarcharColumnarSort(const int32_t *sortCols, const int32_t *sortAscendings,
-    const int32_t *sortNullFirsts, int32_t sortColCount, int64_t *values, std::vector<uint32_t> &varcharLength,
+    const int32_t *sortNullFirsts, int32_t sortColCount, int64_t *values, StringView* values128, std::vector<uint32_t> &varcharLength,
     int32_t from, int32_t to, int32_t currentCol)
 {
     const auto sortCol = sortCols[currentCol];
@@ -1907,10 +2407,10 @@ void PagesIndex::VarcharColumnarSort(const int32_t *sortCols, const int32_t *sor
     // third, sort next column for the null range
     const auto nextCol = currentCol + 1;
     if (nonNullFrom != from && from + 1 < nonNullFrom) {
-        ColumnarSort(sortCols, sortAscendings, sortNullFirsts, sortColCount, values, varcharLength, from, nonNullFrom,
+        ColumnarSort(sortCols, sortAscendings, sortNullFirsts, sortColCount, values, values128, varcharLength, from, nonNullFrom,
             nextCol);
     } else if (nonNullTo != to && nonNullTo + 1 < to) {
-        ColumnarSort(sortCols, sortAscendings, sortNullFirsts, sortColCount, values, varcharLength, nonNullTo, to,
+        ColumnarSort(sortCols, sortAscendings, sortNullFirsts, sortColCount, values, values128, varcharLength, nonNullTo, to,
             nextCol);
     }
 
@@ -1930,80 +2430,85 @@ void PagesIndex::VarcharColumnarSort(const int32_t *sortCols, const int32_t *sor
             currentValue = value;
             currentLength = length;
             if (start + 1 != i) { // sort next column when |equivalent class| > 1
-                ColumnarSort(sortCols, sortAscendings, sortNullFirsts, sortColCount, values, varcharLength, start, i,
+                ColumnarSort(sortCols, sortAscendings, sortNullFirsts, sortColCount, values, values128, varcharLength, start, i,
                     nextCol);
             }
             start = i;
         }
     }
     if (start + 1 != nonNullTo) {
-        ColumnarSort(sortCols, sortAscendings, sortNullFirsts, sortColCount, values, varcharLength, start, nonNullTo,
+        ColumnarSort(sortCols, sortAscendings, sortNullFirsts, sortColCount, values, values128, varcharLength, start, nonNullTo,
             nextCol);
     }
 }
 
 void PagesIndex::ColumnarSort(const int32_t *sortCols, const int32_t *sortAscendings, const int32_t *sortNullFirsts,
-    int32_t sortColCount, int64_t *values, std::vector<uint32_t> &varcharLength, int32_t from, int32_t to,
+    int32_t sortColCount, int64_t *values, StringView* values128, std::vector<uint32_t> &varcharLength, int32_t from, int32_t to,
     int32_t currentCol)
 {
     switch (dataTypes.GetType(sortCols[currentCol])->GetId()) {
         case OMNI_BYTE: {
-            ColumnarSort<int8_t>(sortCols, sortAscendings, sortNullFirsts, sortColCount, values, varcharLength, from,
+            ColumnarSort<int8_t>(sortCols, sortAscendings, sortNullFirsts, sortColCount, values, values128, varcharLength, from,
                 to, currentCol);
             break;
         }
         case OMNI_INT:
         case OMNI_DATE32: {
-            ColumnarSort<int32_t>(sortCols, sortAscendings, sortNullFirsts, sortColCount, values, varcharLength, from,
+            ColumnarSort<int32_t>(sortCols, sortAscendings, sortNullFirsts, sortColCount, values, values128, varcharLength, from,
                 to, currentCol);
             break;
         }
         case OMNI_SHORT: {
-            ColumnarSort<int16_t>(sortCols, sortAscendings, sortNullFirsts, sortColCount, values, varcharLength, from,
+            ColumnarSort<int16_t>(sortCols, sortAscendings, sortNullFirsts, sortColCount, values, values128, varcharLength, from,
                 to, currentCol);
             break;
         }
         case OMNI_LONG:
         case OMNI_TIMESTAMP:
         case OMNI_DECIMAL64: {
-            ColumnarSort<int64_t>(sortCols, sortAscendings, sortNullFirsts, sortColCount, values, varcharLength, from,
+            ColumnarSort<int64_t>(sortCols, sortAscendings, sortNullFirsts, sortColCount, values, values128, varcharLength, from,
                 to, currentCol);
             break;
         }
         case OMNI_DOUBLE: {
-            ColumnarSort<double>(sortCols, sortAscendings, sortNullFirsts, sortColCount, values, varcharLength, from,
+            ColumnarSort<double>(sortCols, sortAscendings, sortNullFirsts, sortColCount, values, values128, varcharLength, from,
                 to, currentCol);
             break;
         }
         case OMNI_FLOAT: {
-            ColumnarSort<float>(sortCols, sortAscendings, sortNullFirsts, sortColCount, values, varcharLength, from,
+            ColumnarSort<float>(sortCols, sortAscendings, sortNullFirsts, sortColCount, values, values128, varcharLength, from,
                 to, currentCol);
             break;
         }
         case OMNI_BOOLEAN: {
-            ColumnarSort<bool>(sortCols, sortAscendings, sortNullFirsts, sortColCount, values, varcharLength, from, to,
+            ColumnarSort<bool>(sortCols, sortAscendings, sortNullFirsts, sortColCount, values, values128, varcharLength, from, to,
                 currentCol);
             break;
         }
         case OMNI_VARCHAR:
         case OMNI_CHAR:
         case OMNI_VARBINARY: {
-            VarcharColumnarSort(sortCols, sortAscendings, sortNullFirsts, sortColCount, (int64_t *)values,
+            VarcharColumnarSort(sortCols, sortAscendings, sortNullFirsts, sortColCount, (int64_t *)values, values128,
                 varcharLength, from, to, currentCol);
             break;
         }
         case OMNI_DECIMAL128: {
-            ColumnarSort<Decimal128>(sortCols, sortAscendings, sortNullFirsts, sortColCount, values, varcharLength,
+            ColumnarSort<Decimal128>(sortCols, sortAscendings, sortNullFirsts, sortColCount, values, values128, varcharLength,
                 from, to, currentCol);
             break;
         }
         case OMNI_ARRAY: {
-            ArrayColumnarSort(sortCols, sortAscendings, sortNullFirsts, sortColCount, values, varcharLength, from, to,
+            ArrayColumnarSort(sortCols, sortAscendings, sortNullFirsts, sortColCount, values, values128, varcharLength, from, to,
                 currentCol);
             break;
         }
         case OMNI_ROW: {
-            StructColumnarSort(sortCols, sortAscendings, sortNullFirsts, sortColCount, values, varcharLength, from, to,
+            StructColumnarSort(sortCols, sortAscendings, sortNullFirsts, sortColCount, values, values128, varcharLength, from, to,
+                currentCol);
+            break;
+        }
+        case OMNI_STRING_VIEW: {
+            StringViewColumnarSort(sortCols, sortAscendings, sortNullFirsts, sortColCount, values, values128, varcharLength, from, to,
                 currentCol);
             break;
         }
@@ -2082,21 +2587,34 @@ void PagesIndex::SortWithRadixSort(const int32_t *sortCols, const int32_t *sortA
 void PagesIndex::Sort(const int32_t *sortCols, const int32_t *sortAscendings, const int32_t *sortNullFirsts,
     int32_t sortColCount, int32_t from, int32_t to)
 {
-    // for varchar/char or decimal128, the value is ptr set, but for other types, the value is raw value set
-    std::vector<int64_t> values(this->rowCount);
+
     bool hasVarCharCol = false;
+    bool has128byteStructCol = false;
+    bool has64byteStructCol = false;
     auto dataTypeIds = dataTypes.GetIds();
     for (int32_t i = 0; i < sortColCount; ++i) {
         auto sortColTypeId = dataTypeIds[sortCols[i]];
         if (sortColTypeId == OMNI_CHAR || sortColTypeId == OMNI_VARCHAR || sortColTypeId == OMNI_VARBINARY) {
             hasVarCharCol = true;
+        }
+        if (sortColTypeId == OMNI_STRING_VIEW) {
+            has128byteStructCol = true;
+        }
+        else {
+            has64byteStructCol = true;
+        }
+        if (UNLIKELY(hasVarCharCol && has128byteStructCol && has64byteStructCol)) {
             break;
         }
     }
+    // for varchar/char or decimal128, the value is ptr set, but for other types, the value is raw value set
+    std::vector<int64_t> values = (has64byteStructCol) ? std::vector<int64_t>(this->rowCount) : std::vector<int64_t>{};
+    // StringViews are stored by raw value - 128b won't fit into int64_t
+    std::vector<StringView> values128 = (has128byteStructCol) ? std::vector<StringView>(this->rowCount) : std::vector<StringView>{};
 
     auto varcharLength = (hasVarCharCol) ? std::vector<uint32_t>(this->rowCount) : std::vector<uint32_t>{};
 
-    ColumnarSort(sortCols, sortAscendings, sortNullFirsts, sortColCount, values.data(), varcharLength, from, to, 0);
+    ColumnarSort(sortCols, sortAscendings, sortNullFirsts, sortColCount, values.data(), values128.data(), varcharLength, from, to, 0);
 }
 
 void PagesIndex::GetOutput(int32_t *outputCols, int32_t outputColsCount, VectorBatch *outputVecBatch,
@@ -2171,6 +2689,18 @@ void PagesIndex::GetOutput(int32_t *outputCols, int32_t outputColsCount, VectorB
                     outputIndex);
                 break;
             }
+            case OMNI_STRING_VIEW: {
+                // Resolve the containers once per column and output batch instead of once per value.
+                auto *flatOutput = nativeStringViewColumns[outputCol] ? AsFlatStringViewOutput(outputVector) : nullptr;
+                if (flatOutput != nullptr) {
+                    ConstructNativeStringViewVector(vaStart, length, inputVecBatch, hasNull, hasDictionary, flatOutput,
+                        outputIndex);
+                } else {
+                    ConstructVector<OMNI_STRING_VIEW>(vaStart, length, inputVecBatch, hasNull, hasDictionary,
+                        outputVector, outputIndex);
+                }
+                break;
+            }
             default:
                 break;
         }
@@ -2236,6 +2766,37 @@ void PagesIndex::GetOutputRadixSort(int32_t *outputCols, int32_t outputColsCount
 void PagesIndex::GetOutputInplaceSort(int32_t *outputCols, int32_t outputColsCount,
     omniruntime::vec::VectorBatch *outputVecBatch, const int32_t *sourceTypes, int32_t offset, int32_t length) const
 {
+    // StringView needs to ensure string buffer survives
+    // Share inplaceSortColumn's string buffer, to avoid additional deep-copy
+    if (inplaceSortColumn->GetTypeId() == OMNI_STRING_VIEW) {
+        // Vector<DictionaryContainer<StringView>> inherits Vector<StringView>, but its base
+        // StringView vector deliberately has no values/stringBuffer allocation.  Therefore a
+        // dynamic_cast alone is not a flat-vector test: GetValue() would dereference the null
+        // base values pointer.  Only a true flat source can share its buffer and use SetNoCopy.
+        const bool isFlat = inplaceSortColumn->GetEncoding() != OMNI_ENCODING_CONST &&
+            inplaceSortColumn->GetEncoding() != OMNI_DICTIONARY;
+        auto *flatValues = isFlat ? dynamic_cast<Vector<StringView> *>(inplaceSortColumn) : nullptr;
+        // Const, dictionary, and legacy large-string containers are materialized into a flat
+        // StringView output. SetValue copies non-inline bytes, retaining a valid owner after
+        // the input batch is released.
+        auto *destValues = flatValues == nullptr ? new Vector<StringView>(length) :
+            new Vector<StringView>(length, *flatValues);
+        delete outputVecBatch->Get(0);
+        outputVecBatch->SetVector(0, destValues);
+
+        for (int32_t i = 0; i < length; ++i) {
+            int32_t srcIdx = i + offset;
+            if (inplaceSortColumn->IsNull(srcIdx)) {
+                destValues->SetNull(i);
+            } else if (flatValues != nullptr) {
+                destValues->SetNoCopy(i, flatValues->GetValue(srcIdx));
+            } else {
+                destValues->SetValue(i, GetStringViewForPagesIndex(inplaceSortColumn, srcIdx));
+            }
+        }
+        return;
+    }
+
     auto outputVector = outputVecBatch->Get(0);
     VectorHelper::CopyFlatVector(outputVector, inplaceSortColumn, offset, length);
 }
@@ -2294,6 +2855,8 @@ static ALWAYS_INLINE void SetValueNonRow(BaseVector *inputVector, int32_t inputI
         if (UNLIKELY(inputVector->GetEncoding() != OMNI_ENCODING_CONST && inputVector->IsNull(inputIndex))) {
             if constexpr (dataTypeId == OMNI_VARCHAR) {
                 static_cast<VarcharVector *>(outputVector)->SetNull(outputIndex);
+            } else if constexpr (dataTypeId == OMNI_STRING_VIEW) {
+                SetStringViewNullForPagesIndex(outputVector, outputIndex);
             } else if constexpr (dataTypeId == OMNI_ARRAY) {
                 static_cast<ArrayVector *>(outputVector)->SetNull(outputIndex);
             } else {
@@ -2305,7 +2868,10 @@ static ALWAYS_INLINE void SetValueNonRow(BaseVector *inputVector, int32_t inputI
 
     using T = typename NativeType<dataTypeId>::type;
     T value;
-    if constexpr (dataTypeId == OMNI_VARCHAR) {
+    if constexpr (dataTypeId == OMNI_STRING_VIEW) {
+        SetStringViewForPagesIndex(outputVector, outputIndex,
+            GetStringViewForPagesIndex(inputVector, inputIndex));
+    } else if constexpr (dataTypeId == OMNI_VARCHAR) {
         if (UNLIKELY(inputVector->GetEncoding() == OMNI_ENCODING_CONST)) {
             value = static_cast<ConstVector<std::string_view> *>(inputVector)->GetConstValue();
         } else if constexpr (hasDictionary) {
@@ -2393,6 +2959,42 @@ NO_INLINE void ConstructVector(uint64_t *vaStart, int32_t length, BaseVector **i
             SetValue<dataTypeId, false, false>(inputVector, static_cast<int32_t>(position), outputVector,
                 outputIndex++);
         }
+    }
+}
+
+// ConstructVector<OMNI_STRING_VIEW> for a column whose pages are all native (nativeStringViewColumns) and a flat
+// output: same result, without a dynamic_cast for every value read and written.
+template <bool hasNull, bool hasDictionary>
+static void ConstructNativeStringViewRows(const uint64_t *vaStart, int32_t length, BaseVector **inputVecBatch,
+    Vector<StringView> *outputVector, int32_t outputIndex)
+{
+    const uint64_t *vaEnd = vaStart + length;
+    for (; vaStart < vaEnd; ++vaStart, ++outputIndex) {
+        auto *inputVector = inputVecBatch[DecodeSliceIndex(*vaStart)];
+        const auto position = static_cast<int32_t>(DecodePosition(*vaStart));
+        if constexpr (hasNull) {
+            // ConstVector is never null, skip the check for it to avoid reading its one-row NullsBuffer out of bounds
+            if (UNLIKELY(inputVector->GetEncoding() != OMNI_ENCODING_CONST && inputVector->IsNull(position))) {
+                outputVector->SetNull(outputIndex);
+                continue;
+            }
+        }
+        outputVector->SetValue(outputIndex, ReadStringViewPage<true, hasDictionary>(inputVector, position));
+    }
+}
+
+static NO_INLINE void ConstructNativeStringViewVector(const uint64_t *vaStart, int32_t length,
+    BaseVector **inputVecBatch, bool hasNull, bool hasDictionary, Vector<StringView> *outputVector,
+    int32_t outputIndex)
+{
+    if (hasNull && hasDictionary) {
+        ConstructNativeStringViewRows<true, true>(vaStart, length, inputVecBatch, outputVector, outputIndex);
+    } else if (hasNull) {
+        ConstructNativeStringViewRows<true, false>(vaStart, length, inputVecBatch, outputVector, outputIndex);
+    } else if (hasDictionary) {
+        ConstructNativeStringViewRows<false, true>(vaStart, length, inputVecBatch, outputVector, outputIndex);
+    } else {
+        ConstructNativeStringViewRows<false, false>(vaStart, length, inputVecBatch, outputVector, outputIndex);
     }
 }
 

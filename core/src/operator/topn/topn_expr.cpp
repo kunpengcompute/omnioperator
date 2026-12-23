@@ -40,6 +40,7 @@ TopNWithExprOperatorFactory *TopNWithExprOperatorFactory::CreateTopNWithExprOper
                                                                          : new OverflowConfig(OVERFLOW_CONFIG_EXCEPTION);
     auto pOperatorFactory = new TopNWithExprOperatorFactory(*dataTypes.get(), cnt, 0, sortCols, sortAscending.data(),
         sortNullFirsts.data(), sortColCnt, overflowConfig, queryConfig);
+    pOperatorFactory->outputColumnCount_ = planNode->OutputType()->GetSize();
     delete overflowConfig;
     overflowConfig = nullptr;
     return pOperatorFactory;
@@ -51,15 +52,17 @@ TopNWithExprOperatorFactory::~TopNWithExprOperatorFactory() = default;
 Operator *TopNWithExprOperatorFactory::CreateOperator(omniruntime::mem::OmniTaskMemoryPool *pool)
 {
     auto topNOperator = static_cast<TopNOperator *>(topNOperatorFactory->CreateOperator(pool));
-    auto pOperator = new TopNWithExprOperator(pool, *sourceTypes, projections, topNOperator, queryConfig_);
+    auto pOperator =
+        new TopNWithExprOperator(pool, *sourceTypes, projections, topNOperator, queryConfig_, outputColumnCount_);
     return pOperator;
 }
 
 // Pool-bound ctor — same body, chains Operator(pool).
 TopNWithExprOperator::TopNWithExprOperator(omniruntime::mem::OmniTaskMemoryPool *pool,
     const type::DataTypes &sourceTypes, std::vector<std::unique_ptr<Projection>> &projections,
-    TopNOperator *topNOperator, const config::QueryConfig &queryConfig)
-    : Operator(pool), sourceTypes(sourceTypes), projections(projections), topNOperator(topNOperator)
+    TopNOperator *topNOperator, const config::QueryConfig &queryConfig, int32_t outputColumnCount)
+    : Operator(pool), sourceTypes(sourceTypes), projections(projections), topNOperator(topNOperator),
+      outputColumnCount_(outputColumnCount)
 {
     executionContext->SetConfig(queryConfig);
 }
@@ -91,6 +94,24 @@ int32_t TopNWithExprOperator::AddInput(VectorBatch *inputVecBatch)
 int32_t TopNWithExprOperator::GetOutput(VectorBatch **outputVecBatch)
 {
     topNOperator->GetOutput(outputVecBatch);
+    if (*outputVecBatch && outputColumnCount_ >= 0) {
+        auto *batch = *outputVecBatch;
+        if (batch->GetVectorCount() < outputColumnCount_) {
+            VectorHelper::FreeVecBatch(batch);
+            *outputVecBatch = nullptr;
+            throw OmniException("INVALID_VECTOR_BATCH", "TopN output is narrower than its declared schema");
+        }
+        // Computed sorting columns are private scratch columns. Do not leak them
+        // across a planned edge (q36 CASE key). Match VectorBatch's alias-safe
+        // destruction: retained columns and repeated pointers must not be freed.
+        for (int32_t i = outputColumnCount_; i < batch->GetVectorCount(); ++i) {
+            auto *extra = batch->Get(i);
+            bool shared = false;
+            for (int32_t j = 0; j < i; ++j) shared = shared || batch->Get(j) == extra;
+            if (!shared) delete extra;
+        }
+        batch->ResizeVectorCount(outputColumnCount_);
+    }
     SetStatus(topNOperator->GetStatus());
     return 0;
 }

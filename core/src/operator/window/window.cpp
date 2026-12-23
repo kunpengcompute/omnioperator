@@ -3,6 +3,7 @@
  * @Description: window implementations
  */
 
+#include <unordered_set>
 #include "window.h"
 #include "lead_lag_function.h"
 #include "operator/reclaim_context.h"
@@ -190,7 +191,8 @@ void WindowOperator::InitFromCtor(std::vector<int32_t> &paramSortCols,
     }
 
     if (sourceTypes.GetSize() == 1 && sourceTypes.GetType(0)->GetId() != OMNI_VARCHAR &&
-        sourceTypes.GetType(0)->GetId() != OMNI_CHAR && sourceTypes.GetType(0)->GetId() != OMNI_BOOLEAN) {
+        sourceTypes.GetType(0)->GetId() != OMNI_CHAR && sourceTypes.GetType(0)->GetId() != OMNI_BOOLEAN &&
+        sourceTypes.GetType(0)->GetId() != OMNI_STRING_VIEW) {
         canInplaceSort = true;
     }
     isOverflowAsNull = operatorConfig.GetOverflowConfig()->IsOverflowAsNull();
@@ -432,6 +434,23 @@ int32_t WindowOperator::AddInput(VectorBatch *vecBatch)
         ResetInputVecBatch();
         return 0;
     }
+    // PagesIndex expects flat/dictionary SV values; its CONST fast paths assume non-null.
+    // Normalize once per input batch and own the bytes before any sort/spill can release it.
+    std::unordered_set<BaseVector *> replacedInputs;
+    for (int32_t col = 0; col < vecBatch->GetVectorCount(); ++col) {
+        auto *source = vecBatch->Get(col);
+        if (source->GetTypeId() == OMNI_STRING_VIEW && source->GetEncoding() == OMNI_ENCODING_CONST) {
+            auto flat = std::make_unique<Vector<StringView>>(rowCount, pool());
+            auto *constant = static_cast<ConstVector<StringView> *>(source);
+            for (int32_t row = 0; row < rowCount; ++row) {
+                if (source->IsNull(0)) flat->SetNull(row);
+                else flat->SetValue(row, constant->GetConstValueRef());
+            }
+            vecBatch->SetVector(col, flat.release());
+            replacedInputs.insert(source);
+        }
+    }
+    for (auto *source : replacedInputs) delete source;
     // Keep only the selected rows; compacting first lets the reservation below size itself by
     // the batch that is kept.
     VectorHelper::CompactSparseDictionaries(vecBatch, pool());
@@ -939,6 +958,19 @@ bool WindowOperator::ProcessNextWindowPartition()
     return true;
 }
 
+// Reads a StringView from a flat or dictionary-encoded StringView vector. Returned by value: an inline
+// payload lives inside the descriptor, so callers must keep the returned object alive while using data().
+static ALWAYS_INLINE StringView GetStringViewValue(vec::BaseVector *vector, int32_t index)
+{
+    if (vector->GetEncoding() == OMNI_ENCODING_CONST) {
+        return static_cast<ConstVector<StringView> *>(vector)->GetConstValueRef();
+    }
+    if (vector->GetEncoding() == OMNI_DICTIONARY) {
+        return static_cast<Vector<DictionaryContainer<StringView>> *>(vector)->GetValue(index);
+    }
+    return static_cast<Vector<StringView> *>(vector)->GetValue(index);
+}
+
 template <typename T>
 static ALWAYS_INLINE bool ValueEqualsLastValue(vec::VectorBatch *partitionVecBatch, vec::VectorBatch *currentVecBatch,
     int32_t columnId, int32_t lastIdx, int32_t nextIdx)
@@ -960,6 +992,11 @@ static ALWAYS_INLINE bool ValueEqualsLastValue(vec::VectorBatch *partitionVecBat
         } else {
             return false;
         }
+    } else if constexpr (std::is_same_v<T, StringView>) {
+        const StringView lastValue = GetStringViewValue(partitionVector, lastIdx);
+        const StringView nextValue = GetStringViewValue(currentVector, nextIdx);
+        return lastValue.size() == nextValue.size() &&
+            (lastValue.size() == 0 || memcmp(lastValue.data(), nextValue.data(), lastValue.size()) == 0);
     } else if constexpr (std::is_same_v<T, double>) {
         double lastValue = static_cast<Vector<double> *>(partitionVector)->GetValue(lastIdx);
         double nextValue = static_cast<Vector<double> *>(currentVector)->GetValue(nextIdx);
@@ -991,8 +1028,8 @@ bool WindowOperator::IsSamePartition(VectorBatch *lastBatch, int32_t lastIdx)
         int32_t columnId = partitionCols.data()[i];
         auto lastVector = lastBatch->Get(columnId);
         auto currentVector = currentBatch->Get(columnId);
-        auto lastIsNull = lastVector->IsNull(lastIdx);
-        auto currentIsNull = currentVector->IsNull(currentRowIdx);
+        auto lastIsNull = lastVector->IsNull(lastVector->GetEncoding() == OMNI_ENCODING_CONST ? 0 : lastIdx);
+        auto currentIsNull = currentVector->IsNull(currentVector->GetEncoding() == OMNI_ENCODING_CONST ? 0 : currentRowIdx);
         if (lastIsNull && currentIsNull) {
             continue;
         }
@@ -1033,6 +1070,9 @@ bool WindowOperator::IsSamePartition(VectorBatch *lastBatch, int32_t lastIdx)
             case OMNI_VARCHAR:
             case OMNI_CHAR:
                 isSame = ValueEqualsLastValue<string_view>(lastBatch, currentBatch, columnId, lastIdx, currentRowIdx);
+                break;
+            case OMNI_STRING_VIEW:
+                isSame = ValueEqualsLastValue<StringView>(lastBatch, currentBatch, columnId, lastIdx, currentRowIdx);
                 break;
             case OMNI_ARRAY:
                 // Reuse OperatorUtil::CompareArrayValue (lexicographic, null-aware) for equality check
@@ -1093,6 +1133,9 @@ void WindowOperator::PaddingPartitionVecBatch(vec::VectorBatch *partitionVecBatc
             case OMNI_CHAR:
                 PaddingPartitionVector<std::string_view>(partitionVector, rowIdx, i);
                 break;
+            case OMNI_STRING_VIEW:
+                PaddingPartitionVector<StringView>(partitionVector, rowIdx, i);
+                break;
             case OMNI_ARRAY:
                 PaddingPartitionArrayVector(partitionVector, rowIdx, i);
                 break;
@@ -1109,15 +1152,26 @@ void WindowOperator::PaddingPartitionVector(vec::BaseVector *groupedVector, int3
     if constexpr (std::is_same_v<T, std::string_view>) {
         using VarcharVector = Vector<LargeStringContainer<std::string_view>>;
         auto currentVector = static_cast<VarcharVector *>(currentBatch->Get(colIdx));
-        if (currentVector->IsNull(currentRowIdx)) {
+        if (currentVector->IsNull(currentVector->GetEncoding() == OMNI_ENCODING_CONST ? 0 : currentRowIdx)) {
             static_cast<VarcharVector *>(groupedVector)->SetNull(rowIdx);
         } else {
             auto value = currentVector->GetValue(currentRowIdx);
             static_cast<VarcharVector *>(groupedVector)->SetValue(rowIdx, value);
         }
+    } else if constexpr (std::is_same_v<T, StringView>) {
+        // Spill merge path: copy the row into the partition batch (SetValue copies a non-inline
+        // payload into the destination vector's own string buffer).
+        auto *source = currentBatch->Get(colIdx);
+        auto *destination = static_cast<Vector<StringView> *>(groupedVector);
+        if (source->IsNull(source->GetEncoding() == OMNI_ENCODING_CONST ? 0 : currentRowIdx)) {
+            destination->SetNull(rowIdx);
+        } else {
+            const StringView value = GetStringViewValue(source, currentRowIdx);
+            destination->SetValue(rowIdx, value);
+        }
     } else {
         auto currentVector = static_cast<Vector<T> *>(currentBatch->Get(colIdx));
-        if (currentVector->IsNull(currentRowIdx)) {
+        if (currentVector->IsNull(currentVector->GetEncoding() == OMNI_ENCODING_CONST ? 0 : currentRowIdx)) {
             static_cast<Vector<T> *>(groupedVector)->SetNull(rowIdx);
         } else {
             static_cast<Vector<T> *>(groupedVector)->SetValue(rowIdx, currentVector->GetValue(currentRowIdx));

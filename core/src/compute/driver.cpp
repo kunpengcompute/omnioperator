@@ -82,6 +82,23 @@ void OmniDriver::close()
     closed_ = true;
 }
 
+void OmniDriver::AuditOutput(const op::Operator &op, vec::VectorBatch *&batch)
+{
+    if (!stringViewAudit_) {
+        return;
+    }
+    const auto stats = op.StringViewFilterStats();
+    stringViewAudit_->ObserveFilter(op.planNodeId() + "/output", stats[0], stats[1], stats[2],
+        reinterpret_cast<uintptr_t>(&op));
+    try {
+        stringViewAudit_->Check(op.planNodeId() + "/output", batch);
+    } catch (...) {
+        VectorHelper::FreeVecBatch(batch);
+        batch = nullptr;
+        throw;
+    }
+}
+
 // Call an Operator method. record silenced throws, but not a query
 // terminating throw. Annotate exceptions with Operator info.
 #define CALL_OPERATOR(call, operatorPtr, operatorId, operatorMethod)                                    \
@@ -201,6 +218,7 @@ StopReason OmniDriver::RunInternal(
                         withDeltaCpuWallTimer(op, &OperatorStats::getOutputTime, [&]() {
                             CALL_OPERATOR(op->GetOutput(&orphan), op, curOperatorId_, kOpMethodGetOutput);
                         });
+                        AuditOutput(*op, orphan);
                         if (orphan != nullptr) {
                             VectorHelper::FreeVecBatch(orphan);
                             LogDebug("Orphan output from operator %d discarded (downstream released).", i);
@@ -233,6 +251,7 @@ StopReason OmniDriver::RunInternal(
                                 }
                             }
                         });
+                        AuditOutput(*op, intermediateResult);
                         if (intermediateResult != nullptr) {
                             withDeltaCpuWallTimer(nextOp, &OperatorStats::addInputTime, [&]() {
                                 {
@@ -263,6 +282,7 @@ StopReason OmniDriver::RunInternal(
                 } else {
                     withDeltaCpuWallTimer(op, &OperatorStats::getOutputTime, [&]() {
                         CALL_OPERATOR(op->GetOutput(result), op, curOperatorId_, kOpMethodGetOutput);
+                        AuditOutput(*op, *result);
                         if (*result != nullptr) {
                             {
                                 auto &lockedStats = op->stats();

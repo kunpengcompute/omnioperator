@@ -6,6 +6,8 @@
 #include "operator/topn/topn_expr.h"
 #include "vector/vector_helper.h"
 #include "util/test_util.h"
+#include "plannode/RowVectorStream.h"
+#include "vector/string_view_audit.h"
 
 using namespace omniruntime::vec;
 using namespace omniruntime::op;
@@ -14,6 +16,44 @@ using namespace std;
 using namespace TestUtil;
 
 namespace TopnWithExprTest {
+TEST(NativeOmniTopNWithExprOperatorTest, PlannedOutputDropsComputedKeyAndPreservesStringViewPayload)
+{
+    auto types = std::make_shared<DataTypes>(std::vector<DataTypePtr>{IntType(), StringViewDataType::Instance()});
+    auto source = std::make_shared<omniruntime::ValueStreamNode>("input", types, nullptr);
+    std::vector<Expr *> keys{new BinaryExpr(omniruntime::expressions::Operator::ADD,
+        new FieldExpr(0, IntType()), new LiteralExpr(1, IntType()), IntType())};
+    auto node = std::make_shared<omniruntime::TopNNode>("topn", keys,
+        std::vector<int32_t>{true}, std::vector<int32_t>{true}, 3, source);
+    omniruntime::config::QueryConfig config;
+    auto *factory = TopNWithExprOperatorFactory::CreateTopNWithExprOperatorFactory(node, config);
+    auto *op = static_cast<TopNWithExprOperator *>(CreateTestOperator(factory));
+    auto *batch = new VectorBatch(3);
+    auto *ints = new Vector<int32_t>(3);
+    auto *strings = new Vector<StringView>(3);
+    for (int i = 0; i < 3; ++i) ints->SetValue(i, 2 - i);
+    strings->SetValue(0, StringView("short"));
+    strings->SetValue(1, StringView("payload_is_longer_than_twelve_bytes"));
+    strings->SetNull(2);
+    batch->Append(ints);
+    batch->Append(strings);
+    op->AddInput(batch);
+    VectorBatch *output = nullptr;
+    op->GetOutput(&output);
+    ASSERT_NE(output, nullptr);
+    EXPECT_EQ(output->GetVectorCount(), 2);
+    StringViewAudit audit("strict");
+    audit.Declare("topn/output", *node->OutputType());
+    EXPECT_NO_THROW(audit.Check("topn/output", output));
+    omniruntime::op::Operator::DeleteOperator(op);
+    delete factory;
+    EXPECT_TRUE(output->Get(1)->IsNull(0));
+    auto *actual = static_cast<Vector<StringView> *>(output->Get(1));
+    EXPECT_EQ(actual->GetValue(1).str(), "payload_is_longer_than_twelve_bytes");
+    EXPECT_EQ(actual->GetValue(2).str(), "short");
+    VectorHelper::FreeVecBatch(output);
+    Expr::DeleteExprs(keys);
+}
+
 TEST(NativeOmniTopNWithExprOperatorTest, TestTopNWithAllExpr)
 {
     // construct input data

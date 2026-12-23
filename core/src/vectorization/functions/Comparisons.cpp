@@ -7,9 +7,198 @@
 #include "vector/array_vector.h"
 #include "vector/row_vector.h"
 #include "vectorization/SelectivityVector.h"
+#include "util/type_util.h"
 
 namespace omniruntime::vectorization {
 using namespace omniruntime::vec;
+
+namespace {
+// Return a StringView value, rather than std::string_view. A dictionary returns
+// StringView by value; converting an inline (<=12B) descriptor to string_view
+// inside this helper would leave the view pointing at the helper's temporary.
+// The returned descriptor owns inline bytes itself and references stable backing
+// bytes for non-inline strings for the duration of the comparison.
+StringView GetStringComparisonValue(BaseVector *vec, int32_t row)
+{
+    switch (vec->GetTypeId()) {
+        case OMNI_STRING_VIEW:
+            if (vec->GetEncoding() == OMNI_ENCODING_CONST) {
+                return static_cast<ConstVector<StringView> *>(vec)->GetConstValue();
+            }
+            if (vec->GetEncoding() == OMNI_DICTIONARY) {
+                return static_cast<Vector<DictionaryContainer<StringView>> *>(vec)->GetValue(row);
+            }
+            if (vec->GetEncoding() == OMNI_FLAT) {
+                return static_cast<Vector<StringView> *>(vec)->GetValue(row);
+            }
+            break;
+        case OMNI_VARCHAR:
+        case OMNI_CHAR:
+        case OMNI_VARBINARY: {
+            std::string_view value;
+            if (vec->GetEncoding() == OMNI_ENCODING_CONST) {
+                value = static_cast<ConstVector<std::string_view> *>(vec)->GetConstValue();
+            } else if (vec->GetEncoding() == OMNI_DICTIONARY) {
+                value = static_cast<Vector<DictionaryContainer<std::string_view, LargeStringContainer>> *>(vec)->
+                    GetValue(row);
+            } else if (vec->GetEncoding() == OMNI_FLAT) {
+                value = static_cast<Vector<LargeStringContainer<std::string_view>> *>(vec)->GetValue(row);
+            } else {
+                break;
+            }
+            return StringView(value.data(), static_cast<int32_t>(value.size()));
+        }
+        default:
+            break;
+    }
+    OMNI_THROW("Compare error:", "unsupported string vector type {} or encoding {}",
+        static_cast<int32_t>(vec->GetTypeId()), static_cast<int32_t>(vec->GetEncoding()));
+}
+
+bool IsStringComparisonType(DataTypeId type)
+{
+    return type == OMNI_STRING_VIEW || type == OMNI_VARCHAR || type == OMNI_CHAR || type == OMNI_VARBINARY;
+}
+
+bool IsVarcharLikeType(DataTypeId type)
+{
+    return type == OMNI_VARCHAR || type == OMNI_CHAR || type == OMNI_VARBINARY;
+}
+
+// Per-batch accessors: the physical type and encoding are resolved once, so the row loop only reads
+// the value. StringView sides compare StringView (length + prefix first); VARCHAR sides compare
+// std::string_view directly instead of building a StringView per row.
+template <typename Fn>
+bool WithStringViewAccessor(BaseVector *vec, Fn &&fn)
+{
+    switch (vec->GetEncoding()) {
+        case OMNI_ENCODING_CONST: {
+            const StringView value = static_cast<ConstVector<StringView> *>(vec)->GetConstValue();
+            fn([value](int32_t) { return value; });
+            return true;
+        }
+        case OMNI_FLAT: {
+            auto *flat = static_cast<Vector<StringView> *>(vec);
+            fn([flat](int32_t row) -> const StringView & { return flat->GetValueRef(row); });
+            return true;
+        }
+        case OMNI_DICTIONARY: {
+            auto *dict = static_cast<Vector<DictionaryContainer<StringView>> *>(vec);
+            fn([dict](int32_t row) { return dict->GetValue(row); });
+            return true;
+        }
+        default:
+            return false;
+    }
+}
+
+template <typename Fn>
+bool WithVarcharAccessor(BaseVector *vec, Fn &&fn)
+{
+    switch (vec->GetEncoding()) {
+        case OMNI_ENCODING_CONST: {
+            const std::string_view value = static_cast<ConstVector<std::string_view> *>(vec)->GetConstValue();
+            fn([value](int32_t) { return value; });
+            return true;
+        }
+        case OMNI_FLAT: {
+            auto *flat = static_cast<Vector<LargeStringContainer<std::string_view>> *>(vec);
+            fn([flat](int32_t row) { return flat->GetValue(row); });
+            return true;
+        }
+        case OMNI_DICTIONARY: {
+            auto *dict = static_cast<Vector<DictionaryContainer<std::string_view, LargeStringContainer>> *>(vec);
+            fn([dict](int32_t row) { return dict->GetValue(row); });
+            return true;
+        }
+        default:
+            return false;
+    }
+}
+
+template <typename StdCmp, typename Left, typename Right>
+void CompareStringRows(const Left &left, const Right &right, BaseVector *leftArg, BaseVector *rightArg,
+    Vector<bool> *out, int32_t rowSize)
+{
+    const StdCmp cmp;
+    const bool leftMayBeNull = leftArg->HasNull();
+    const bool rightMayBeNull = rightArg->HasNull();
+    if (!leftMayBeNull && !rightMayBeNull) {
+        for (int32_t i = 0; i < rowSize; ++i) {
+            out->SetValue(i, cmp(left(i), right(i)));
+        }
+        return;
+    }
+    const bool leftConst = leftArg->GetEncoding() == OMNI_ENCODING_CONST;
+    const bool rightConst = rightArg->GetEncoding() == OMNI_ENCODING_CONST;
+    for (int32_t i = 0; i < rowSize; ++i) {
+        if ((leftMayBeNull && leftArg->IsNull(leftConst ? 0 : i)) ||
+            (rightMayBeNull && rightArg->IsNull(rightConst ? 0 : i))) {
+            out->SetNull(i);
+            continue;
+        }
+        out->SetValue(i, cmp(left(i), right(i)));
+    }
+}
+
+// A native boundary can retain an OMNI_STRING_VIEW vector even while the adjacent
+// plan descriptor still carries the logical VARCHAR id (notably a broadcast build
+// payload selected by LookupJoin).  Comparison must read the vector's physical
+// representation rather than reinterpret it from the descriptor: StringView is a
+// 16-byte view, whereas VARCHAR is a LargeStringContainer.  This stays entirely in
+// ExprEval/vectorization and deliberately does not provide a Codegen fallback.
+template <typename StdCmp>
+class PhysicalStringComparisonFunction final : public VectorFunction {
+public:
+    void Apply(std::stack<BaseVector *> &args, const DataTypePtr &outputType, BaseVector *&result,
+        op::ExecutionContext *context) const override
+    {
+        auto *rightArg = args.top();
+        args.pop();
+        auto *leftArg = args.top();
+        args.pop();
+        const int32_t rowSize = context->GetResultRowSize();
+        auto *flatResult = reinterpret_cast<Vector<bool> *>(VectorHelper::CreateFlatVector(OMNI_BOOLEAN, rowSize));
+        const auto leftType = leftArg->GetTypeId();
+        const auto rightType = rightArg->GetTypeId();
+        bool handled = false;
+        if (leftType == OMNI_STRING_VIEW && rightType == OMNI_STRING_VIEW) {
+            handled = WithStringViewAccessor(leftArg, [&](auto left) {
+                handled = WithStringViewAccessor(rightArg, [&](auto right) {
+                    CompareStringRows<StdCmp>(left, right, leftArg, rightArg, flatResult, rowSize);
+                });
+            }) && handled;
+        } else if (IsVarcharLikeType(leftType) && IsVarcharLikeType(rightType)) {
+            handled = WithVarcharAccessor(leftArg, [&](auto left) {
+                handled = WithVarcharAccessor(rightArg, [&](auto right) {
+                    CompareStringRows<StdCmp>(left, right, leftArg, rightArg, flatResult, rowSize);
+                });
+            }) && handled;
+        }
+        if (handled) {
+            result = flatResult;
+            delete rightArg;
+            delete leftArg;
+            return;
+        }
+        // Mixed StringView/VARCHAR or another encoding: per-row physical dispatch.
+        const StdCmp cmp;
+        for (int32_t i = 0; i < rowSize; ++i) {
+            const int32_t leftRow = leftArg->GetEncoding() == OMNI_ENCODING_CONST ? 0 : i;
+            const int32_t rightRow = rightArg->GetEncoding() == OMNI_ENCODING_CONST ? 0 : i;
+            if (leftArg->IsNull(leftRow) || rightArg->IsNull(rightRow)) {
+                flatResult->SetNull(i);
+                continue;
+            }
+            flatResult->SetValue(
+                i, cmp(GetStringComparisonValue(leftArg, leftRow), GetStringComparisonValue(rightArg, rightRow)));
+        }
+        result = flatResult;
+        delete rightArg;
+        delete leftArg;
+    }
+};
+} // namespace
 
 template <typename Cmp, DataTypeId kind>
 class ComparisonFunction final : public VectorFunction {
@@ -204,6 +393,13 @@ template <template <typename> class Cmp, typename StdCmp>
 std::shared_ptr<VectorFunction> MakeImpl(const std::string &functionName, const std::vector<DataTypeId> &args)
 {
     OMNI_CHECK(args.size()==2, "Compare must have 2 arg!");
+    // Use physical vector dispatch for every string comparison.  In the normal
+    // {VARCHAR,VARCHAR} and {SV,SV} cases this preserves the same bytewise SQL
+    // semantics; it additionally makes an SV vector retained through a native
+    // join safe when a stale logical descriptor says VARCHAR.
+    if (IsStringComparisonType(args[0]) && IsStringComparisonType(args[1])) {
+        return std::make_shared<PhysicalStringComparisonFunction<StdCmp>>();
+    }
     for (size_t i = 1; i < args.size(); i++) {
         OMNI_CHECK(args[i] == args[0], "Compare must have the same type!");
     }
@@ -238,7 +434,6 @@ std::shared_ptr<VectorFunction> MakeImpl(const std::string &functionName, const 
             return std::make_shared<ComparisonFunction<StdCmp, OMNI_CHAR>>();
         case OMNI_VARBINARY:
             return std::make_shared<ComparisonFunction<StdCmp, OMNI_VARBINARY>>();
-#ifdef STRINGVIEW_ENABLE
         case OMNI_STRING_VIEW:
             // StringView is a 16-byte fixed-width value type, so the template uses the default
             // (non-isStringLike) branch:
@@ -246,7 +441,6 @@ std::shared_ptr<VectorFunction> MakeImpl(const std::string &functionName, const 
             // StringView provides operator==, operator<, and compare, so std::equal_to<> and
             // std::less<> work directly.
             return std::make_shared<ComparisonFunction<StdCmp, OMNI_STRING_VIEW>>();
-#endif
         default: OMNI_THROW("Compare error:", "{} Not support type!", functionName);
     }
 }

@@ -6,6 +6,8 @@
 #ifndef __SORT_MERGE_JOIN_RESULT_BUILDER_H__
 #define __SORT_MERGE_JOIN_RESULT_BUILDER_H__
 
+#include <memory>
+#include <array>
 #include <string>
 #include "dynamic_pages_index.h"
 #include "vector/vector.h"
@@ -13,11 +15,19 @@
 #include "expression/expressions.h"
 #include "operator/filter/filter_and_project.h"
 #include "operator/join/common_join.h"
+#include "operator/join/join_filter_vectorized.h"
 
 namespace omniruntime {
 namespace op {
 class JoinResultBuilder {
 public:
+    std::array<uint64_t, 3> StringViewFilterStats() const
+    {
+        if (!vectorizedFilter_) return {0, 0, 0};
+        return {vectorizedFilter_->EvaluationCalls(), vectorizedFilter_->EvaluationRows(),
+            static_cast<uint64_t>(vectorizedFilter_->MaxEvaluationRows())};
+    }
+
     JoinResultBuilder(const std::vector<DataTypePtr>& leftTableOutputTypes, int32_t* leftTableOutputCols,
         int32_t leftTableOutputColsCount, int32_t originalLeftTableColsCount, DynamicPagesIndex* leftTablePagesIndex,
         const std::vector<DataTypePtr>& rightTableOutputTypes, int32_t* rightTableOutputCols,
@@ -98,6 +108,7 @@ public:
         }
         buildVectorBatchRowCount = 0;
         addressOffset = 0;
+        vectorizedMask_.clear();
         isPreRowMatched = false;
         isPreKeyMatched.clear();
         bufferedTableValueAddresses.clear();
@@ -111,7 +122,9 @@ public:
 
     ~JoinResultBuilder();
 
-    bool IsJoinPositionEligible(int32_t leftBatchId, int32_t leftRowId, int32_t rightBatchId, int32_t rightRowId) const;
+    bool IsJoinPositionEligible(int32_t leftBatchId, int32_t leftRowId, int32_t rightBatchId,
+        int32_t rightRowId, int32_t candidatePosition) const;
+    void PrepareVectorizedFilter();
     int32_t CollectRowsInfo(std::vector<std::pair<int32_t, int32_t>> &leftMeta,
         std::vector<std::pair<int32_t, int32_t>> &rightMeta,
         std::vector<bool> &canFreeRightBatches, int32_t inputSize, int32_t &counter);
@@ -202,6 +215,12 @@ private:
     DynamicPagesIndex *rightTablePagesIndex;
     std::string filterExpStr;
     Expr* filterExpr = nullptr;
+    // Owns the Expr tree parsed from filterExpStr in JoinFilterCodeGen when
+    // simpleFilter->UsesVectorizedStringViewFilter(): VectorizedRowFilter re-visits it on every
+    // candidate row pair, so it must outlive this operator instead of being freed right after
+    // SimpleFilter::Initialize() as in the non-vectorized case. Unused by the Expr*-constructor
+    // path (JoinFilterExprCodeGen), whose filterExpr is caller-owned.
+    Expr* ownedFilterExpr_ = nullptr;
 
     int32_t lastUnMatchedStreamedBatchId = -1;
     int32_t lastUnMatchedBufferedBatchId = -1;
@@ -229,6 +248,12 @@ private:
     int64_t *values = nullptr;
     bool *nulls = nullptr;
     int32_t *lengths = nullptr;
+    // Non-null iff simpleFilter->UsesVectorizedStringViewFilter(): routes IsJoinPositionEligible
+    // through ExprEval instead of SimpleFilter::Evaluate's StringView-unsafe compiled function.
+    std::unique_ptr<VectorizedRowFilter> vectorizedFilter_;
+    std::vector<uint8_t> vectorizedMask_;
+    int64_t lastFilteredLeft_{INT64_MAX};
+    bool lastFilteredLeftMatched_{false};
     JoinType joinType;
 
     bool isPreRowMatched = false;

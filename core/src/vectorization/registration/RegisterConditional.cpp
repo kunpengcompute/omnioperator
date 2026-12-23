@@ -30,6 +30,10 @@ void RegisterConditionalFunctions(const std::string &prefix)
 
     // String types
     VectorFunction::RegisterVectorFunction("if", {OMNI_BOOLEAN, OMNI_VARCHAR, OMNI_VARCHAR}, OMNI_VARCHAR, ifFunction);
+    // StringView is physically a fixed-width view plus an owned backing buffer.  Keep this
+    // signature distinct from VARCHAR so CaseWhen remains on the vectorized SV path.
+    VectorFunction::RegisterVectorFunction("if", {OMNI_BOOLEAN, OMNI_STRING_VIEW, OMNI_STRING_VIEW},
+        OMNI_STRING_VIEW, ifFunction);
 
     // Binary type (VARBINARY uses same storage as VARCHAR: LargeStringContainer<std::string_view>)
     VectorFunction::RegisterVectorFunction("if", {OMNI_BOOLEAN, OMNI_VARBINARY, OMNI_VARBINARY}, OMNI_VARBINARY, ifFunction);
@@ -60,10 +64,24 @@ void RegisterConditionalFunctions(const std::string &prefix)
     VectorFunction::RegisterVectorFunction("coalesce", {OMNI_FLOAT, OMNI_FLOAT}, OMNI_FLOAT, coalesceFunction);
     VectorFunction::RegisterVectorFunction("coalesce", {OMNI_DOUBLE, OMNI_DOUBLE}, OMNI_DOUBLE, coalesceFunction);
     VectorFunction::RegisterVectorFunction("coalesce", {OMNI_VARCHAR, OMNI_VARCHAR}, OMNI_VARCHAR, coalesceFunction);
+    VectorFunction::RegisterVectorFunction("coalesce", {OMNI_STRING_VIEW, OMNI_STRING_VIEW}, OMNI_STRING_VIEW,
+                                           coalesceFunction);
+    VectorFunction::RegisterVectorFunction("coalesce", {OMNI_STRING_VIEW, OMNI_VARCHAR}, OMNI_STRING_VIEW,
+                                           coalesceFunction);
+    VectorFunction::RegisterVectorFunction("coalesce", {OMNI_VARCHAR, OMNI_STRING_VIEW}, OMNI_VARCHAR,
+                                           coalesceFunction);
+    VectorFunction::RegisterVectorFunction("coalesce", {OMNI_STRING_VIEW, OMNI_STRING_VIEW}, OMNI_VARCHAR,
+                                           coalesceFunction);
+    VectorFunction::RegisterVectorFunction("coalesce", {OMNI_STRING_VIEW, OMNI_VARCHAR}, OMNI_VARCHAR,
+                                           coalesceFunction);
+    VectorFunction::RegisterVectorFunction("coalesce", {OMNI_VARCHAR, OMNI_STRING_VIEW}, OMNI_STRING_VIEW,
+                                           coalesceFunction);
     VectorFunction::RegisterVectorFunction("coalesce", {OMNI_DATE32, OMNI_DATE32}, OMNI_DATE32, coalesceFunction);
     VectorFunction::RegisterVectorFunction("coalesce", {OMNI_DATE64, OMNI_DATE64}, OMNI_DATE64, coalesceFunction);
     VectorFunction::RegisterVectorFunction("coalesce", {OMNI_TIMESTAMP, OMNI_TIMESTAMP}, OMNI_TIMESTAMP, coalesceFunction);
     VectorFunction::RegisterVectorFunction("coalesce", {OMNI_DECIMAL64, OMNI_DECIMAL64}, OMNI_DECIMAL64, coalesceFunction);
+    VectorFunction::RegisterVectorFunction("coalesce", {OMNI_DECIMAL128, OMNI_DECIMAL128}, OMNI_DECIMAL128,
+                                           coalesceFunction);
 
     // Register coalesce - BINARY type (VARBINARY)
     VectorFunction::RegisterVectorFunction("coalesce", {OMNI_VARBINARY, OMNI_VARBINARY}, OMNI_VARBINARY, coalesceFunction);

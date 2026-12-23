@@ -15,6 +15,7 @@
 
 #include "aggregator.h"
 #include "type/decimal_operations.h"
+#include "vector/string_view.h"
 
 namespace omniruntime {
 namespace op {
@@ -70,6 +71,18 @@ public:
         lastState->val = std::string_view(reinterpret_cast<const char *>(ptr), size);
     }
 
+    // For StringView: arena-copy the bytes before storing -- same safety reasoning as
+    // UpdateLastStateVarcharVal above and as first_aggregator.h's UpdateFirstStateStringViewVal
+    // (a non-inline StringView's data() points into the transient input batch; lastState->val
+    // persists across many batches for the lifetime of this group's aggregation).
+    void UpdateLastStateStringViewVal(LastState *lastState, const vec::StringView &lastStringViewValue)
+    {
+        auto size = lastStringViewValue.size();
+        auto ptr = arenaAllocator->Allocate(size);
+        memcpy_s(ptr, size, lastStringViewValue.data(), size);
+        lastState->val = vec::StringView(reinterpret_cast<const char *>(ptr), static_cast<int32_t>(size));
+    }
+
     void UpdateLastStateVarchar(LastState *lastState, BaseVector *vector, int32_t rowIndex)
     {
         if constexpr (INPUT_RAW) {
@@ -119,6 +132,62 @@ public:
                     auto varcharVector = static_cast<Vector<LargeStringContainer<std::string_view>> *>(vector);
                     auto varcharVal = varcharVector->GetValue(rowIndex);
                     return UpdateLastStateVarcharVal(lastState, varcharVal);
+                }
+            }
+        }
+    }
+
+    // Mirrors UpdateLastStateVarchar above, but StringView's own Vector<StringView> is the direct
+    // native representation (no LargeStringContainer wrapper, unlike VARCHAR).
+    void UpdateLastStateStringView(LastState *lastState, BaseVector *vector, int32_t rowIndex)
+    {
+        if constexpr (INPUT_RAW) {
+            if constexpr (IGNORE_NULL) {
+                lastState->valIsNull = false;
+                vec::StringView stringViewVal;
+                if (vector->GetEncoding() == OMNI_ENCODING_CONST) {
+                    stringViewVal = static_cast<vec::ConstVector<vec::StringView> *>(vector)->GetConstValue();
+                } else if (vector->GetEncoding() == OMNI_DICTIONARY) {
+                    auto sv = static_cast<Vector<DictionaryContainer<vec::StringView>> *>(vector);
+                    stringViewVal = sv->GetValue(rowIndex);
+                } else {
+                    auto sv = static_cast<Vector<vec::StringView> *>(vector);
+                    stringViewVal = sv->GetValue(rowIndex);
+                }
+                return UpdateLastStateStringViewVal(lastState, stringViewVal);
+            } else {
+                lastState->valIsNull = vector->IsNull(rowIndex);
+                if (lastState->valIsNull) {
+                    return;
+                }
+                vec::StringView stringViewVal;
+                if (vector->GetEncoding() == OMNI_ENCODING_CONST) {
+                    stringViewVal = static_cast<vec::ConstVector<vec::StringView> *>(vector)->GetConstValue();
+                } else if (vector->GetEncoding() == OMNI_DICTIONARY) {
+                    auto sv = static_cast<Vector<DictionaryContainer<vec::StringView>> *>(vector);
+                    stringViewVal = sv->GetValue(rowIndex);
+                } else {
+                    auto sv = static_cast<Vector<vec::StringView> *>(vector);
+                    stringViewVal = sv->GetValue(rowIndex);
+                }
+                return UpdateLastStateStringViewVal(lastState, stringViewVal);
+            }
+        } else {
+            if constexpr (IGNORE_NULL) {
+                lastState->valIsNull = false;
+            } else {
+                lastState->valIsNull = vector->IsNull(rowIndex);
+            }
+            if (lastState->valIsNull) {
+                return;
+            } else {
+                if (vector->GetEncoding() == OMNI_ENCODING_CONST) {
+                    auto stringViewVal = static_cast<vec::ConstVector<vec::StringView> *>(vector)->GetConstValue();
+                    return UpdateLastStateStringViewVal(lastState, stringViewVal);
+                } else {
+                    auto sv = static_cast<Vector<vec::StringView> *>(vector);
+                    auto stringViewVal = sv->GetValue(rowIndex);
+                    return UpdateLastStateStringViewVal(lastState, stringViewVal);
                 }
             }
         }
@@ -181,6 +250,31 @@ public:
                 }
                 lastState->valueSet = lastState->valueSet || intermediateState;
             }
+        } else if constexpr (std::is_same_v<InputType, vec::StringView>) {
+            // Must route through UpdateLastStateStringView (arena-copying) -- see
+            // first_aggregator.h's identical safety comment on why the generic UpdateLastState path
+            // below would be an unsafe use-after-free for a persisted StringView state.
+            if constexpr (INPUT_RAW) {
+                BaseVector *vector = vectorBatch->Get(channels[0]);
+                if constexpr (IGNORE_NULL) {
+                    if (!vector->IsNull(rowIndex)) {
+                        lastState->valueSet = true;
+                        UpdateLastStateStringView(lastState, vector, rowIndex);
+                    }
+                } else {
+                    lastState->valueSet = true;
+                    UpdateLastStateStringView(lastState, vector, rowIndex);
+                }
+            } else {
+                BaseVector *lastVector = vectorBatch->Get(channels[0]);
+                BaseVector *valueSetVector = vectorBatch->Get(channels[1]);
+
+                bool intermediateState = reinterpret_cast<Vector<bool> *>(valueSetVector)->GetValue(rowIndex);
+                if (intermediateState) {
+                    UpdateLastStateStringView(lastState, lastVector, rowIndex);
+                }
+                lastState->valueSet = lastState->valueSet || intermediateState;
+            }
         } else {
             if constexpr (INPUT_RAW) {
                 BaseVector *vector = vectorBatch->Get(channels[0]);
@@ -239,6 +333,27 @@ public:
                         UpdateLastStateVarcharVal(lastState, varcharVal);
                     }
                 }
+            } else if constexpr (std::is_same_v<InputType, vec::StringView>) {
+                // Vector<StringView> is StringView's direct native representation (no
+                // LargeStringContainer wrapper); UpdateLastStateStringViewVal arena-copies the bytes
+                // for the same lifetime reason as ProcessGroup above.
+                if constexpr (IGNORE_NULL) {
+                    if (!lastVector->IsNull(index)) {
+                        lastState->valueSet = true;
+                        lastState->valIsNull = false;
+                        auto stringViewVector = static_cast<Vector<vec::StringView> *>(lastVector);
+                        auto stringViewVal = stringViewVector->GetValue(index);
+                        UpdateLastStateStringViewVal(lastState, stringViewVal);
+                    }
+                } else {
+                    lastState->valIsNull = lastVector->IsNull(index);
+                    lastState->valueSet = true;
+                    if (not lastState->valIsNull) {
+                        auto stringViewVector = static_cast<Vector<vec::StringView> *>(lastVector);
+                        auto stringViewVal = stringViewVector->GetValue(index);
+                        UpdateLastStateStringViewVal(lastState, stringViewVal);
+                    }
+                }
             } else {
                 if constexpr (IGNORE_NULL) {
                     if (!lastVector->IsNull(index)) {
@@ -291,6 +406,9 @@ public:
                 }
             }
         } else {
+            // Covers vec::StringView too, intentionally -- see first_aggregator.h's
+            // ExtractValuesForSpill comment for why the generic Vector<InputType>::SetValue path is
+            // already safe and correct for StringView on this output side (SetValue deep-copies).
             auto lastVector = reinterpret_cast<Vector<InputType> *>(vectors[0]);
             for (int32_t rowIndex = 0; rowIndex < rowCount; rowIndex++) {
                 auto *lastState = LastState::CastState(groupStates[rowIndex] + aggStateOffset);
@@ -332,6 +450,7 @@ public:
                 }
             }
         } else {
+            // Covers vec::StringView too -- see ExtractValuesForSpill's comment above.
             auto lastVector = reinterpret_cast<Vector<InputType> *>(vectors[0]);
             const auto *lastState = LastState::ConstCastState(state + aggStateOffset);
             if constexpr (OUT_PARTIAL) {
@@ -382,6 +501,7 @@ public:
                 }
             }
         } else {
+            // Covers vec::StringView too -- see ExtractValuesForSpill's comment above.
             auto lastVector = reinterpret_cast<Vector<InputType> *>(vectors[0]);
             auto valueSetVector = reinterpret_cast<Vector<bool> *>(vectors[1]);
             for (int32_t rowIndex = 0; rowIndex < rowCount; rowIndex++) {

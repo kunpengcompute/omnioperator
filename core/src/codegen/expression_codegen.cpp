@@ -170,7 +170,13 @@ void ExpressionCodeGen::Visit(const FieldExpr &fExpr)
     // Get data address of this column
     Value *columnPtr = exprFunc->GetColumnArgument(fExpr.colVal);
     Value *dataValue = nullptr;
-    if (TypeUtil::IsStringType(fExpr.GetReturnTypeId())) {
+    if (fExpr.GetReturnTypeId() == OMNI_STRING_VIEW) {
+        // StringView is a 16-byte fixed struct stored flat in the buffer.
+        // Compute element address: columnPtr + rowIdx * sizeof(StringView).
+        Value *byteOffset = builder->CreateMul(rowIdx,
+            llvmTypes->CreateConstantLong(sizeof(vec::StringView)));
+        dataValue = builder->CreateGEP(llvmTypes->I8Type(), columnPtr, byteOffset);
+    } else if (TypeUtil::IsStringType(fExpr.GetReturnTypeId())) {
         Value *offsetPtr = exprFunc->GetOffsetArgument(fExpr.colVal);
         auto colOffsetGEP = builder->CreateGEP(llvmTypes->I32Type(), offsetPtr, rowIdx);
         Value *startOffset = builder->CreateLoad(llvmTypes->I32Type(), colOffsetGEP);
@@ -320,6 +326,12 @@ void ExpressionCodeGen::Visit(const BinaryExpr &binaryExpr)
                 this->BinaryExprFloatHelper(bExpr, left->data, right->data, left->isNull, right->isNull, nullFlag),
                 builder->CreateOr(builder->CreateOr(left->isNull, right->isNull),
                                   builder->CreateLoad(llvmTypes->I1Type(), nullFlag)));
+        return;
+    } else if (bExpr->left->GetReturnTypeId() == OMNI_STRING_VIEW ||
+        bExpr->right->GetReturnTypeId() == OMNI_STRING_VIEW) {
+        // ExprVerifier keeps StringView comparisons off codegen; the VARCHAR helpers below would
+        // read a StringView operand with the wrong layout, so fail the codegen attempt instead.
+        this->value = CreateInvalidCodeGenValue();
         return;
     } else if (TypeUtil::IsStringType(bExpr->left->GetReturnTypeId())) {
         this->value = make_shared<CodeGenValue>(this->BinaryExprStringHelper(bExpr, left->data, left->length,
@@ -2114,6 +2126,30 @@ CodeGenValue *ExpressionCodeGen::LiteralExprConstantHelper(const LiteralExpr &lE
             codeGenValue = new CodeGenValue(strValConst, llvmTypes->CreateConstantBool(isNullLiteral), strLenConst);
             break;
         }
+        case OMNI_STRING_VIEW: {
+            // Construct a StringView at codegen time and embed its 16 raw bytes as a global constant.
+            // For inline strings (≤ 12 bytes), all data is self-contained in the 16 bytes.
+            // For non-inline strings, the embedded pointer refers to lExpr.stringVal->data(), which
+            // remains valid for the lifetime of the LiteralExpr (owned by the ExpressionEvaluator).
+            vec::StringView sv(*lExpr.stringVal);
+            const uint8_t *rawBytes = reinterpret_cast<const uint8_t *>(&sv);
+            auto *i8Type = llvmTypes->I8Type();
+            std::vector<llvm::Constant *> bytes(sizeof(vec::StringView));
+            for (size_t i = 0; i < sizeof(vec::StringView); i++) {
+                bytes[i] = ConstantInt::get(i8Type, rawBytes[i]);
+            }
+            auto *arrayType = llvm::ArrayType::get(i8Type, sizeof(vec::StringView));
+            this->numGlobalValues++;
+            auto *globalDecl = static_cast<llvm::GlobalVariable *>(
+                modulePtr->getOrInsertGlobal("strview_lit" + std::to_string(this->numGlobalValues), arrayType));
+            globalDecl->setInitializer(llvm::ConstantArray::get(arrayType, bytes));
+            globalDecl->setConstant(true);
+            globalDecl->setLinkage(llvm::GlobalValue::LinkageTypes::PrivateLinkage);
+            globalDecl->setUnnamedAddr(llvm::GlobalValue::UnnamedAddr::Global);
+            auto *ptrConst = llvm::ConstantExpr::getBitCast(globalDecl, i8Type->getPointerTo());
+            codeGenValue = new CodeGenValue(ptrConst, llvmTypes->CreateConstantBool(isNullLiteral));
+            break;
+        }
         case OMNI_BOOLEAN: {
             codeGenValue = new CodeGenValue(llvmTypes->CreateConstantBool(lExpr.boolVal),
                 llvmTypes->CreateConstantBool(isNullLiteral));
@@ -2206,7 +2242,7 @@ void ExpressionCodeGen::InExprStringHelper(CodeGenValuePtr &valueToCompare, Code
     Value *&tmpCmpData, Value *&tmpCmpNull)
 {
     tmpCmpNull = builder->CreateOr(valueToCompare->isNull, argiValue->isNull);
-    tmpCmpData = StringEqual(valueToCompare->data, valueToCompare->length, argiValue->data, value->length, tmpCmpNull);
+    tmpCmpData = StringEqual(valueToCompare->data, valueToCompare->length, argiValue->data, argiValue->length, tmpCmpNull);
 }
 
 void ExpressionCodeGen::InExprDoubleHelper(CodeGenValuePtr &valueToCompare, CodeGenValuePtr &argiValue,
@@ -2339,6 +2375,10 @@ Value *ExpressionCodeGen::GetDictionaryVectorValue(const omniruntime::type::Data
         case OMNI_ROW:
             dictionaryFuncSignature = FunctionSignature(dictionaryGetLongStr, paramTypes, OMNI_LONG);
             break;
+        case OMNI_STRING_VIEW:
+            // Dictionary-encoded StringView is not yet supported.
+            // Return an undef i8* so the generated IR is valid; this branch is never taken for flat vectors.
+            return llvm::UndefValue::get(llvmTypes->I8PtrType());
         default:
             LogWarn("Unsupported dictionary value type: %d", typeId);
             return nullptr;

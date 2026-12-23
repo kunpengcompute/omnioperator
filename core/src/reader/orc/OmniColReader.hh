@@ -418,8 +418,9 @@ namespace omniruntime::reader {
         omniruntime::vec::BaseVector* nextAsDictionary(
             uint64_t numValues, uint64_t *incomingNulls, int omniTypeId);
 
-        // Materialize dictionary ids as flat StringView values until DictionaryVector<StringView>
-        // is supported. Distinct payloads are stored once per stripe; rows share that buffer.
+        // Output dictionary-encoded strings as DictionaryVector<StringView>. Distinct payloads
+        // and their non-inline backing bytes are retained once per stripe; output rows retain
+        // only dictionary ids.
         omniruntime::vec::BaseVector* nextAsStringView(uint64_t numValues, uint64_t *incomingNulls);
 
         private:
@@ -432,9 +433,8 @@ namespace omniruntime::reader {
             mutable std::shared_ptr<omniruntime::vec::LargeStringContainer<std::string_view>> omniDict_;
             int32_t omniDictSize_ = 0;
 
-            // ORC dictionary as flat StringView entries; built lazily once per stripe. StringView
-            // output batches share its string buffer; the shared_ptr keeps that buffer alive even
-            // after this reader is reset on stripe change (so batches never dangle).
+            // ORC dictionary as StringView descriptors; built lazily once per stripe. Dictionary
+            // output batches retain both its descriptor buffer and its non-inline byte arena.
             std::shared_ptr<omniruntime::vec::Vector<omniruntime::vec::StringView>> omniDictSV_;
 
         public:
@@ -460,6 +460,7 @@ namespace omniruntime::reader {
                 ensureOmniDictionary();
                 return omniDict_->GetValue(id);
             }
+            std::shared_ptr<omniruntime::vec::Vector<omniruntime::vec::StringView>> GetOrCreateOmniDictSV();
     };
 
     class OmniStringDirectColumnReader: public OmniColumnReader {

@@ -170,6 +170,21 @@ void ConstantColumnProjection(ExecutionContext *context, BaseVector *outVec, con
         case OMNI_VARBINARY:
             SetConstantValues<std::string_view>(*literalVal.stringVal, outVec);
             break;
+        case OMNI_STRING_VIEW: {
+            // Root constant StringView (e.g. an Expand projection): store the bytes once in the
+            // output vector's arena and point every row at that copy.
+            auto *stringViewVec = static_cast<Vector<StringView> *>(outVec);
+            const int32_t size = stringViewVec->GetSize();
+            if (size > 0) {
+                stringViewVec->SetValue(0, StringView(literalVal.stringVal->data(),
+                    static_cast<int32_t>(literalVal.stringVal->size())));
+                const StringView owned = stringViewVec->GetValue(0);
+                for (int32_t i = 1; i < size; ++i) {
+                    stringViewVec->SetNoCopy(i, owned);
+                }
+            }
+            break;
+        }
         default:
             std::string errorMessage = "Do not support such vector type " +
                 std::to_string(literalVal.GetReturnTypeId());
@@ -256,7 +271,6 @@ void ExprEval::Visit(const LiteralExpr &e)
                 constVec = new ConstVector(std::string_view(*e.stringVal), typeId, rowCount);
                 break;
             case OMNI_STRING_VIEW:
-#ifdef STRINGVIEW_ENABLE
                 // StringView is a 16-byte fixed-width struct. For non-inline values its data pointer
                 // refers to e.stringVal's buffer, which LiteralExpr owns throughout evaluation.
                 // Construct it from (const char*, len) to avoid the deleted std::string_view rvalue
@@ -265,9 +279,6 @@ void ExprEval::Visit(const LiteralExpr &e)
                     StringView(e.stringVal->data(), static_cast<int32_t>(e.stringVal->size())),
                     typeId, rowCount, context->GetPool());
                 break;
-#else
-                OMNI_THROW("STRING_VIEW_DISABLED", "StringView expression was requested but this native build was configured with STRINGVIEW_ENABLE=OFF");
-#endif
             case OMNI_MAP: {
                 // Non-root null map literals (e.g. stack padding: array(col, null)) must match
                 // batch row count; size 1 would overrun in variadic functions like array()/named_struct().
@@ -313,6 +324,9 @@ void ExprEval::Visit(const LiteralExpr &e)
         if (constVec != nullptr && e.isNull) {
             constVec->SetNulls(0, true, constVec->GetSize());
         }
+        if (constVec != nullptr) {
+            VectorHelper::SetVectorDataType(constVec, e.dataType.get());
+        }
         inputValues_.push(constVec);
         return;
     }
@@ -347,6 +361,7 @@ void ExprEval::Visit(const LiteralExpr &e)
         return;
     }
     BaseVector *outVec = VectorHelper::CreateFlatVector(context->GetPool(), typeId, rowCount);
+    VectorHelper::SetVectorDataType(outVec, e.dataType.get());
     ConstantColumnProjection(context, outVec, e);
     inputValues_.push(outVec);
 }
@@ -365,6 +380,47 @@ BaseVector *GetStructField(const Expr *e, const std::vector<BaseVector *> &input
         OMNI_THROW("Express Error:", "GetStructField error!!");
     }
     OMNI_THROW("Express Error:", "GetStructField error!");
+}
+
+BaseVector *ExprEval::CompactColumn(BaseVector *colVec, const int32_t *selectedRows, int32_t numSelectedRows)
+{
+    auto *rows = const_cast<int32_t *>(selectedRows);
+    switch (colVec->GetTypeId()) {
+        case OMNI_INT:
+        case OMNI_DATE32:
+            return ColumnProjectionCopyPositionsHelper<int32_t>(colVec, rows, numSelectedRows);
+        case OMNI_SHORT:
+            return ColumnProjectionCopyPositionsHelper<int16_t>(colVec, rows, numSelectedRows);
+        case OMNI_BYTE:
+            return ColumnProjectionCopyPositionsHelper<int8_t>(colVec, rows, numSelectedRows);
+        case OMNI_LONG:
+        case OMNI_TIMESTAMP:
+        case OMNI_DECIMAL64:
+        case OMNI_TIMESTAMP_WITHOUT_TIME_ZONE:
+            return ColumnProjectionCopyPositionsHelper<int64_t>(colVec, rows, numSelectedRows);
+        case OMNI_DOUBLE:
+            return ColumnProjectionCopyPositionsHelper<double>(colVec, rows, numSelectedRows);
+        case OMNI_FLOAT:
+            return ColumnProjectionCopyPositionsHelper<float>(colVec, rows, numSelectedRows);
+        case OMNI_BOOLEAN:
+            return ColumnProjectionCopyPositionsHelper<bool>(colVec, rows, numSelectedRows);
+        case OMNI_DECIMAL128:
+            return ColumnProjectionCopyPositionsHelper<Decimal128>(colVec, rows, numSelectedRows);
+        case OMNI_VARCHAR:
+        case OMNI_CHAR:
+        case OMNI_VARBINARY:
+            return ColumnProjectionVarCharCopyPositionsHelper<std::string_view>(colVec, rows, numSelectedRows);
+        case OMNI_STRING_VIEW:
+            return ColumnProjectionCopyPositionsHelper<StringView>(colVec, rows, numSelectedRows);
+        case OMNI_ARRAY:
+            return reinterpret_cast<ArrayVector *>(colVec)->CopyPositions(rows, 0, numSelectedRows);
+        case OMNI_MAP:
+            return reinterpret_cast<MapVector *>(colVec)->CopyPositions(rows, 0, numSelectedRows);
+        case OMNI_ROW:
+            return reinterpret_cast<RowVector *>(colVec)->CopyPositions(rows, 0, numSelectedRows);
+        default:
+            return nullptr;
+    }
 }
 
 void ExprEval::PushProjectedColumn(BaseVector *colVec, DataTypeId typeId, const int32_t *selectRow, int32_t selectSize)
@@ -442,6 +498,9 @@ void ExprEval::Visit(const FieldExpr &e)
     if (activeSel_ != nullptr) {
         // Compacted evaluation mode: project only the active rows, in full-batch order.
         PushProjectedColumn(colVec, typeId, activePos_.data(), static_cast<int32_t>(activePos_.size()));
+        if (!inputValues_.empty() && inputValues_.top() != nullptr) {
+            VectorHelper::SetVectorDataType(inputValues_.top(), e.dataType.get());
+        }
         return;
     }
     if (context->hasFilter) {
@@ -455,6 +514,9 @@ void ExprEval::Visit(const FieldExpr &e)
             }
         }
         PushProjectedColumn(colVec, typeId, selectRow, selectSize);
+        if (!inputValues_.empty() && inputValues_.top() != nullptr) {
+            VectorHelper::SetVectorDataType(inputValues_.top(), e.dataType.get());
+        }
         return;
     }
     switch (typeId) {
@@ -504,6 +566,9 @@ void ExprEval::Visit(const FieldExpr &e)
             inputValues_.push(reinterpret_cast<RowVector *>(colVec)->Slice(0, rowSize));
             break;
         default: LogError("Do not support such vector type %d", typeIds[e.colVal]);
+    }
+    if (!inputValues_.empty() && inputValues_.top() != nullptr) {
+        VectorHelper::SetVectorDataType(inputValues_.top(), e.dataType.get());
     }
 }
 
@@ -569,12 +634,17 @@ void ExprEval::Visit(const InExpr &e)
     BaseVector *result = nullptr;
     const auto inputDataType = e.arguments[0]->dataType;
     ArrayType arrayType(inputDataType);
-    // Pool-bound overload (vector_helper.h:235).
+    // InExpr has already materialized its literal set in e.constantInputs for
+    // InFunction::initialize().  The runtime array is only the second formal
+    // argument required by the vector-function signature; InFunction does not
+    // inspect it while evaluating rows.  Do not allocate it at literal-set
+    // size: an unfilled StringView vector would be copied by ArrayVector and
+    // turn uninitialized descriptors into apparent non-inline strings.
+    // CreateComplexVectorShared(array, 1) supplies a typed zero-element array
+    // whose element vector is valid for the reader, without materializing a
+    // duplicate of the constant set. Pool-bound overload (vector_helper.h).
     auto searchArray = VectorHelper::CreateComplexVectorShared(context->GetPool(), &arrayType, 1);
-    auto vector = VectorHelper::CreateFlatVectorShared(context->GetPool(), inputDataType->GetId(), e.arguments.size() - 1);
-    dynamic_cast<ArrayVector *>(searchArray.get())->SetValue(0, vector.get());
     inputValues_.push(searchArray.get());
-    auto temp = inputValues_;
     e.vectorFunction->Apply(inputValues_, e.dataType, result, context);
     inputValues_.push(result);
 }
@@ -682,6 +752,42 @@ void MergeIfTyped(BaseVector *trueVec, BaseVector *falseVec, const std::vector<i
     }
 }
 
+/// Reads a branch value as a StringView, from any encoding. Branches of one expression need not
+/// share a physical string type: Gluten passes string literals such as the '' in
+/// coalesce(sv_col, '') as VARCHAR constants, so a VARCHAR/CHAR/VARBINARY branch is read through
+/// its own container and wrapped. A non-inline value still points at the branch payload, and an
+/// inline value's bytes live inside the returned StringView: callers copy it before the branch
+/// vector (or the returned value) goes away.
+StringView GetStringViewFromBranch(BaseVector *src, int32_t srcRow)
+{
+    if (src->GetTypeId() != OMNI_STRING_VIEW) {
+        const std::string_view value = VectorHelper::GetStringValueFromVector(src, srcRow);
+        return StringView(value.data(), static_cast<int32_t>(value.size()));
+    }
+    switch (src->GetEncoding()) {
+        case OMNI_ENCODING_CONST:
+            return static_cast<ConstVector<StringView> *>(src)->GetConstValueRef();
+        case OMNI_DICTIONARY:
+            return static_cast<Vector<DictionaryContainer<StringView>> *>(src)->GetValue(srcRow);
+        default:
+            return static_cast<Vector<StringView> *>(src)->GetValue(srcRow);
+    }
+}
+
+/// Copies one branch value into a VARCHAR-like result. A StringView branch under a VARCHAR result
+/// (e.g. coalesce(varchar_col, sv_col)) is read as a StringView and copied while that value is in
+/// scope; VectorHelper::GetStringValueFromVector does not know type 26 and would misread it.
+void SetVarcharFromBranch(Vector<LargeStringContainer<std::string_view>> *resVec, int32_t dst, BaseVector *src,
+    int32_t srcRow)
+{
+    if (src->GetTypeId() == OMNI_STRING_VIEW) {
+        const StringView value = GetStringViewFromBranch(src, srcRow);
+        resVec->SetValue(dst, std::string_view(value.data(), value.size()));
+        return;
+    }
+    resVec->SetValue(dst, VectorHelper::GetStringValueFromVector(src, srcRow));
+}
+
 void MergeIfString(BaseVector *trueVec, BaseVector *falseVec, const std::vector<int32_t> &truePos,
     const std::vector<int32_t> &falsePos, bool trueCheap, bool falseCheap, BaseVector *result, int32_t n)
 {
@@ -698,7 +804,7 @@ void MergeIfString(BaseVector *trueVec, BaseVector *falseVec, const std::vector<
             if (trueHasNull && trueVec->IsNull(srcRow)) {
                 resVec->SetNull(dst);
             } else {
-                resVec->SetValue(dst, VectorHelper::GetStringValueFromVector(trueVec, srcRow));
+                SetVarcharFromBranch(resVec, dst, trueVec, srcRow);
             }
             ++trueIdx;
         } else {
@@ -706,9 +812,45 @@ void MergeIfString(BaseVector *trueVec, BaseVector *falseVec, const std::vector<
             if (falseHasNull && falseVec->IsNull(srcRow)) {
                 resVec->SetNull(dst);
             } else {
-                resVec->SetValue(dst, VectorHelper::GetStringValueFromVector(falseVec, srcRow));
+                SetVarcharFromBranch(resVec, dst, falseVec, srcRow);
             }
             ++falseIdx;
+        }
+    }
+}
+
+/// Writes row srcRow of a StringView or VARCHAR/CHAR branch vector (flat, dictionary or constant)
+/// into result row dst. SetValue copies non-inline bytes into result's own arena: the branch
+/// vectors are freed right after the merge, so their descriptors must not be stored as is.
+void SetStringViewFromBranch(Vector<StringView> *result, int32_t dst, BaseVector *src, int32_t srcRow)
+{
+    result->SetValue(dst, GetStringViewFromBranch(src, srcRow));
+}
+
+void MergeIfStringView(BaseVector *trueVec, BaseVector *falseVec, const std::vector<int32_t> &truePos,
+    const std::vector<int32_t> &falsePos, bool trueCheap, bool falseCheap, BaseVector *result, int32_t n)
+{
+    auto *resVec = static_cast<Vector<StringView> *>(result);
+    bool trueConst = trueVec->GetEncoding() == OMNI_ENCODING_CONST;
+    bool falseConst = falseVec->GetEncoding() == OMNI_ENCODING_CONST;
+    size_t trueIdx = 0;
+    size_t falseIdx = 0;
+    for (int32_t dst = 0; dst < n; ++dst) {
+        BaseVector *src = nullptr;
+        int32_t srcRow = 0;
+        if (trueIdx < truePos.size() && truePos[trueIdx] == dst) {
+            src = trueVec;
+            srcRow = trueConst ? 0 : (trueCheap ? dst : static_cast<int32_t>(trueIdx));
+            ++trueIdx;
+        } else {
+            src = falseVec;
+            srcRow = falseConst ? 0 : (falseCheap ? dst : static_cast<int32_t>(falseIdx));
+            ++falseIdx;
+        }
+        if (src->IsNull(srcRow)) {
+            resVec->SetNull(dst);
+        } else {
+            SetStringViewFromBranch(resVec, dst, src, srcRow);
         }
     }
 }
@@ -792,6 +934,9 @@ void MergeIfBranches(BaseVector *trueVec, BaseVector *falseVec, const std::vecto
         case OMNI_CHAR:
         case OMNI_VARBINARY:
             MergeIfString(trueVec, falseVec, truePos, falsePos, trueCheap, falseCheap, result, n);
+            break;
+        case OMNI_STRING_VIEW:
+            MergeIfStringView(trueVec, falseVec, truePos, falsePos, trueCheap, falseCheap, result, n);
             break;
         case OMNI_ARRAY:
         case OMNI_MAP:
@@ -1213,7 +1358,34 @@ void MergeSwitchString(const std::vector<SwitchBranch> &branches, BaseVector *re
         if (branch.vec->IsNull(srcRow)) {
             resVec->SetNull(dst);
         } else {
-            resVec->SetValue(dst, VectorHelper::GetStringValueFromVector(branch.vec, srcRow));
+            SetVarcharFromBranch(resVec, dst, branch.vec, srcRow);
+        }
+        ++cursor[branchIdx];
+    }
+}
+
+void MergeSwitchStringView(const std::vector<SwitchBranch> &branches, BaseVector *result, int32_t n)
+{
+    auto *resVec = static_cast<Vector<StringView> *>(result);
+    std::vector<int32_t> cursor(branches.size(), 0);
+    for (int32_t dst = 0; dst < n; ++dst) {
+        int32_t branchIdx = -1;
+        for (size_t b = 0; b < branches.size(); ++b) {
+            if (cursor[b] < static_cast<int32_t>(branches[b].pos.size()) && branches[b].pos[cursor[b]] == dst) {
+                branchIdx = static_cast<int32_t>(b);
+                break;
+            }
+        }
+        if (branchIdx < 0) {
+            continue;
+        }
+        const SwitchBranch &branch = branches[branchIdx];
+        bool isConst = branch.vec->GetEncoding() == OMNI_ENCODING_CONST;
+        int32_t srcRow = isConst ? 0 : (branch.coversAll ? dst : cursor[branchIdx]);
+        if (branch.vec->IsNull(srcRow)) {
+            resVec->SetNull(dst);
+        } else {
+            SetStringViewFromBranch(resVec, dst, branch.vec, srcRow);
         }
         ++cursor[branchIdx];
     }
@@ -1293,6 +1465,9 @@ void MergeSwitchBranches(const std::vector<SwitchBranch> &branches, BaseVector *
         case OMNI_CHAR:
         case OMNI_VARBINARY:
             MergeSwitchString(branches, result, n);
+            break;
+        case OMNI_STRING_VIEW:
+            MergeSwitchStringView(branches, result, n);
             break;
         case OMNI_ARRAY:
         case OMNI_MAP:
@@ -1734,7 +1909,16 @@ void ExprEval::VisitLazyLogical(const BinaryExpr &e)
 void ExprEval::Visit(const IfExpr &e)
 {
     if (e.vectorFunction == nullptr) {
-        OMNI_THROW("Vectorization Error:", "Vector function not found for if expression");
+        std::vector<DataTypeId> argTypes(e.arguments.size());
+        std::transform(e.arguments.begin(), e.arguments.end(), argTypes.begin(),
+            [](Expr *expr) -> DataTypeId { return expr->GetReturnTypeId(); });
+        auto signature = std::make_shared<codegen::FunctionSignature>("if", argTypes, e.dataType->GetId());
+        auto resolved = VectorFunction::Find(signature);
+        if (resolved != nullptr) {
+            const_cast<IfExpr &>(e).vectorFunction = resolved;
+        } else {
+            OMNI_THROW("Vectorization Error:", "Vector function not found for if expression");
+        }
     }
 
     // Lazy evaluation: the condition is evaluated for every row, then each branch is
@@ -1915,7 +2099,9 @@ void ExprEval::Visit(const CoalesceExpr &e)
                 BaseVector *branchVec = argVec;
                 bool branchCoversAll = coversAll;
                 if (!coversAll && static_cast<int32_t>(decidedPos.size()) < selCount) {
-                    branchVec = ProjectRows(argVec, e.dataType->GetId(), decidedSrc.data(),
+                    // Gather by the argument's own type: a StringView result can take a
+                    // VARCHAR argument and vice versa; the merge converts per branch.
+                    branchVec = ProjectRows(argVec, argVec->GetTypeId(), decidedSrc.data(),
                         static_cast<int32_t>(decidedSrc.size()));
                     delete argVec;
                 }

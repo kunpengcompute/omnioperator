@@ -25,6 +25,7 @@
 #include "util/omni_exception.h"
 #include "OrcDecodeUtils.hh"
 #include "vector/dictionary_container.h"
+#include "vector/unsafe_vector.h"
 
 using omniruntime::vec::VectorBatch;
 using omniruntime::vec::BaseVector;
@@ -397,24 +398,12 @@ namespace omniruntime::reader {
             auto* omniReader = reinterpret_cast<OmniColumnReader*>(&(*iter->get()));
             auto* dictStrReader = dynamic_cast<OmniStringDictionaryColumnReader*>(omniReader);
             if (dictStrReader != nullptr) {
-                // DictionaryVector currently has a VARCHAR/std::string_view representation only;
-                // there is no DictionaryVector<StringView> (or downstream marshalling support) yet.
-                // Keep ORC dictionary encoding (ids + shared dictionary) for VARCHAR. For a
-                // StringView request, decode the ids into a flat Vector<StringView> instead.
-                // This removes vector-level dictionary indirection, but not by copying every row:
-                // the per-stripe StringView dictionary owns each distinct payload once and the
-                // flat rows store views into that shared buffer.
-#ifdef STRINGVIEW_ENABLE
+                // Keep dictionary encoding for both VARCHAR and StringView. In particular, avoid
+                // expanding low-cardinality StringView columns into one 16-byte descriptor per
+                // row: downstream vectorized join/Agg/filter paths understand Dictionary<StringView>.
                 auto* dictVec = (dataTypeId == omniruntime::type::OMNI_STRING_VIEW)
                     ? dictStrReader->nextAsStringView(numValues, hasNull ? nulls->GetNulls() : nullptr)
                     : dictStrReader->nextAsDictionary(numValues, hasNull ? nulls->GetNulls() : nullptr, dataTypeId);
-#else
-                if (dataTypeId == omniruntime::type::OMNI_STRING_VIEW) {
-                    throw std::runtime_error("StringView ORC reader was requested but this native build was configured with STRINGVIEW_ENABLE=OFF");
-                }
-                auto* dictVec = dictStrReader->nextAsDictionary(
-                    numValues, hasNull ? nulls->GetNulls() : nullptr, dataTypeId);
-#endif
                 vecs.push_back(dictVec);
             } else {
                 auto omnivector = omniruntime::reader::makeNewVector(numValues, orcType, dataTypeId, this->taskPool_);
@@ -1017,14 +1006,11 @@ namespace omniruntime::reader {
         return BitUtil::HasBitSet(nullsScratch, 0, static_cast<int32_t>(rowsToRead));
     }
 
-    // Materialize ORC dictionary ids to a flat Vector<StringView>. This is the temporary SV path
-    // until DictionaryVector<StringView> is supported: copy each distinct dictionary payload once
-    // into the per-stripe template, then let every output row reference that shared buffer.
-    BaseVector* OmniStringDictionaryColumnReader::nextAsStringView(
-        uint64_t numValues, uint64_t *incomingNulls) {
-        // Build the per-stripe StringView dictionary template once (lazy). Each distinct entry is
-        // copied into omniDictSV_'s own string buffer exactly once (CHAR trailing spaces trimmed
-        // here, matching omniDict_); long entries live in its arena, short (<=12B) inline.
+    std::shared_ptr<omniruntime::vec::Vector<omniruntime::vec::StringView>>
+    OmniStringDictionaryColumnReader::GetOrCreateOmniDictSV()
+    {
+        // Build the per-stripe StringView dictionary once. SetValue owns non-inline bytes in the
+        // vector arena, while inline values live inside their descriptors.
         if (omniDictSV_ == nullptr) {
             omniDictSV_ = std::make_shared<omniruntime::vec::Vector<omniruntime::vec::StringView>>(
                 omniDictSize_ > 0 ? omniDictSize_ : 1);
@@ -1039,14 +1025,18 @@ namespace omniruntime::reader {
                 omniDictSV_->SetValue(k, omniruntime::vec::StringView(ptr, static_cast<int32_t>(len)));
             }
         }
+        return omniDictSV_;
+    }
 
-        // Flat output that SHARES the template's string buffer (shared_ptr => safe cross-stripe /
-        // cross-batch), so SetNoCopy stores views pointing into it without any per-row payload copy.
-        auto *outVec = new omniruntime::vec::Vector<omniruntime::vec::StringView>(
-            static_cast<int32_t>(numValues), *omniDictSV_);
-        auto nulls = omniruntime::vec::unsafe::UnsafeBaseVector::GetNulls(outVec);
+    // Decode ORC dictionary ids into DictionaryVector<StringView>. The retained descriptor buffer
+    // plus byte arena guarantee non-inline values remain valid after the stripe reader advances.
+    BaseVector* OmniStringDictionaryColumnReader::nextAsStringView(
+        uint64_t numValues, uint64_t *incomingNulls) {
+        auto dictionaryVector = GetOrCreateOmniDictSV();
+        auto nullsBuf = std::make_unique<NullsBuffer>(numValues);
+        auto nulls = reinterpret_cast<uint8_t*>(nullsBuf->GetNulls());
         readNulls(this, numValues, incomingNulls, nulls);
-        bool hasNull = outVec->HasNull();
+        bool hasNull = nullsBuf->HasNull();
         auto nullsTrans = reinterpret_cast<uint64_t*>(nulls);
 
         std::vector<int32_t> indices(numValues, 0);
@@ -1055,16 +1045,19 @@ namespace omniruntime::reader {
 
         for (uint64_t i = 0; i < numValues; ++i) {
             if (hasNull && BitUtil::IsBitSet(nullsTrans, i)) {
-                outVec->SetNull(i);
                 continue;
             }
             if (indices[i] < 0 || static_cast<uint64_t>(indices[i]) >= dictionaryCount) {
-                delete outVec;
                 throw ::orc::ParseError("Entry index out of range in StringDictionaryColumn");
             }
-            outVec->SetNoCopy(i, omniDictSV_->GetValueRef(indices[i]));
         }
-        return outVec;
+
+        auto container = std::make_shared<omniruntime::vec::DictionaryContainer<omniruntime::vec::StringView>>(
+            indices.data(), static_cast<int32_t>(numValues),
+            omniruntime::vec::unsafe::UnsafeVector::GetValues(dictionaryVector.get()), omniDictSize_, 0,
+            dictionaryVector->GetStringBuffer());
+        return new omniruntime::vec::Vector<omniruntime::vec::DictionaryContainer<omniruntime::vec::StringView>>(
+            static_cast<int32_t>(numValues), container, nullsBuf.get(), omniruntime::type::OMNI_STRING_VIEW);
     }
 
     // Fill a flat string vector from a direct-encoded ORC blob. Templated on the output
@@ -1146,13 +1139,9 @@ namespace omniruntime::reader {
         // Vector<StringView>, otherwise the default VARCHAR container. Blob read logic above
         // is identical for both; only element type / target vector differ.
         if (omniTypeId == omniruntime::type::OMNI_STRING_VIEW) {
-#ifdef STRINGVIEW_ENABLE
             auto svVector = reinterpret_cast<omniruntime::vec::Vector<omniruntime::vec::StringView>*>(vec);
             FillDirectStringValues<omniruntime::vec::Vector<omniruntime::vec::StringView>,
                 omniruntime::vec::StringView>(svVector, ptr, lengthPtr, numValues, hasNull, nullsTrans, isChar);
-#else
-            throw std::runtime_error("StringView ORC reader was requested but this native build was configured with STRINGVIEW_ENABLE=OFF");
-#endif
         } else {
             auto varcharVector = reinterpret_cast<omniruntime::vec::Vector<
                 omniruntime::vec::LargeStringContainer<std::string_view>>*>(vec);

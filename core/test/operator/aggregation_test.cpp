@@ -8,6 +8,9 @@
 #include <thread>
 #include <cstdlib>
 #include <mutex>
+#include <set>
+#include <map>
+#include <tuple>
 #include <cstdarg>
 #include <string_view>
 #include <gtest/gtest.h>
@@ -184,6 +187,16 @@ BaseVector *BuildHashInput(const DataTypePtr groupType, int32_t rowPerVecBatch, 
                 std::string str = std::to_string(j % cardinality);
                 std::string_view strV(str.c_str(), str.size());
                 col->SetValue(j, strV);
+            }
+            return col;
+        }
+        case OMNI_STRING_VIEW: {
+            auto *col = new Vector<StringView>(rowPerVecBatch);
+            for (int32_t j = 0; j < rowPerVecBatch; ++j) {
+                if (cardinality != 0) {
+                    auto value = std::to_string(j % cardinality);
+                    col->SetValue(j, StringView(value));
+                }
             }
             return col;
         }
@@ -579,6 +592,7 @@ TEST(HashAggregationOperatorTest, verify_correctness)
     VectorHelper::FreeVecBatch(expectVecBatch);
     VectorHelper::FreeVecBatch(outputVecBatch3);
 }
+
 
 template<typename T>
 void TestGroupArrayMapRegular(std::shared_ptr<DataType> groupType)
@@ -7203,4 +7217,5 @@ TEST(AggregatorTest, last_int_ignorenull_const_vector_test)
     delete resultValueSetVec;
     delete lastIgnoreNullFactory;
 }
+
 }

@@ -8,6 +8,7 @@
 #include <unistd.h>
 #include <cstring>
 #include <sys/stat.h>
+#include "util/compiler_util.h"
 #include "vector/unsafe_vector.h"
 #include "spiller.h"
 
@@ -21,6 +22,61 @@ static int32_t SPILL_TEMPLATE_SIZE = static_cast<int32_t>(SPILL_TEMPLATE.size())
 // When PID and TID is converted into a character string, the maximum length is 10.
 constexpr int PID_LENGTH = 10;
 constexpr int TID_LENGTH = 10;
+
+// StringView (unlike VARCHAR's LargeStringContainer) has no shared running-offset buffer -- each
+// row is an independent 16-byte struct, and non-inline payload bytes live in a per-vector arena
+// that isn't necessarily populated in row order (inline values never touch it at all). So the
+// [nulls][offsets:int32_t[rowCount+1]][values] on-disk format used for VARCHAR below must be
+// built by iterating rows individually for StringView, instead of reading an existing offset
+// array. These two helpers are shared by every write site (buffered/direct-file/compressed).
+//
+// A spilled column is usually flat, but a dictionary- or constant-encoded one does reach the
+// spiller -- the std::string_view branches below keep a per-row non-flat fallback for exactly that
+// reason. For StringView the flat API is not a safe default: Vector<DictionaryContainer<StringView>>
+// derives from Vector<StringView> and leaves the base's values pointer null, so reading a
+// dictionary column through the flat API reads null instead of failing. Resolve the encoding per
+// row instead. Returning the 16-byte descriptor by value is safe because data() resolves an inline
+// (<=12B) payload against the descriptor's own storage, so the copy stays self-contained.
+static ALWAYS_INLINE StringView ReadStringViewAt(BaseVector *vector, int32_t row)
+{
+    switch (vector->GetEncoding()) {
+        case OMNI_ENCODING_CONST:
+            return static_cast<ConstVector<StringView> *>(vector)->GetConstValueRef();
+        case OMNI_DICTIONARY:
+            return static_cast<Vector<DictionaryContainer<StringView>> *>(vector)->GetValue(row);
+        default:
+            return static_cast<Vector<StringView> *>(vector)->GetValueRef(row);
+    }
+}
+
+// A constant vector's nulls buffer holds a single bit, so it must be probed at index 0; IsNull()
+// range-checks nothing and would read past the allocation for any later row.
+static ALWAYS_INLINE bool StringViewIsNullAt(BaseVector *vector, int32_t row)
+{
+    return vector->IsNull(vector->GetEncoding() == OMNI_ENCODING_CONST ? 0 : row);
+}
+
+static std::vector<int32_t> ComputeStringViewOffsets(BaseVector *vector, int32_t rowCount)
+{
+    std::vector<int32_t> offsets(static_cast<size_t>(rowCount) + 1, 0);
+    for (int32_t i = 0; i < rowCount; i++) {
+        offsets[i + 1] = offsets[i] +
+            (StringViewIsNullAt(vector, i) ? 0 : static_cast<int32_t>(ReadStringViewAt(vector, i).size()));
+    }
+    return offsets;
+}
+
+static void WriteStringViewValues(BaseVector *vector, int32_t rowCount, const std::vector<int32_t> &offsets,
+    char *dest)
+{
+    for (int32_t i = 0; i < rowCount; i++) {
+        if (StringViewIsNullAt(vector, i)) {
+            continue;
+        }
+        const StringView value = ReadStringViewAt(vector, i);
+        memcpy(dest + offsets[i], value.data(), value.size());
+    }
+}
 
 ErrorCode Spiller::Spill(AggregationSort *aggregationSort, Operator* op, bool comapreWithHashVal)
 {
@@ -179,6 +235,8 @@ uint64_t Spiller::CollectComplexVectorSize(const DataTypePtr& dataType, vec::Bas
     case OMNI_VARCHAR:
     case OMNI_CHAR:
         return CollectVectorSize<std::string_view>(vector);
+    case OMNI_STRING_VIEW:
+        return CollectVectorSize<StringView>(vector);
     case OMNI_BYTE:
         return CollectVectorSize<int8_t>(vector);
     case OMNI_ARRAY:
@@ -287,6 +345,12 @@ uint64_t Spiller::CollectRowVectorSize(const DataTypePtr &rowType, vec::BaseVect
                 }
             }
         }
+    } else if constexpr (std::is_same_v<T, StringView>) {
+        // offsets
+        result += (static_cast<uint64_t>(rowCount) + 1) * sizeof(int32_t);
+        // value length: no shared offset buffer to read, sum each row's own length instead.
+        auto offsets = ComputeStringViewOffsets(vector, rowCount);
+        result += offsets[rowCount];
     } else {
         // value length
         result += rowCount * sizeof(T);
@@ -422,6 +486,15 @@ ErrorCode SpillWriter::WriteVectorToBuffer(vec::BaseVector *vector, int32_t rowC
         memcpy(writeBuffer + writeOffset, values, valueLength);
         writeOffset += valueLength;
         return ErrorCode::SUCCESS;
+    } else if constexpr (std::is_same_v<T, StringView>) {
+        auto offsets = ComputeStringViewOffsets(vector, rowCount);
+        auto offsetLength = static_cast<ssize_t>(offsets.size() * sizeof(int32_t));
+        memcpy(writeBuffer + writeOffset, offsets.data(), offsetLength);
+        writeOffset += offsetLength;
+
+        WriteStringViewValues(vector, rowCount, offsets, writeBuffer + writeOffset);
+        writeOffset += offsets[rowCount];
+        return ErrorCode::SUCCESS;
     } else {
         auto length = static_cast<ssize_t>(rowCount * sizeof(T));
         T *values = unsafe::UnsafeVector::GetRawValues(reinterpret_cast<Vector<T> *>(vector));
@@ -552,6 +625,9 @@ ErrorCode SpillWriter::WriteComplexVectorToBuffer(const DataTypePtr &dataType, v
         case OMNI_CHAR:
             result = WriteVectorToBuffer<std::string_view>(vector, rowCount, writeOffset);
             break;
+        case OMNI_STRING_VIEW:
+            result = WriteVectorToBuffer<StringView>(vector, rowCount, writeOffset);
+            break;
         case OMNI_BYTE:
             result = WriteVectorToBuffer<int8_t>(vector, rowCount, writeOffset);
             break;
@@ -631,6 +707,24 @@ template <typename T> ErrorCode SpillWriter::WriteVector(omniruntime::vec::BaseV
                 }
             }
             return ErrorCode::SUCCESS;
+        } else if constexpr (std::is_same_v<T, StringView>) {
+            auto offsets = ComputeStringViewOffsets(vector, rowCount);
+            auto offsetSize = static_cast<ssize_t>(offsets.size() * sizeof(int32_t));
+            if (Write(offsets.data(), offsetSize) != ErrorCode::SUCCESS) {
+                LogError("Write value offsets to %s failed.", filePath.c_str());
+                return ErrorCode::WRITE_FAILED;
+            }
+
+            auto valueLength = offsets[rowCount];
+            if (valueLength > 0) {
+                std::vector<char> valuesBuf(static_cast<size_t>(valueLength));
+                WriteStringViewValues(vector, rowCount, offsets, valuesBuf.data());
+                if (Write(valuesBuf.data(), valueLength) != ErrorCode::SUCCESS) {
+                    LogError("Write values to %s failed.", filePath.c_str());
+                    return ErrorCode::WRITE_FAILED;
+                }
+            }
+            return ErrorCode::SUCCESS;
         } else {
             auto length = static_cast<ssize_t>(rowCount * sizeof(T));
             T *values = unsafe::UnsafeVector::GetRawValues(reinterpret_cast<Vector<T> *>(vector));
@@ -648,11 +742,20 @@ template <typename T> ErrorCode SpillWriter::WriteVector(omniruntime::vec::BaseV
     uint64_t totalSize = nullsSize;
     int32_t valuesSize = 0;
     int32_t offsetsSize = 0;
+    // Only populated for T = StringView; computed once here and reused below instead of via the
+    // cheap reinterpret_cast the VARCHAR branches use, since StringView has no existing offset
+    // buffer to just point at.
+    std::vector<int32_t> stringViewOffsets;
 
     if constexpr (std::is_same_v<T, std::string_view>) {
         offsetsSize = (rowCount + 1) * sizeof(int32_t);
         auto offsets = reinterpret_cast<int32_t *>(VectorHelper::UnsafeGetOffsetsAddr(vector));
         valuesSize = offsets[rowCount] - offsets[0];
+        totalSize += offsetsSize + valuesSize;
+    } else if constexpr (std::is_same_v<T, StringView>) {
+        stringViewOffsets = ComputeStringViewOffsets(static_cast<Vector<StringView> *>(vector), rowCount);
+        offsetsSize = static_cast<int32_t>(stringViewOffsets.size() * sizeof(int32_t));
+        valuesSize = stringViewOffsets[rowCount];
         totalSize += offsetsSize + valuesSize;
     } else {
         valuesSize = rowCount * sizeof(T);
@@ -672,22 +775,30 @@ template <typename T> ErrorCode SpillWriter::WriteVector(omniruntime::vec::BaseV
     memcpy(tmp_ptr + current_offset, nulls, nullsSize);
     current_offset += nullsSize;
 
-    // 拷贝 offsets (仅VARCHAR)
+    // 拷贝 offsets (VARCHAR / StringView)
     if constexpr (std::is_same_v<T, std::string_view>) {
         auto offsets = reinterpret_cast<int32_t *>(VectorHelper::UnsafeGetOffsetsAddr(vector));
         memcpy(tmp_ptr + current_offset, offsets, offsetsSize);
+        current_offset += offsetsSize;
+    } else if constexpr (std::is_same_v<T, StringView>) {
+        memcpy(tmp_ptr + current_offset, stringViewOffsets.data(), offsetsSize);
         current_offset += offsetsSize;
     }
 
     // 拷贝 values
     if (valuesSize > 0) {
-        void *values_ptr = nullptr;
-        if constexpr (std::is_same_v<T, std::string_view>) {
-            values_ptr = unsafe::UnsafeStringVector::GetValues(reinterpret_cast<VarcharVector *>(vector));
+        if constexpr (std::is_same_v<T, StringView>) {
+            WriteStringViewValues(static_cast<Vector<StringView> *>(vector), rowCount, stringViewOffsets,
+                tmp_ptr + current_offset);
         } else {
-            values_ptr = unsafe::UnsafeVector::GetRawValues(reinterpret_cast<Vector<T> *>(vector));
+            void *values_ptr = nullptr;
+            if constexpr (std::is_same_v<T, std::string_view>) {
+                values_ptr = unsafe::UnsafeStringVector::GetValues(reinterpret_cast<VarcharVector *>(vector));
+            } else {
+                values_ptr = unsafe::UnsafeVector::GetRawValues(reinterpret_cast<Vector<T> *>(vector));
+            }
+            memcpy(tmp_ptr + current_offset, values_ptr, valuesSize);
         }
-        memcpy(tmp_ptr + current_offset, values_ptr, valuesSize);
     }
 
     // 4. 一次性写入所有数据
@@ -825,6 +936,9 @@ ErrorCode SpillWriter::WriteComplexVector(const DataTypePtr &dataType, omnirunti
     case OMNI_VARCHAR:
     case OMNI_CHAR:
         result = WriteVector<std::string_view>(vector, rowCount);
+        break;
+    case OMNI_STRING_VIEW:
+        result = WriteVector<StringView>(vector, rowCount);
         break;
     case OMNI_BYTE:
         result = WriteVector<int8_t>(vector, rowCount);
