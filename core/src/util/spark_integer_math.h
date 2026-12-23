@@ -18,6 +18,9 @@ template <typename T>
 inline T SparkPmodNonZero(T x, T divisor)
 {
     static_assert(std::is_integral_v<T> && std::is_signed_v<T>);
+    if (divisor == 0) {
+        throw std::domain_error("PMOD requires a nonzero divisor");
+    }
     if (divisor == -1) {
         return 0; // MIN % -1 is undefined in C++.
     }

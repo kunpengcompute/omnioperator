@@ -887,6 +887,8 @@ TEST(MathFunctionsTest, LogBaseXDouble) {
 
 TEST(MathFunctionsExtendedTest, PmodIntegerBoundaries)
 {
+    EXPECT_THROW(SparkPmodNonZero<int32_t>(1, 0), std::domain_error);
+    EXPECT_THROW(SparkPmodNonZero<int64_t>(INT64_MIN, 0), std::domain_error);
     EXPECT_EQ(SparkPmodNonZero<int32_t>(INT32_MIN, -1), 0);
     EXPECT_EQ(SparkPmodNonZero<int64_t>(INT64_MIN, -1), 0);
     EXPECT_EQ(SparkPmodNonZero<int32_t>(-1, INT32_MIN), INT32_MAX);
