@@ -1031,6 +1031,14 @@ TEST(MathFunctionsExtendedTest, RintDoubleEdgeCases) {
 }
 
 // Test round function for double
+TEST(MathFunctionsExtendedTest, RoundZeroScalingFactor)
+{
+    EXPECT_THROW(RoundIntegerByPower<int32_t>(15, 0), std::invalid_argument);
+    EXPECT_THROW(RoundIntegerByPower<int64_t>(INT64_MIN, 0), std::invalid_argument);
+    EXPECT_DOUBLE_EQ(SparkRoundScaled(15.0, -1, 0.0), 20.0);
+    EXPECT_DOUBLE_EQ(SparkRoundScaled(-1.25, 1, -0.0), -1.3);
+}
+
 TEST(MathFunctionsExtendedTest, RoundIntegerScalesAndNarrowing)
 {
     RegisterFunctions::Register();

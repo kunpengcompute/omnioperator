@@ -58,6 +58,9 @@ template <typename T>
 inline T RoundIntegerByPower(T value, RoundMagnitude<T> power)
 {
     static_assert(std::is_signed_v<T> && std::is_integral_v<T> && sizeof(T) <= 8);
+    if (power == 0) {
+        throw std::invalid_argument("Integer ROUND requires a nonzero power of ten");
+    }
     using U = RoundMagnitude<T>;
     // Unsigned magnitude handles MIN and the carry past MAX. Spark narrows
     // the HALF_UP result back to the input type, keeping the low bits.

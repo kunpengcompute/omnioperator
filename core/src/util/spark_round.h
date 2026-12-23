@@ -75,6 +75,9 @@ inline double RoundExtremeScale(double value, int32_t scale)
 // around a half-integer needs the shortest decimal representation.
 ALWAYS_INLINE double SparkRoundScaled(double value, int32_t scale, double factor)
 {
+    if (factor == 0.0) {
+        return RoundDecimalDigits(value, scale);
+    }
     const double scaled = scale < 0 ? value / factor : value * factor;
     const double rounded = std::round(scaled);
     if (std::abs(scaled) >= 1e15 || std::abs(scaled - rounded) >=
