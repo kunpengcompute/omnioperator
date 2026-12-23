@@ -20,7 +20,7 @@ SortAggregationWithExprOperatorFactory::SortAggregationWithExprOperatorFactory(
     std::vector<omniruntime::expressions::Expr *> &aggFilters, DataTypes &sourceDataTypes,
     std::vector<DataTypes> &aggOutputTypes, std::vector<uint32_t> &aggFuncTypes, std::vector<uint32_t> &maskColumns,
     std::vector<bool> &inputRaws, std::vector<bool> &outputPartial, const OperatorConfig &operatorConfig,
-    config::QueryConfig queryConfig, AggregationNode::Step step)
+    config::QueryConfig queryConfig, AggregationNode::Step step, const std::vector<std::string> &aggUdafNames)
 {
     this->queryConfig_ = queryConfig;
     uint32_t aggColNum = 0;
@@ -110,7 +110,7 @@ SortAggregationWithExprOperatorFactory::SortAggregationWithExprOperatorFactory(
     this->sourceTypes = std::make_unique<DataTypes>(newSourceTypes);
     this->sortAggOperatorFactory =
         new SortAggregationOperatorFactory(groupByCol, *groupByTypes, aggColIdx, aggInputDataTypes, aggOutputTypes,
-        aggFuncTypes, maskColumns, inputRaws, outputPartial, hasAggFilters, operatorConfig, step);
+        aggFuncTypes, maskColumns, inputRaws, outputPartial, hasAggFilters, operatorConfig, step, aggUdafNames);
     this->sortAggOperatorFactory->Init();
 }
 
@@ -147,7 +147,8 @@ SortAggregationWithExprOperatorFactory *SortAggregationWithExprOperatorFactory::
     return new SortAggregationWithExprOperatorFactory(groupByKeys, groupByNum, aggsKeys, aggFilters, *sourceDataTypes,
                                                       aggsOutputTypes,
                                                       aggFuncTypes, maskColsVector, inputRaws, outputPartial,
-                                                      *operatorConfig, queryConfig, planNode->GetStep());
+                                                      *operatorConfig, queryConfig, planNode->GetStep(),
+                                                      planNode->GetAggUdafNames());
 }
 
 Operator *SortAggregationWithExprOperatorFactory::CreateOperator()

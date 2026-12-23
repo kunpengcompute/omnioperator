@@ -127,7 +127,8 @@ public:
         std::vector<std::vector<uint32_t>> &aggsCols, std::vector<DataTypes> &aggInputTypes,
         std::vector<DataTypes> &aggOutputTypes, std::vector<uint32_t> &aggFuncTypes,
         std::vector<uint32_t> &maskColsVector, std::vector<bool> inputRaws, std::vector<bool> outputPartials,
-        const std::vector<int8_t> &hasAggFilters, const OperatorConfig &operatorConfig, AggregationNode::Step step)
+        const std::vector<int8_t> &hasAggFilters, const OperatorConfig &operatorConfig, AggregationNode::Step step,
+        const std::vector<std::string> &aggUdafNames = {})
         : AggregationCommonOperatorFactory(inputRaws, outputPartials, maskColsVector,
             operatorConfig.GetOverflowConfig()->IsOverflowAsNull(), operatorConfig.IsStatisticalAggregate()),
           groupByColsVector(groupByCol),
@@ -138,7 +139,8 @@ public:
           aggFuncTypesVector(aggFuncTypes),
           hasAggFilters(hasAggFilters),
           operatorConfig(operatorConfig),
-          step(step)
+          step(step),
+          aggUdafNamesVector(aggUdafNames)
     {}
 
     ~SortAggregationOperatorFactory() override = default;
@@ -162,6 +164,7 @@ private:
     std::vector<int8_t> hasAggFilters;
     OperatorConfig operatorConfig;
     AggregationNode::Step step;
+    std::vector<std::string> aggUdafNamesVector;
 };
 } // namespace omniruntime::op
 #endif
