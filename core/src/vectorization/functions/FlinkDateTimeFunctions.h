@@ -152,10 +152,18 @@ struct FlinkTimestampLtzToStringFunction {
 
 template <typename T>
 struct FlinkNumericToTimestampLtzFunction {
-    bool call(int64_t &result, T value, int32_t precision)
+    template <typename U>
+    bool call(T &result, U value, int32_t precision)
     {
         bool isNull;
         result = codegen::function::ToTimestampLtz(value, false, precision, false, &isNull);
+        return !isNull;
+    }
+
+    bool call(T &result, double value, int32_t precision)
+    {
+        bool isNull;
+        result = codegen::function::ToTimestampLtzDouble(value, false, precision, false, &isNull);
         return !isNull;
     }
 };

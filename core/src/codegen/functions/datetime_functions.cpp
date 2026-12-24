@@ -11,6 +11,7 @@
 #include "type/tzdb/tzdb_list.h"
 #include "vectorization/functions/DateTimePlus.h"
 #include <algorithm>
+#include <cmath>
 #include <stdexcept>
 
 namespace omniruntime::codegen::function {
@@ -441,6 +442,33 @@ extern "C" DLLEXPORT int64_t ToTimestampLtz(int64_t numeric, bool isNull1,
       return 0;
     }
   }
+}
+
+extern "C" DLLEXPORT int64_t ToTimestampLtzDouble(double numeric, bool isNull1,
+                                                int32_t precision, bool isNull2,
+                                                bool* retIsNull) {
+  *retIsNull = true;
+  if (isNull1 || isNull2) {
+    return 0;
+  }
+
+  if (precision == 0) {
+    if (!(numeric >= MIN_EPOCH_SECONDS && numeric <= MAX_EPOCH_SECONDS)) {
+      return 0;
+    }
+    numeric *= MILLIS_PER_SECOND;
+  } else if (precision == 3) {
+    // Java casts NaN to zero and truncates fractional milliseconds toward zero.
+    numeric = std::isnan(numeric) ? 0.0 : std::trunc(numeric);
+    if (numeric < MIN_EPOCH_MILLS || numeric > MAX_EPOCH_MILLS) {
+      return 0;
+    }
+  } else {
+    return 0;
+  }
+
+  *retIsNull = false;
+  return static_cast<int64_t>(numeric);
 }
 
 extern "C" DLLEXPORT int64_t ToTimestampLtzInt(int32_t numeric, bool isNull1,
