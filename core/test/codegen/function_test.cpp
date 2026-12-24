@@ -2,6 +2,7 @@
  * Copyright (c) Huawei Technologies Co., Ltd. 2021-2024. All rights reserved.
  * Description: function test
  */
+#include <limits>
 #include <string>
 #include <vector>
 #include <chrono>
@@ -119,6 +120,33 @@ TEST(FunctionTest, ToTimestampLtz) {
 
   EXPECT_EQ(0L, ToTimestampLtz(0L, false, 0, false, &retIsNull));
   EXPECT_FALSE(retIsNull);
+}
+
+TEST(FunctionTest, ToTimestampLtzDouble) {
+  auto check = [](double value, int32_t precision, int64_t expected, bool expectedNull) {
+    bool isNull = !expectedNull;
+    EXPECT_EQ(expected, ToTimestampLtzDouble(value, false, precision, false, &isNull));
+    EXPECT_EQ(expectedNull, isNull);
+  };
+  check(100.125, 0, 100125, false);
+  check(-1.125, 0, -1125, false);
+  check(1.0625, 0, 1062, false);
+  check(-123.75, 3, -123, false);
+  check(-62167219200.0, 0, -62167219200000LL, false);
+  check(253402300799.5, 0, 0, true);
+  check(253402300799999.5, 3, 253402300799999LL, false);
+  check(-62167219200001.0, 3, 0, true);
+  check(std::numeric_limits<double>::infinity(), 3, 0, true);
+  check(std::numeric_limits<double>::quiet_NaN(), 0, 0, true);
+  check(std::numeric_limits<double>::quiet_NaN(), 3, 0, false);
+  check(1.0, 1, 0, true);
+
+  bool isNull = false;
+  EXPECT_EQ(0, ToTimestampLtzDouble(1.0, true, 0, false, &isNull));
+  EXPECT_TRUE(isNull);
+  isNull = false;
+  EXPECT_EQ(0, ToTimestampLtzDouble(1.0, false, 0, true, &isNull));
+  EXPECT_TRUE(isNull);
 }
 
 TEST(FunctionTest, ToTimestampLtzInt) {

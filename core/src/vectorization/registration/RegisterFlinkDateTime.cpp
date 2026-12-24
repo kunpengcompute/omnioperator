@@ -54,6 +54,8 @@ void RegisterFlinkDatetimeFunctions(const std::string &prefix)
         prefix + "to_timestamp_ltz", {OMNI_INT, OMNI_INT}, OMNI_LONG);
     RegisterFunction<FlinkNumericToTimestampLtzFunction, int64_t, int64_t, int32_t>(
         prefix + "to_timestamp_ltz", {OMNI_LONG, OMNI_INT}, OMNI_LONG);
+    RegisterFunction<FlinkNumericToTimestampLtzFunction, int64_t, double, int32_t>(
+        prefix + "to_timestamp_ltz", {OMNI_DOUBLE, OMNI_INT}, OMNI_LONG);
     RegisterFunction<FlinkConvertTzFunction, std::string, std::string_view, std::string_view, std::string_view>(
         prefix + "flink_convert_tz", {OMNI_VARCHAR, OMNI_VARCHAR, OMNI_VARCHAR}, OMNI_VARCHAR);
 

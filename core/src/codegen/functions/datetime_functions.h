@@ -58,6 +58,10 @@ extern "C" DLLEXPORT int64_t ToTimestampLtz(int64_t numeric, bool isNull1,
                                             int32_t precision, bool isNull2,
                                             bool* retIsNull);
 
+extern "C" DLLEXPORT int64_t ToTimestampLtzDouble(double numeric, bool isNull1,
+                                                int32_t precision, bool isNull2,
+                                                bool* retIsNull);
+
 extern "C" DLLEXPORT int64_t ToTimestampLtzInt(int32_t numeric, bool isNull1,
                                             int32_t precision, bool isNull2,
                                             bool* retIsNull);
