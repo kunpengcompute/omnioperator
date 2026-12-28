@@ -335,3 +335,15 @@ TEST(UpperTest, InvalidUtf8PreservesRemainingBytes)
     delete strVec;
     delete result;
 }
+
+TEST(UpperTest, UnicodeCaseMapping)
+{
+    std::vector<std::string> strings = {u8"straße", u8"ﬃ ﬁ", u8"łźā ǆ"};
+    std::vector<std::string> expected = {u8"STRASSE", "FFI FI", u8"ŁŹĀ Ǆ"};
+    BaseVector *input = UpperFunctionTestHelper::CreateStringVector(strings);
+    BaseVector *result = nullptr;
+    UpperFunctionTestHelper::ExecuteUpper(input, result);
+    UpperFunctionTestHelper::ValidateStringResult(result, expected, strings.size());
+    delete input;
+    delete result;
+}

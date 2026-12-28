@@ -68,7 +68,7 @@ TEST_F(StringAsciiChrBase64Test, AsciiBasic) {
     EXPECT_EQ(intVec->GetValue(1), 32);   // space
     EXPECT_EQ(intVec->GetValue(2), 65);   // 'A'
     EXPECT_EQ(intVec->GetValue(3), 86);   // 'V' (first char of VELOX)
-    EXPECT_EQ(intVec->GetValue(4), 21704); // U+54C8
+    EXPECT_EQ(intVec->GetValue(4), -27); // Signed UTF-8 lead byte 0xE5.
 
     delete resultVector;
     delete inputVec;
@@ -147,7 +147,7 @@ TEST_F(StringAsciiChrBase64Test, CharAlias) {
 }
 
 // ---- base64(binary) -> varchar ----
-// Spark MIME encoding: CRLF every 76 output characters.
+// Spark 3.2 keeps the full encoded value on one line.
 TEST_F(StringAsciiChrBase64Test, Base64Basic) {
     std::string b0 = "Man";
     std::string b1 = "hello world";
@@ -155,7 +155,8 @@ TEST_F(StringAsciiChrBase64Test, Base64Basic) {
     std::string b3 = "\x01";
     std::string b4(57, 'A');
     std::string b5(58, 'A');
-    constexpr int rowSize = 6;
+    std::string b6(115, '\0');
+    constexpr int rowSize = 8;
     vec::BaseVector* inputVec = VectorHelper::CreateStringVector(rowSize);
     inputVec->SetIsField(true);
     auto* strVec = dynamic_cast<Vector<LargeStringContainer<std::string_view>>*>(inputVec);
@@ -167,6 +168,8 @@ TEST_F(StringAsciiChrBase64Test, Base64Basic) {
     strVec->SetValue(3, sv3);
     strVec->SetValue(4, sv4);
     strVec->SetValue(5, sv5);
+    strVec->SetValue(6, std::string_view(b6));
+    strVec->SetNull(7);
 
     auto signature = std::make_shared<FunctionSignature>("base64",
         std::vector<DataTypeId>{OMNI_VARBINARY}, OMNI_VARCHAR);
@@ -191,9 +194,11 @@ TEST_F(StringAsciiChrBase64Test, Base64Basic) {
     // 57 bytes -> exactly 76 Base64 chars (one full MIME line, no CRLF)
     EXPECT_EQ(std::string(outStrVec->GetValue(4)),
         "QUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFB");
-    // 58 bytes -> crosses MIME line boundary, includes CRLF
+    // 58 bytes -> 80 characters with no CRLF
     EXPECT_EQ(std::string(outStrVec->GetValue(5)),
-        "QUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFB\r\nQQ==");
+        "QUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQQ==");
+    EXPECT_EQ(std::string(outStrVec->GetValue(6)), std::string(154, 'A') + "==");
+    EXPECT_TRUE(outStrVec->IsNull(7));
 
     delete resultVector;
     delete inputVec;

@@ -7,8 +7,8 @@
 #include "vector/vector.h"
 #include "type/data_type.h"
 #include "util/type_util.h"
-#include <iostream>
-#include <sstream>
+#include "type/decimal_parse.h"
+#include <charconv>
 
 namespace omniruntime::vectorization {
 using namespace omniruntime::type;
@@ -54,20 +54,15 @@ void FromJsonFunction::Apply(std::stack<BaseVector *> &args, const DataTypePtr &
 
     auto *resultVec = static_cast<RowVector *>(result);
     
-    // Initialize all rows and child vectors to null first
-    for (int32_t row = 0; row < rowSize; ++row) {
-        resultVec->SetNull(row);
-        for (size_t i = 0; i < rowType.Size(); ++i) {
-            BaseVector *childVec = resultVec->ChildAt(i).get();
-            childVec->SetNull(row);
-        }
+    for (size_t i = 0; i < rowType.Size(); ++i) {
+        resultVec->ChildAt(i)->SetNulls(0, true, rowSize);
     }
 
     // Process each row
     // For constant vectors, we need to get the value once and apply it to all rows
     bool isConstVector = (inputArg->GetEncoding() == OMNI_ENCODING_CONST);
     std::string_view constJsonStr;
-    if (isConstVector) {
+    if (isConstVector && rowSize > 0 && !inputArg->IsNull(0)) {
         constJsonStr = GetStringValue(inputArg, 0);
     }
     
@@ -77,11 +72,6 @@ void FromJsonFunction::Apply(std::stack<BaseVector *> &args, const DataTypePtr &
         int32_t nullCheckIndex = isConstVector ? 0 : row;
         if (inputArg->IsNull(nullCheckIndex)) {
             resultVec->SetNull(row);
-            // Set all child fields to null
-            for (size_t i = 0; i < rowType.Size(); ++i) {
-                BaseVector *childVec = resultVec->ChildAt(i).get();
-                childVec->SetNull(row);
-            }
             continue;
         }
 
@@ -91,148 +81,193 @@ void FromJsonFunction::Apply(std::stack<BaseVector *> &args, const DataTypePtr &
     }
 }
 
-void FromJsonFunction::ParseJsonToRow(const std::string_view &jsonStr, const RowType &rowType,
-    RowVector *resultVec, int32_t row) const
+namespace {
+template <typename T>
+void Store(BaseVector *field, int row, T value)
 {
-    rapidjson::Document doc;
-    doc.Parse<rapidjson::kParseNoFlags>(jsonStr.data(), jsonStr.size());
+    static_cast<Vector<T> *>(field)->SetValue(row, value);
+    field->SetNotNull(row);
+}
 
-    // Empty or whitespace-only input contains no JSON token. Spark's from_json returns a
-    // NULL row (whole struct null) for such input, not a row of null fields. rapidjson
-    // reports kParseErrorDocumentEmpty for "" and whitespace-only strings.
-    if (doc.HasParseError() && doc.GetParseError() == rapidjson::kParseErrorDocumentEmpty) {
-        resultVec->SetNull(row);
-        for (size_t i = 0; i < rowType.Size(); ++i) {
-            BaseVector *childVec = resultVec->ChildAt(i).get();
-            childVec->SetNull(row);
-        }
-        return;
-    }
-
-    if (doc.HasParseError() || !doc.IsObject()) {
-        // Non-empty but malformed JSON or not an object: set all fields to null but keep the
-        // row not null. This matches Spark SQL PERMISSIVE behavior (row with null fields).
-        resultVec->SetNotNull(row);
-        for (size_t i = 0; i < rowType.Size(); ++i) {
-            BaseVector *childVec = resultVec->ChildAt(i).get();
-            childVec->SetNull(row);
-        }
-        return;
-    }
-    
-    // Debug: Print all JSON keys
-    for (auto it = doc.MemberBegin(); it != doc.MemberEnd(); ++it) {
-        if (it->name.IsString()) {
-            std::string jsonKey(it->name.GetString(), it->name.GetStringLength());
-        }
-    }
-
-    resultVec->SetNotNull(row);
-
-    // Extract each field from JSON object
-    // Always match by name (case-insensitive), never use positional matching
-    // Gluten should now pass the correct field names from the schema
-    for (size_t i = 0; i < rowType.Size(); ++i) {
-        const std::string &fieldName = rowType.nameOf(i);
-        const DataTypePtr &fieldType = rowType.childAt(i);
-        BaseVector *fieldVec = resultVec->ChildAt(i).get();
-
-        // Find field in JSON object by name (case-insensitive match)
-        std::string lowerFieldName = ToLower(fieldName);
-        bool fieldFound = false;
-        rapidjson::Value::ConstMemberIterator it;
-        
-        // Match by name (case-insensitive)
-        for (it = doc.MemberBegin(); it != doc.MemberEnd(); ++it) {
-            if (it->name.IsString()) {
-                std::string jsonKey(it->name.GetString(), it->name.GetStringLength());
-                std::string lowerJsonKey = ToLower(jsonKey);
-                if (lowerJsonKey == lowerFieldName) {
-                    fieldFound = true;
-                    break;
-                }
-            }
-        }
-
-        if (!fieldFound) {
-            // Field not found in JSON, set to null
-            fieldVec->SetNull(row);
-            continue;
-        }
-
-        const rapidjson::Value &jsonValue = it->value;
-
-        // Extract value based on field type
-        if (fieldType->GetId() == OMNI_VARCHAR) {
-            ExtractStringField(jsonValue, fieldVec, row);
-        } else {
-            // For now, only support STRING type
-            // Other types can be added later
-            fieldVec->SetNull(row);
-        }
+template <typename T>
+void StoreInteger(BaseVector *field, int row, std::string_view token)
+{
+    T value;
+    const auto end = token.data() + token.size();
+    auto parsed = std::from_chars(token.data(), end, value);
+    if (parsed.ec == std::errc() && parsed.ptr == end) {
+        Store(field, row, value);
     }
 }
 
-void FromJsonFunction::ExtractStringField(const rapidjson::Value &jsonValue, BaseVector *fieldVec, int32_t row) const
-{
-    auto *stringVec = dynamic_cast<Vector<LargeStringContainer<std::string_view>> *>(fieldVec);
-    if (!stringVec) {
-        OMNI_THROW("FromJsonFunction Error:", "Field vector is not a string vector");
-    }
+// Bind top-level fields during the SAX pass. RawNumber receives the exact JSON
+// token, so decimals and strings never pass through a binary floating type.
+class RowHandler : public rapidjson::BaseReaderHandler<rapidjson::UTF8<>, RowHandler> {
+public:
+    RowHandler(const RowType &schema, RowVector &result, int row)
+        : schema_(schema), result_(result), row_(row) {}
 
-    if (jsonValue.IsNull()) {
-        stringVec->SetNull(row);
-        return;
-    }
-
-    std::string valueStr;
-    if (jsonValue.IsString()) {
-        const char* str = jsonValue.GetString();
-        size_t len = jsonValue.GetStringLength();
-        if (str != nullptr) {
-            valueStr.assign(str, len);
-        } else {
-            valueStr.clear();
+    bool Key(const char *key, rapidjson::SizeType size, bool)
+    {
+        if (depth_ != 1 || !rootObject_) {
+            return writer_ ? writer_->Key(key, size) : true;
         }
-    } else if (jsonValue.IsNumber()) {
-        // Convert number to string
-        if (jsonValue.IsInt()) {
-            valueStr = std::to_string(jsonValue.GetInt());
-        } else if (jsonValue.IsInt64()) {
-            valueStr = std::to_string(jsonValue.GetInt64());
-        } else if (jsonValue.IsUint()) {
-            valueStr = std::to_string(jsonValue.GetUint());
-        } else if (jsonValue.IsUint64()) {
-            valueStr = std::to_string(jsonValue.GetUint64());
-        } else if (jsonValue.IsDouble()) {
-            valueStr = std::to_string(jsonValue.GetDouble());
-        } else {
-            stringVec->SetNull(row);
+        field_ = nullptr;
+        for (size_t i = 0; i < schema_.Size(); ++i) {
+            if (schema_.nameOf(i) == std::string_view(key, size)) {
+                field_ = result_.ChildAt(i).get();
+                type_ = schema_.childAt(i).get();
+                // Later occurrences replace earlier ones, even with null.
+                field_->SetNull(row_);
+                break;
+            }
+        }
+        return true;
+    }
+
+    bool StartObject() { return Begin(true); }
+    bool StartArray() { return Begin(false); }
+    bool EndObject(rapidjson::SizeType) { return End(true); }
+    bool EndArray(rapidjson::SizeType) { return End(false); }
+
+    bool Null() { return !writer_ || writer_->Null(); }
+
+    bool Bool(bool value)
+    {
+        if (writer_) return writer_->Bool(value);
+        if (depth_ == 1 && field_) {
+            if (type_->GetId() == OMNI_BOOLEAN) {
+                Store(field_, row_, value);
+            } else if (type_->GetId() == OMNI_VARCHAR) {
+                SetText(value ? "true" : "false");
+            }
+        }
+        return true;
+    }
+
+    bool String(const char *str, rapidjson::SizeType size, bool)
+    {
+        if (writer_) return writer_->String(str, size);
+        if (depth_ == 1 && field_) {
+            if (type_->GetId() == OMNI_VARCHAR) {
+                SetText({str, size});
+            } else if (type_->GetId() == OMNI_DECIMAL64 || type_->GetId() == OMNI_DECIMAL128) {
+                SetDecimal({str, size});
+            }
+        }
+        return true;
+    }
+
+    bool RawNumber(const char *str, rapidjson::SizeType size, bool)
+    {
+        if (writer_) return writer_->RawValue(str, size, rapidjson::kNumberType);
+        if (depth_ != 1 || !field_) return true;
+        const std::string_view token(str, size);
+        switch (type_->GetId()) {
+            case OMNI_VARCHAR: SetText(token); break;
+            case OMNI_BYTE: StoreInteger<int8_t>(field_, row_, token); break;
+            case OMNI_SHORT: StoreInteger<int16_t>(field_, row_, token); break;
+            case OMNI_INT: StoreInteger<int32_t>(field_, row_, token); break;
+            case OMNI_LONG: StoreInteger<int64_t>(field_, row_, token); break;
+            case OMNI_FLOAT:
+            case OMNI_DOUBLE: {
+                rapidjson::Document number;
+                number.Parse<rapidjson::kParseFullPrecisionFlag>(str, size);
+                if (number.IsNumber()) {
+                    if (type_->GetId() == OMNI_FLOAT) {
+                        Store(field_, row_, number.GetFloat());
+                    } else {
+                        Store(field_, row_, number.GetDouble());
+                    }
+                }
+                break;
+            }
+            case OMNI_DECIMAL64:
+            case OMNI_DECIMAL128: SetDecimal(token); break;
+            default: break;
+        }
+        return true;
+    }
+
+private:
+    void SetText(std::string_view value)
+    {
+        static_cast<Vector<LargeStringContainer<std::string_view>> *>(field_)->SetValue(row_, value);
+        field_->SetNotNull(row_);
+    }
+
+    void SetDecimal(std::string_view token)
+    {
+        const auto &dt = static_cast<const DecimalDataType &>(*type_);
+        int128_t value;
+        if (ParseDecimalRoundUp(token, dt.GetPrecision(), dt.GetScale(), value) == OpStatus::SUCCESS) {
+            if (dt.GetId() == OMNI_DECIMAL64) {
+                Store(field_, row_, static_cast<int64_t>(value));
+            } else {
+                Store(field_, row_, Decimal128(value));
+            }
+        }
+    }
+
+    bool Begin(bool object)
+    {
+        if (depth_ == 0) {
+            rootObject_ = object;
+        } else if (depth_ == 1 && field_ && type_->GetId() == OMNI_VARCHAR) {
+            buffer_.Clear();
+            writer_ = std::make_unique<Writer>(buffer_);
+        }
+        ++depth_;
+        return !writer_ || (object ? writer_->StartObject() : writer_->StartArray());
+    }
+
+    bool End(bool object)
+    {
+        --depth_;
+        if (writer_) {
+            if (object) writer_->EndObject();
+            else writer_->EndArray();
+            if (depth_ == 1) {
+                SetText({buffer_.GetString(), buffer_.GetSize()});
+                writer_.reset();
+            }
+        }
+        return true;
+    }
+
+    using Writer = rapidjson::Writer<rapidjson::StringBuffer>;
+    const RowType &schema_;
+    RowVector &result_;
+    int row_;
+    int depth_ = 0;
+    bool rootObject_ = false;
+    BaseVector *field_ = nullptr;
+    const DataType *type_ = nullptr;
+    rapidjson::StringBuffer buffer_;
+    std::unique_ptr<Writer> writer_;
+};
+}
+
+void FromJsonFunction::ParseJsonToRow(const std::string_view &jsonStr, const RowType &rowType,
+    RowVector *resultVec, int32_t row) const
+{
+    rapidjson::MemoryStream stream(jsonStr.data(), jsonStr.size());
+    alignas(8) char storage[512];
+    using Pool = rapidjson::MemoryPoolAllocator<>;
+    Pool pool(storage, sizeof(storage));
+    rapidjson::GenericReader<rapidjson::UTF8<>, rapidjson::UTF8<>, Pool> reader(&pool);
+    RowHandler handler(rowType, *resultVec, row);
+    if (!reader.Parse<rapidjson::kParseNumbersAsStringsFlag>(stream, handler)) {
+        if (reader.GetParseErrorCode() == rapidjson::kParseErrorDocumentEmpty) {
+            resultVec->SetNull(row);
             return;
         }
-    } else if (jsonValue.IsBool()) {
-        valueStr = jsonValue.GetBool() ? "true" : "false";
-    } else {
-        // For other types (object, array), convert to JSON string
-        rapidjson::StringBuffer buffer;
-        rapidjson::Writer<rapidjson::StringBuffer> writer(buffer);
-        jsonValue.Accept(writer);
-        const char* bufferStr = buffer.GetString();
-        size_t bufferSize = buffer.GetSize();
-        if (bufferStr != nullptr) {
-            valueStr.assign(bufferStr, bufferSize);
-        } else {
-            valueStr.clear();
+        // Discard fields already written before a malformed suffix.
+        for (size_t i = 0; i < rowType.Size(); ++i) {
+            resultVec->ChildAt(i)->SetNull(row);
         }
     }
-
-    // Set the value (even if empty string, it's a valid value, not null)
-    std::string_view sv(valueStr);
-    stringVec->SetValue(row, sv);
-    stringVec->SetNotNull(row);
-    
-    // Verify the value was set correctly
-    std::string_view verifyValue = stringVec->GetValue(row);
+    resultVec->SetNotNull(row);
 }
 
 std::string_view FromJsonFunction::GetStringValue(BaseVector *vector, int32_t row) const
@@ -256,11 +291,4 @@ std::string_view FromJsonFunction::GetStringValue(BaseVector *vector, int32_t ro
     }
 }
 
-std::string FromJsonFunction::ToLower(const std::string &str) const
-{
-    std::string result = str;
-    std::transform(result.begin(), result.end(), result.begin(),
-        [](unsigned char c) { return std::tolower(c); });
-    return result;
-}
 }

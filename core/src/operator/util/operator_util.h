@@ -8,6 +8,7 @@
 #include "operator/projection/projection.h"
 #include "vector/vector.h"
 #include "vector/unsafe_vector.h"
+#include "type/floating_point_util.h"
 #include "type/data_type.h"
 #include "type/decimal128.h"
 #include "vector/array_vector.h"
@@ -170,7 +171,7 @@ public:
             case OMNI_DECIMAL64:
                 return CompareTemplate<int64_t>(leftColumn, leftColumnPosition, rightColumn, rightColumnPosition);
             case OMNI_DOUBLE:
-                return CompareDouble(leftColumn, leftColumnPosition, rightColumn, rightColumnPosition);
+                return CompareTemplate<double>(leftColumn, leftColumnPosition, rightColumn, rightColumnPosition);
             case OMNI_FLOAT:
                 return CompareTemplate<float>(leftColumn, leftColumnPosition, rightColumn, rightColumnPosition);
             case OMNI_VARCHAR:
@@ -580,8 +581,13 @@ public:
         } else {
             T left = static_cast<omniruntime::vec::Vector<T> *>(leftVector)->GetValue(leftPosition);
             T right = static_cast<omniruntime::vec::Vector<T> *>(rightVector)->GetValue(rightPosition);
-            result = left > right ? COMPARE_STATUS_GREATER_THAN :
-                (left < right ? COMPARE_STATUS_LESS_THAN : COMPARE_STATUS_EQUAL);
+            if constexpr (std::is_floating_point_v<T>) {
+                // Spill runs must merge in the same order as in-memory sort keys.
+                result = type::FloatingPointUtil::Compare(left, right);
+            } else {
+                result = left > right ? COMPARE_STATUS_GREATER_THAN :
+                    (left < right ? COMPARE_STATUS_LESS_THAN : COMPARE_STATUS_EQUAL);
+            }
         }
         if constexpr (IsAscending) {
             return result;
@@ -612,40 +618,16 @@ public:
         } else {
             right = static_cast<omniruntime::vec::Vector<T> *>(rightVector)->GetValue(rightPosition);
         }
+        if constexpr (std::is_floating_point_v<T>) {
+            if (UNLIKELY(std::isunordered(left, right))) {
+                return type::FloatingPointUtil::Compare(left, right);
+            }
+            return (left > right) - (left < right);
+        }
         return left > right ? COMPARE_STATUS_GREATER_THAN :
                               left < right ? COMPARE_STATUS_LESS_THAN : COMPARE_STATUS_EQUAL;
     }
 
-    static ALWAYS_INLINE int32_t CompareDouble(vec::BaseVector *leftColumn, int32_t leftColumnPosition,
-        vec::BaseVector *rightColumn, int32_t rightColumnPosition)
-    {
-        double leftDouble;
-        double rightDouble;
-        if (leftColumn->GetEncoding() == vec::OMNI_DICTIONARY) {
-            leftDouble = static_cast<omniruntime::vec::Vector<vec::DictionaryContainer<double>> *>(leftColumn)
-                             ->GetValue(leftColumnPosition);
-        } else if (leftColumn->GetEncoding() == vec::OMNI_ENCODING_CONST) {
-            leftDouble = static_cast<vec::ConstVector<double> *>(leftColumn)->GetConstValue();
-        } else {
-            leftDouble = static_cast<omniruntime::vec::Vector<double> *>(leftColumn)->GetValue(leftColumnPosition);
-        };
-        if (rightColumn->GetEncoding() == vec::OMNI_DICTIONARY) {
-            rightDouble = static_cast<omniruntime::vec::Vector<vec::DictionaryContainer<double>> *>(rightColumn)
-                              ->GetValue(rightColumnPosition);
-        } else if (rightColumn->GetEncoding() == vec::OMNI_ENCODING_CONST) {
-            rightDouble = static_cast<vec::ConstVector<double> *>(rightColumn)->GetConstValue();
-        } else {
-            rightDouble = static_cast<omniruntime::vec::Vector<double> *>(rightColumn)->GetValue(rightColumnPosition);
-        };
-
-        if (leftDouble > rightDouble) {
-            return COMPARE_STATUS_GREATER_THAN;
-        } else if (leftDouble < rightDouble) {
-            return COMPARE_STATUS_LESS_THAN;
-        } else {
-            return COMPARE_STATUS_EQUAL;
-        }
-    }
 
     static ALWAYS_INLINE int32_t CompareVarchar(vec::BaseVector *leftColumn, int32_t leftColumnPosition,
         vec::BaseVector *rightColumn, int32_t rightColumnPosition)

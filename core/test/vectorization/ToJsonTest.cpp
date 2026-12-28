@@ -4,6 +4,7 @@
  */
 
 #include <gtest/gtest.h>
+#include <limits>
 #include <string>
 #include <vector>
 #include <stack>
@@ -250,4 +251,59 @@ TEST(ToJsonTest, EmptyMap) {
     ToJsonTestHelper::ValidateStringResult(result, 0, "{}");
     delete mapVec;
     delete result;
+}
+
+TEST(ToJsonTest, SparkNumericFields)
+{
+    RowVector row(3);
+    std::vector<DataTypePtr> types = {std::make_shared<DataType>(OMNI_DOUBLE),
+        std::make_shared<Decimal64DataType>(10, 2), std::make_shared<Decimal128DataType>(38, 10)};
+    auto schema = std::make_shared<RowType>(types, std::vector<std::string>{"x", "a", "b"});
+    for (auto &type : types) {
+        row.AddChild(std::shared_ptr<BaseVector>(VectorHelper::CreateFlatVector(type->GetId(), 3)));
+    }
+    double values[] = {std::numeric_limits<double>::quiet_NaN(), -0.0, 1.3176245766935393E18};
+    for (int i = 0; i < 3; ++i) {
+        static_cast<Vector<double> *>(row.ChildAt(0).get())->SetValue(i, values[i]);
+        static_cast<Vector<int64_t> *>(row.ChildAt(1).get())->SetValue(i, 100);
+        static_cast<Vector<Decimal128> *>(row.ChildAt(2).get())->SetValue(i, Decimal128(-5));
+    }
+    BaseVector *result = nullptr;
+    ToJsonTestHelper::ExecuteToJsonWithType(&row, OMNI_ROW, schema.get(), result);
+    ToJsonTestHelper::ValidateStringResult(result, 0, R"({"x":"NaN","a":1.00,"b":-5E-10})");
+    ToJsonTestHelper::ValidateStringResult(result, 1, R"({"x":-0.0,"a":1.00,"b":-5E-10})");
+    ToJsonTestHelper::ValidateStringResult(result, 2, R"({"x":1.3176245766935393E18,"a":1.00,"b":-5E-10})");
+    delete result;
+}
+
+template <typename T>
+static void CheckFloatingMapKeys(DataTypeId type)
+{
+    const T inf = std::numeric_limits<T>::infinity();
+    const T inputs[] = {std::numeric_limits<T>::quiet_NaN(), inf, -inf, T(1.25), T(-0.0)};
+    constexpr int32_t size = sizeof(inputs) / sizeof(inputs[0]);
+    auto keys = std::shared_ptr<BaseVector>(VectorHelper::CreateFlatVector(type, size));
+    auto values = std::shared_ptr<BaseVector>(VectorHelper::CreateFlatVector(type, size));
+    MapVector map(size, keys, values);
+    map.SetOffset(0, 0);
+    for (int32_t i = 0; i < size; ++i) {
+        static_cast<Vector<T> *>(keys.get())->SetValue(i, inputs[i]);
+        static_cast<Vector<T> *>(values.get())->SetValue(i, inputs[i]);
+        map.SetOffset(i + 1, i + 1);
+    }
+    BaseVector *result = nullptr;
+    ToJsonTestHelper::ExecuteToJson(&map, OMNI_MAP, result);
+    ASSERT_NE(result, nullptr);
+    ToJsonTestHelper::ValidateStringResult(result, 0, R"({"NaN":"NaN"})");
+    ToJsonTestHelper::ValidateStringResult(result, 1, R"({"Infinity":"Infinity"})");
+    ToJsonTestHelper::ValidateStringResult(result, 2, R"({"-Infinity":"-Infinity"})");
+    ToJsonTestHelper::ValidateStringResult(result, 3, R"({"1.25":1.25})");
+    ToJsonTestHelper::ValidateStringResult(result, 4, R"({"-0.0":-0.0})");
+    delete result;
+}
+
+TEST(ToJsonTest, FloatingMapKeysAreQuotedOnce)
+{
+    CheckFloatingMapKeys<float>(OMNI_FLOAT);
+    CheckFloatingMapKeys<double>(OMNI_DOUBLE);
 }

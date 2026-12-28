@@ -23,7 +23,10 @@ namespace omniruntime::stringImpl {
 // character, begin at the next UTF-8 boundary.
 inline std::optional<size_t> RegexpReplaceStart(std::string_view input, int32_t position)
 {
-    // At the first position, even an empty input can have a zero-length match.
+    // Spark 3.2 skips replacement when the start is beyond the last character.
+    if (input.empty()) {
+        return std::nullopt;
+    }
     if (position == 1) {
         return 0;
     }
@@ -60,7 +63,8 @@ public:
     std::optional<std::string> Replace(std::string_view input, size_t start, std::string_view replacement,
         bool reuseReplacement)
     {
-        if (literal_ && replacement.find_first_of("$\\") == std::string_view::npos) {
+        if (literal_ && std::none_of(replacement.begin(), replacement.end(),
+                [](char ch) { return ch == '$' || ch == '\\'; })) {
             return ReplaceLiteral(input, start, replacement);
         }
 
@@ -154,11 +158,31 @@ private:
         return rewritten;
     }
 
-    static std::shared_ptr<const RE2> GetOrCompile(std::string pattern)
+    // Cache the classification with the regex, including for per-row dynamic patterns.
+    struct CompiledRegex final : RE2 {
+        explicit CompiledRegex(const std::string &pattern)
+            : RE2(toStringPiece(pattern), RE2::Quiet), mayMatchEmpty(ok() && CanMatchEmpty(pattern))
+        {}
+
+        const bool mayMatchEmpty;
+
+    private:
+        bool CanMatchEmpty(std::string_view pattern) const
+        {
+            // Skip the extra RE2 match on cache misses for simple consuming patterns such as [0-9]+.
+            if (pattern.find_first_of(R"(*?{|(^$\)") == std::string_view::npos) {
+                return false;
+            }
+            // A word boundary may require surrounding text even for a zero-length match.
+            return pattern.find(R"(\b)") != std::string_view::npos || RE2::FullMatch("", *this);
+        }
+    };
+
+    static std::shared_ptr<const CompiledRegex> GetOrCompile(std::string pattern)
     {
         pattern = RewriteNamedGroups(std::move(pattern));
 
-        static std::unordered_map<std::string, std::shared_ptr<const RE2>> cache;
+        static std::unordered_map<std::string, std::shared_ptr<const CompiledRegex>> cache;
         static std::shared_mutex mutex;
         constexpr size_t kMaxCacheSize = 128;
         {
@@ -173,7 +197,7 @@ private:
         if (cached != cache.end()) {
             return cached->second;
         }
-        auto compiled = std::make_shared<const RE2>(toStringPiece(pattern), RE2::Quiet);
+        auto compiled = std::make_shared<const CompiledRegex>(pattern);
         if (!compiled->ok()) {
             return nullptr;
         }
@@ -186,16 +210,63 @@ private:
 
     std::string ReplaceLiteral(std::string_view input, size_t start, std::string_view replacement) const
     {
+        size_t match = input.find(pattern_, start);
+        if (match == std::string_view::npos) {
+            return std::string(input);
+        }
+        // Include the first replacement in the reservation when it grows the string.
         std::string result;
-        result.reserve(input.size());
+        result.reserve(input.size() - pattern_.size() + replacement.size());
         size_t previous = 0;
-        for (size_t match = input.find(pattern_, start); match != std::string_view::npos;
-             match = input.find(pattern_, previous)) {
+        for (; match != std::string_view::npos; match = input.find(pattern_, previous)) {
             result.append(input.substr(previous, match - previous));
             result.append(replacement);
             previous = match + pattern_.size();
         }
         result.append(input.substr(previous));
+        return result;
+    }
+
+    std::string ReplaceNullablePattern(std::string_view input, size_t start, const std::string &rewrite) const
+    {
+        const auto text = toStringPiece(input.substr(start));
+        // PrepareRegexpReplaceReplacement supports single-digit references only.
+        re2::StringPiece groups[10];
+        const int count = RE2::MaxSubmatch(rewrite) + 1;
+        std::string result(input.substr(0, start));
+        size_t copied = 0;
+        size_t search = 0;
+        while (regex_->Match(text, search, text.size(), RE2::UNANCHORED, groups, count)) {
+            const size_t begin = groups[0].data() - text.data();
+            result.append(text.data() + copied, begin - copied);
+            regex_->Rewrite(&result, rewrite, groups, count);
+            copied = begin + groups[0].size();
+            search = copied;
+            // Matcher.find() advances one UTF-16 unit only after an empty match.
+            if (begin != copied) {
+                continue;
+            }
+            if (search == text.size()) {
+                break;
+            }
+            int width = 0;
+            const auto cp = utf8proc_codepoint(text.data() + search, text.data() + text.size(), width);
+            if (cp > 0xffff && !rewrite.empty()) {
+                // Test only the empty match between the two non-word surrogate halves.
+                std::string insertion;
+                if (regex_->Match(text, search + 1, search + 1, RE2::ANCHOR_START, groups, count)) {
+                    regex_->Rewrite(&insertion, rewrite, groups, count);
+                }
+                if (!insertion.empty()) {
+                    result.push_back('?');
+                    result.append(insertion);
+                    result.push_back('?');
+                    copied += width;
+                }
+            }
+            search += width > 0 ? static_cast<size_t>(width) : 1;
+        }
+        result.append(text.data() + copied, text.size() - copied);
         return result;
     }
 
@@ -230,16 +301,21 @@ private:
             return result;
         }
 
+        if (regex_->mayMatchEmpty) {
+            return ReplaceNullablePattern(input, start, rewrite);
+        }
         std::string target(input.substr(start));
         RE2::GlobalReplace(&target, *regex_, rewrite);
-        target.insert(0, input.substr(0, start));
+        if (start != 0) {
+            target.insert(0, input.substr(0, start));
+        }
         return target;
     }
 
     std::string pattern_;
     bool literal_;
     bool compiled_ = false;
-    std::shared_ptr<const RE2> regex_;
+    std::shared_ptr<const CompiledRegex> regex_;
     std::optional<std::string> replacement_;
     std::string rewrite_;
 };

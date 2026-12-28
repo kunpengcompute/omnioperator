@@ -2,6 +2,8 @@
  * @Copyright: Copyright (c) Huawei Technologies Co., Ltd. 2021-2024. All rights reserved.
  * @Description: window operator implementations
  */
+#include <cmath>
+#include <limits>
 #include <vector>
 #include <iostream>
 #include <chrono>
@@ -111,6 +113,43 @@ VectorBatch **BuildWindowInput(int32_t vecBatchNum, int32_t rowPerVecBatch, int3
         input[i] = vecBatch;
     }
     return input;
+}
+
+template <typename T>
+static void CheckFloatingWindowKeys(const DataTypePtr &type)
+{
+    const T x = T(0.1);
+    const T inf = std::numeric_limits<T>::infinity();
+    const T nan = std::numeric_limits<T>::quiet_NaN();
+    const T values[] = { x, std::nextafter(x, T(1)), T(0), -T(0), inf, -inf, nan, -nan };
+    constexpr int32_t size = 8;
+    Vector<T> flat(size);
+    int32_t ids[size];
+    for (int32_t i = 0; i < size; ++i) {
+        flat.SetValue(i, values[i]);
+        ids[i] = size - i - 1;
+    }
+    std::unique_ptr<BaseVector> dict(VectorHelper::CreateDictionary(ids, size, &flat));
+    BaseVector *pages[] = { &flat, dict.get() };
+    BaseVector **columns[] = { pages };
+    DataTypes types(std::vector<DataTypePtr>{ type });
+    int32_t key = 0;
+    PagesHashStrategy strategy(columns, types, &key, 1);
+    for (int32_t i = 0; i < size; ++i) {
+        EXPECT_TRUE(strategy.PositionEqualsPosition(0, i, 1, size - i - 1));
+    }
+    EXPECT_FALSE(strategy.PositionEqualsPosition(0, 0, 0, 1));
+    EXPECT_FALSE(strategy.PositionEqualsPosition(1, 7, 1, 6));
+    EXPECT_TRUE(strategy.PositionEqualsPosition(0, 2, 0, 3));
+    EXPECT_FALSE(strategy.PositionEqualsPosition(0, 4, 0, 5));
+    EXPECT_FALSE(strategy.PositionEqualsPosition(0, 4, 0, 6));
+    EXPECT_TRUE(strategy.PositionEqualsPosition(1, 0, 1, 1));
+}
+
+TEST(NativeOmniWindowOperatorTest, FloatingPeerAndPartitionKeys)
+{
+    CheckFloatingWindowKeys<double>(DoubleType());
+    CheckFloatingWindowKeys<float>(FloatType());
 }
 
 TEST(NativeOmniWindowOperatorTest, testRowNumberPartition)

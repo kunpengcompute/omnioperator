@@ -142,7 +142,9 @@ HashAggregationWithExprOperatorFactory *HashAggregationWithExprOperatorFactory::
         queryConfig.SpillDirDiskReserveSize(), queryConfig.SpillHashAggRowThreshold(),
         queryConfig.memFractionPct(), queryConfig.SpillWriteBufferSize(), queryConfig.SpillEnableCompress(),
         queryConfig.hashAggSpillRunFraction(), queryConfig.hashAggSpillMaxRunRows());
-    auto operatorConfig = std::make_shared<OperatorConfig>(spillConfig, overflowConfig);
+    auto operatorConfig = std::make_shared<OperatorConfig>(
+        spillConfig, overflowConfig, /* isSkipVerify */ false, /* adaptivityThreshold */ -1,
+        /* isRowOutput */ false, planNode->GetIsStatisticalAggregate());
 
     return new HashAggregationWithExprOperatorFactory(groupByKeys, groupByNum, aggsKeys, aggFilters, *sourceDataTypes,
                                                       aggsOutputTypes,

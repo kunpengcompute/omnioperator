@@ -57,6 +57,25 @@ TEST(SparkDateTimeFormatTest, ReusesCompiledParseFormat)
     EXPECT_EQ(second, 951'786'123'004'000);
 }
 
+TEST(SparkDateTimeFormatTest, ParsesCorrectedFractionAtMicrosecondPrecision)
+{
+    const auto format = CompileParseFormat("yyyy-MM-dd HH:mm:ss.SSSSSS", false);
+    int64_t value = 0;
+    ASSERT_TRUE(ParseDateTimeString("1969-12-31 23:59:59.999999", format, value));
+    EXPECT_EQ(value, -1);
+    ASSERT_TRUE(ParseDateTimeString("1970-01-01 00:00:00.000001", format, value));
+    EXPECT_EQ(value, 1);
+    ASSERT_TRUE(ParseDateTimeString("1970-01-01 00:00:00.12", format, value));
+    EXPECT_EQ(value, 120000);
+    EXPECT_FALSE(ParseDateTimeString("1970-01-01 00:00:00", format, value));
+    EXPECT_FALSE(ParseDateTimeString("1970-01-01 00:00:00.", format, value));
+    EXPECT_FALSE(ParseDateTimeString("1970-01-01 00:00:00.1234567", format, value));
+    const auto nanos = CompileParseFormat("yyyy-MM-dd HH:mm:ss.SSSSSSSSS", false);
+    ASSERT_TRUE(ParseDateTimeString("1970-01-01 00:00:00.123456999", nanos, value));
+    EXPECT_EQ(value, 123456);
+    EXPECT_FALSE(ParseDateTimeString("1970-01-01 00:00:00.123456x", nanos, value));
+}
+
 TEST(SparkDateTimeFormatTest, PreservesBeijingTimeZoneAlias)
 {
     const auto beijing = ResolveTimeZone("Asia/Beijing");

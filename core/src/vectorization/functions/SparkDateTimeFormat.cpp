@@ -180,6 +180,26 @@ bool TryParseStandardDateTime(
     return true;
 }
 
+bool ParseFractionMicros(std::string_view fraction, uint8_t width, int32_t &micros)
+{
+    if (fraction.empty() || fraction.size() > width) {
+        return false;
+    }
+    int32_t value = 0;
+    for (size_t i = 0; i < fraction.size(); ++i) {
+        const char digit = fraction[i];
+        if (digit < '0' || digit > '9') {
+            return false;
+        }
+        if (i < 6) {
+            value = value * 10 + (digit - '0');
+        }
+    }
+    constexpr int32_t powers[] = {1, 10, 100, 1000, 10000, 100000};
+    micros = fraction.size() < 6 ? value * powers[6 - fraction.size()] : value;
+    return true;
+}
+
 int32_t ParseMillisFromString(std::string_view input)
 {
     const size_t dotInInput = input.rfind('.');
@@ -469,12 +489,21 @@ CompiledParseFormat CompileParseFormat(std::string_view jodaFormat, bool allowTr
     } else if (jodaFormat == "yyyy-MM-dd HH:mm:ss") {
         parseFormatKind = ParseFormatKind::YMD_HMS;
     }
+    uint8_t fractionWidth = 0;
+    const size_t dot = jodaFormat.rfind('.');
+    if (!allowTrailingWhitespace && dot != std::string_view::npos) {
+        const auto suffix = jodaFormat.substr(dot + 1);
+        if (suffix.size() <= 9 && suffix.find_first_not_of('S') == std::string_view::npos) {
+            fractionWidth = static_cast<uint8_t>(suffix.size());
+        }
+    }
     return {
         ConvertJodaToStrptime(jodaFormat),
         parseFormatKind,
         jodaFormat.find('S') != std::string_view::npos,
         allowTrailingWhitespace,
-        jodaFormat.empty()};
+        jodaFormat.empty(),
+        fractionWidth};
 }
 
 bool ParseDateTimeString(
@@ -490,13 +519,20 @@ bool ParseDateTimeString(
         return true;
     }
 
-    std::string strptimeInput(input);
+    int32_t micros = 0;
     if (format.hasFractional) {
         const size_t dotPos = input.rfind('.');
-        if (dotPos != std::string::npos) {
-            strptimeInput.resize(dotPos);
+        if (format.fractionWidth != 0) {
+            if (dotPos == std::string_view::npos ||
+                !ParseFractionMicros(input.substr(dotPos + 1), format.fractionWidth, micros)) {
+                return false;
+            }
+        } else {
+            micros = ParseMillisFromString(input) * Timestamp::kMicrosecondsInMillisecond;
         }
+        input = input.substr(0, dotPos);
     }
+    const std::string strptimeInput(input);
 
     std::tm timeInfo = {};
     timeInfo.tm_year = 70;
@@ -518,9 +554,7 @@ bool ParseDateTimeString(
     }
 
     const int64_t seconds = Timestamp::calendarUtcToEpoch(timeInfo);
-    const int32_t millis = format.hasFractional ? ParseMillisFromString(input) : 0;
-    resultMicros = seconds * Timestamp::kMicrosecondsInSecond +
-        static_cast<int64_t>(millis) * Timestamp::kMicrosecondsInMillisecond;
+    resultMicros = seconds * Timestamp::kMicrosecondsInSecond + micros;
     return true;
 }
 

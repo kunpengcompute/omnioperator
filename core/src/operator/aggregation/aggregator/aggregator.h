@@ -334,6 +334,12 @@ public:
         return this->isStatisticalAggregate;
     }
 
+    // Sorted groups and windows also use the single-state update API.
+    void SetGlobalAggregation()
+    {
+        isGlobalAggregation = true;
+    }
+
     virtual FunctionType GetType() const
     {
         return type;
@@ -370,6 +376,7 @@ protected:
     const bool outputPartial;
     const bool isOverflowAsNull;
     bool isStatisticalAggregate = false;
+    bool isGlobalAggregation = false;
     const std::vector<int32_t> channels;
     ExecutionContext *executionContext = nullptr;
     SimpleArenaAllocator *arenaAllocator = nullptr;

@@ -179,7 +179,7 @@ TEST(InitCapTest, NonLetterDelimiters) {
 
 TEST(InitCapTest, WhitespaceDelimiters) {
     std::vector<std::string> strings = {"YQ\tY", "YQ\nY", "hello\tworld", "foo\nbar"};
-    std::vector<std::string> expected = {"Yq\tY", "Yq\nY", "Hello\tWorld", "Foo\nBar"};
+    std::vector<std::string> expected = {"Yq\ty", "Yq\ny", "Hello\tworld", "Foo\nbar"};
     BaseVector* strVec = InitCapFunctionTestHelper::CreateStringVector(strings);
     BaseVector* result = nullptr;
     InitCapFunctionTestHelper::ExecuteInitCap(strVec, result);
@@ -239,5 +239,17 @@ TEST(InitCapTest, NumberMixed) {
     InitCapFunctionTestHelper::ExecuteInitCap(strVec, result);
     InitCapFunctionTestHelper::ValidateStringResult(result, expected, 3);
     delete strVec;
+    delete result;
+}
+
+TEST(InitCapTest, UnicodeCaseMapping)
+{
+    std::vector<std::string> strings = {u8"éCOLE déjà", u8"ßABC ǆABC ﬃABC", "a\tBC"};
+    std::vector<std::string> expected = {u8"École Déjà", u8"ßabc ǅabc ﬃabc", "A\tbc"};
+    BaseVector *input = InitCapFunctionTestHelper::CreateStringVector(strings);
+    BaseVector *result = nullptr;
+    InitCapFunctionTestHelper::ExecuteInitCap(input, result);
+    InitCapFunctionTestHelper::ValidateStringResult(result, expected, strings.size());
+    delete input;
     delete result;
 }

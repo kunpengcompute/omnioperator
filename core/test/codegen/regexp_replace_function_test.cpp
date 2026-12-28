@@ -50,17 +50,32 @@ TEST(RegexpReplaceCodegenTest, NamedGroupConversionPreservesCharacterClassAndQuo
 TEST(RegexpReplaceCodegenTest, EmptyPatternsAndUtf16Positions)
 {
     ExpectResult(u8"😀", "", "-", 1, "-?-?-");
-    ExpectResult("", "", "-", 1, "-");
+    ExpectResult("", "", "-", 1, "");
     ExpectResult("ab", "", "-", 3, "ab");
     ExpectResult(u8"中aa", "a", "X", 3, u8"中aX");
     ExpectResult(u8"😀aa", "[a]", "X", 3, u8"😀XX");
     ExpectResult("ab", "[ab]", "X", 99, "ab");
 }
 
-TEST(RegexpReplaceCodegenTest, EmptyInputAllowsZeroLengthMatchesOnlyAtFirstPosition)
+TEST(RegexpReplaceCodegenTest, EmptyMatchAfterNonEmptyMatch)
 {
-    ExpectResult("", "", "X$0", 1, "X");
-    ExpectResult("", "a*", "X$0", 1, "X");
+    ExpectResult("ab12ab", "a*", "_", 1, "__b_1_2__b_");
+    ExpectResult("aaa", "(a*)", "<$1>", 1, "<aaa><>");
+    ExpectResult("aaa", "(a*)", "", 1, "");
+    ExpectResult("xaaa", "a*", "_", 2, "x__");
+    ExpectResult("a", R"(a|\b)", "!", 1, "!!");
+    ExpectResult("ab", ".*", "_", 1, "__");
+    ExpectResult(u8"a😀b", "a*", "_", 1, "__?_?_b_");
+    ExpectResult(u8"a😀b", "a*", "", 1, u8"😀b");
+    ExpectResult(u8"😀", "^|$", "!", 1, u8"!😀!");
+}
+
+TEST(RegexpReplaceCodegenTest, EmptyInputSkipsZeroLengthMatches)
+{
+    ExpectResult("", "^", "!", 1, "");
+    ExpectResult("", "$", "!", 1, "");
+    ExpectResult("", "", "X$0", 1, "");
+    ExpectResult("", "a*", "X$0", 1, "");
     ExpectResult("", "a+", "X$0", 1, "");
     ExpectResult("", "", "X$0", 2, "");
     ExpectResult("", "a*", "X$0", 2, "");

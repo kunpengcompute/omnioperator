@@ -114,14 +114,44 @@ int32_t TopNOperator::AddInput(VectorBatch *vectorBatch)
             singleRowVecBatch);
         singleRowVectorBatchSet.insert(singleRowVecBatch);
     }
-    for (; position < vectorBatch->GetRowCount(); ++position) {
+    auto consider = [&](int32_t row) {
         VectorBatch *top = pq.top().GetVecBatch();
-        if (CompareVectorBatch(position, vectorBatch, 0, top, sortColCount, sortCols.data(), typeIds,
+        if (CompareVectorBatch(row, vectorBatch, 0, top, sortColCount, sortCols.data(), typeIds,
             sortAscendings.data(), sortNullFirsts.data()) < 0) {
             pq.pop();
-            UpdateSingleRowVectorBatch(vectorBatch, top, position);
+            UpdateSingleRowVectorBatch(vectorBatch, top, row);
             pq.emplace(typeIds, sortCols.data(), sortAscendings.data(), sortNullFirsts.data(), sortColCount, top);
         }
+    };
+    // The heap root can only improve. A row strictly worse than the initial
+    // cutoff cannot enter this batch's top N. Ties and NaNs need the full comparator.
+    auto scanFloating = [&](auto *keys) {
+        using KeyVector = std::remove_pointer_t<decltype(keys)>;
+        const auto cutoff = static_cast<KeyVector *>(pq.top().GetVecBatch()->Get(sortCols[0]))->GetValue(0);
+        const bool ascending = sortAscendings[0] != 0;
+        for (; position < vectorBatch->GetRowCount(); ++position) {
+            const auto key = keys->GetValue(position);
+            if (ascending ? key > cutoff : key < cutoff) {
+                continue;
+            }
+            consider(position);
+        }
+    };
+    if (position < vectorBatch->GetRowCount() && !pq.empty() && sortColCount > 0) {
+        const auto first = sortCols[0];
+        const auto id = typeIds[first];
+        auto *keys = vectorBatch->Get(first);
+        if ((id == OMNI_DOUBLE || id == OMNI_FLOAT) && keys->GetEncoding() == OMNI_FLAT &&
+            !keys->HasNull() && !pq.top().GetVecBatch()->Get(first)->IsNull(0)) {
+            if (id == OMNI_DOUBLE) {
+                scanFloating(static_cast<Vector<double> *>(keys));
+            } else {
+                scanFloating(static_cast<Vector<float> *>(keys));
+            }
+        }
+    }
+    for (; position < vectorBatch->GetRowCount(); ++position) {
+        consider(position);
     }
     VectorHelper::FreeVecBatch(vectorBatch);
     ResetInputVecBatch();

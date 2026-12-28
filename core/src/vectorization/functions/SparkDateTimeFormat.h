@@ -28,6 +28,7 @@ struct CompiledParseFormat {
     bool hasFractional{false};
     bool allowTrailingWhitespace{true};
     bool emptySourceFormat{false};
+    uint8_t fractionWidth{0};
 };
 
 CompiledParseFormat CompileParseFormat(std::string_view jodaFormat, bool allowTrailingWhitespace);

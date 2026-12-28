@@ -9,6 +9,7 @@
 #include <cmath>
 #include <vector>
 #include "type/decimal128.h"
+#include "type/floating_point_util.h"
 
 using namespace omniruntime::type;
 
@@ -159,6 +160,29 @@ extern DLLEXPORT void InExpr(int32_t cmpCnt, int64_t *cmpValues, int64_t *cmpBoo
     for (int i = 0; i < rowCnt; ++i) {
         finalResult[i] = false;
         finalNull[i] = false;
+        if constexpr (std::is_floating_point_v<T>) {
+            if (toCmpBool[i]) {
+                finalNull[i] = true;
+                continue;
+            }
+            const T value = toCmpValue[i];
+            // Select the comparison once per row, outside the candidate loop.
+            auto contains = [&](auto matches) {
+                for (int j = 0; j < cmpCnt; ++j) {
+                    if (cmpNullsList[j][i]) {
+                        finalNull[i] = true;
+                    } else if (matches(cmpValuesList[j][i])) {
+                        finalNull[i] = false;
+                        return true;
+                    }
+                }
+                return false;
+            };
+            finalResult[i] = FloatingPointUtil::IsNaN(value) ?
+                contains([](T candidate) { return FloatingPointUtil::IsNaN(candidate); }) :
+                contains([value](T candidate) { return candidate == value; });
+            continue;
+        }
         for (int j = 0; j < cmpCnt; ++j) {
             if (!toCmpBool[i] && !cmpNullsList[j][i] && toCmpValue[i] == cmpValuesList[j][i]) {
                 finalResult[i] = true;

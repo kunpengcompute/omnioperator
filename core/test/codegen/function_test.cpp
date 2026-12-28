@@ -9,6 +9,7 @@
 #include "gtest/gtest.h"
 #include "expression/expressions.h"
 #include "codegen/functions/stringfunctions.h"
+#include "codegen/batch_functions/batch_stringfunctions.h"
 #include "codegen/functions/mathfunctions.h"
 #include "codegen/functions/murmur3_hash.h"
 #include "codegen/functions/xxhash64_hash.h"
@@ -109,6 +110,16 @@ TEST(FunctionTest, Mm3Int64)
     EXPECT_EQ(Mm3Int64(static_cast<int64_t>(-2147483648), false, 42, false), -1889108749);
 }
 
+TEST(FunctionTest, Mm3FloatingKeys)
+{
+    EXPECT_EQ(Mm3Float(-0.0f, false, 42, false), 933211791);
+    EXPECT_EQ(Mm3Double(-0.0, false, 42, false), -1670924195);
+    EXPECT_EQ(Mm3Double(-0.0, false, 7, false), Mm3Double(0.0, false, 7, false));
+    EXPECT_EQ(Mm3Double(-NAN, false, 42, false), -1281358385);
+    EXPECT_EQ(Mm3Float(-NAN, false, 42, false), -349261430);
+    EXPECT_EQ(Mm3Double(-0.0, true, 7, false), 7);
+}
+
 TEST(FunctionTest, Mm3Double)
 {
     EXPECT_EQ(Mm3Double(123.456, false, 42, false), -39269148);
@@ -176,6 +187,16 @@ TEST(FunctionTest, XxH64Long)
     EXPECT_EQ(XxH64Int64(123L, false, 42, false), -3178482946328430151);
 }
 
+TEST(FunctionTest, XxH64FloatingKeys)
+{
+    EXPECT_EQ(XxH64Float(-0.0f, false, 42, false), 3614696996920510707LL);
+    EXPECT_EQ(XxH64Double(-0.0, false, 42, false), -5252525462095825812LL);
+    EXPECT_EQ(XxH64Double(-0.0, false, 7, false), XxH64Double(0.0, false, 7, false));
+    EXPECT_EQ(XxH64Double(-NAN, false, 42, false), -3127944061524951246LL);
+    EXPECT_EQ(XxH64Float(-NAN, false, 42, false), 2692338816207849720LL);
+    EXPECT_EQ(XxH64Float(-0.0f, true, 17, false), 17);
+}
+
 TEST(FunctionTest, XxH64Float)
 {
     float v = -1.47579571e9f;
@@ -196,6 +217,16 @@ TEST(FunctionTest, XxH64String)
     EXPECT_EQ(XxH64String("hello world", 11, false, 42, false), 7620854247404556961);
 }
 
+TEST(FunctionTest, Mm3Decimal128SignedBytes)
+{
+    EXPECT_EQ(Mm3Decimal128(-1, -1ULL, 38, 0, false, 42, false), 1398487324);
+    EXPECT_EQ(Mm3Decimal128(-1, -128ULL, 38, 0, false, 42, false), 775851899);
+    EXPECT_EQ(Mm3Decimal128(-1, -129ULL, 38, 0, false, 42, false), -771458971);
+    EXPECT_EQ(Mm3Decimal128(-1, 0, 38, 0, false, 42, false), -1195937909);
+    EXPECT_EQ(Mm3Decimal128(0, 0, 38, 0, false, 42, false), -783713497);
+    EXPECT_EQ(Mm3Decimal128(0, 128, 38, 0, false, 42, false), -544401882);
+}
+
 TEST(FunctionTest, XxH64Decimal64)
 {
     EXPECT_EQ(XxH64Decimal64(430, 7, 0, false, 42, false), -3069041474468904433);
@@ -203,12 +234,18 @@ TEST(FunctionTest, XxH64Decimal64)
 
 TEST(FunctionTest, XxH64Decimal128)
 {
-    auto value1 = Decimal128(0x80111e8f827844e5, 0x7c03905da66c0000);
+    // Construct the negative unscaled values with Decimal128's two's complement representation.
+    auto value1 = Decimal128("-88888888888888888888000000000000000");
     auto value2 = Decimal128(0x00002bd35ae79a49, 0xf98f65489dd30001);
     EXPECT_EQ(XxH64Decimal128(value1.HighBits(), value1.LowBits(), 38, 16, false, 42, false), -216624505269361667);
     EXPECT_EQ(XxH64Decimal128(value2.HighBits(), value2.LowBits(), 38, 16, false, 42, false), 8484287969139273592);
     auto value3 = Decimal128(0x0, 0x29a2241af62bffff);
-    auto value4 = Decimal128(0x8000000000000000, 0x0de0b6b3a763ffff);
+    auto value4 = Decimal128("-999999999999999999");
+    EXPECT_EQ(XxH64Decimal128(-1, -1ULL, 38, 0, false, 42, false), -4006032525457443936LL);
+    EXPECT_EQ(XxH64Decimal128(-1, -128ULL, 38, 0, false, 42, false), -7898411661632158123LL);
+    EXPECT_EQ(XxH64Decimal128(-1, -129ULL, 38, 0, false, 42, false), -6459515886037897956LL);
+    EXPECT_EQ(XxH64Decimal128(-1, 0, 38, 0, false, 42, false), 7132231096690614062LL);
+    EXPECT_EQ(XxH64Decimal128(0, 0, 38, 0, false, 42, false), -8959994473701255385LL);
     EXPECT_EQ(XxH64Decimal128(value3.HighBits(), value3.LowBits(), 38, 18, false, 42, false), -5056633277332826927);
     EXPECT_EQ(XxH64Decimal128(value4.HighBits(), value4.LowBits(), 38, 18, false, 42, false), -6640857474798889004);
 }
@@ -1367,6 +1404,24 @@ TEST(FunctionTest, CastNumToString)
     EXPECT_EQ("3.56", actual);
     EXPECT_EQ(4, outLen);
     delete context;
+}
+
+TEST(FunctionTest, RoundIntegerBoundaries)
+{
+    EXPECT_EQ(Round<int32_t>(15, -1), 20);
+    EXPECT_EQ(Round<int32_t>(-15, -1), -20);
+    EXPECT_EQ(Round<int32_t>(INT32_MAX, -1), -2147483646);
+    EXPECT_EQ(Round<int32_t>(INT32_MIN, -10), 0);
+    EXPECT_EQ(RoundLong(INT64_MAX, -1), INT64_MIN + 2);
+    EXPECT_EQ(RoundLong(INT64_MIN, -1), INT64_MAX - 1);
+    EXPECT_EQ(RoundLong(4999999999999999999LL, -19), 0);
+    EXPECT_EQ(RoundLong(5000000000000000000LL, -19), -8446744073709551616LL);
+    EXPECT_EQ(RoundLong(-5000000000000000000LL, -19), 8446744073709551616LL);
+    EXPECT_THROW(RoundLong(INT64_MIN, INT32_MIN), std::underflow_error);
+    EXPECT_THROW(Round<int32_t>(15, INT32_MIN), std::underflow_error);
+    EXPECT_EQ(RoundLong(0, INT32_MIN), 0);
+    EXPECT_EQ(Round<int32_t>(0, INT32_MIN), 0);
+    EXPECT_EQ(RoundLong(INT64_MAX, INT32_MAX), INT64_MAX);
 }
 
 TEST(FunctionTest, Round)
@@ -4226,4 +4281,41 @@ TEST(FunctionTest, GetJsonObject)
 
     delete context;
 }
+
+TEST(FunctionTest, UnicodeLowerScalarAndBatch)
+{
+    ExecutionContext context;
+    const int64_t ptr = reinterpret_cast<int64_t>(&context);
+    std::string value = u8"ŁŹĀ ẞ İ";
+    const std::string expected = u8"łźā ß i\u0307";
+    int32_t lengths[] = {static_cast<int32_t>(value.size()), 0};
+    int32_t sizes[] = {0, 0};
+    const char *scalar = ToLowerStr(ptr, value.data(), lengths[0], false, &sizes[0]);
+    EXPECT_EQ(std::string(scalar, sizes[0]), expected);
+    uint8_t *input[] = {reinterpret_cast<uint8_t *>(value.data()), nullptr};
+    uint8_t *output[2] = {};
+    bool nulls[] = {false, true};
+    BatchToLowerStr(ptr, input, lengths, nulls, output, sizes, 2);
+    EXPECT_EQ(std::string(reinterpret_cast<char *>(output[0]), sizes[0]), expected);
+    EXPECT_EQ(output[1], nullptr);
+    EXPECT_EQ(sizes[1], 0);
 }
+TEST(FunctionTest, UnicodeUpperScalarAndBatch)
+{
+    ExecutionContext context;
+    const int64_t ptr = reinterpret_cast<int64_t>(&context);
+    std::string value = u8"éß ﬃ ǆ";
+    const std::string expected = u8"ÉSS FFI Ǆ";
+    int32_t lengths[] = {static_cast<int32_t>(value.size()), 0};
+    int32_t sizes[] = {0, 0};
+    const char *scalar = ToUpperStr(ptr, value.data(), lengths[0], false, &sizes[0]);
+    EXPECT_EQ(std::string(scalar, sizes[0]), expected);
+    uint8_t *input[] = {reinterpret_cast<uint8_t *>(value.data()), nullptr};
+    uint8_t *output[2] = {};
+    bool nulls[] = {false, true};
+    BatchToUpperStr(ptr, input, lengths, nulls, output, sizes, 2);
+    EXPECT_EQ(std::string(reinterpret_cast<char *>(output[0]), sizes[0]), expected);
+    EXPECT_EQ(output[1], nullptr);
+    EXPECT_EQ(sizes[1], 0);
+}
+} // namespace omniruntime

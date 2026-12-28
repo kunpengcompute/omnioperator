@@ -701,11 +701,8 @@ TEST_F(ArrayRemoveTest, NullElementToRemove)
     auto *arrayResult = dynamic_cast<ArrayVector *>(result);
     ASSERT_NE(arrayResult, nullptr);
 
-    // remove null from [1,2,3] -> [1,2,3] (null element means return original)
-    VerifyArraySize(arrayResult, 0, 3);
-    VerifyArrayElement<int32_t>(arrayResult, 0, 0, 1);
-    VerifyArrayElement<int32_t>(arrayResult, 0, 1, 2);
-    VerifyArrayElement<int32_t>(arrayResult, 0, 2, 3);
+    EXPECT_TRUE(arrayResult->IsNull(0));
+    EXPECT_EQ(arrayResult->GetOffset(0), arrayResult->GetOffset(1));
 
     delete context;
     delete input;
@@ -768,7 +765,7 @@ TEST_F(ArrayRemoveTest, VarcharRemove)
 {
     using VarcharVec = Vector<LargeStringContainer<std::string_view>>;
 
-    int rowSize = 2;
+    int rowSize = 3;
 
     auto *srcElementVec = new VarcharVec(6);
     std::string_view vals[] = {"apple", "banana", "cherry", "banana", "date", "fig"};
@@ -781,6 +778,7 @@ TEST_F(ArrayRemoveTest, VarcharRemove)
     arrayVec->SetOffset(0, 0);
     arrayVec->SetOffset(1, 4);
     arrayVec->SetOffset(2, 6);
+    arrayVec->SetOffset(3, 6);
 
     auto *input = new VectorBatch(rowSize);
     input->Append(arrayVec);
@@ -790,6 +788,7 @@ TEST_F(ArrayRemoveTest, VarcharRemove)
     std::string_view rem1("fig");
     elementVec->SetValue(0, rem0);
     elementVec->SetValue(1, rem1);
+    elementVec->SetNull(2);
     input->Append(elementVec);
 
     auto expr = FuncExpr("array_remove", {
@@ -815,6 +814,8 @@ TEST_F(ArrayRemoveTest, VarcharRemove)
     // row 1: remove "fig" from ["date","fig"] -> ["date"]
     VerifyArraySize(arrayResult, 1, 1);
     VerifyVarcharElement(arrayResult, 1, 0, "date");
+    EXPECT_TRUE(arrayResult->IsNull(2));
+    EXPECT_EQ(arrayResult->GetOffset(2), arrayResult->GetOffset(3));
 
     delete context;
     delete input;

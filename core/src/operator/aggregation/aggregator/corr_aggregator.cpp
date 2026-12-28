@@ -93,9 +93,8 @@ void CorrAggregator<IN_ID, OUT_ID>::ExtractValues(const AggregateState *state, s
             reinterpret_cast<Vector<double> *>(vec->GetValue(5))->SetValue(rowIndex, s->yMk);
         }
     } else {
-        // Spark: corr has no result when count < 2 (single row or empty); return NULL.
         if (s->count < 2) {
-            static_cast<OutVector *>(vectors[0])->SetNull(rowIndex);
+            WriteInsufficientPairs(static_cast<OutVector *>(vectors[0]), rowIndex, s->count);
             return;
         }
         double corr = 0.0;
@@ -155,7 +154,7 @@ void CorrAggregator<IN_ID, OUT_ID>::ExtractValuesBatch(std::vector<AggregateStat
             if (s->IsEmpty()) {
                 v->SetNull(i);
             } else if (s->count < 2) {
-                v->SetNull(i); // Spark: corr has no result when count < 2
+                WriteInsufficientPairs(v, i, s->count);
             } else if (s->IsOverFlowed()) {
                 this->SetNullOrThrowException(v, i, "corr_aggregator overflow.");
             } else {

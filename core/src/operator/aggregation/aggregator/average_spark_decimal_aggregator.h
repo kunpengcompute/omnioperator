@@ -6,6 +6,7 @@
 #define OMNI_RUNTIME_AVERAGE_SPARK_DECIMAL_AGGREGATOR_H
 
 #include "sum_spark_decimal_aggregator.h"
+#include "global_decimal_sum.h"
 #include "type/decimal_operations.h"
 #include "operations_aggregator.h"
 
@@ -51,6 +52,8 @@ public:
     };
 #pragma pack(pop)
 
+    using GlobalState = GlobalDecimalState<AvgSparkDecimalState>;
+
     AverageSparkDecimalAggregator(const DataTypes &inputTypes, const DataTypes &outputTypes,
         std::vector<int32_t> &channels, bool inputRaw, bool outputPartial, bool isOverflowAsNull)
         : TypedAggregator(OMNI_AGGREGATION_TYPE_AVG, inputTypes, outputTypes, channels, inputRaw, outputPartial,
@@ -64,6 +67,9 @@ public:
         AvgSparkDecimalState *avgSparkDecimalState = AvgSparkDecimalState::CastState(state + aggStateOffset);
         avgSparkDecimalState->count = 0;
         avgSparkDecimalState->value = ResultType{};
+        if (InDecimalId == OMNI_DECIMAL128 && isGlobalAggregation) {
+            static_cast<GlobalState *>(avgSparkDecimalState)->wraps = 0;
+        }
     }
 
     // groupState will offset aggStateOffset in initState()
@@ -77,6 +83,9 @@ public:
 
     size_t GetStateSize() override
     {
+        if (InDecimalId == OMNI_DECIMAL128 && isGlobalAggregation) {
+            return sizeof(GlobalState);
+        }
         return sizeof(AvgSparkDecimalState);
     }
 
@@ -166,6 +175,33 @@ public:
         const int32_t rowCount, const std::shared_ptr<NullsHelper> nullMap)
     {
         AvgSparkDecimalState *avgSparkDecimalState = AvgSparkDecimalState::CastState(state);
+        if constexpr (InDecimalId == OMNI_DECIMAL128) {
+            if (isGlobalAggregation) {
+                auto *global = static_cast<GlobalState *>(avgSparkDecimalState);
+                if (global->IsOverFlowed()) {
+                    return;
+                }
+                if (inputRaw) {
+                    global->count += global->AddRaw(vector, rowOffset, rowCount, nullMap.get());
+                } else {
+                    auto *sums = static_cast<Decimal128 *>(GetValuesFromVector<OMNI_DECIMAL128>(vector)) + rowOffset;
+                    auto *meta = curVectorBatch->Get(channels[1]);
+                    auto *counts = static_cast<int64_t *>(GetValuesFromVector<OMNI_LONG>(meta)) + rowOffset;
+                    for (int32_t i = 0; i < rowCount; ++i) {
+                        // An overflow already materialized by a partial stage is irreversible.
+                        if (counts[i] < 0 || (nullMap && (*nullMap)[i])) {
+                            global->SetOverFlow();
+                            return;
+                        }
+                        if (counts[i] > 0) {
+                            global->Merge(sums[i]);
+                            global->count += counts[i];
+                        }
+                    }
+                }
+                return;
+            }
+        }
         if (inputRaw) {
             if (vector->GetEncoding() == vec::OMNI_ENCODING_CONST) {
                 if (nullMap == nullptr) {
@@ -283,9 +319,18 @@ public:
         auto outputDecimalType = static_cast<DecimalDataType *>(outputTypes.GetType(0).get());
         auto inputDecimalType = static_cast<DecimalDataType *>(inputTypes.GetType(0).get());
 
-        if (avgSparkDecimalState->IsOverFlowed()) {
+        bool overflow = avgSparkDecimalState->IsOverFlowed();
+        if constexpr (InDecimalId == OMNI_DECIMAL128) {
+            if (isGlobalAggregation) {
+                overflow |= static_cast<const GlobalState *>(avgSparkDecimalState)->OutsideDecimalRange();
+            }
+        }
+        if (overflow) {
             // overflow
             this->SetNullOrThrowException(vector, rowIndex);
+            if (outputPartial) {
+                static_cast<Vector<int64_t> *>(vectors[1])->SetValue(rowIndex, -1);
+            }
             return;
         }
 

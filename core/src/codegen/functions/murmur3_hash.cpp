@@ -3,7 +3,8 @@
  * Description: Murmur3 Hash function
  */
 #include "util/compiler_util.h"
-#include "type/decimal128_utils.h"
+#include "decimal_hash_bytes.h"
+#include "type/floating_point_util.h"
 #include "operator/util/mm3_util.h"
 #include "murmur3_hash.h"
 
@@ -81,11 +82,6 @@ extern "C" DLLEXPORT int32_t Mm3String(char *val, int32_t valLen, bool isValNull
 
 extern "C" DLLEXPORT int32_t Mm3Float(float val, bool isValNull, int32_t seed, bool isSeedNull)
 {
-    union {
-        uint32_t lVal;
-        float dVal;
-    } uVal = { 0 };
-    uVal.dVal = val * !isValNull;
     if (isSeedNull) {
         seed = 0;
     }
@@ -93,16 +89,11 @@ extern "C" DLLEXPORT int32_t Mm3Float(float val, bool isValNull, int32_t seed, b
         return seed;
     }
 
-    return static_cast<int32_t>(op::HashInt(uVal.lVal, static_cast<uint32_t>(seed)));
+    return static_cast<int32_t>(op::HashInt(type::FloatingPointUtil::HashBits(val), static_cast<uint32_t>(seed)));
 }
 
 extern "C" DLLEXPORT int32_t Mm3Double(double val, bool isValNull, int32_t seed, bool isSeedNull)
 {
-    union {
-        uint64_t lVal;
-        double dVal;
-    } uVal = { 0 };
-    uVal.dVal = val * !isValNull;
     if (isSeedNull) {
         seed = 0;
     }
@@ -110,7 +101,7 @@ extern "C" DLLEXPORT int32_t Mm3Double(double val, bool isValNull, int32_t seed,
         return seed;
     }
 
-    return static_cast<int32_t>(op::HashLong(uVal.lVal, static_cast<uint32_t>(seed)));
+    return static_cast<int32_t>(op::HashLong(type::FloatingPointUtil::HashBits(val), static_cast<uint32_t>(seed)));
 }
 
 extern "C" DLLEXPORT int32_t Mm3Decimal64(int64_t val, int32_t precision, int32_t scale, bool isValNull, int32_t seed,
@@ -136,11 +127,8 @@ extern "C" DLLEXPORT int32_t Mm3Decimal128(int64_t xHigh, uint64_t xLow, int32_t
         return seed;
     }
 
-    int32_t byteLen = 0;
-    auto bytes = type::Decimal128Utils::Decimal128ToBytes(xHigh, xLow, byteLen);
-    auto result = static_cast<int32_t>(op::HashUnsafeBytes(reinterpret_cast<char *>(bytes), byteLen, seed));
-    delete[] bytes;
-    return result;
+    DecimalHashBytes bytes(xHigh, xLow);
+    return static_cast<int32_t>(op::HashUnsafeBytes(reinterpret_cast<char *>(bytes.data), bytes.size, seed));
 }
 
 extern "C" DLLEXPORT int32_t Mm3Boolean(bool val, bool isValNull, int32_t seed, bool isSeedNull)

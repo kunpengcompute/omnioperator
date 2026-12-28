@@ -61,6 +61,21 @@ TEST(FDBigInteger, DoubleToStringTest)
     EXPECT_EQ(DoubleToString::DoubleToStringConverter(std::numeric_limits<double>::quiet_NaN()), "NaN");
 }
 
+TEST(DoubleToString, SparkFloatBoundaryStrings)
+{
+    EXPECT_EQ(DoubleToString::FloatToStringConverter(static_cast<float>(9007199254740993LL)), "9.007199E15");
+    EXPECT_EQ(DoubleToString::FloatToStringConverter(-2147483648.0f), "-2.1474836E9");
+    EXPECT_EQ(DoubleToString::FloatToStringConverter(123456789.0f), "1.2345679E8");
+    EXPECT_EQ(DoubleToString::FloatToStringConverter(9999999.0f), "9999999.0");
+    EXPECT_EQ(DoubleToString::FloatToStringConverter(1e7f), "1.0E7");
+    EXPECT_EQ(DoubleToString::FloatToStringConverter(1e-3f), "0.001");
+    EXPECT_EQ(DoubleToString::FloatToStringConverter(1e-4f), "1.0E-4");
+    EXPECT_EQ(DoubleToString::FloatToStringConverter(-0.0f), "-0.0");
+    EXPECT_EQ(DoubleToString::FloatToStringConverter(std::numeric_limits<float>::min()), "1.1754944E-38");
+    EXPECT_EQ(DoubleToString::FloatToStringConverter(std::numeric_limits<float>::denorm_min()), "1.4E-45");
+    EXPECT_EQ(DoubleToString::FloatToStringConverter(std::numeric_limits<float>::max()), "3.4028235E38");
+}
+
 TEST(DoubleToString, FloatToStringTest)
 {
     // Regression: the 32-bit Dtoa branch used to advance the remainder before

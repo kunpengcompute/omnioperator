@@ -4,6 +4,7 @@
  */
 
 #include "ArraysOverlapFunction.h"
+#include "type/floating_point_util.h"
 #include <cmath>
 #include <string>
 #include <string_view>
@@ -22,27 +23,8 @@ template <typename T>
 struct FloatingPointEqual {
     static bool IsEqual(const T &a, const T &b)
     {
-        return a == b;
-    }
-};
-
-template <>
-struct FloatingPointEqual<float> {
-    static bool IsEqual(const float &a, const float &b)
-    {
-        if (std::isnan(a) && std::isnan(b)) {
-            return true;
-        }
-        return a == b;
-    }
-};
-
-template <>
-struct FloatingPointEqual<double> {
-    static bool IsEqual(const double &a, const double &b)
-    {
-        if (std::isnan(a) && std::isnan(b)) {
-            return true;
+        if constexpr (std::is_floating_point_v<T>) {
+            return FloatingPointUtil::ArrayEqual<T>{}(a, b);
         }
         return a == b;
     }
@@ -157,6 +139,8 @@ void ArraysOverlapFunction::ProcessArraysOverlap(ArrayVector *leftArrayVec, Arra
     int64_t *leftOffsets = leftArrayVec->GetOffsets();
     int64_t *rightOffsets = rightArrayVec->GetOffsets();
 
+    const bool checkNulls = !std::is_floating_point_v<T> ||
+        typedLeftElements->HasNull() || typedRightElements->HasNull();
     for (int32_t row = 0; row < rowSize; ++row) {
         if (leftArrayVec->IsNull(row) || rightArrayVec->IsNull(row)) {
             resultVec->SetNull(row);
@@ -178,6 +162,21 @@ void ArraysOverlapFunction::ProcessArraysOverlap(ArrayVector *leftArrayVec, Arra
 
         bool hasNull = false;
         bool found = false;
+
+        // Skip per-element NULL checks for dense floating arrays.
+        if (!checkNulls) {
+            for (int64_t i = leftStart; i < leftEnd && !found; ++i) {
+                const T value = typedLeftElements->GetValue(static_cast<int32_t>(i));
+                for (int64_t j = rightStart; j < rightEnd; ++j) {
+                    if (FloatingPointEqual<T>::IsEqual(value, typedRightElements->GetValue(static_cast<int32_t>(j)))) {
+                        found = true;
+                        break;
+                    }
+                }
+            }
+            resultVec->SetValue(row, found);
+            continue;
+        }
 
         for (int64_t i = leftStart; i < leftEnd && !found; ++i) {
             if (typedLeftElements->IsNull(static_cast<int32_t>(i))) {

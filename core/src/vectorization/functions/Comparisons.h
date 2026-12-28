@@ -5,6 +5,7 @@
 
 #pragma once
 #include "util/compiler_util.h"
+#include "type/floating_point_util.h"
 #include "vectorization/VectorFunction.h"
 #include "../registration/SimpleFunctionRegistry.h"
 
@@ -221,6 +222,27 @@ inline std::vector<std::shared_ptr<codegen::FunctionSignature>> ComparisonSignat
 }
 
 class EqualNullSafeFunction : public VectorFunction {
+    template <typename T>
+    static void CompareFloating(BaseVector *left, BaseVector *right, Vector<bool> *out, int32_t size)
+    {
+        if (left->GetEncoding() == OMNI_FLAT && right->GetEncoding() == OMNI_FLAT &&
+            !left->HasNull() && !right->HasNull()) {
+            auto *lhs = static_cast<Vector<T> *>(left);
+            auto *rhs = static_cast<Vector<T> *>(right);
+            for (int32_t i = 0; i < size; ++i) {
+                out->SetValue(i, type::FloatingPointUtil::Equals(lhs->GetValue(i), rhs->GetValue(i)));
+            }
+            return;
+        }
+        for (int32_t i = 0; i < size; ++i) {
+            const bool lNull = left->IsNull(i);
+            const bool rNull = right->IsNull(i);
+            out->SetValue(i, (lNull || rNull) ? lNull == rNull :
+                type::FloatingPointUtil::Equals(VectorHelper::GetValueFromVector<T>(left, i),
+                    VectorHelper::GetValueFromVector<T>(right, i)));
+        }
+    }
+
 public:
     void Apply(std::stack<BaseVector *> &args, const DataTypePtr &outputType, BaseVector *&result,
         op::ExecutionContext *context) const override
@@ -233,6 +255,17 @@ public:
         auto size = context->GetResultRowSize();
         if (result == nullptr) {
             result = VectorHelper::CreateFlatVector(outputType->GetId(), size);
+        }
+        if (inputTypeId == OMNI_FLOAT || inputTypeId == OMNI_DOUBLE) {
+            auto *out = static_cast<Vector<bool> *>(result);
+            if (inputTypeId == OMNI_FLOAT) {
+                CompareFloating<float>(left, right, out, size);
+            } else {
+                CompareFloating<double>(left, right, out, size);
+            }
+            delete left;
+            delete right;
+            return;
         }
         for (size_t i = 0; i < size; i++) {
             if (left->IsNull(i) && right->IsNull(i)) {
@@ -258,12 +291,6 @@ public:
                     case OMNI_TIMESTAMP:
                     case OMNI_DECIMAL64:
                         static_cast<Vector<bool> *>(result)->SetValue(i, VectorHelper::GetValueFromVector<int64_t>(left, i) == VectorHelper::GetValueFromVector<int64_t>(right, i));
-                        break;
-                    case OMNI_FLOAT:
-                        static_cast<Vector<bool> *>(result)->SetValue(i, VectorHelper::GetValueFromVector<float>(left, i) == VectorHelper::GetValueFromVector<float>(right, i));
-                        break;
-                    case OMNI_DOUBLE:
-                        static_cast<Vector<bool> *>(result)->SetValue(i, VectorHelper::GetValueFromVector<double>(left, i) == VectorHelper::GetValueFromVector<double>(right, i));
                         break;
                     case OMNI_CHAR:
                     case OMNI_VARCHAR:

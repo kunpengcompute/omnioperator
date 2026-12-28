@@ -2,6 +2,9 @@
  * Copyright (c) Huawei Technologies Co., Ltd. 2022-2024. All rights reserved.
  * Description: batch string functions implementation
  */
+#include "codegen/functions/case_conversion.h"
+#include "vectorization/functions/LowerCase.h"
+#include "vectorization/functions/UpperCase.h"
 #include "batch_stringfunctions.h"
 #include <iostream>
 #include <regex>
@@ -366,25 +369,8 @@ extern "C" DLLEXPORT void BatchCastStringToDecimal64RoundUp(int64_t contextPtr, 
             output[i] = 0;
             continue;
         }
-        std::string s = std::string(reinterpret_cast<const char *>(str[i]), strLen[i]);
-        StringUtil::TrimString(s);
-        if (!regex_match(s, g_decimalRegex)) {
-            std::ostringstream errorMessage;
-            errorMessage << "Cannot cast VARCHAR '" << s << "' to DECIMAL(" << outPrecision << ", " << outScale <<
-                         "). Value too large.";
-            SetError(contextPtr, errorMessage.str());
-            continue;
-        }
-        Decimal64<true> result(s);
-        if (result.IsOverflow(outPrecision) != OpStatus::SUCCESS) {
-            std::ostringstream errorMessage;
-            errorMessage << "Cannot cast VARCHAR '" << s << "' to DECIMAL(" << outPrecision << ", " << outScale <<
-                         "). Value too large.";
-            SetError(contextPtr, errorMessage.str());
-            output[i] = 0;
-            continue;
-        }
-        output[i] = result.GetValue();
+        output[i] = CastStringToDecimal64RoundUp(contextPtr, reinterpret_cast<const char *>(str[i]), strLen[i],
+            false, outPrecision, outScale);
     }
 }
 
@@ -396,25 +382,11 @@ extern "C" DLLEXPORT void BatchCastStringToDecimal128RoundUp(int64_t contextPtr,
             output[i].SetValue(0, 0);
             continue;
         }
-        std::string s = std::string(reinterpret_cast<const char *>(str[i]), strLen[i]);
-        if (!regex_match(s, g_decimalRegex)) {
-            std::ostringstream errorMessage;
-            errorMessage << "Cannot cast VARCHAR '" << s << "' to DECIMAL(" << outPrecision << ", " << outScale <<
-                         "). Value too large.";
-            SetError(contextPtr, errorMessage.str());
-            continue;
-        }
-        StringUtil::TrimString(s);
-        Decimal128Wrapper<true> result(s.c_str());
-        result.ReScale(outScale);
-        if (result.IsOverflow(outPrecision) != OpStatus::SUCCESS) {
-            std::ostringstream errorMessage;
-            errorMessage << "Cannot cast VARCHAR '" << s << "' to DECIMAL(" << outPrecision << ", " << outScale <<
-                         "). Value too large.";
-            SetError(contextPtr, errorMessage.str());
-            continue;
-        }
-        output[i] = result.ToDecimal128();
+        int64_t high = 0;
+        uint64_t low = 0;
+        CastStringToDecimal128RoundUp(contextPtr, reinterpret_cast<const char *>(str[i]), strLen[i],
+            false, outPrecision, outScale, &high, &low);
+        output[i].SetValue(high, low);
     }
 }
 
@@ -663,22 +635,9 @@ extern "C" DLLEXPORT void BatchCastStringToDecimal64RoundUpRetNull(bool *isNull,
     int64_t *output, int32_t outPrecision, int32_t outScale, int32_t rowCnt)
 {
     for (int i = 0; i < rowCnt; ++i) {
-        std::string s = std::string(reinterpret_cast<const char *>(str[i]), strLen[i]);
-        StringUtil::TrimString(s);
-        if (!regex_match(s, g_decimalRegex)) {
-            output[i] = 0;
-            isNull[i] = true;
-            continue;
-        }
-        Decimal64<true> result(s);
-        result.ReScale(outScale);
-        if (result.IsOverflow(outPrecision) != OpStatus::SUCCESS) {
-            output[i] = 0;
-            isNull[i] = true;
-            continue;
-        }
         isNull[i] = false;
-        output[i] = result.GetValue();
+        output[i] = CastStringToDecimal64RoundUpRetNull(&isNull[i], reinterpret_cast<const char *>(str[i]),
+            strLen[i], outPrecision, outScale);
     }
 }
 
@@ -686,21 +645,12 @@ extern "C" DLLEXPORT void BatchCastStringToDecimal128RoundUpRetNull(bool *isNull
     Decimal128 *output, int32_t outPrecision, int32_t outScale, int32_t rowCnt)
 {
     for (int i = 0; i < rowCnt; ++i) {
-        std::string s = std::string(reinterpret_cast<const char *>(str[i]), strLen[i]);
-        StringUtil::TrimString(s);
-        if (!regex_match(s, g_decimalRegex)) {
-            output[i] = 0;
-            isNull[i] = true;
-            continue;
-        }
-        Decimal128Wrapper<true> result(s.c_str());
-        result.ReScale(outScale);
-        if (result.IsOverflow(outPrecision) != OpStatus::SUCCESS) {
-            output[i] = 0;
-            isNull[i] = true;
-            continue;
-        }
-        output[i] = result.ToDecimal128();
+        int64_t high = 0;
+        uint64_t low = 0;
+        isNull[i] = false;
+        CastStringToDecimal128RoundUpRetNull(&isNull[i], reinterpret_cast<const char *>(str[i]), strLen[i],
+            outPrecision, outScale, &high, &low);
+        output[i].SetValue(high, low);
     }
 }
 
@@ -749,22 +699,14 @@ extern "C" DLLEXPORT void BatchCastStringToDoubleRetNull(bool *isNull, uint8_t *
 extern "C" DLLEXPORT void BatchToUpperStr(int64_t contextPtr, uint8_t **str, int32_t *strLen, bool *isAnyNull,
     uint8_t **output, int32_t *outLen, int32_t rowCnt)
 {
-    char *ret;
     for (int j = 0; j < rowCnt; ++j) {
         if (isAnyNull[j]) {
             outLen[j] = 0;
             output[j] = nullptr;
             continue;
         }
-        ret = ArenaAllocatorMalloc(contextPtr, strLen[j]);
-        for (int i = 0; i < strLen[j]; i++) {
-            if (*(str[j] + i) >= static_cast<int>('a') && *(str[j] + i) <= static_cast<int>('z')) {
-                *(ret + i) = *(str[j] + i) - STEP;
-            } else {
-                *(ret + i) = *(str[j] + i);
-            }
-        }
-        outLen[j] = strLen[j];
+        auto *ret = ConvertCase<vectorization::UpperFunction<void>, 'a', 'A'>(
+            contextPtr, reinterpret_cast<const char *>(str[j]), strLen[j], &outLen[j]);
         output[j] = reinterpret_cast<uint8_t *>(ret);
     }
 }
@@ -778,24 +720,14 @@ extern "C" DLLEXPORT void BatchToUpperChar(int64_t contextPtr, uint8_t **str, in
 extern "C" DLLEXPORT void BatchToLowerStr(int64_t contextPtr, uint8_t **str, int32_t *strLen, bool *isAnyNull,
     uint8_t **output, int32_t *outLen, int32_t rowCnt)
 {
-    char *ret;
-    char currItem;
     for (int j = 0; j < rowCnt; ++j) {
         if (isAnyNull[j]) {
             outLen[j] = 0;
             output[j] = nullptr;
             continue;
         }
-        ret = ArenaAllocatorMalloc(contextPtr, strLen[j]);
-        for (int32_t i = 0; i < strLen[j]; i++) {
-            currItem = *(reinterpret_cast<char *>(str[j]) + i);
-            if (currItem >= static_cast<int>('A') && currItem <= static_cast<int>('Z')) {
-                *(ret + i) = static_cast<char>(currItem + STEP);
-            } else {
-                *(ret + i) = currItem;
-            }
-        }
-        outLen[j] = strLen[j];
+        auto *ret = ConvertCase<vectorization::LowerFunction<void>, 'A', 'a'>(
+            contextPtr, reinterpret_cast<const char *>(str[j]), strLen[j], &outLen[j]);
         output[j] = reinterpret_cast<uint8_t *>(ret);
     }
 }

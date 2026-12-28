@@ -54,32 +54,12 @@ private:
     void CastToTimestamp(BaseVector* input, BaseVector*& result, ExecutionContext* context) const;
     // cast(Xxx as decimal64)
     void CastToDecimal64(BaseVector* input, BaseVector*& result, ExecutionContext* context) const;
-    int64_t StringToDecimal64(std::string str, bool *isNull, int32_t outPrecision, int32_t outScale) const;
     // cast(Xxx as Decimal128)
     void CastToDecimal128(BaseVector* input, BaseVector*& result, ExecutionContext* context) const;
-    int128_t StringToDecimal128(std::string str, bool *isNull, int32_t outPrecision, int32_t outScale) const;
     // cast(Xxx as binary)
     void CastToBinary(BaseVector* input, BaseVector*& result, ExecutionContext* context) const;
     template <typename TInput>
     void CastIntegerToBinary(BaseVector* input, BaseVector*& result, ExecutionContext* context) const;
-
-    struct DecimalComponents {
-        std::string_view wholeDigits;
-        std::string_view fractionalDigits;
-        std::optional<int32_t> exponent = std::nullopt;
-        int8_t sign = 1;
-    };
-
-    void fixDecimalStringInPlace(std::string& str) const;
-
-    std::string_view extractDigits(const char *s, size_t start, size_t size) const;
-
-    Status parseDecimalComponents(const char *s, size_t size, DecimalComponents &out) const;
-
-    Status parseHugeInt(const DecimalComponents &decimalComponents, int128_t &out) const;
-
-    template <typename T>
-    Status toDecimalValue(const std::string_view s, int toPrecision, int toScale, T &decimalValue) const;
 
     DataTypePtr fromType_;
     DataTypePtr toType_;

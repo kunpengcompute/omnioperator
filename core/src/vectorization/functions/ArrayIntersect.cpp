@@ -4,6 +4,7 @@
  */
 
 #include "ArrayIntersect.h"
+#include "type/floating_point_util.h"
 #include "type/decimal128.h"
 #include <iostream>
 #include <unordered_set>
@@ -16,28 +17,6 @@ using namespace omniruntime::vec;
 using namespace omniruntime::op;
 
 namespace {
-
-template <typename T>
-struct NaNAwareHash {
-    size_t operator()(T v) const
-    {
-        if (std::isnan(v)) {
-            return 0;
-        }
-        return std::hash<T>{}(v);
-    }
-};
-
-template <typename T>
-struct NaNAwareEqual {
-    bool operator()(T a, T b) const
-    {
-        if (std::isnan(a) && std::isnan(b)) {
-            return true;
-        }
-        return a == b;
-    }
-};
 
 struct Decimal128Hash {
     size_t operator()(const Decimal128 &v) const
@@ -248,12 +227,12 @@ void ArrayIntersectImpl::Apply(std::stack<BaseVector *> &args, const DataTypePtr
                     rightArray, rightElementVector.get(), resultArray, newElementVector, rowSize);
                 break;
             case OMNI_FLOAT:
-                ProcessTypedRows<float, NaNAwareHash<float>, NaNAwareEqual<float>>(
+                ProcessTypedRows<float, FloatingPointUtil::ArrayHash<float>, FloatingPointUtil::ArrayEqual<float>>(
                     leftArray, leftElementVector.get(),
                     rightArray, rightElementVector.get(), resultArray, newElementVector, rowSize);
                 break;
             case OMNI_DOUBLE:
-                ProcessTypedRows<double, NaNAwareHash<double>, NaNAwareEqual<double>>(
+                ProcessTypedRows<double, FloatingPointUtil::ArrayHash<double>, FloatingPointUtil::ArrayEqual<double>>(
                     leftArray, leftElementVector.get(),
                     rightArray, rightElementVector.get(), resultArray, newElementVector, rowSize);
                 break;

@@ -34,7 +34,5 @@ private:
     std::string_view GetStringValue(BaseVector *vector, int32_t row) const;
     void ParseJsonToRow(const std::string_view &jsonStr, const RowType &rowType, 
         RowVector *resultVec, int32_t row) const;
-    void ExtractStringField(const rapidjson::Value &jsonValue, BaseVector *fieldVec, int32_t row) const;
-    std::string ToLower(const std::string &str) const;
 };
 }

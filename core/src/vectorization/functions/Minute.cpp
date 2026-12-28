@@ -8,6 +8,8 @@
 #include "../VectorFunction.h"
 #include "vectorization/SelectivityVector.h"
 #include "type/Timestamp.h"
+#include "util/TimeUtils.h"
+#include "type/tz/TimeZoneMap.h"
 #include "vector/vector_helper.h"
 #include "util/bit_util.h"
 #include <ctime>
@@ -60,20 +62,12 @@ public:
             SelectivityVector rows(size);
             rows.setFromBitsNegate(inputNulls, size);
             
+            const auto &zone = context->queryConfigRef().SessionTimezone();
+            const auto *sessionTz = zone.empty() ? nullptr : tz::locateZone(zone);
             rows.applyToSelected([&](vector_size_t i) {
-                // Convert timestamp (microseconds) to seconds
-                int64_t microseconds = inputRaw[i];
-                int64_t seconds = microseconds / 1000000;
-                
-                // Extract minute using Timestamp::epochToCalendarUtc (static method)
-                std::tm tmValue;
-                if (Timestamp::epochToCalendarUtc(seconds, tmValue)) {
-                    resultRaw[i] = static_cast<int32_t>(tmValue.tm_min);
-                    result->SetNotNull(i);
-                } else {
-                    // If conversion fails, set to null
-                    result->SetNull(i);
-                }
+                const auto ts = Timestamp::fromMicros(inputRaw[i]);
+                resultRaw[i] = util::GetDateTime(ts, sessionTz).tm_min;
+                result->SetNotNull(i);
             });
         }
         delete inputArg;

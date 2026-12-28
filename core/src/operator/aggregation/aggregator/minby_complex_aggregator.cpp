@@ -55,7 +55,7 @@ void MinByComplexAggregator<COL2_ID>::ProcessSingleInternal(AggregateState *stat
             continue;  // Spark: NULL values are ignored from processing by aggregate functions
         }
         sortKeyType key = VectorHelper::GetFlatValue<COL2_ID>(col2Vector, rowIndex);
-        if (key <= complexState->sortKey) {
+        if (ShouldReplaceMinByKey(key, complexState->sortKey)) {
             complexState->isEmpty = false;
             complexState->sortKey = key;
             ComplexSliceHolder sliceHolder(GetComplexColSlice(col1Vector, targetColTypeId_, rowIndex));
@@ -94,7 +94,7 @@ void MinByComplexAggregator<COL2_ID>::ProcessGroupInternal(std::vector<Aggregate
         }
         auto *complexState = State::CastState(rowStates[i] + aggStateOffset);
         sortKeyType key = VectorHelper::GetFlatValue<COL2_ID>(col2Vector, rowIdx);
-        if (key <= complexState->sortKey) {
+        if (ShouldReplaceMinByKey(key, complexState->sortKey)) {
             complexState->isEmpty = false;
             complexState->sortKey = key;
             ComplexSliceHolder sliceHolder(GetComplexColSlice(col1Vector, targetColTypeId_, rowIdx));
@@ -227,7 +227,7 @@ void MinByComplexAggregator<COL2_ID>::ProcessGroupUnspill(std::vector<UnspillRow
             continue;  // Spark: NULL values are ignored from processing by aggregate functions
         }
         sortKeyType sortKey = static_cast<sortKeyTypeVec *>(sortKeyVec)->GetValue(index);
-        if (sortKey <= complexState->sortKey) {
+        if (ShouldReplaceMinByKey(sortKey, complexState->sortKey)) {
             complexState->isEmpty = false;
             complexState->sortKey = sortKey;
             ComplexSliceHolder sliceHolder(GetComplexColSlice(targetValueVector, targetColTypeId_, index));

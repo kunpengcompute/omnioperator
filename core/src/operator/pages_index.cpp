@@ -4,6 +4,7 @@
  */
 #include <algorithm>
 #include <array>
+#include <boost/sort/pdqsort/pdqsort.hpp>
 #include <cstring>
 #include <cstdlib>
 #include <unordered_map>
@@ -500,13 +501,6 @@ void QuickSortVarChar(int64_t *values, std::vector<uint32_t> &varcharLength, uin
     QuickSortVarcharInternal<sortAscending>(values, varcharLength, addresses, from, to, compareResult.data());
 }
 
-template <typename RawType> static bool ALWAYS_INLINE OnlyEqual(RawType &left, RawType &right)
-{
-    // Must be exact equality: an epsilon based comparison is not transitive and would treat values
-    // that differ by one ULP as equal, which breaks the ordering of the following sort columns.
-    return left == right;
-}
-
 template <int32_t sortAscending> static int8_t ALWAYS_INLINE Decimal128Compare(Decimal128 &left, Decimal128 &right)
 {
     if constexpr (sortAscending == 1) {
@@ -518,277 +512,6 @@ template <int32_t sortAscending> static int8_t ALWAYS_INLINE Decimal128Compare(D
             OperatorUtil::COMPARE_STATUS_GREATER_THAN :
             right < left ? OperatorUtil::COMPARE_STATUS_LESS_THAN : OperatorUtil::COMPARE_STATUS_EQUAL;
     }
-}
-
-// Sorting requires a strict total order, so floating point values must be compared exactly like
-// java Float.compare/Double.compare do. A relative epsilon comparison is not transitive and treats
-// values that differ by a single ULP (typical for extreme float values) as equal, which makes the
-// quick sort skip them and leaves them in input order, diverging from Spark.
-static bool ALWAYS_INLINE DoubleEqual(double left, double right)
-{
-    return left == right;
-}
-
-template <int32_t sortAscending> static int8_t ALWAYS_INLINE DoubleCompare(double left, double right)
-{
-
-    if (DoubleEqual(left, right)) {
-        return omniruntime::op::OperatorUtil::COMPARE_STATUS_EQUAL;
-    }
-
-    if constexpr (sortAscending == 1) {
-        return left > right?
-            OperatorUtil::COMPARE_STATUS_GREATER_THAN : OperatorUtil::COMPARE_STATUS_LESS_THAN;
-    } else {
-        return right > left ?
-            OperatorUtil::COMPARE_STATUS_GREATER_THAN : OperatorUtil::COMPARE_STATUS_LESS_THAN;
-    }
-}
-
-static bool ALWAYS_INLINE FloatEqual(float left, float right)
-{
-    return left == right;
-}
-
-template <int32_t sortAscending> static int8_t ALWAYS_INLINE FloatCompare(float left, float right)
-{
-    if (FloatEqual(left, right)) {
-        return omniruntime::op::OperatorUtil::COMPARE_STATUS_EQUAL;
-    }
-
-    if constexpr (sortAscending == 1) {
-        return left > right ?
-            OperatorUtil::COMPARE_STATUS_GREATER_THAN : OperatorUtil::COMPARE_STATUS_LESS_THAN;
-    } else {
-        return right > left ?
-            OperatorUtil::COMPARE_STATUS_GREATER_THAN : OperatorUtil::COMPARE_STATUS_LESS_THAN;
-    }
-}
-
-template <int32_t sortAscending>
-static void ALWAYS_INLINE QuickSortFloatSmall(int64_t *values, uint64_t *addresses, int32_t from, int32_t to)
-{
-    for (int32_t i = from + 1; i < to; ++i) {
-        auto iValuePtr = values[i];
-        auto iValue = *(reinterpret_cast<float *>(&iValuePtr));
-        auto iAddr = addresses[i];
-        int32_t j = i - 1;
-        while (j >= from) {
-            auto jValuePtr = values[j];
-            auto jValue = *(reinterpret_cast<float *>(&jValuePtr));
-            if constexpr (sortAscending == 0) {
-                if (FloatEqual(jValue, iValue) || jValue > iValue) {
-                    break;
-                }
-            } else {
-                if (FloatEqual(jValue, iValue) || jValue < iValue) {
-                    break;
-                }
-            }
-            values[j + 1] = values[j];
-            addresses[j + 1] = addresses[j];
-            --j;
-        }
-        values[j + 1] = iValuePtr;
-        addresses[j + 1] = iAddr;
-    }
-}
-
-template <int32_t sortAscending>
-static float ALWAYS_INLINE GetMedianFloat(float va, float vb, float vc)
-{
-    int8_t ab = FloatCompare<sortAscending>(va, vb);
-    int8_t ac = FloatCompare<sortAscending>(va, vc);
-    int8_t bc = FloatCompare<sortAscending>(vb, vc);
-    return ((ab < 0) ? (bc < 0 ? vb : ac < 0 ? vc : va) : (bc > 0 ? vb : ac > 0 ? vc : va));
-}
-
-template <int32_t sortAscending>
-static float ALWAYS_INLINE GetMedianFloat(int64_t *values, int32_t a, int32_t b, int32_t c)
-{
-    float va = *(reinterpret_cast<float *>(&values[a]));
-    float vb = *(reinterpret_cast<float *>(&values[b]));
-    float vc = *(reinterpret_cast<float *>(&values[c]));
-    int8_t ab = FloatCompare<sortAscending>(va, vb);
-    int8_t ac = FloatCompare<sortAscending>(va, vc);
-    int8_t bc = FloatCompare<sortAscending>(vb, vc);
-    return ((ab < 0) ? (bc < 0 ? vb : ac < 0 ? vc : va) : (bc > 0 ? vb : ac > 0 ? vc : va));
-}
-
-template <int32_t sortAscending>
-static float ALWAYS_INLINE GetMedianFloatValue(int64_t *values, int32_t from, int32_t to, int32_t len)
-{
-    int32_t l = from;
-    int32_t n = to - 1;
-    int32_t m = from + len / QUICK_SORT_MIDDLE;
-
-    if (len > QUICK_SORT_BIG_LEN) {
-        int32_t s = len / QUICK_SORT_STEP_SIZE;
-        float vl = GetMedianFloat<sortAscending>(values, l, l + s, l + QUICK_SORT_MIDDLE * s);
-        float vm = GetMedianFloat<sortAscending>(values, m - s, m, m + s);
-        float vn = GetMedianFloat<sortAscending>(values, n - QUICK_SORT_MIDDLE * s, n - s, n);
-        return GetMedianFloat<sortAscending>(vl, vm, vn);
-    }
-    return GetMedianFloat<sortAscending>(values, l, m, n);
-}
-
-template <int32_t sortAscending>
-int8_t ALWAYS_INLINE GetNextCompareFloatLeft(int8_t *compareTmp, int32_t &k, int32_t &limit, int32_t b, int32_t c,
-    int64_t *values, float &pivotValue)
-{
-    if (k < limit) {
-        return compareTmp[k++];
-    }
-    k = 1;
-
-    limit = std::min(c - b + 1, NMAX_SIZE);
-
-    int32_t i = b;
-    int32_t j = 0;
-    for (; j < limit - NSTEP; i += NSTEP, j += NSTEP) {
-        auto v0 = *(reinterpret_cast<float *>(&values[i]));
-        auto v1 = *(reinterpret_cast<float *>(&values[i + 1]));
-        auto v2 = *(reinterpret_cast<float *>(&values[i + 2]));
-        auto v3 = *(reinterpret_cast<float *>(&values[i + 3]));
-        compareTmp[j] = FloatCompare<sortAscending>(v0, pivotValue);
-        compareTmp[j + 1] = FloatCompare<sortAscending>(v1, pivotValue);
-        compareTmp[j + 2] = FloatCompare<sortAscending>(v2, pivotValue);
-        compareTmp[j + 3] = FloatCompare<sortAscending>(v3, pivotValue);
-        auto v4 = *(reinterpret_cast<float *>(&values[i + 4]));
-        auto v5 = *(reinterpret_cast<float *>(&values[i + 5]));
-        auto v6 = *(reinterpret_cast<float *>(&values[i + 6]));
-        auto v7 = *(reinterpret_cast<float *>(&values[i + 7]));
-        compareTmp[j + 4] = FloatCompare<sortAscending>(v4, pivotValue);
-        compareTmp[j + 5] = FloatCompare<sortAscending>(v5, pivotValue);
-        compareTmp[j + 6] = FloatCompare<sortAscending>(v6, pivotValue);
-        compareTmp[j + 7] = FloatCompare<sortAscending>(v7, pivotValue);
-        auto v8 = *(reinterpret_cast<float *>(&values[i + 8]));
-        auto v9 = *(reinterpret_cast<float *>(&values[i + 9]));
-        auto v10 = *(reinterpret_cast<float *>(&values[i + 10]));
-        auto v11 = *(reinterpret_cast<float *>(&values[i + 11]));
-        compareTmp[j + 8] = FloatCompare<sortAscending>(v8, pivotValue);
-        compareTmp[j + 9] = FloatCompare<sortAscending>(v9, pivotValue);
-        compareTmp[j + 10] = FloatCompare<sortAscending>(v10, pivotValue);
-        compareTmp[j + 11] = FloatCompare<sortAscending>(v11, pivotValue);
-    }
-    for (; j < limit; ++i, ++j) {
-        auto v = *(reinterpret_cast<float *>(&values[i]));
-        compareTmp[j] = FloatCompare<sortAscending>(v, pivotValue);
-    }
-    return compareTmp[0];
-}
-
-template <int32_t sortAscending>
-inline int8_t GetNextCompareFloatRight(int8_t *compareTmp, int32_t &k, int32_t &limit, int32_t b, int32_t c,
-    int64_t *values, float &pivotValue)
-{
-    if (k < limit) {
-        return compareTmp[k++];
-    }
-    k = 1;
-    limit = std::min(c - b + 1, NMAX_SIZE);
-
-    int32_t i = c;
-    int32_t j = 0;
-    for (; j < limit - NSTEP; i -= NSTEP, j += NSTEP) {
-        auto v0 = *(reinterpret_cast<float *>(&values[i]));
-        auto v1 = *(reinterpret_cast<float *>(&values[i - 1]));
-        auto v2 = *(reinterpret_cast<float *>(&values[i - 2]));
-        auto v3 = *(reinterpret_cast<float *>(&values[i - 3]));
-        compareTmp[j] = FloatCompare<sortAscending>(v0, pivotValue);
-        compareTmp[j + 1] = FloatCompare<sortAscending>(v1, pivotValue);
-        compareTmp[j + 2] = FloatCompare<sortAscending>(v2, pivotValue);
-        compareTmp[j + 3] = FloatCompare<sortAscending>(v3, pivotValue);
-        auto v4 = *(reinterpret_cast<float *>(&values[i - 4]));
-        auto v5 = *(reinterpret_cast<float *>(&values[i - 5]));
-        auto v6 = *(reinterpret_cast<float *>(&values[i - 6]));
-        auto v7 = *(reinterpret_cast<float *>(&values[i - 7]));
-        compareTmp[j + 4] = FloatCompare<sortAscending>(v4, pivotValue);
-        compareTmp[j + 5] = FloatCompare<sortAscending>(v5, pivotValue);
-        compareTmp[j + 6] = FloatCompare<sortAscending>(v6, pivotValue);
-        compareTmp[j + 7] = FloatCompare<sortAscending>(v7, pivotValue);
-        auto v8 = *(reinterpret_cast<float *>(&values[i - 8]));
-        auto v9 = *(reinterpret_cast<float *>(&values[i - 9]));
-        auto v10 = *(reinterpret_cast<float *>(&values[i - 10]));
-        auto v11 = *(reinterpret_cast<float *>(&values[i - 11]));
-        compareTmp[j + 8] = FloatCompare<sortAscending>(v8, pivotValue);
-        compareTmp[j + 9] = FloatCompare<sortAscending>(v9, pivotValue);
-        compareTmp[j + 10] = FloatCompare<sortAscending>(v10, pivotValue);
-        compareTmp[j + 11] = FloatCompare<sortAscending>(v11, pivotValue);
-    }
-    for (; j < limit; --i, ++j) {
-        auto v = *(reinterpret_cast<float *>(&values[i]));
-        compareTmp[j] = FloatCompare<sortAscending>(v, pivotValue);
-    }
-    return compareTmp[0];
-}
-
-template <int32_t sortAscending>
-void QuickSortFloatInternal(int64_t *values, uint64_t *addresses, int32_t from, int32_t to, int8_t *compareTmp)
-{
-    int32_t len = to - from;
-    if (len <= QUICK_SORT_SMALL_LEN) {
-        QuickSortFloatSmall<sortAscending>(values, addresses, from, to);
-        return;
-    }
-
-    auto pivotValue = GetMedianFloatValue<sortAscending>(values, from, to, len);
-
-    int32_t a = from;
-    int32_t b = a;
-    int32_t c = to - 1;
-    int32_t d = c;
-
-    int32_t bk = 0;
-    int32_t blim = 0;
-    int32_t ck = 0;
-    int32_t clim = 0;
-    int8_t *leftCompareTmp = compareTmp;
-    int8_t *rightCompareTmp = compareTmp + NMAX_SIZE;
-
-    while (true) {
-        int8_t comparison;
-        while (b <= c && (comparison = GetNextCompareFloatLeft<sortAscending>(leftCompareTmp, bk, blim, b, c,
-            values, pivotValue)) <= 0) {
-            if (UNLIKELY(comparison == 0)) {
-                Swap(values, addresses, a++, b);
-            }
-            b++;
-        }
-
-        while (c >= b && (comparison = GetNextCompareFloatRight<sortAscending>(rightCompareTmp, ck, clim, b, c,
-            values, pivotValue)) >= 0) {
-            if (UNLIKELY(comparison == 0)) {
-                Swap(values, addresses, c, d--);
-            }
-            c--;
-        }
-        if (b > c) {
-            break;
-        }
-        Swap(values, addresses, b++, c--);
-    }
-
-    int32_t s;
-    int32_t n = to;
-    s = std::min(a - from, b - a);
-    VectorSwap(values, addresses, from, b - s, s);
-    s = std::min(d - c, n - d - 1);
-    VectorSwap(values, addresses, b, n - s, s);
-
-    if ((s = b - a) > 1) {
-        QuickSortFloatInternal<sortAscending>(values, addresses, from, from + s, compareTmp);
-    }
-    if ((s = d - c) > 1) {
-        QuickSortFloatInternal<sortAscending>(values, addresses, n - s, n, compareTmp);
-    }
-}
-
-template <int32_t sortAscending>
-void QuickSortFloat(int64_t *values, uint64_t *addresses, int32_t from, int32_t to)
-{
-    std::array<int8_t, NMAX_SIZE + NMAX_SIZE> compareResult = {};
-    QuickSortFloatInternal<sortAscending>(values, addresses, from, to, compareResult.data());
 }
 
 template <int32_t sortAscending>
@@ -808,37 +531,6 @@ static void ALWAYS_INLINE QuickSortDecimal128Small(int64_t *values, uint64_t *ad
                 }
             } else {
                 if (jValue <= iValue) {
-                    break;
-                }
-            }
-            values[j + 1] = values[j];
-            addresses[j + 1] = addresses[j];
-            --j;
-        }
-        values[j + 1] = iValuePtr;
-        addresses[j + 1] = iAddr;
-    }
-}
-
-template <int32_t sortAscending>
-static void ALWAYS_INLINE QuickSortDoubleSmall(int64_t *values, uint64_t *addresses, int32_t from, int32_t to)
-{
-    for (int32_t i = from + 1; i < to; ++i) {
-        auto iValuePtr = values[i];
-        auto iValue = *(reinterpret_cast<double *>(&iValuePtr));
-        auto iAddr = addresses[i];
-        int32_t j = i - 1;
-        while (j >= from) {
-            auto jValuePtr = values[j];
-            auto jValue = *(reinterpret_cast<double *>(&jValuePtr));
-			if constexpr (sortAscending == 0) {
-                // condition is jValue >= iValue
-                if (DoubleEqual(jValue, iValue) || jValue > iValue) {
-                    break;
-                }
-            } else {
-                // condition is jValue <= iValue
-                if (DoubleEqual(jValue, iValue) || jValue < iValue) {
                     break;
                 }
             }
@@ -896,44 +588,6 @@ static Decimal128 ALWAYS_INLINE GetMedianDecimal128Value(int64_t *values, int32_
     } else {
         return GetMedianDecimal128(values, l, m, n);
     }
-}
-
-template <int32_t sortAscending>
-static double ALWAYS_INLINE GetMedianDouble(double va, double vb, double vc)
-{
-    int8_t ab = DoubleCompare<sortAscending>(va, vb);
-    int8_t ac = DoubleCompare<sortAscending>(va, vc);
-    int8_t bc = DoubleCompare<sortAscending>(vb, vc);
-    return ((ab < 0) ? (bc < 0 ? vb : ac < 0 ? vc : va) : (bc > 0 ? vb : ac > 0 ? vc : va));
-}
-
-template <int32_t sortAscending>
-static double ALWAYS_INLINE GetMedianDouble(int64_t *values, int32_t a, int32_t b, int32_t c)
-{
-    double va = *(reinterpret_cast<double *>(&values[a]));
-    double vb = *(reinterpret_cast<double *>(&values[b]));
-    double vc = *(reinterpret_cast<double *>(&values[c]));
-    int8_t ab = DoubleCompare<sortAscending>(va, vb);
-    int8_t ac = DoubleCompare<sortAscending>(va, vc);
-    int8_t bc = DoubleCompare<sortAscending>(vb, vc);
-    return ((ab < 0) ? (bc < 0 ? vb : ac < 0 ? vc : va) : (bc > 0 ? vb : ac > 0 ? vc : va));
-}
-
-template <int32_t sortAscending>
-static double ALWAYS_INLINE GetMedianDoubleValue(int64_t *values, int32_t from, int32_t to, int32_t len)
-{
-    int32_t l = from;
-    int32_t n = to - 1;
-    int32_t m = from + len / QUICK_SORT_MIDDLE;
-
-    if (len > QUICK_SORT_BIG_LEN) {
-        int32_t s = len / QUICK_SORT_STEP_SIZE;
-        double vl = GetMedianDouble<sortAscending>(values, l, l + s, l + QUICK_SORT_MIDDLE * s);
-        double vm = GetMedianDouble<sortAscending>(values, m - s, m, m + s);
-        double vn = GetMedianDouble<sortAscending>(values, n - QUICK_SORT_MIDDLE * s, n - s, n);
-        return GetMedianDouble<sortAscending>(vl, vm, vn);
-    }
-    return GetMedianDouble<sortAscending>(values, l, m, n);
 }
 
 template <int32_t sortAscending>
@@ -1029,99 +683,6 @@ inline int8_t GetNextCompareDecimal128Right(int8_t *compareTmp, int32_t &k, int3
 }
 
 template <int32_t sortAscending>
-int8_t ALWAYS_INLINE GetNextCompareDoubleLeft(int8_t *compareTmp, int32_t &k, int32_t &limit, int32_t b, int32_t c,
-    int64_t *values, double &pivotValue)
-{
-    if (k < limit) {
-        return compareTmp[k++];
-    }
-    k = 1;
-
-    // use up
-    limit = std::min(c - b + 1, NMAX_SIZE);
-
-    int32_t i = b;
-    int32_t j = 0;
-    for (; j < limit - NSTEP; i += NSTEP, j += NSTEP) {
-        auto v0 = *(reinterpret_cast<double *>(&values[i]));
-        auto v1 = *(reinterpret_cast<double *>(&values[i + 1]));
-        auto v2 = *(reinterpret_cast<double *>(&values[i + 2]));
-        auto v3 = *(reinterpret_cast<double *>(&values[i + 3]));
-        compareTmp[j] = DoubleCompare<sortAscending>(v0, pivotValue);
-        compareTmp[j + 1] = DoubleCompare<sortAscending>(v1, pivotValue);
-        compareTmp[j + 2] = DoubleCompare<sortAscending>(v2, pivotValue);
-        compareTmp[j + 3] = DoubleCompare<sortAscending>(v3, pivotValue);
-        auto v4 = *(reinterpret_cast<double *>(&values[i + 4]));
-        auto v5 = *(reinterpret_cast<double *>(&values[i + 5]));
-        auto v6 = *(reinterpret_cast<double *>(&values[i + 6]));
-        auto v7 = *(reinterpret_cast<double *>(&values[i + 7]));
-        compareTmp[j + 4] = DoubleCompare<sortAscending>(v4, pivotValue);
-        compareTmp[j + 5] = DoubleCompare<sortAscending>(v5, pivotValue);
-        compareTmp[j + 6] = DoubleCompare<sortAscending>(v6, pivotValue);
-        compareTmp[j + 7] = DoubleCompare<sortAscending>(v7, pivotValue);
-        auto v8 = *(reinterpret_cast<double *>(&values[i + 8]));
-        auto v9 = *(reinterpret_cast<double *>(&values[i + 9]));
-        auto v10 = *(reinterpret_cast<double *>(&values[i + 10]));
-        auto v11 = *(reinterpret_cast<double *>(&values[i + 11]));
-        compareTmp[j + 8] = DoubleCompare<sortAscending>(v8, pivotValue);
-        compareTmp[j + 9] = DoubleCompare<sortAscending>(v9, pivotValue);
-        compareTmp[j + 10] = DoubleCompare<sortAscending>(v10, pivotValue);
-        compareTmp[j + 11] = DoubleCompare<sortAscending>(v11, pivotValue);
-    }
-    for (; j < limit; ++i, ++j) {
-        auto v = *(reinterpret_cast<double *>(&values[i]));
-        compareTmp[j] = DoubleCompare<sortAscending>(v, pivotValue);
-    }
-    return compareTmp[0];
-}
-
-template <int32_t sortAscending>
-inline int8_t GetNextCompareDoubleRight(int8_t *compareTmp, int32_t &k, int32_t &limit, int32_t b, int32_t c,
-    int64_t *values, double &pivotValue)
-{
-    if (k < limit) {
-        return compareTmp[k++];
-    }
-    k = 1;
-    // use up
-    limit = std::min(c - b + 1, NMAX_SIZE);
-
-    int32_t i = c;
-    int32_t j = 0;
-    for (; j < limit - NSTEP; i -= NSTEP, j += NSTEP) {
-        auto v0 = *(reinterpret_cast<double *>(&values[i]));
-        auto v1 = *(reinterpret_cast<double *>(&values[i - 1]));
-        auto v2 = *(reinterpret_cast<double *>(&values[i - 2]));
-        auto v3 = *(reinterpret_cast<double *>(&values[i - 3]));
-        compareTmp[j] = DoubleCompare<sortAscending>(v0, pivotValue);
-        compareTmp[j + 1] = DoubleCompare<sortAscending>(v1, pivotValue);
-        compareTmp[j + 2] = DoubleCompare<sortAscending>(v2, pivotValue);
-        compareTmp[j + 3] = DoubleCompare<sortAscending>(v3, pivotValue);
-        auto v4 = *(reinterpret_cast<double *>(&values[i - 4]));
-        auto v5 = *(reinterpret_cast<double *>(&values[i - 5]));
-        auto v6 = *(reinterpret_cast<double *>(&values[i - 6]));
-        auto v7 = *(reinterpret_cast<double *>(&values[i - 7]));
-        compareTmp[j + 4] = DoubleCompare<sortAscending>(v4, pivotValue);
-        compareTmp[j + 5] = DoubleCompare<sortAscending>(v5, pivotValue);
-        compareTmp[j + 6] = DoubleCompare<sortAscending>(v6, pivotValue);
-        compareTmp[j + 7] = DoubleCompare<sortAscending>(v7, pivotValue);
-        auto v8 = *(reinterpret_cast<double *>(&values[i - 8]));
-        auto v9 = *(reinterpret_cast<double *>(&values[i - 9]));
-        auto v10 = *(reinterpret_cast<double *>(&values[i - 10]));
-        auto v11 = *(reinterpret_cast<double *>(&values[i - 11]));
-        compareTmp[j + 8] = DoubleCompare<sortAscending>(v8, pivotValue);
-        compareTmp[j + 9] = DoubleCompare<sortAscending>(v9, pivotValue);
-        compareTmp[j + 10] = DoubleCompare<sortAscending>(v10, pivotValue);
-        compareTmp[j + 11] = DoubleCompare<sortAscending>(v11, pivotValue);
-    }
-    for (; j < limit; --i, ++j) {
-        auto v = *(reinterpret_cast<double *>(&values[i]));
-        compareTmp[j] = DoubleCompare<sortAscending>(v, pivotValue);
-    }
-    return compareTmp[0];
-}
-
-template <int32_t sortAscending>
 void QuickSortDecimal128Internal(int64_t *values, uint64_t *addresses, int32_t from, int32_t to, int8_t *compareTmp)
 {
     int32_t len = to - from;
@@ -1183,81 +744,25 @@ void QuickSortDecimal128Internal(int64_t *values, uint64_t *addresses, int32_t f
 }
 
 template <int32_t sortAscending>
-void QuickSortDoubleInternal(int64_t *values, uint64_t *addresses, int32_t from, int32_t to, int8_t *compareTmp)
-{
-    int32_t len = to - from;
-    if (len <= QUICK_SORT_SMALL_LEN) {
-        QuickSortDoubleSmall<sortAscending>(values, addresses, from, to);
-        return;
-    }
-
-    auto pivotValue = GetMedianDoubleValue<sortAscending>(values, from, to, len);
-
-    int32_t a = from;
-    int32_t b = a;
-    int32_t c = to - 1;
-    int32_t d = c;
-
-    int32_t bk = 0;
-    int32_t blim = 0;
-    int32_t ck = 0;
-    int32_t clim = 0;
-    int8_t *leftCompareTmp = compareTmp;
-    int8_t *rightCompareTmp = compareTmp + NMAX_SIZE;
-
-    while (true) {
-        int8_t comparison;
-        while (b <= c && (comparison = GetNextCompareDoubleLeft<sortAscending>(leftCompareTmp, bk, blim, b, c,
-            values, pivotValue)) <= 0) {
-            if (UNLIKELY(comparison == 0)) {
-                Swap(values, addresses, a++, b);
-            }
-            b++;
-        }
-
-        while (c >= b && (comparison = GetNextCompareDoubleRight<sortAscending>(rightCompareTmp, ck, clim, b, c,
-            values, pivotValue)) >= 0) {
-            if (UNLIKELY(comparison == 0)) {
-                Swap(values, addresses, c, d--);
-            }
-            c--;
-        }
-        if (b > c) {
-            break;
-        }
-        Swap(values, addresses, b++, c--);
-    }
-
-    // Swap partition elements back to middle
-    int32_t s;
-    int32_t n = to;
-    s = std::min(a - from, b - a);
-    VectorSwap(values, addresses, from, b - s, s);
-    s = std::min(d - c, n - d - 1);
-    VectorSwap(values, addresses, b, n - s, s);
-
-    // Recursively sort non-partition-elements
-    if ((s = b - a) > 1) {
-        QuickSortDoubleInternal<sortAscending>(values, addresses, from, from + s, compareTmp);
-    }
-    if ((s = d - c) > 1) {
-        QuickSortDoubleInternal<sortAscending>(values, addresses, n - s, n, compareTmp);
-    }
-
-}
-
-template <int32_t sortAscending>
 void QuickSortDecimal128(int64_t *values, uint64_t *addresses, int32_t from, int32_t to)
 {
     std::array<int8_t, NMAX_SIZE + NMAX_SIZE> compareResult = {};
     QuickSortDecimal128Internal<sortAscending>(values, addresses, from, to, compareResult.data());
 }
 
-template <int32_t sortAscending>
-void QuickSortDouble(int64_t *values, uint64_t *addresses, int32_t from, int32_t to)
+// The existing scratch buffer is sorted as signed integers. IEEE magnitudes are
+// ordered by their bits. Negating the magnitude reverses negative values and
+// maps both zeros to 0. NaNs share one key above +infinity. Keep payloads intact.
+template <typename T>
+static int64_t ALWAYS_INLINE FloatingSortKey(T value)
 {
-    std::array<int8_t, NMAX_SIZE + NMAX_SIZE> compareResult = {};
-    QuickSortDoubleInternal<sortAscending>(values, addresses, from, to, compareResult.data());
+    using Bits = std::conditional_t<sizeof(T) == sizeof(float), uint32_t, uint64_t>;
+    static_assert(std::numeric_limits<T>::is_iec559 && sizeof(Bits) == sizeof(T));
+    Bits bits;
+    std::memcpy(&bits, &value, sizeof(bits));
+    constexpr Bits sign = Bits{1} << (sizeof(Bits) * 8 - 1);
+    const int64_t magnitude = static_cast<int64_t>(bits & (sign - 1));
+    return std::isnan(value) ? INT64_MAX : ((bits & sign) ? -magnitude : magnitude);
 }
 
 template <typename RawType, bool hasNull, bool hasDictionary, bool sortNullFirst>
@@ -1288,13 +793,8 @@ void SortNullAndGetValue(BaseVector **sortColumn, int64_t *values, std::vector<u
             if constexpr (std::is_same_v<RawType, Decimal128>) {
                 values[i] = reinterpret_cast<int64_t>(
                     &(static_cast<ConstVector<Decimal128> *>(column)->GetConstValueRef()));
-            } else if constexpr (std::is_same_v<RawType, double>) {
-                double value = static_cast<ConstVector<double> *>(column)->GetConstValue();
-                memcpy(values + i, &value, sizeof(double));
-            } else if constexpr (std::is_same_v<RawType, float>) {
-                values[i] = 0;
-                float value = static_cast<ConstVector<float> *>(column)->GetConstValue();
-                memcpy(values + i, &value, sizeof(float));
+            } else if constexpr (std::is_floating_point_v<RawType>) {
+                values[i] = FloatingSortKey(static_cast<ConstVector<RawType> *>(column)->GetConstValue());
             } else {
                 values[i] = static_cast<ConstVector<RawType> *>(column)->GetConstValue();
             }
@@ -1310,13 +810,8 @@ void SortNullAndGetValue(BaseVector **sortColumn, int64_t *values, std::vector<u
                     RawType *valuePtr = unsafe::UnsafeDictionaryVector::GetDictionary(dictionaryVector);
                     int32_t originalRowIndex = unsafe::UnsafeDictionaryVector::GetIds(dictionaryVector)[rowIdx];
                     values[i] = reinterpret_cast<int64_t>(valuePtr + originalRowIndex);
-                } else if constexpr (std::is_same_v<RawType, double>) {
-                    double value = dictionaryVector->GetValue(rowIdx);
-                    memcpy(values + i, &value, sizeof(double));
-                } else if constexpr (std::is_same_v<RawType, float>) {
-                    values[i] = 0;
-                    float value = dictionaryVector->GetValue(rowIdx);
-                    memcpy(values + i, &value, sizeof(float));
+                } else if constexpr (std::is_floating_point_v<RawType>) {
+                    values[i] = FloatingSortKey(dictionaryVector->GetValue(rowIdx));
                 } else {
                     values[i] = dictionaryVector->GetValue(rowIdx);
                 }
@@ -1325,13 +820,8 @@ void SortNullAndGetValue(BaseVector **sortColumn, int64_t *values, std::vector<u
                 if constexpr (std::is_same_v<RawType, Decimal128>) {
                     values[i] = reinterpret_cast<int64_t>(
                         unsafe::UnsafeVector::GetRawValues(static_cast<FlatVector *>(column)) + rowIdx);
-                } else if constexpr (std::is_same_v<RawType, double>) {
-                    double value = static_cast<FlatVector *>(column)->GetValue(rowIdx);
-                    memcpy(values + i, &value, sizeof(double));
-                } else if constexpr (std::is_same_v<RawType, float>) {
-                    values[i] = 0;
-                    float value = static_cast<FlatVector *>(column)->GetValue(rowIdx);
-                    memcpy(values + i, &value, sizeof(float));
+                } else if constexpr (std::is_floating_point_v<RawType>) {
+                    values[i] = FloatingSortKey(static_cast<FlatVector *>(column)->GetValue(rowIdx));
                 } else {
                     values[i] = static_cast<FlatVector *>(column)->GetValue(rowIdx);
                 }
@@ -1341,13 +831,8 @@ void SortNullAndGetValue(BaseVector **sortColumn, int64_t *values, std::vector<u
             if constexpr (std::is_same_v<RawType, Decimal128>) {
                 values[i] = reinterpret_cast<int64_t>(
                     unsafe::UnsafeVector::GetRawValues(static_cast<FlatVector *>(column)) + rowIdx);
-            } else if constexpr (std::is_same_v<RawType, double>) {
-                double value = static_cast<FlatVector *>(column)->GetValue(rowIdx);
-                memcpy(values + i, &value, sizeof(double));
-            } else if constexpr (std::is_same_v<RawType, float>) {
-                values[i] = 0;
-                float value = static_cast<FlatVector *>(column)->GetValue(rowIdx);
-                memcpy(values + i, &value, sizeof(float));
+            } else if constexpr (std::is_floating_point_v<RawType>) {
+                values[i] = FloatingSortKey(static_cast<FlatVector *>(column)->GetValue(rowIdx));
             } else {
                 values[i] = static_cast<FlatVector *>(column)->GetValue(rowIdx);
             }
@@ -1670,28 +1155,10 @@ void PagesIndex::ColumnarSort(const int32_t *sortCols, const int32_t *sortAscend
             } else {
                 QuickSortDecimal128<1>(values, valueAddresses, nonNullFrom, nonNullTo);
             }
+        } else if (sortAscending == 0) {
+            QuickSortDescSIMD(values, valueAddresses, nonNullFrom, nonNullTo);
         } else {
-            if constexpr (std::is_same_v<RawType, double>) {
-                if (sortAscending == 0) {
-                    QuickSortDouble<0>(values, valueAddresses, nonNullFrom, nonNullTo);
-                    // QuickSortAscSIMD(reinterpret_cast<double *>(values), valueAddresses, nonNullFrom, nonNullTo);
-                } else {
-                    QuickSortDouble<1>(values, valueAddresses, nonNullFrom, nonNullTo);
-                    // QuickSortAscSIMD(reinterpret_cast<double *>(values), valueAddresses, nonNullFrom, nonNullTo);
-                }
-            } else if constexpr (std::is_same_v<RawType, float>) {
-                if (sortAscending == 0) {
-                    QuickSortFloat<0>(values, valueAddresses, nonNullFrom, nonNullTo);
-                } else {
-                    QuickSortFloat<1>(values, valueAddresses, nonNullFrom, nonNullTo);
-                }
-            } else {
-                if (sortAscending == 0) {
-                    QuickSortDescSIMD(values, valueAddresses, nonNullFrom, nonNullTo);
-                } else {
-                    QuickSortAscSIMD(values, valueAddresses, nonNullFrom, nonNullTo);
-                }
-            }
+            QuickSortAscSIMD(values, valueAddresses, nonNullFrom, nonNullTo);
         }
     }
 
@@ -1733,23 +1200,11 @@ void PagesIndex::ColumnarSort(const int32_t *sortCols, const int32_t *sortAscend
             }
         }
     } else {
-        // For float/double the values buffer holds the raw bit pattern of the value, so it must be read
-        // back byte-wise. Converting the bit pattern numerically would make values that only differ by a
-        // few ULP look equal and then reorder them by the following sort keys.
-        RawType currentValue;
-        if constexpr (std::is_same_v<RawType, float> || std::is_same_v<RawType, double>) {
-            memcpy(&currentValue, &values[nonNullFrom], sizeof(RawType));
-        } else {
-            currentValue = values[nonNullFrom];
-        }
+        // Equal encoded keys (including NaNs and signed zeros) share the next sort key.
+        int64_t currentValue = values[nonNullFrom];
         for (int32_t i = nonNullFrom + 1; i < nonNullTo; ++i) {
-            RawType value;
-            if constexpr (std::is_same_v<RawType, float> || std::is_same_v<RawType, double>) {
-                memcpy(&value, &values[i], sizeof(RawType));
-            } else {
-                value = values[i];
-            }
-            if (!OnlyEqual<RawType>(value, currentValue) != 0) {
+            const int64_t value = values[i];
+            if (value != currentValue) {
                 currentValue = value;
                 if (start + 1 != i) { // sort next column when |equivalent class| > 1
                     ColumnarSort(sortCols, sortAscendings, sortNullFirsts, sortColCount, values, varcharLength, start,
@@ -1941,22 +1396,21 @@ void PagesIndex::SortInplace(int32_t sortAscending, int32_t sortNullFirst, int32
 {
     using T = typename NativeType<typeId>::type;
     auto *values = reinterpret_cast<T *>(VectorHelper::UnsafeGetValues(inplaceSortColumn));
-    if (sortAscending) {
-        auto comp = [](const T &left, const T &right) { return left < right; };
-        if (sortNullFirst) {
-            // null values have been preprocessed and can be skipped directly
-            std::sort(values + totalNullCount + from, values + to, comp);
+    auto *begin = values + from + (sortNullFirst ? totalNullCount : 0);
+    auto *end = values + to - (sortNullFirst ? 0 : totalNullCount);
+    if constexpr (std::is_floating_point_v<T>) {
+        // Separate NaNs once so the remaining comparisons form a strict weak ordering.
+        if (sortAscending) {
+            end = std::partition(begin, end, [](T v) { return !std::isnan(v); });
+            boost::sort::pdqsort_branchless(begin, end, std::less<T>{});
         } else {
-            std::sort(values + from, values + to - totalNullCount, comp);
+            begin = std::partition(begin, end, [](T v) { return std::isnan(v); });
+            boost::sort::pdqsort_branchless(begin, end, std::greater<T>{});
         }
+    } else if (sortAscending) {
+        std::sort(begin, end, [](const T &left, const T &right) { return left < right; });
     } else {
-        auto comp = [](const T &left, const T &right) { return left > right; };
-        if (sortNullFirst) {
-            // null values have been preprocessed and can be skipped directly
-            std::sort(values + totalNullCount + from, values + to, comp);
-        } else {
-            std::sort(values + from, values + to - totalNullCount, comp);
-        }
+        std::sort(begin, end, [](const T &left, const T &right) { return left > right; });
     }
 }
 

@@ -122,16 +122,14 @@ private:
 
     static void SplitEmptyDelimiter(std::string_view input, int32_t maxParts, std::vector<std::string_view> &parts)
     {
-        if (input.empty()) {
-            parts.emplace_back();
-            return;
-        }
         size_t offset = 0;
-        for (int32_t count = 0; count < maxParts && offset < input.size(); ++count) {
+        // Reserve the last field for the remainder, including a trailing empty field.
+        for (int32_t count = 0; count < maxParts - 1 && offset < input.size(); ++count) {
             const auto width = CharacterWidth(input, offset);
             parts.push_back(input.substr(offset, width));
             offset += width;
         }
+        parts.push_back(input.substr(offset));
     }
 
     static void SplitRegex(std::string_view input, const re2::RE2 &regex, int32_t maxParts,

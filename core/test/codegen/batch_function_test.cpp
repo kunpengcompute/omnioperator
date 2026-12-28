@@ -31,6 +31,47 @@ template <typename T> bool CmpArray(T *x, T *y, int32_t rowCnt)
     return true;
 }
 
+TEST(BatchFunctionTest, RoundIntegerUnderflowSkipsNullRows)
+{
+    int32_t scale = INT32_MIN;
+    int32_t input[] = {0, 15};
+    int32_t output[2]{};
+    bool nulls[] = {false, true};
+    EXPECT_NO_THROW(BatchRound(input, &scale, nulls, output, 2));
+    EXPECT_EQ(output[0], 0);
+    EXPECT_THROW(BatchRound(input, &scale, nullptr, output, 2), std::underflow_error);
+
+    int64_t longs[] = {-15, INT64_MIN};
+    int32_t scales[] = {-1, INT32_MIN};
+    int64_t rounded[2]{};
+    EXPECT_NO_THROW(BatchRoundLong(longs, scales, nulls, rounded, 2));
+    EXPECT_EQ(rounded[0], -20);
+    nulls[1] = false;
+    EXPECT_THROW(BatchRoundLong(longs, scales, nulls, rounded, 2), std::underflow_error);
+}
+
+TEST(BatchFunctionTest, RoundIntegerScales)
+{
+    int32_t input[] = {15, -15, 6, INT32_MAX};
+    int32_t scale = -1;
+    int32_t output[4]{};
+    BatchRound(input, &scale, nullptr, output, 4);
+    EXPECT_EQ(output[0], 20);
+    EXPECT_EQ(output[1], -20);
+    EXPECT_EQ(output[2], 10);
+    EXPECT_EQ(output[3], -2147483646);
+    BatchRound<int32_t>(nullptr, nullptr, nullptr, nullptr, 0);
+
+    int64_t longs[] = {INT64_MIN, INT64_MAX, 5000000000000000000LL, -15};
+    int32_t scales[] = {0, -1, -19, -1};
+    int64_t rounded[4]{};
+    BatchRoundLong(longs, scales, nullptr, rounded, 4);
+    EXPECT_EQ(rounded[0], INT64_MIN);
+    EXPECT_EQ(rounded[1], INT64_MIN + 2);
+    EXPECT_EQ(rounded[2], -8446744073709551616LL);
+    EXPECT_EQ(rounded[3], -20);
+}
+
 TEST(BatchFunctionTest, CastBasicTypes)
 {
     ConfigUtil::SetRoundingRule(RoundingRule::HALF_UP);
@@ -354,6 +395,21 @@ TEST(BatchFunctionTest, BatchPowerDouble)
     EXPECT_TRUE(CmpArray<double>(output, expect, rowCnt));
 }
 
+TEST(BatchFunctionTest, Mm3DoubleFloatingKeys)
+{
+    double values[] = {-0.0, 0.0, -NAN, 2.0};
+    bool nulls[] = {false, false, false, true};
+    bool seedNulls[4] = {};
+    bool outNulls[4] = {};
+    int32_t seeds[] = {42, 42, 42, 11};
+    int32_t output[4] = {};
+    BatchMm3Double(values, nulls, seeds, seedNulls, outNulls, output, 4);
+    EXPECT_EQ(output[0], -1670924195);
+    EXPECT_EQ(output[1], output[0]);
+    EXPECT_EQ(output[2], -1281358385);
+    EXPECT_EQ(output[3], 11);
+}
+
 TEST(BatchFunctionTest, Mm3Hash)
 {
     int32_t rowCnt = 1;
@@ -397,6 +453,21 @@ TEST(BatchFunctionTest, Mm3Hash)
     EXPECT_EQ(output[0], -559580957);
 }
 
+
+TEST(BatchFunctionTest, Mm3Decimal128SignedBytes)
+{
+    Decimal128 values[] = {Decimal128(-1), Decimal128(-128), Decimal128(-129), Decimal128(0)};
+    int32_t seeds[] = {42, 42, 42, 17};
+    bool nulls[] = {false, false, false, true};
+    bool seedNulls[4] = {};
+    bool outputNulls[4] = {};
+    int32_t output[4] = {};
+    BatchMm3Decimal128(values, 38, 0, nulls, seeds, seedNulls, outputNulls, output, 4);
+    EXPECT_EQ(output[0], 1398487324);
+    EXPECT_EQ(output[1], 775851899);
+    EXPECT_EQ(output[2], -771458971);
+    EXPECT_EQ(output[3], 17);
+}
 
 TEST(BatchFunctionTest, Decimal64Cmp)
 {

@@ -18,6 +18,18 @@ namespace omniruntime::vectorization {
 template <typename T>
 inline constexpr bool is_string_type_v = std::is_same_v<T, std::string_view>;
 
+// Optional specialization for null-free batches with known input encodings.
+template <typename Udf, typename... Readers>
+struct SimpleBatchKernel {
+    static constexpr bool enabled = false;
+};
+
+// Optional overrides for rows excluded by default null propagation.
+template <typename Udf>
+struct SimpleNullRows {
+    static constexpr bool enabled = false;
+};
+
 template <typename FUNC>
 class SimpleFunction final : public VectorFunction {
     using T = typename FUNC::exec_return_type;
@@ -186,6 +198,19 @@ private:
         auto copyNullSize = NullsBuffer::CalculateNbytes(rowSize) - 8;
         memcpy(nullBuffer, context.rows->allBits(), copyNullSize);
         BitUtil::Negate(nullBuffer, rowSize);
+        using NullRows = SimpleNullRows<typename FUNC::udf_struct_t>;
+        if constexpr (NullRows::enabled) {
+            if (!context.rows->isAllSelected()) {
+                NullRows::apply(resultAddr, nullBuffer, rowSize, readers...);
+            }
+        }
+        using Batch = SimpleBatchKernel<typename FUNC::udf_struct_t, TReader...>;
+        if constexpr (Batch::enabled) {
+            if (context.rows->isAllSelected()) {
+                Batch::apply(resultAddr, rowSize, readers...);
+                return;
+            }
+        }
         // When a filter is active the inputs have already been compacted to the selected rows
         // by ExprEval, so every row in [0, rowSize) is evaluated and written in place here.
         if constexpr (std::is_same_v<return_type_traits, std::string>) {

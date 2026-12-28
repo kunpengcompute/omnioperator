@@ -183,42 +183,44 @@ TEST(StrToMapTest, DuplicateKeysThrows)
         omniruntime::exception::OmniException);
 }
 
-TEST(StrToMapTest, EmptyEntryDelimiterThrows)
+TEST(StrToMapTest, TrailingEntry)
 {
-    ASSERT_THROW(
-        StrToMapTestHelper::ExecuteAndValidate(
-            {"a:1,b:2"},
-            "", ":",
-            {{{"a", "1"}, {"b", "2"}}}),
+    StrToMapTestHelper::ExecuteAndValidate({"a:1,"}, ",", ":",
+        {{{"a", "1"}, {"", std::nullopt}}});
+    StrToMapTestHelper::ExecuteAndValidate({"a:1|"}, "[|]", ":",
+        {{{"a", "1"}, {"", std::nullopt}}});
+}
+
+TEST(StrToMapTest, MultiCharacterDelimiters)
+{
+    StrToMapTestHelper::ExecuteAndValidate({"a::1;;b::2::3"}, ";;", "::",
+        {{{"a", "1"}, {"b", "2::3"}}});
+}
+
+TEST(StrToMapTest, RegexDelimiters)
+{
+    StrToMapTestHelper::ExecuteAndValidate({"k.1"}, ",", ".", {{{"", ".1"}}});
+    StrToMapTestHelper::ExecuteAndValidate({"a:::1|b:2"}, "[|]", ":+", {{{"a", "1"}, {"b", "2"}}});
+    StrToMapTestHelper::ExecuteAndValidate({"a.1"}, ",", R"(\.)", {{{"a", "1"}}});
+}
+
+TEST(StrToMapTest, EmptyAndZeroWidthDelimiters)
+{
+    StrToMapTestHelper::ExecuteAndValidate({"ab"}, "", ":",
+        {{{"a", std::nullopt}, {"b", std::nullopt}, {"", std::nullopt}}});
+    StrToMapTestHelper::ExecuteAndValidate({"ab"}, ",", "", {{{"a", "b"}}});
+    StrToMapTestHelper::ExecuteAndValidate({"ab"}, ",", "^", {{{"ab", std::nullopt}}});
+    StrToMapTestHelper::ExecuteAndValidate({"ab"}, ",", "$", {{{"ab", ""}}});
+}
+
+TEST(StrToMapTest, InvalidRegexThrows)
+{
+    ASSERT_THROW(StrToMapTestHelper::ExecuteAndValidate({"a:1"}, "[", ":", {{{"a", "1"}}}),
         omniruntime::exception::OmniException);
 }
 
-TEST(StrToMapTest, EmptyKvDelimiterThrows)
+TEST(StrToMapTest, DuplicateAcrossSmallMapThreshold)
 {
-    ASSERT_THROW(
-        StrToMapTestHelper::ExecuteAndValidate(
-            {"a:1,b:2"},
-            ",", "",
-            {{{"a", "1"}, {"b", "2"}}}),
-        omniruntime::exception::OmniException);
-}
-
-TEST(StrToMapTest, LongEntryDelimiterThrows)
-{
-    ASSERT_THROW(
-        StrToMapTestHelper::ExecuteAndValidate(
-            {"a:1,b:2"},
-            ";;", ":",
-            {{{"a", "1"}, {"b", "2"}}}),
-        omniruntime::exception::OmniException);
-}
-
-TEST(StrToMapTest, LongKvDelimiterThrows)
-{
-    ASSERT_THROW(
-        StrToMapTestHelper::ExecuteAndValidate(
-            {"a:1,b:2"},
-            ",", "::",
-            {{{"a", "1"}, {"b", "2"}}}),
+    ASSERT_THROW(StrToMapTestHelper::ExecuteAndValidate({"a,b,c,d,e,f,g,h,i,a"}, ",", ":", {{}}),
         omniruntime::exception::OmniException);
 }

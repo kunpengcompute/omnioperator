@@ -97,7 +97,8 @@ public:
 
     static void ExecuteFunction(const std::string& funcName,
         const std::vector<DataTypeId>& inputTypes, DataTypeId outputType,
-        std::stack<BaseVector*>& args, BaseVector*& result) {
+        std::stack<BaseVector*>& args, BaseVector*& result,
+        const std::string& zone = "") {
         auto signature = std::make_shared<FunctionSignature>(funcName,
             inputTypes, outputType);
         auto function = VectorFunction::Find(signature);
@@ -106,6 +107,13 @@ public:
         auto outType = (outputType == OMNI_TIMESTAMP) ?
             TimestampType() : LongType();
         ExecutionContext context;
+        if (!zone.empty()) {
+            using omniruntime::config::QueryConfig;
+            std::unordered_map<std::string, std::string> values{
+                {QueryConfig::kSessionTimezone, zone}, {QueryConfig::kAdjustTimestampToTimezone, "true"}};
+            QueryConfig config(std::move(values));
+            context.SetConfig(config);
+        }
         int32_t sz = 0;
         if (!args.empty()) {
             std::stack<BaseVector*> tmpArgs = args;
@@ -122,6 +130,19 @@ public:
 };
 
 // ========== get_timestamp (ToTimestamp) Tests ==========
+
+TEST(ToTimestampTest, NegativeFractionWithTimeZone) {
+    std::stack<BaseVector*> args;
+    args.push(ToTimestampTestHelper::CreateStringVector({"1969-12-31 23:59:59.999"}));
+    args.push(ToTimestampTestHelper::CreateConstStringVector("yyyy-MM-dd HH:mm:ss.SSS", 1));
+    BaseVector* result = nullptr;
+    ToTimestampTestHelper::ExecuteFunction("get_timestamp",
+        {OMNI_VARCHAR, OMNI_VARCHAR}, OMNI_TIMESTAMP, args, result, "Asia/Shanghai");
+    ASSERT_NE(result, nullptr);
+    EXPECT_FALSE(result->IsNull(0));
+    EXPECT_EQ(static_cast<Vector<int64_t>*>(result)->GetValue(0), -28800001000LL);
+    delete result;
+}
 
 TEST(ToTimestampTest, GetTimestamp_BasicDateFormat) {
     std::vector<std::string> inputs = {"1970-01-01", "2023-12-08", "2024-03-10"};
@@ -179,11 +200,11 @@ TEST(ToTimestampTest, GetTimestamp_DateTimeFormat) {
     delete resultVec;
 }
 
-TEST(ToTimestampTest, GetTimestamp_WithMilliseconds) {
-    std::vector<std::string> inputs = {"1970-01-01 00:00:00.010", "1970-01-01 00:00:00.200"};
+TEST(ToTimestampTest, GetTimestamp_WithFractionalSeconds) {
+    std::vector<std::string> inputs = {"1970-01-01 00:00:00.010", "1970-01-01 00:00:00.200001"};
     BaseVector* inputVec = ToTimestampTestHelper::CreateStringVector(inputs);
     BaseVector* formatVec = ToTimestampTestHelper::CreateConstStringVector(
-        "yyyy-MM-dd HH:mm:ss.SSS", inputs.size());
+        "yyyy-MM-dd HH:mm:ss.SSSSSS", inputs.size());
 
     std::stack<BaseVector*> args;
     args.push(inputVec);
@@ -201,7 +222,7 @@ TEST(ToTimestampTest, GetTimestamp_WithMilliseconds) {
     EXPECT_EQ(resultTyped->GetValue(0), 10000LL);
 
     EXPECT_FALSE(resultVec->IsNull(1));
-    EXPECT_EQ(resultTyped->GetValue(1), 200000LL);
+    EXPECT_EQ(resultTyped->GetValue(1), 200001LL);
 
     delete resultVec;
 }

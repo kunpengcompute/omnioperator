@@ -8,11 +8,22 @@
 #include <cstdint>
 #include <cfloat>
 #include <limits>
+#include "type/floating_point_util.h"
 #include "typed_aggregator.h"
 #include "minby_varchar_aggregator.h"
 
 namespace omniruntime {
 namespace op {
+// Spark orders NaN last. On equal keys (including two NaNs), take the later row.
+template <typename T> inline bool ShouldReplaceMinByKey(T key, T current)
+{
+    if constexpr (std::is_floating_point_v<T>) {
+        return key <= current || type::FloatingPointUtil::IsNaN(current);
+    } else {
+        return key <= current;
+    }
+}
+
 template <typename T> T GetSortKeyMax()
 {
     if constexpr (std::is_same_v<T, int8_t>) {
@@ -23,10 +34,9 @@ template <typename T> T GetSortKeyMax()
         return std::numeric_limits<int32_t>::max();
     } else if constexpr (std::is_same_v<T, int64_t>) {
         return std::numeric_limits<int64_t>::max();
-    } else if constexpr (std::is_same_v<T, float>) {
-        return std::numeric_limits<float>::infinity();
-    } else if constexpr (std::is_same_v<T, double>) {
-        return std::numeric_limits<double>::infinity();
+    } else if constexpr (std::is_floating_point_v<T>) {
+        // The first non-null key must win even when it is NaN.
+        return std::numeric_limits<T>::quiet_NaN();
     } else if constexpr (std::is_same_v<T, int128_t>) {
         return std::numeric_limits<int128_t>::max();
     } else if constexpr (std::is_same_v<T, omniruntime::type::Decimal128>) {
@@ -175,6 +185,18 @@ public:
         const std::shared_ptr<NullsHelper> nullMap, const bool aggFilter) override;
 
 protected:
+    using TypedAggregator::GetVector;
+    BaseVector *GetVector(VectorBatch *batch, int32_t offset, int32_t count,
+        std::shared_ptr<NullsHelper> *nullMap) override
+    {
+        if constexpr (std::is_floating_point_v<sortKeyType>) {
+            // A NULL payload can win. The loops check the key and the caller applies FILTER.
+            *nullMap = nullptr;
+            return batch->Get(channels[0]);
+        }
+        return TypedAggregator::GetVector(batch, offset, count, nullMap);
+    }
+
     MinByAggregator(const DataTypes &inputTypes, const DataTypes &outputTypes, std::vector<int32_t> &channels,
         const bool inputRaw, const bool outputPartial, const bool isOverflowAsNull);
 

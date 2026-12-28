@@ -2,7 +2,9 @@
  * Copyright (c) Huawei Technologies Co., Ltd. 2020-2024. All rights reserved.
  */
 
+#include <cmath>
 #include <gtest/gtest.h>
+#include "operator/aggregation/sort_aggregation_expr.h"
 #include "operator/aggregation/aggregation.h"
 #include "operator/aggregation/aggregator/aggregator_util.h"
 #include "operator/aggregation/group_aggregation_expr.h"
@@ -17,6 +19,97 @@ using namespace omniruntime::vec;
 using namespace omniruntime::op;
 using namespace TestUtil;
 using namespace omniruntime::expressions;
+
+TEST(OperatorConfigTest, CopyPreservesIndependentFlags)
+{
+    OperatorConfig defaults;
+    EXPECT_FALSE(defaults.IsStatisticalAggregate());
+    EXPECT_FALSE(defaults.IsSkipVerify());
+    for (bool legacy : {false, true}) {
+        for (bool skip : {false, true}) {
+            OperatorConfig original(nullptr, nullptr, skip, 17, true, legacy);
+            OperatorConfig copy(original);
+            EXPECT_EQ(copy.IsSkipVerify(), skip);
+            EXPECT_EQ(copy.IsStatisticalAggregate(), legacy);
+            EXPECT_EQ(copy.GetAdaptivityThreshold(), 17);
+            EXPECT_TRUE(copy.IsRowOutput());
+            EXPECT_NE(copy.GetSpillConfig(), original.GetSpillConfig());
+            EXPECT_NE(copy.GetOverflowConfig(), original.GetOverflowConfig());
+        }
+    }
+}
+
+static void CheckSinglePairCorr(OperatorFactory *factory, const DataTypes &types, bool legacy)
+{
+    int32_t group[] = {7};
+    double x[] = {1.0};
+    double y[] = {5.0};
+    std::unique_ptr<op::Operator, decltype(&op::Operator::DeleteOperator)> agg(
+        CreateTestOperator(factory), &op::Operator::DeleteOperator);
+    ASSERT_NE(agg, nullptr);
+    agg->AddInput(CreateVectorBatch(types, 1, group, x, y));
+    agg->noMoreInput();
+    VectorBatch *output = nullptr;
+    agg->GetOutput(&output);
+    ASSERT_NE(output, nullptr);
+    ASSERT_EQ(output->GetRowCount(), 1);
+    auto *corr = static_cast<Vector<double> *>(output->Get(1));
+    EXPECT_EQ(corr->IsNull(0), !legacy);
+    if (legacy && !corr->IsNull(0)) {
+        EXPECT_TRUE(std::isnan(corr->GetValue(0)));
+    }
+    VectorHelper::FreeVecBatch(output);
+}
+
+TEST(HashAggregationWithExprOperatorTest, StatisticalAggregateFromPlan)
+{
+    auto input = std::make_shared<DataTypes>(std::vector<DataTypePtr>{IntType(), DoubleType(), DoubleType()});
+    auto output = std::make_shared<DataTypes>(std::vector<DataTypePtr>{IntType(), DoubleType()});
+    FieldExpr group(0, IntType());
+    FieldExpr x(1, DoubleType());
+    FieldExpr y(2, DoubleType());
+    for (bool legacy : {false, true}) {
+        for (bool sorted : {false, true}) {
+            SCOPED_TRACE(testing::Message() << "sorted=" << sorted << ", legacy=" << legacy);
+            auto plan = std::make_shared<AggregationNode>("corr", std::vector<ExprPtr>{&group}, 1,
+                std::vector<std::vector<ExprPtr>>{{&x, &y}}, input,
+                std::vector<DataTypes>{DataTypes(std::vector<DataTypePtr>{DoubleType()})},
+                std::vector<uint32_t>{OMNI_AGGREGATION_TYPE_CORR}, std::vector<ExprPtr>{},
+                std::vector<uint32_t>{UINT32_MAX}, std::vector<bool>{true}, std::vector<bool>{false},
+                legacy, output, nullptr, AggregationNode::Step::K_SINGLE, sorted);
+            config::QueryConfig queryConfig;
+            if (sorted) {
+                std::unique_ptr<SortAggregationWithExprOperatorFactory> factory(
+                    SortAggregationWithExprOperatorFactory::CreateSortAggregationWithExprOperatorFactory(
+                        plan, queryConfig));
+                CheckSinglePairCorr(factory.get(), *input, legacy);
+            } else {
+                std::unique_ptr<HashAggregationWithExprOperatorFactory> factory(
+                    HashAggregationWithExprOperatorFactory::CreateAggregationWithExprOperatorFactory(
+                        plan, queryConfig));
+                CheckSinglePairCorr(factory.get(), *input, legacy);
+            }
+        }
+    }
+}
+
+TEST(HashAggregationWithExprOperatorTest, StatisticalAggregateFromBooleanOverload)
+{
+    DataTypes input(std::vector<DataTypePtr>{IntType(), DoubleType(), DoubleType()});
+    DataTypes groupTypes(std::vector<DataTypePtr>{IntType()});
+    std::vector<uint32_t> groups{0};
+    std::vector<std::vector<uint32_t>> columns{{1, 2}};
+    std::vector<DataTypes> args{DataTypes(std::vector<DataTypePtr>{DoubleType(), DoubleType()})};
+    std::vector<DataTypes> results{DataTypes(std::vector<DataTypePtr>{DoubleType()})};
+    std::vector<uint32_t> funcs{OMNI_AGGREGATION_TYPE_CORR};
+    std::vector<uint32_t> masks{UINT32_MAX};
+    for (bool legacy : {false, true}) {
+        HashAggregationOperatorFactory factory(groups, groupTypes, columns, args, results, funcs, masks,
+            {true}, {false}, /* overflowAsNull */ false, legacy);
+        factory.Init();
+        CheckSinglePairCorr(&factory, input, legacy);
+    }
+}
 
 TEST(HashAggregationWithExprOperatorTest, test_hashagg_partial_expr)
 {

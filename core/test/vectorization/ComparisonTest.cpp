@@ -352,6 +352,16 @@ TEST_F(ComparisonTest, EqualNULLSafeDouble) {
     TestComparisonOp<double, OMNI_DOUBLE>("equal_null_safe", left, leftNulls, right, rightNulls, expected, expectedNulls);
 }
 
+TEST_F(ComparisonTest, EqualNullSafeFloatingSpecialValues)
+{
+    const std::vector<bool> nulls(5, false);
+    const std::vector<bool> expected = {true, false, false, true, false};
+    TestComparisonOp<float, OMNI_FLOAT>("equal_null_safe", {NAN, NAN, 1, -0.0f, INFINITY}, nulls,
+        {-NAN, 1, NAN, 0.0f, -INFINITY}, nulls, expected, nulls);
+    TestComparisonOp<double, OMNI_DOUBLE>("equal_null_safe", {NAN, NAN, 1, -0.0, INFINITY}, nulls,
+        {-NAN, 1, NAN, 0.0, -INFINITY}, nulls, expected, nulls);
+}
+
 TEST_F(ComparisonTest, EqualNULLSafeVarchar) {
     std::vector<std::string> left  = {"aaa", "", "cccd", "sss", "ddd"};
     std::vector<bool> leftNulls  = {false,  true,  false, true, false};

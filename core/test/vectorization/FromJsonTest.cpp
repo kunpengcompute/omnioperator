@@ -226,13 +226,13 @@ TEST(FromJsonTest, NullInput) {
     delete result;
 }
 
-TEST(FromJsonTest, CaseInsensitiveFieldName) {
+TEST(FromJsonTest, CaseSensitiveFieldName) {
     std::vector<std::string> inputs = {R"({"A": "hello"})"};
     BaseVector* inputVec = FromJsonTestHelper::CreateStringVector(inputs);
     DataTypePtr outputType = FromJsonTestHelper::CreateRowTypeWithStringField("a");
     BaseVector* result = nullptr;
     FromJsonTestHelper::ExecuteFromJson(inputVec, outputType, result);
-    FromJsonTestHelper::ValidateStringField(result, 0, 0, "hello");
+    FromJsonTestHelper::ValidateNullField(result, 0, 0);
     delete result;
 }
 
@@ -251,5 +251,31 @@ TEST(FromJsonTest, MultipleRows) {
     FromJsonTestHelper::ValidateStringField(result, 1, 0, "world");
     FromJsonTestHelper::ValidateNullField(result, 2, 0);
     FromJsonTestHelper::ValidateNullField(result, 3, 0);
+    delete result;
+}
+
+TEST(FromJsonTest, RawNumbersAndLastDuplicate)
+{
+    using Helper = FromJsonTestHelper;
+    auto *input = Helper::CreateStringVector({
+        R"({"s":1,"s":1.123456789,"n":9007199254740993,"d":1.235,"v":1.5})",
+        R"({"s":123456789012345678901234567890,"n":9223372036854775808,"d":-1.235})",
+        R"({"s":123,"s":null})", R"({"s":1,)"});
+    std::vector<DataTypePtr> types = {VarcharType(), std::make_shared<DataType>(OMNI_LONG),
+        std::make_shared<Decimal128DataType>(38, 2), std::make_shared<DataType>(OMNI_DOUBLE)};
+    auto schema = std::make_shared<RowType>(types, std::vector<std::string>{"s", "n", "d", "v"});
+    BaseVector *result = nullptr;
+    Helper::ExecuteFromJson(input, schema, result);
+    auto *row = static_cast<RowVector *>(result);
+    Helper::ValidateStringField(result, 0, 0, "1.123456789");
+    Helper::ValidateStringField(result, 1, 0, "123456789012345678901234567890");
+    Helper::ValidateNullField(result, 2, 0);
+    Helper::ValidateNullField(result, 3, 0);
+    EXPECT_EQ(static_cast<Vector<int64_t> *>(row->ChildAt(1).get())->GetValue(0), 9007199254740993LL);
+    Helper::ValidateNullField(result, 1, 1);
+    auto *dec = static_cast<Vector<Decimal128> *>(row->ChildAt(2).get());
+    EXPECT_EQ(dec->GetValue(0).ToInt128(), 124);
+    EXPECT_EQ(dec->GetValue(1).ToInt128(), -124);
+    EXPECT_EQ(static_cast<Vector<double> *>(row->ChildAt(3).get())->GetValue(0), 1.5);
     delete result;
 }

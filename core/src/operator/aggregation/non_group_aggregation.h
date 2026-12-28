@@ -49,6 +49,7 @@ private:
     {
         totalAggStatesSize = 0;
         for (auto &agg : aggregators) {
+            agg->SetGlobalAggregation();
             agg->SetStateOffset(totalAggStatesSize);
             totalAggStatesSize += agg->GetStateSize();
         }

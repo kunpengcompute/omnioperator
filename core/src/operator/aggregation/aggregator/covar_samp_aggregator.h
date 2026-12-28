@@ -7,6 +7,7 @@
 #ifndef OMNI_RUNTIME_COVAR_SAMP_AGGREGATOR_H
 #define OMNI_RUNTIME_COVAR_SAMP_AGGREGATOR_H
 
+#include <limits>
 #include "covar_pop_aggregator.h"
 
 namespace omniruntime {
@@ -22,6 +23,14 @@ class CovarSampAggregator : public TypedAggregator {
     using InType = typename AggNativeAndVectorType<IN_ID>::type;
     using OutVector = typename AggNativeAndVectorType<OUT_ID>::vector;
     using OutType = typename AggNativeAndVectorType<OUT_ID>::type;
+
+    void WriteInsufficientPairs(OutVector *out, int32_t row, int64_t count) const {
+        if (count == 1 && this->IsStatisticalAggregate()) {
+            out->SetValue(row, std::numeric_limits<double>::quiet_NaN());
+        } else {
+            out->SetNull(row);
+        }
+    }
 
 public:
     ~CovarSampAggregator() override = default;

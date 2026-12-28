@@ -3,6 +3,8 @@
  * Description: Unit tests for Min aggregation. Covers INT, LONG, OMNI_BYTE, OMNI_VARBINARY.
  */
 
+#include <cmath>
+#include <limits>
 #include <memory>
 #include <vector>
 #include <gtest/gtest.h>
@@ -31,6 +33,72 @@ static std::unique_ptr<AggregateState[]> NewAndInitState(Aggregator *agg, int32_
 }
 
 // ---- Min: Int ----
+template <typename T>
+static void CheckMinFloatingExtrema(DataTypePtr type)
+{
+    MinAggregatorFactory factory;
+    std::vector<int32_t> ch = {0};
+    auto types = AggregatorUtil::WrapWithDataTypes(type);
+    ExecutionContext ctx;
+    auto agg = factory.CreateAggregator(*types, *types, ch, true, false, false);
+    ASSERT_NE(agg, nullptr);
+    agg->SetExecutionContext(&ctx);
+    const T nan = std::numeric_limits<T>::quiet_NaN();
+    const T inf = std::numeric_limits<T>::infinity();
+    auto check = [&](AggregateState *state, T expected) {
+        Vector<T> out(1);
+        std::vector<BaseVector *> vectors{&out};
+        agg->ExtractValues(state, vectors, 0);
+        EXPECT_FALSE(out.IsNull(0));
+        if (std::isnan(expected)) {
+            EXPECT_TRUE(std::isnan(out.GetValue(0)));
+        } else {
+            EXPECT_EQ(out.GetValue(0), expected);
+        }
+    };
+    auto first = NewAndInitState(agg.get());
+    auto second = NewAndInitState(agg.get());
+    auto *input = new Vector<T>(5);
+    input->SetValue(0, nan);
+    input->SetValue(1, inf);
+    input->SetValue(2, T(3));
+    input->SetValue(3, nan);
+    input->SetNull(4);
+    auto *batch = new VectorBatch(5);
+    batch->Append(input);
+    std::vector<AggregateState *> groups{first.get(), second.get(), first.get(), first.get(), second.get()};
+    agg->ProcessGroup(groups, batch, 0);
+    check(first.get(), T(3));
+    check(second.get(), inf);
+    auto spill = NewAndInitState(agg.get());
+    std::vector<UnspillRowInfo> rows{{spill.get(), batch, 0}, {spill.get(), batch, 2}};
+    int32_t index = 0;
+    agg->ProcessGroupUnspill(rows, 2, index);
+    check(spill.get(), T(3));
+    int32_t ids[] = {2, 0, 3};
+    auto *dict = new VectorBatch(3);
+    dict->Append(VectorHelper::CreateDictionary(ids, 3, input));
+    auto single = NewAndInitState(agg.get());
+    agg->ProcessGroup(single.get(), dict, 1, 2);
+    check(single.get(), nan);
+    agg->ProcessGroup(single.get(), dict, 0, 1);
+    check(single.get(), T(3));
+    VectorHelper::FreeVecBatch(dict);
+    VectorHelper::FreeVecBatch(batch);
+    auto *constant = new VectorBatch(2);
+    constant->Append(new ConstVector<T>(nan, type->GetId(), 2));
+    single = NewAndInitState(agg.get());
+    agg->ProcessGroup(single.get(), constant, 0, 2);
+    check(single.get(), nan);
+    VectorHelper::FreeVecBatch(constant);
+}
+
+TEST(MinAggregatorTest, FloatingExtrema)
+{
+    CheckMinFloatingExtrema<float>(FloatType());
+    CheckMinFloatingExtrema<double>(DoubleType());
+}
+
 TEST(MinAggregatorTest, Int_Basic)
 {
     MinAggregatorFactory factory;

@@ -140,9 +140,6 @@ void ArrayRemoveFunction::ProcessRemove(ArrayVector *arrayVec, BaseVector *eleme
 
     for (int32_t row = 0; row < rowSize; ++row) {
         if (arrayVec->IsNull(row) || IsElementNull(elementVec, row)) {
-            int64_t startOffset = srcOffsets[row];
-            int64_t endOffset = srcOffsets[row + 1];
-            totalOutputElements += (endOffset - startOffset);
             continue;
         }
 
@@ -177,25 +174,8 @@ void ArrayRemoveFunction::ProcessRemove(ArrayVector *arrayVec, BaseVector *eleme
     for (int32_t row = 0; row < rowSize; ++row) {
         arrayResult->SetOffset(row, static_cast<int32_t>(outputOffset));
 
-        if (arrayVec->IsNull(row)) {
+        if (arrayVec->IsNull(row) || IsElementNull(elementVec, row)) {
             arrayResult->SetNull(row);
-            arrayResult->SetOffset(row + 1, static_cast<int32_t>(outputOffset));
-            continue;
-        }
-
-        if (IsElementNull(elementVec, row)) {
-            // If element to remove is null, return the original array unchanged
-            int64_t startOffset = srcOffsets[row];
-            int64_t endOffset = srcOffsets[row + 1];
-            for (int64_t i = startOffset; i < endOffset; ++i) {
-                if (typedSrcElementVec->IsNull(static_cast<int32_t>(i))) {
-                    typedResultElementVec->SetNull(static_cast<int32_t>(outputOffset));
-                } else {
-                    typedResultElementVec->SetValue(static_cast<int32_t>(outputOffset),
-                        typedSrcElementVec->GetValue(static_cast<int32_t>(i)));
-                }
-                outputOffset++;
-            }
             arrayResult->SetOffset(row + 1, static_cast<int32_t>(outputOffset));
             continue;
         }
@@ -234,9 +214,6 @@ void ArrayRemoveFunction::ProcessRemoveVarchar(ArrayVector *arrayVec, BaseVector
 
     for (int32_t row = 0; row < rowSize; ++row) {
         if (arrayVec->IsNull(row) || IsElementNull(elementVec, row)) {
-            int64_t startOffset = srcOffsets[row];
-            int64_t endOffset = srcOffsets[row + 1];
-            totalOutputElements += (endOffset - startOffset);
             continue;
         }
 
@@ -283,24 +260,8 @@ void ArrayRemoveFunction::ProcessRemoveVarchar(ArrayVector *arrayVec, BaseVector
     for (int32_t row = 0; row < rowSize; ++row) {
         arrayResult->SetOffset(row, static_cast<int32_t>(outputOffset));
 
-        if (arrayVec->IsNull(row)) {
+        if (arrayVec->IsNull(row) || IsElementNull(elementVec, row)) {
             arrayResult->SetNull(row);
-            arrayResult->SetOffset(row + 1, static_cast<int32_t>(outputOffset));
-            continue;
-        }
-
-        if (IsElementNull(elementVec, row)) {
-            int64_t startOffset = srcOffsets[row];
-            int64_t endOffset = srcOffsets[row + 1];
-            for (int64_t i = startOffset; i < endOffset; ++i) {
-                if (typedSrcElementVec->IsNull(static_cast<int32_t>(i))) {
-                    typedResultElementVec->SetNull(static_cast<int32_t>(outputOffset));
-                } else {
-                    typedResultElementVec->SetValue(static_cast<int32_t>(outputOffset),
-                        typedSrcElementVec->GetValue(static_cast<int32_t>(i)));
-                }
-                outputOffset++;
-            }
             arrayResult->SetOffset(row + 1, static_cast<int32_t>(outputOffset));
             continue;
         }

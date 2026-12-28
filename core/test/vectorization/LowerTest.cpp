@@ -283,3 +283,15 @@ TEST(LowerTest, InvalidUtf8PreservesRemainingBytes) {
     delete strVec;
     delete result;
 }
+
+TEST(LowerTest, UnicodeCaseMapping)
+{
+    std::vector<std::string> strings = {u8"GROẞ STRAẞE", u8"ŁŹĀ", u8"İ ΟΣ"};
+    std::vector<std::string> expected = {u8"groß straße", u8"łźā", u8"i\u0307 ος"};
+    BaseVector *input = LowerFunctionTestHelper::CreateStringVector(strings);
+    BaseVector *result = nullptr;
+    LowerFunctionTestHelper::ExecuteLower(input, result);
+    LowerFunctionTestHelper::ValidateStringResult(result, expected, strings.size());
+    delete input;
+    delete result;
+}

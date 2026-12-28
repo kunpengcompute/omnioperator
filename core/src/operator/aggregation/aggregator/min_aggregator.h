@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <cfloat>
 
+#include "floating_extrema.h"
 #include "typed_aggregator.h"
 #include "min_varchar_aggregator.h"
 
@@ -23,10 +24,8 @@ template <typename T> T GetMax()
         return std::numeric_limits<int32_t>::max();
     } else if constexpr (std::is_same_v<T, int64_t>) {
         return std::numeric_limits<int64_t>::max();
-    } else if constexpr (std::is_same_v<T, float>) {
-        return std::numeric_limits<float>::max();
-    } else if constexpr (std::is_same_v<T, double>) {
-        return std::numeric_limits<double>::max();
+    } else if constexpr (std::is_floating_point_v<T>) {
+        return std::numeric_limits<T>::quiet_NaN();
     } else if constexpr (std::is_same_v<T, int128_t>) {
         return std::numeric_limits<int128_t>::max();
     } else if constexpr (std::is_same_v<T, omniruntime::type::Decimal128>) {
@@ -40,7 +39,11 @@ template <typename IN, typename OUT>
 SIMD_ALWAYS_INLINE void MinOp(OUT *res, AggValueState &flag, const IN &in, const int64_t notUsed)
 {
     const OUT cur = static_cast<OUT>(in);
-    *res = std::min(*res, cur);
+    if constexpr (std::is_floating_point_v<OUT>) {
+        *res = FloatingExtreme<false>(*res, cur);
+    } else {
+        *res = std::min(*res, cur);
+    }
     flag = AggValueState::NORMAL;
 }
 
@@ -49,9 +52,7 @@ SIMD_ALWAYS_INLINE void MinConditionalOp(OUT *res, AggValueState &flag, const IN
     const uint8_t &condition)
 {
     if (condition == addIf) {
-        const OUT cur = static_cast<OUT>(in);
-        *res = std::min(*res, cur);
-        flag = AggValueState::NORMAL;
+        MinOp<IN, OUT>(res, flag, in, notUsed);
     }
 }
 

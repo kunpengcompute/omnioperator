@@ -118,10 +118,26 @@ TEST(RegexpReplaceTest, EmptyPatternMatchesUtf16Boundaries)
     const auto result = ApplyReplace(Strings({"", "ab", u8"中文", u8"😀"}),
         Constant<std::string_view>("", OMNI_VARCHAR, 4),
         Constant<std::string_view>("-", OMNI_VARCHAR, 4), Constant(1, OMNI_INT, 4));
-    Check(result.get(), {"-", "-a-b-", u8"-中-文-", "-?-?-"});
+    Check(result.get(), {"", "-a-b-", u8"-中-文-", "-?-?-"});
 }
 
-TEST(RegexpReplaceTest, EmptyInputAllowsZeroLengthMatchesOnlyAtFirstPosition)
+TEST(RegexpReplaceTest, EmptyMatchAfterNonEmptyMatch)
+{
+    const auto result = ApplyReplace(Strings({"ab12ab", "aaa", "bbb", "", u8"中文a", u8"a😀b"}),
+        Constant<std::string_view>("a*", OMNI_VARCHAR, 6),
+        Constant<std::string_view>("_", OMNI_VARCHAR, 6), Constant(1, OMNI_INT, 6));
+    Check(result.get(), {"__b_1_2__b_", "__", "_b_b_b_", "", u8"_中_文__", "__?_?_b_"});
+}
+
+TEST(RegexpReplaceTest, DynamicPatternsWithEmptyAndNonEmptyMatches)
+{
+    const auto result = ApplyReplace(Strings({"aaa", "a", "ab", "id=12", "aab", "a"}),
+        Strings({"(a*)", "a|$", ".*", "[0-9]+", "a{0,2}", "a?"}),
+        Strings({"<$1>", "_", "!", "N", "_", "_"}), Constant(1, OMNI_INT, 6));
+    Check(result.get(), {"<aaa><>", "__", "!!", "id=N", "__b_", "__"});
+}
+
+TEST(RegexpReplaceTest, EmptyInputSkipsZeroLengthMatches)
 {
     auto *positions = new Vector<int32_t>(5);
     positions->SetValue(0, 1);
@@ -131,7 +147,22 @@ TEST(RegexpReplaceTest, EmptyInputAllowsZeroLengthMatchesOnlyAtFirstPosition)
     positions->SetValue(4, 2);
     const auto result = ApplyReplace(Strings({"", "", "", "", ""}), Strings({"a*", "a+", "", "", "a*"}),
         Constant<std::string_view>("X$0", OMNI_VARCHAR, 5), positions);
-    Check(result.get(), {"X", "", "X", "", ""});
+    Check(result.get(), {"", "", "", "", ""});
+}
+
+TEST(RegexpReplaceTest, EmptyInputSkipsAnchorsInMixedBatch)
+{
+    const auto result = ApplyReplace(Strings({"", "abc", "", "abc"}), Strings({"^", "^", "$", "$"}),
+        Constant<std::string_view>("!", OMNI_VARCHAR, 4), Constant(1, OMNI_INT, 4));
+    Check(result.get(), {"", "!abc", "", "abc!"});
+}
+
+TEST(RegexpReplaceTest, LiteralReplacementWithGrowthAndStartPosition)
+{
+    const auto result = ApplyReplace(Strings({"zone-zone-zone", "zone", "", "unchanged"}),
+        Constant<std::string_view>("zone", OMNI_VARCHAR, 4),
+        Constant<std::string_view>("region", OMNI_VARCHAR, 4), Constant(2, OMNI_INT, 4));
+    Check(result.get(), {"zone-region-region", "zone", "", "unchanged"});
 }
 
 TEST(RegexpReplaceTest, EscapedAndMultiDigitReplacementReferences)

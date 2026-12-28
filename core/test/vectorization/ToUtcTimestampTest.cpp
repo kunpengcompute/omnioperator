@@ -16,6 +16,7 @@
 #include "vector/vector_helper.h"
 #include "vector/vector.h"
 #include "type/Timestamp.h"
+#include "type/tz/TimeZoneMap.h"
 #include "util/type_util.h"
 
 using namespace omniruntime;
@@ -108,6 +109,60 @@ public:
         }
     }
 };
+
+TEST(ToUtcTimestampTest, RecurringOffsetsBeyondExplicitTransitions)
+{
+    using namespace std::chrono;
+    const seconds january{1675159872}; // 2023-01-31 10:11:12 UTC
+    const seconds june{1688120000};
+    auto check = [&](const char *name, int januaryMinutes, int juneMinutes) {
+        SCOPED_TRACE(name);
+        const auto *zone = tz::locateZone(name);
+        ASSERT_NE(zone, nullptr);
+        EXPECT_EQ(zone->to_local(january), january + minutes(januaryMinutes));
+        EXPECT_EQ(zone->to_sys(january), january - minutes(januaryMinutes));
+        EXPECT_EQ(zone->to_local(june), june + minutes(juneMinutes));
+        EXPECT_EQ(zone->to_sys(june), june - minutes(juneMinutes));
+    };
+    check("America/Los_Angeles", -480, -420);
+    check("America/New_York", -300, -240);
+    check("Europe/London", 0, 60);
+    check("Australia/Sydney", 660, 600);
+    check("Australia/Lord_Howe", 660, 630);
+    check("Asia/Shanghai", 480, 480);
+    check("-08:00", -480, -480);
+}
+
+TEST(ToUtcTimestampTest, PreserveExplicitHistoryBeforeRecurringRules)
+{
+    using namespace std::chrono;
+    const auto *norfolk = tz::locateZone("Pacific/Norfolk");
+    ASSERT_NE(norfolk, nullptr);
+    // The island did not observe Australian summer time until 2019.
+    EXPECT_EQ(norfolk->getInfo(seconds(1484438400)).offset, hours(11)); // January 2017
+    EXPECT_EQ(norfolk->getInfo(seconds(1673740800)).offset, hours(12)); // January 2023
+    const auto *riga = tz::locateZone("Europe/Riga");
+    ASSERT_NE(riga, nullptr);
+    EXPECT_EQ(riga->getInfo(seconds(963619200)).offset, hours(2));  // July 2000
+    EXPECT_EQ(riga->getInfo(seconds(1721001600)).offset, hours(3)); // July 2024
+}
+
+TEST(ToUtcTimestampTest, RecurringTransitionBoundaries)
+{
+    using namespace std::chrono;
+    const auto *zone = tz::locateZone("America/New_York");
+    ASSERT_NE(zone, nullptr);
+    const seconds spring{1710054000}; // 2024-03-10 07:00 UTC
+    const seconds fall{1730613600};   // 2024-11-03 06:00 UTC
+    EXPECT_EQ(zone->getInfo(spring - seconds(1)).offset, -hours(5));
+    EXPECT_EQ(zone->getInfo(spring).offset, -hours(4));
+    EXPECT_EQ(zone->getInfo(spring).end, fall);
+    EXPECT_EQ(zone->getInfo(fall - seconds(1)).offset, -hours(4));
+    EXPECT_EQ(zone->getInfo(fall).offset, -hours(5));
+    // 2050 is beyond the explicit transition table even on many non-slim systems.
+    EXPECT_EQ(zone->getInfo(seconds(2524608000LL)).offset, -hours(5));
+    EXPECT_EQ(zone->getInfo(seconds(2540246400LL)).offset, -hours(4));
+}
 
 // ========== to_utc_timestamp Tests ==========
 

@@ -13,6 +13,9 @@
 #include <unordered_map>
 #include "vectorization/Status.h"
 #include "vectorization/functions/Base64Util.h"
+#include "vectorization/functions/LowerCase.h"
+#include "vectorization/functions/UpperCase.h"
+#include "vectorization/functions/UnicodeTitle.h"
 #include "type/string_Impl.h"
 #include "folly/ssl/OpenSSLHash.h"
 #include "codegen/functions/md5.h"
@@ -21,320 +24,6 @@
 #include "util/type_util.h"
 
 namespace omniruntime::vectorization {
-/// Returns the Unicode code point of the first character in UTF-8 string (aligned with
-/// Velox utf8proc_codepoint). Returns 0 if empty, -1 on invalid/incomplete UTF-8.
-inline int32_t Utf8FirstCodepoint(const char* data, size_t size, int& byteLen) {
-    if (size == 0) {
-        byteLen = 0;
-        return 0;
-    }
-    const unsigned char* u = reinterpret_cast<const unsigned char*>(data);
-    unsigned char u0 = u[0];
-    if (u0 <= 127) {
-        byteLen = 1;
-        return u0;
-    }
-    if (size < 2) {
-        byteLen = 1;
-        return -1;
-    }
-    unsigned char u1 = u[1];
-    if (u0 >= 192 && u0 <= 223) {
-        byteLen = 2;
-        return (u0 - 192) * 64 + (u1 - 128);
-    }
-    if (u0 == 0xed && (u1 & 0xa0) == 0xa0) {
-        byteLen = 1;
-        return -1;  // surrogate U+D800..U+DFFF invalid in UTF-8
-    }
-    if (size < 3) {
-        byteLen = 1;
-        return -1;
-    }
-    unsigned char u2 = u[2];
-    if (u0 >= 224 && u0 <= 239) {
-        byteLen = 3;
-        return (u0 - 224) * 4096 + (u1 - 128) * 64 + (u2 - 128);
-    }
-    if (size < 4) {
-        byteLen = 1;
-        return -1;
-    }
-    unsigned char u3 = u[3];
-    if (u0 >= 240 && u0 <= 247) {
-        byteLen = 4;
-        return (u0 - 240) * 262144 + (u1 - 128) * 4096 + (u2 - 128) * 64 + (u3 - 128);
-    }
-    byteLen = 1;
-    return -1;  // invalid lead byte
-}
-
-static ALWAYS_INLINE bool IsAsciiString(const std::string_view& input)
-{
-    return std::all_of(input.begin(), input.end(), [](char c) {
-        return (static_cast<unsigned char>(c) & 0x80) == 0;
-    });
-}
-
-static ALWAYS_INLINE void AppendUtf8Codepoint(std::string& result, int32_t codePoint)
-{
-    if (codePoint <= 0x7F) {
-        result.push_back(static_cast<char>(codePoint));
-    } else if (codePoint <= 0x7FF) {
-        result.push_back(static_cast<char>(0xC0 | (codePoint >> 6)));
-        result.push_back(static_cast<char>(0x80 | (codePoint & 0x3F)));
-    } else if (codePoint <= 0xFFFF) {
-        result.push_back(static_cast<char>(0xE0 | (codePoint >> 12)));
-        result.push_back(static_cast<char>(0x80 | ((codePoint >> 6) & 0x3F)));
-        result.push_back(static_cast<char>(0x80 | (codePoint & 0x3F)));
-    } else {
-        result.push_back(static_cast<char>(0xF0 | (codePoint >> 18)));
-        result.push_back(static_cast<char>(0x80 | ((codePoint >> 12) & 0x3F)));
-        result.push_back(static_cast<char>(0x80 | ((codePoint >> 6) & 0x3F)));
-        result.push_back(static_cast<char>(0x80 | (codePoint & 0x3F)));
-    }
-}
-
-static ALWAYS_INLINE size_t PreviousUtf8Start(const std::string_view& input, size_t pos)
-{
-    size_t prev = pos - 1;
-    while (prev > 0 && (static_cast<unsigned char>(input[prev]) & 0xC0) == 0x80) {
-        --prev;
-    }
-    return prev;
-}
-
-static ALWAYS_INLINE bool IsCasedCodepoint(int32_t codePoint)
-{
-    if ((codePoint >= 'A' && codePoint <= 'Z') || (codePoint >= 'a' && codePoint <= 'z')) {
-        return true;
-    }
-    if ((codePoint >= 0x00C0 && codePoint <= 0x02AF) || (codePoint >= 0x0370 && codePoint <= 0x03FF) ||
-        (codePoint >= 0x0400 && codePoint <= 0x052F) || (codePoint >= 0x1D2C && codePoint <= 0x1D61) ||
-        (codePoint >= 0x2160 && codePoint <= 0x217F) || (codePoint >= 0x24B6 && codePoint <= 0x24E9)) {
-        return true;
-    }
-    return codePoint == 0x0345;
-}
-
-static ALWAYS_INLINE bool IsCaseIgnorableCodepoint(int32_t codePoint)
-{
-    if ((codePoint >= 0x0300 && codePoint <= 0x036F) || (codePoint >= 0xFE00 && codePoint <= 0xFE0F)) {
-        return true;
-    }
-    switch (codePoint) {
-    case 0x0027:
-    case 0x002E:
-    case 0x00B7:
-    case 0x0387:
-    case 0x05F4:
-    case 0x2018:
-    case 0x2019:
-    case 0x2024:
-    case 0x2027:
-    case 0xFE13:
-    case 0xFE52:
-    case 0xFE55:
-    case 0xFF07:
-    case 0xFF0E:
-    case 0xFF1A:
-        return true;
-    default:
-        return false;
-    }
-}
-
-static ALWAYS_INLINE bool HasCasedBefore(const std::string_view& input, size_t sigmaStart)
-{
-    size_t pos = sigmaStart;
-    while (pos > 0) {
-        size_t prev = PreviousUtf8Start(input, pos);
-        int byteLen = 0;
-        int32_t cp = Utf8FirstCodepoint(input.data() + prev, pos - prev, byteLen);
-        if (cp < 0) {
-            return false;
-        }
-        if (IsCasedCodepoint(cp)) {
-            return true;
-        }
-        if (!IsCaseIgnorableCodepoint(cp)) {
-            return false;
-        }
-        pos = prev;
-    }
-    return false;
-}
-
-static ALWAYS_INLINE bool HasCasedAfter(const std::string_view& input, size_t pos)
-{
-    while (pos < input.size()) {
-        int byteLen = 0;
-        int32_t cp = Utf8FirstCodepoint(input.data() + pos, input.size() - pos, byteLen);
-        if (cp < 0 || byteLen <= 0) {
-            return false;
-        }
-        if (IsCasedCodepoint(cp)) {
-            return true;
-        }
-        if (!IsCaseIgnorableCodepoint(cp)) {
-            return false;
-        }
-        pos += static_cast<size_t>(byteLen);
-    }
-    return false;
-}
-
-static ALWAYS_INLINE bool IsFinalGreekSigma(const std::string_view& input, size_t sigmaStart, size_t afterSigma)
-{
-    return HasCasedBefore(input, sigmaStart) && !HasCasedAfter(input, afterSigma);
-}
-
-static ALWAYS_INLINE int32_t LowerUnicodeCodepoint(int32_t codePoint)
-{
-    if (codePoint >= 'A' && codePoint <= 'Z') {
-        return codePoint + ('a' - 'A');
-    }
-    if ((codePoint >= 0x00C0 && codePoint <= 0x00D6) || (codePoint >= 0x00D8 && codePoint <= 0x00DE)) {
-        return codePoint + 0x20;
-    }
-    switch (codePoint) {
-    case 0x010A:
-    case 0x0116:
-    case 0x0120:
-    case 0x017B:
-    case 0x0226:
-    case 0x022E:
-    case 0x1E02:
-    case 0x1E0A:
-    case 0x1E1E:
-    case 0x1E22:
-    case 0x1E40:
-    case 0x1E44:
-    case 0x1E56:
-    case 0x1E58:
-    case 0x1E60:
-    case 0x1E64:
-    case 0x1E66:
-    case 0x1E68:
-    case 0x1E6A:
-    case 0x1E86:
-    case 0x1E8A:
-    case 0x1E8E:
-        return codePoint + 1;
-    case 0x0386:
-        return 0x03AC;
-    case 0x0388:
-        return 0x03AD;
-    case 0x0389:
-        return 0x03AE;
-    case 0x038A:
-        return 0x03AF;
-    case 0x038C:
-        return 0x03CC;
-    case 0x038E:
-        return 0x03CD;
-    case 0x038F:
-        return 0x03CE;
-    case 0x0401:
-        return 0x0451;
-    case 0x01C5:
-        return 0x01C6;
-    default:
-        break;
-    }
-    if ((codePoint >= 0x0391 && codePoint <= 0x03A1) || (codePoint >= 0x03A3 && codePoint <= 0x03AB) ||
-        (codePoint >= 0x0410 && codePoint <= 0x042F)) {
-        return codePoint + 0x20;
-    }
-    return codePoint;
-}
-
-static ALWAYS_INLINE int32_t UpperUnicodeCodepoint(int32_t codePoint)
-{
-    if (codePoint >= 'a' && codePoint <= 'z') {
-        return codePoint - ('a' - 'A');
-    }
-    if ((codePoint >= 0x00E0 && codePoint <= 0x00F6) || (codePoint >= 0x00F8 && codePoint <= 0x00FE)) {
-        return codePoint - 0x20;
-    }
-    switch (codePoint) {
-    case 0x010B:
-        return 0x010A;
-    case 0x0117:
-        return 0x0116;
-    case 0x0121:
-        return 0x0120;
-    case 0x017C:
-        return 0x017B;
-    case 0x0227:
-        return 0x0226;
-    case 0x022F:
-        return 0x022E;
-    case 0x1E03:
-        return 0x1E02;
-    case 0x1E0B:
-        return 0x1E0A;
-    case 0x1E1F:
-        return 0x1E1E;
-    case 0x1E23:
-        return 0x1E22;
-    case 0x1E41:
-        return 0x1E40;
-    case 0x1E45:
-        return 0x1E44;
-    case 0x1E57:
-        return 0x1E56;
-    case 0x1E59:
-        return 0x1E58;
-    case 0x1E61:
-        return 0x1E60;
-    case 0x1E65:
-        return 0x1E64;
-    case 0x1E67:
-        return 0x1E66;
-    case 0x1E69:
-        return 0x1E68;
-    case 0x1E6B:
-        return 0x1E6A;
-    case 0x1E87:
-        return 0x1E86;
-    case 0x1E8B:
-        return 0x1E8A;
-    case 0x1E8F:
-        return 0x1E8E;
-    case 0x03AC:
-        return 0x0386;
-    case 0x03AD:
-        return 0x0388;
-    case 0x03AE:
-        return 0x0389;
-    case 0x03AF:
-        return 0x038A;
-    case 0x03CC:
-        return 0x038C;
-    case 0x03CD:
-        return 0x038E;
-    case 0x03CE:
-        return 0x038F;
-    case 0x0451:
-        return 0x0401;
-    case 0x01C6:
-        return 0x01C5;
-    default:
-        break;
-    }
-    if (codePoint >= 0x0430 && codePoint <= 0x044F) {
-        return codePoint - 0x20;
-    }
-    if (codePoint >= 0x03B1 && codePoint <= 0x03C1) {
-        return codePoint - 0x20;
-    }
-    if (codePoint >= 0x03C4 && codePoint <= 0x03C9) {
-        return codePoint - 0x20;
-    }
-    return codePoint;
-}
-
 template <typename T>
 struct StartsWithFunction {
     ALWAYS_INLINE Status call(bool &result, const std::string_view &str, const std::string_view &pattern)
@@ -516,8 +205,7 @@ struct RTrimWithCharsFunction {
 /// Returns 1-based position (first character is at position 1).
 /// Returns 0 if substring is not found, start < 1, or start > string length.
 /// Returns 1 if substring is empty.
-/// Note: Under SimpleFunction null propagation, any NULL argument (substring/string/start) yields
-/// result NULL; Spark's "start NULL -> 0" semantics are not supported by the current framework.
+/// SimpleNullRows handles NULL starts before the non-null rows are evaluated.
 template <typename T>
 struct LocateFunction {
     // Non-nullable version for better performance when all arguments are non-null
@@ -533,9 +221,9 @@ struct LocateFunction {
             return true;
         }
         
-        // Calculate string length in characters (Unicode-aware)
-        int64_t stringLength = stringImpl::length<false /*isAscii*/>(string);
-        if (start > static_cast<int32_t>(stringLength)) {
+        // A character index cannot exceed the byte length. Avoid scanning the
+        // entire string just to validate a position near the beginning.
+        if (static_cast<size_t>(start) > string.size()) {
             result = 0;
             return true;
         }
@@ -543,6 +231,10 @@ struct LocateFunction {
         // Find the start byte index of the start character for Unicode strings
         int64_t startByteIndex = stringImpl::cappedByteLengthUnicode(
             string.data(), string.size(), start - 1);
+        if (static_cast<size_t>(startByteIndex) >= string.size()) {
+            result = 0;
+            return true;
+        }
 
         // Search from start position
         std::string_view searchString(string.data() + startByteIndex, string.size() - startByteIndex);
@@ -662,7 +354,7 @@ struct CharLengthFunction {
 };
 
 /// ascii(string) -> int32
-/// Returns the ASCII/Unicode code point of the first character; 0 for empty string.
+/// Spark returns the signed first UTF-8 byte, or zero for an empty string.
 template <typename T>
 struct AsciiFunction {
     ALWAYS_INLINE void call(int32_t& result, const std::string_view& s) {
@@ -670,8 +362,7 @@ struct AsciiFunction {
             result = 0;
             return;
         }
-        int byteLen = 0;
-        result = Utf8FirstCodepoint(s.data(), s.size(), byteLen);
+        result = static_cast<int8_t>(s.front());
     }
 };
 
@@ -695,120 +386,6 @@ struct ChrFunction {
             p[0] = static_cast<char>(0xC0 + (codePoint >> 6));
             p[1] = static_cast<char>(0x80 + (codePoint & 0x3F));
         }
-    }
-};
-
-/// lower function
-/// lower(string) -> string
-/// Converts the input string to lowercase. Keeps an ASCII fast path and handles
-/// Spark/Velox UTF-8 cases required by lower, including Greek pi and final sigma.
-/// Empty string returns empty string. NULL input yields NULL output.
-template <typename T>
-struct LowerFunction {
-    ALWAYS_INLINE bool call(std::string& result, const std::string_view& input)
-    {
-        if (IsAsciiString(input)) {
-            result.resize(input.size());
-            for (size_t i = 0; i < input.size(); ++i) {
-                unsigned char c = static_cast<unsigned char>(input[i]);
-                result[i] = (c >= 'A' && c <= 'Z') ? static_cast<char>(c + 32) : input[i];
-            }
-            return true;
-        }
-
-        result.clear();
-        result.reserve(input.size() * 2);
-        size_t pos = 0;
-        while (pos < input.size()) {
-            int byteLen = 0;
-            int32_t codePoint = Utf8FirstCodepoint(input.data() + pos, input.size() - pos, byteLen);
-            if (codePoint < 0 || byteLen <= 0) {
-                result.append(input.data() + pos, input.size() - pos);
-                return true;
-            }
-
-            size_t nextPos = pos + static_cast<size_t>(byteLen);
-            if (codePoint == 0x0130) {
-                result.append("i\xCC\x87", 3);
-            } else if (codePoint == 0x03A3) {
-                AppendUtf8Codepoint(result, IsFinalGreekSigma(input, pos, nextPos) ? 0x03C2 : 0x03C3);
-            } else {
-                AppendUtf8Codepoint(result, LowerUnicodeCodepoint(codePoint));
-            }
-            pos = nextPos;
-        }
-        return true;
-    }
-
-    ALWAYS_INLINE bool callNullable(std::string& result, const std::string_view* input)
-    {
-        if (input == nullptr) {
-            return false;
-        }
-        return call(result, *input);
-    }
-};
-
-/// upper function
-/// upper(string) -> string
-/// Converts the input string to uppercase. ASCII fast path; UTF-8 mirrors Spark/Velox upper,
-/// including Greek sigma/final-sigma to Σ and Latin dotted specials.
-/// Empty string returns empty string. NULL input yields NULL output.
-template <typename T>
-struct UpperFunction {
-    ALWAYS_INLINE bool call(std::string& result, const std::string_view& input)
-    {
-        if (IsAsciiString(input)) {
-            result.resize(input.size());
-            for (size_t i = 0; i < input.size(); ++i) {
-                unsigned char c = static_cast<unsigned char>(input[i]);
-                result[i] = (c >= 'a' && c <= 'z') ? static_cast<char>(c - 32) : input[i];
-            }
-            return true;
-        }
-
-        result.clear();
-        result.reserve(input.size() * 2);
-        size_t pos = 0;
-        while (pos < input.size()) {
-            int byteLen = 0;
-            int32_t codePoint = Utf8FirstCodepoint(input.data() + pos, input.size() - pos, byteLen);
-            if (codePoint < 0 || byteLen <= 0) {
-                result.append(input.data() + pos, input.size() - pos);
-                return true;
-            }
-
-            size_t nextPos = pos + static_cast<size_t>(byteLen);
-            if (codePoint == 0x03C2 || codePoint == 0x03C3) {
-                AppendUtf8Codepoint(result, 0x03A3);
-                pos = nextPos;
-            } else if (codePoint == 'i') {
-                result.push_back('I');
-                if (nextPos < input.size()) {
-                    int dotLen = 0;
-                    int32_t nextCp =
-                        Utf8FirstCodepoint(input.data() + nextPos, input.size() - nextPos, dotLen);
-                    if (nextCp == 0x0307 && dotLen > 0) {
-                        AppendUtf8Codepoint(result, 0x0307);
-                        pos = nextPos + static_cast<size_t>(dotLen);
-                        continue;
-                    }
-                }
-                pos = nextPos;
-            } else {
-                AppendUtf8Codepoint(result, UpperUnicodeCodepoint(codePoint));
-                pos = nextPos;
-            }
-        }
-        return true;
-    }
-
-    ALWAYS_INLINE bool callNullable(std::string& result, const std::string_view* input)
-    {
-        if (input == nullptr) {
-            return false;
-        }
-        return call(result, *input);
     }
 };
 
@@ -895,8 +472,7 @@ private:
 };
 
 /// base64(binary) -> varchar
-/// Encodes binary data to Base64 MIME string (CRLF every 76 chars).
-/// Aligned with Spark SQL base64 semantics (MIME encoding per RFC 2045).
+/// Spark 3.2 returns a single padded Base64 string without MIME line wrapping.
 /// Empty input returns empty string. NULL input yields NULL via framework propagation.
 template <typename T>
 struct Base64Function {
@@ -905,9 +481,9 @@ struct Base64Function {
             result.clear();
             return;
         }
-        size_t encodedSize = Base64MimeEncodedSize(input.size());
+        size_t encodedSize = Base64EncodedSize(input.size());
         result.resize(encodedSize);
-        Base64EncodeMime(input.data(), input.size(), &result[0]);
+        Base64Encode(input.data(), input.size(), result.data());
     }
 };
 
@@ -1038,7 +614,7 @@ private:
 /// pad(string, size, padString) -> varchar
 /// Pads string to size characters with padString. If size is less than the length
 /// of string, the result is truncated to size characters. size must not be negative
-/// and padString must be non-empty.
+/// and an empty pad string leaves a short input unchanged.
 /// Supports both ASCII and Unicode strings.
 /// @tparam lpad If true, left pads the string (padding at beginning).
 ///              If false, right pads the string (padding at end).
@@ -1056,18 +632,6 @@ struct PadFunctionBase {
             return true;
         }
 
-        // Validate padString
-        if (padString.empty()) {
-            result.clear();
-            return true;
-        }
-
-        int64_t padStringCharLength = stringImpl::length<false /*isAscii*/>(padString);
-        if (padStringCharLength <= 0) {
-            result.clear();
-            return true;
-        }
-
         int64_t stringCharLength = stringImpl::length<false /*isAscii*/>(string);
 
         // If string has at least size characters, truncate it if necessary
@@ -1075,6 +639,18 @@ struct PadFunctionBase {
             size_t prefixByteSize = static_cast<size_t>(
                 stringImpl::cappedByteLengthUnicode(string.data(), string.size(), size));
             result.assign(string.data(), prefixByteSize);
+            return true;
+        }
+
+        // Validate padString
+        if (padString.empty()) {
+            result.assign(string);
+            return true;
+        }
+
+        int64_t padStringCharLength = stringImpl::length<false /*isAscii*/>(padString);
+        if (padStringCharLength <= 0) {
+            result.assign(string);
             return true;
         }
 
@@ -1648,9 +1224,7 @@ private:
 /// initcap function
 /// initcap(string) -> string
 /// Converts the first letter of each word to uppercase and the rest to lowercase.
-/// Word boundaries are determined by whitespace characters (space, tab, newline,
-/// carriage return, form feed, vertical tab) following Spark SQL semantics.
-/// Non-whitespace characters like hyphens, dots, and @ are NOT word separators.
+/// Spark uses only U+0020 to separate words after lowercasing the input.
 /// Examples:
 ///   initcap("hello world") = "Hello World"
 ///   initcap("HELLO WORLD") = "Hello World"
@@ -1661,24 +1235,39 @@ template <typename T>
 struct InitCapFunction {
     ALWAYS_INLINE bool call(std::string &result, const std::string_view &input)
     {
-        if (input.empty()) {
-            result.clear();
+        bool start = true;
+        if (IsAsciiString(input)) {
+            result.resize(input.size());
+            for (size_t i = 0; i < input.size(); ++i) {
+                const char c = input[i];
+                const char lower = c >= 'A' && c <= 'Z' ? c + 32 : c;
+                result[i] = start && lower >= 'a' && lower <= 'z' ? lower - 32 : lower;
+                start = c == ' ';
+            }
             return true;
         }
 
-        result.resize(input.size());
-        bool isStartOfWord = true;
-        for (size_t i = 0; i < input.size(); ++i) {
-            unsigned char c = static_cast<unsigned char>(input[i]);
-            if (c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v') {
-                isStartOfWord = true;
-                result[i] = input[i];
-            } else if (isStartOfWord) {
-                result[i] = static_cast<char>(std::toupper(c));
-                isStartOfWord = false;
-            } else {
-                result[i] = static_cast<char>(std::tolower(c));
+        std::string lower;
+        LowerFunction<T>().call(lower, input);
+        result.clear();
+        result.reserve(lower.size());
+        for (size_t pos = 0; pos < lower.size();) {
+            int width = 0;
+            int32_t cp = Utf8FirstCodepoint(lower.data() + pos, lower.size() - pos, width);
+            if (cp < 0 || width <= 0) {
+                result.append(lower, pos, std::string::npos);
+                break;
             }
+            if (start) {
+                // Java's Character.toTitleCase uses a single character, never an expansion.
+                const int32_t upper = cp < 128 ? (cp >= 'a' && cp <= 'z' ? cp - 32 : cp)
+                                               : unicode::Map(cp, unicode::Upper, cp);
+                AppendUtf8Codepoint(result, cp < 128 ? upper : unicode::Map(cp, unicode::Title, upper));
+            } else {
+                result.append(lower, pos, width);
+            }
+            start = cp == ' ';
+            pos += width;
         }
         return true;
     }

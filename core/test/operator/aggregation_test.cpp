@@ -3146,6 +3146,74 @@ std::unique_ptr<AggregateState[]> NewAndInitState(Aggregator *agg, int32_t off =
     return state;
 }
 
+TEST(AggregatorTest, sum_spark_decimal_global_cancellation)
+{
+    SumSparkAggregatorFactory factory;
+    DataTypes inputs(std::vector<DataTypePtr>{Decimal128Type(38, 0)});
+    DataTypes outputs(std::vector<DataTypePtr>{Decimal128Type(38, 0)});
+    std::vector<int32_t> channels{0};
+    auto agg = factory.CreateAggregator(inputs, outputs, channels, true, false, true);
+    ASSERT_NE(agg, nullptr);
+    const auto groupedSize = agg->GetStateSize();
+    agg->SetGlobalAggregation();
+    EXPECT_EQ(agg->GetStateSize(), groupedSize + sizeof(int64_t));
+    for (int sign : {-1, 1}) {
+        auto state = NewAndInitState(agg.get());
+        const auto m = sign * DECIMAL128_MAX_VALUE;
+        VectorBatch batch(5);
+        auto *values = new Vector<Decimal128>(5);
+        batch.Append(values);
+        values->SetValue(0, Decimal128(m));
+        values->SetValue(1, Decimal128(m));
+        values->SetValue(2, Decimal128(-m));
+        values->SetValue(3, Decimal128(-m));
+        values->SetValue(4, Decimal128(sign));
+        Vector<Decimal128> result(2);
+        std::vector<BaseVector *> cols{&result};
+        agg->ProcessGroup(state.get(), &batch, 0, 2);
+        agg->ExtractValues(state.get(), cols, 0);
+        EXPECT_TRUE(result.IsNull(0));
+        agg->ProcessGroup(state.get(), &batch, 2, 3);
+        agg->ExtractValues(state.get(), cols, 1);
+        ASSERT_FALSE(result.IsNull(1));
+        EXPECT_EQ(result.GetValue(1).ToInt128(), sign * 1);
+    }
+}
+
+TEST(AggregatorTest, avg_spark_decimal_global_cancellation)
+{
+    AverageSparkAggregatorFactory factory;
+    DataTypes inputs(std::vector<DataTypePtr>{Decimal128Type(38, 0)});
+    DataTypes outputs(std::vector<DataTypePtr>{Decimal128Type(38, 4)});
+    std::vector<int32_t> channels{0};
+    auto agg = factory.CreateAggregator(inputs, outputs, channels, true, false, true);
+    ASSERT_NE(agg, nullptr);
+    const auto groupedSize = agg->GetStateSize();
+    agg->SetGlobalAggregation();
+    EXPECT_EQ(agg->GetStateSize(), groupedSize + sizeof(int64_t));
+    for (int sign : {-1, 1}) {
+        auto state = NewAndInitState(agg.get());
+        const auto m = sign * DECIMAL128_MAX_VALUE;
+        VectorBatch batch(5);
+        auto *values = new Vector<Decimal128>(5);
+        batch.Append(values);
+        values->SetValue(0, Decimal128(m));
+        values->SetValue(1, Decimal128(m));
+        values->SetValue(2, Decimal128(-m));
+        values->SetValue(3, Decimal128(-m));
+        values->SetValue(4, Decimal128(sign));
+        Vector<Decimal128> result(2);
+        std::vector<BaseVector *> cols{&result};
+        agg->ProcessGroup(state.get(), &batch, 0, 2);
+        agg->ExtractValues(state.get(), cols, 0);
+        EXPECT_TRUE(result.IsNull(0));
+        agg->ProcessGroup(state.get(), &batch, 2, 3);
+        agg->ExtractValues(state.get(), cols, 1);
+        ASSERT_FALSE(result.IsNull(1));
+        EXPECT_EQ(result.GetValue(1).ToInt128(), sign * 2000);
+    }
+}
+
 TEST(AggregatorTest, try_sum_test)
 {
     int32_t rowCnt=200;
@@ -5898,6 +5966,48 @@ TEST(HashAggregationOperatorTest, test_step) {
         delete hashAggOperatorFactory2;
 }
 
+TEST(AggregattorTest, corr_single_pair_legacy_test) {
+    op::CorrAggregatorFactory factory;
+    DataTypes inputs(std::vector<DataTypePtr>{DoubleType(), DoubleType()});
+    DataTypes outputs(std::vector<DataTypePtr>{DoubleType()});
+    std::vector<int32_t> channels = {0, 1};
+    auto agg = factory.CreateAggregator(inputs, outputs, channels, true, false, false);
+    ASSERT_NE(agg.get(), nullptr);
+    VectorBatch batch(2);
+    for (double value : {7.0, 3.0}) {
+        auto *col = new Vector<double>(2);
+        col->SetValue(0, value);
+        col->SetValue(1, value);
+        batch.Append(col);
+    }
+    auto state = NewAndInitState(agg.get());
+    agg->ProcessGroup(state.get(), &batch, 0, 1);
+    std::vector<AggregateState *> groups = {state.get()};
+    for (bool legacy : {false, true}) {
+        agg->SetStatisticalAggregate(legacy);
+        Vector<double> result(2);
+        std::vector<BaseVector *> columns = {&result};
+        agg->ExtractValuesBatch(groups, columns, 0, 1);
+        agg->ExtractValues(state.get(), columns, 1);
+        for (int i = 0; i < 2; ++i) {
+            EXPECT_EQ(result.IsNull(i), !legacy);
+            if (legacy) {
+                EXPECT_TRUE(std::isnan(result.GetValue(i)));
+            }
+        }
+    }
+    // With two constant pairs even legacy mode must return NULL.
+    auto constant = NewAndInitState(agg.get());
+    agg->ProcessGroup(constant.get(), &batch, 0, 2);
+    groups[0] = constant.get();
+    Vector<double> result(2);
+    std::vector<BaseVector *> columns = {&result};
+    agg->ExtractValuesBatch(groups, columns, 0, 1);
+    agg->ExtractValues(constant.get(), columns, 1);
+    EXPECT_TRUE(result.IsNull(0));
+    EXPECT_TRUE(result.IsNull(1));
+}
+
 // corr: Pearson correlation. Raw input 2 columns (numeric), output 1 double.
 // Merge: 1 container (Spark order n,xAvg,yAvg,ck,xMk,yMk all Double). Partial output: same Spark order.
 // Test data: x = [0,1,2,3,4], y = [0,1,4,9,16] => corr ≈ 0.9589
@@ -5964,6 +6074,38 @@ TEST(AggregattorTest, covar_pop_aggregation_test) {
     EXPECT_NEAR(result, 8.0, 1e-9);
 
     delete vectorBatch;
+}
+
+TEST(AggregattorTest, covar_samp_single_pair_legacy_test) {
+    op::CovarSampAggregatorFactory factory;
+    DataTypes inputs(std::vector<DataTypePtr>{DoubleType(), DoubleType()});
+    DataTypes outputs(std::vector<DataTypePtr>{DoubleType()});
+    std::vector<int32_t> channels = {0, 1};
+    auto agg = factory.CreateAggregator(inputs, outputs, channels, true, false, false);
+    ASSERT_NE(agg.get(), nullptr);
+    VectorBatch batch(2);
+    for (double value : {7.0, 3.0}) {
+        auto *col = new Vector<double>(2);
+        col->SetValue(0, value);
+        col->SetValue(1, value);
+        batch.Append(col);
+    }
+    auto state = NewAndInitState(agg.get());
+    agg->ProcessGroup(state.get(), &batch, 0, 1);
+    std::vector<AggregateState *> groups = {state.get()};
+    for (bool legacy : {false, true}) {
+        agg->SetStatisticalAggregate(legacy);
+        Vector<double> result(2);
+        std::vector<BaseVector *> columns = {&result};
+        agg->ExtractValuesBatch(groups, columns, 0, 1);
+        agg->ExtractValues(state.get(), columns, 1);
+        for (int i = 0; i < 2; ++i) {
+            EXPECT_EQ(result.IsNull(i), !legacy);
+            if (legacy) {
+                EXPECT_TRUE(std::isnan(result.GetValue(i)));
+            }
+        }
+    }
 }
 
 // covar_samp: sample covariance. Raw input 2 DOUBLE columns, output 1 double.

@@ -9,6 +9,8 @@
 #include "codegen/context_helper.h"
 #include "type/decimal_operations.h"
 
+#include "type/spark_decimal_cast.h"
+
 namespace omniruntime::codegen::function {
 using namespace omniruntime::type;
 
@@ -135,14 +137,13 @@ extern "C" DLLEXPORT void BatchCastDoubleToDecimal64(int64_t contextPtr, double 
         if (isAnyNull[i]) {
             continue;
         }
-        Decimal64 result(x[i]);
-        result.ReScale(outScale);
-        if (result.IsOverflow(outPrecision) != OpStatus::SUCCESS) {
-            SetError(contextPtr,
-                CastErrorMessage(OMNI_DOUBLE, OMNI_DECIMAL64, x[i], OpStatus::SUCCESS, outPrecision, outScale));
+        int64_t units;
+        if (!SparkFloatingToDecimal(x[i], outPrecision, outScale, units)) {
+            SetError(contextPtr, CastErrorMessage(OMNI_DOUBLE, OMNI_DECIMAL64, x[i],
+            OpStatus::OP_OVERFLOW, outPrecision, outScale));
             continue;
         }
-        output[i] = result.GetValue();
+        output[i] = units;
     }
 }
 
@@ -247,14 +248,13 @@ extern "C" DLLEXPORT void BatchCastDoubleToDecimal128(int64_t contextPtr, double
         if (isAnyNull[i]) {
             continue;
         }
-        Decimal128Wrapper result(x[i]);
-        result.ReScale(outScale);
-        if (result.IsOverflow(outPrecision) != OpStatus::SUCCESS) {
-            SetError(contextPtr,
-                CastErrorMessage(OMNI_BOOLEAN, OMNI_DECIMAL128, *x, OpStatus::SUCCESS, outPrecision, outScale));
+        __int128 units;
+        if (!SparkFloatingToDecimal(x[i], outPrecision, outScale, units)) {
+            SetError(contextPtr, CastErrorMessage(OMNI_DOUBLE, OMNI_DECIMAL128, x[i],
+            OpStatus::OP_OVERFLOW, outPrecision, outScale));
             continue;
         }
-        output[i] = result.ToDecimal128();
+        output[i] = Decimal128(units);
     }
 }
 
@@ -383,10 +383,12 @@ extern "C" DLLEXPORT void BatchCastDoubleToDecimal64RetNull(bool *isNull, double
     int32_t outPrecision, int32_t outScale, int32_t rowCnt)
 {
     for (int i = 0; i < rowCnt; ++i) {
-        Decimal64 result(x[i]);
-        result.ReScale(outScale);
-        CHECK_OVERFLOW_CONTINUE_NULL(result, outPrecision);
-        output[i] = result.GetValue();
+        int64_t units;
+        if (!SparkFloatingToDecimal(x[i], outPrecision, outScale, units)) {
+            isNull[i] = true;
+            continue;
+        }
+        output[i] = units;
     }
 }
 
@@ -446,10 +448,12 @@ extern "C" DLLEXPORT void BatchCastDoubleToDecimal128RetNull(bool *isNull, doubl
     int32_t outPrecision, int32_t outScale, int32_t rowCnt)
 {
     for (int i = 0; i < rowCnt; ++i) {
-        Decimal128Wrapper result(x[i]);
-        result.ReScale(outScale);
-        CHECK_OVERFLOW_CONTINUE_NULL(result, outPrecision);
-        output[i] = result.ToDecimal128();
+        __int128 units;
+        if (!SparkFloatingToDecimal(x[i], outPrecision, outScale, units)) {
+            isNull[i] = true;
+            continue;
+        }
+        output[i] = Decimal128(units);
     }
 }
 

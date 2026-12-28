@@ -28,17 +28,11 @@
              Vector<LargeStringContainer<std::string_view>> *resultVec, int32_t row) const;
         void ProcessJsonPathWithNormalizedPath(const std::string_view &jsonStr, const std::string_view &normalizedPath,
             Vector<LargeStringContainer<std::string_view>> *resultVec, int32_t row) const;
+        static void ProcessRoot(std::string_view json, Vector<LargeStringContainer<std::string_view>> *result,
+            int32_t row);
  
          std::string NormalizeJsonPath(std::string_view pathStr) const;
- 
-         std::string RemoveSingleQuotes(const std::string &path) const;
- 
-         void ExtractValueAsString(const rapidjson::Value &value,
-             Vector<LargeStringContainer<std::string_view>> *resultVec, int32_t row) const;
- 
-         std::string FormatDouble(double value) const;
  
          std::string_view GetStringValue(BaseVector *vector, int32_t row) const;
      };
  }
- 

@@ -28,6 +28,7 @@
 #include <arm_neon.h>
 #include "vector/vector_common.h"
 #include "util/bit_util.h"
+#include "type/floating_point_util.h"
 #include "PredicateOperatorType.h"
 #include "TimeRebaseInfo.h"
 
@@ -182,6 +183,65 @@ namespace common {
     }
 
     namespace data_operator {
+        // Pack four pairs of all-ones/zero NEON lanes directly into one bitmap byte.
+        template<bool Invert, typename Compare>
+        inline void compareDoubleBatch(const double *values, int32_t size, uint8_t *bits, Compare compare) {
+            const uint16x8_t weights = {1, 2, 4, 8, 16, 32, 64, 128};
+            for (int32_t i = 0; i < size - 7; i += 8) {
+                auto pair = [&](int32_t offset) {
+                    return vreinterpretq_u32_u64(compare(vld1q_f64(values + i + offset)));
+                };
+                auto lo = vreinterpretq_u16_u32(vuzp1q_u32(pair(0), pair(2)));
+                auto hi = vreinterpretq_u16_u32(vuzp1q_u32(pair(4), pair(6)));
+                auto lanes = vuzp1q_u16(lo, hi);
+                uint8_t mask = static_cast<uint8_t>(vaddvq_u16(vandq_u16(lanes, weights)));
+                bits[i / 8] = Invert ? static_cast<uint8_t>(~mask) : mask;
+            }
+        }
+
+        // Spark orders NaN above +Infinity and considers all NaNs equal.
+        // Select the literal case once, then use one comparison per lane.
+        inline void compareDouble(PredicateOperatorType op, const double *values, int32_t size,
+                                  double literal, uint8_t *bits) {
+            using omniruntime::type::FloatingPointUtil;
+            if (FloatingPointUtil::IsNaN(literal)) {
+                // x > NaN is always false and x <= NaN is always true for non-null x.
+                if (op == GREATER_THAN || op == LESS_THAN_OR_EQUAL) {
+                    memset(bits, op == GREATER_THAN ? 0 : 0xff, BitUtil::Nbytes(size));
+                    return;
+                }
+                auto ordered = [](float64x2_t x) { return vceqq_f64(x, x); };
+                if (op == LESS_THAN) {
+                    compareDoubleBatch<false>(values, size, bits, ordered);
+                } else {
+                    // Both x = NaN and x >= NaN select exactly the NaN lanes.
+                    compareDoubleBatch<true>(values, size, bits, ordered);
+                }
+            } else {
+                auto rhs = vdupq_n_f64(literal);
+                auto lt = [rhs](float64x2_t x) { return vcltq_f64(x, rhs); };
+                auto le = [rhs](float64x2_t x) { return vcleq_f64(x, rhs); };
+                // Complement ordered comparisons so NaN rows pass > and >=.
+                switch (op) {
+                    case GREATER_THAN: compareDoubleBatch<true>(values, size, bits, le); break;
+                    case GREATER_THAN_OR_EQUAL: compareDoubleBatch<true>(values, size, bits, lt); break;
+                    case LESS_THAN: compareDoubleBatch<false>(values, size, bits, lt); break;
+                    case LESS_THAN_OR_EQUAL: compareDoubleBatch<false>(values, size, bits, le); break;
+                    default:
+                        compareDoubleBatch<false>(values, size, bits,
+                            [rhs](float64x2_t x) { return vceqq_f64(x, rhs); });
+                }
+            }
+            for (int32_t i = size - size % 8; i < size; ++i) {
+                int cmp = FloatingPointUtil::Compare(values[i], literal);
+                bool match = op == EQUAL_TO ? cmp == 0 :
+                             op == GREATER_THAN ? cmp > 0 :
+                             op == GREATER_THAN_OR_EQUAL ? cmp >= 0 :
+                             op == LESS_THAN ? cmp < 0 : cmp <= 0;
+                BitUtil::SetBit(bits, i, match);
+            }
+        }
+
         template <typename V>
         inline bool equalTo(const V &left, const V &right) {
             return left == right;
@@ -334,6 +394,11 @@ namespace common {
 
         template<BatchType (*BATCH_OP)(const BatchType &, const BatchType &), bool (*OP)(const T &, const T &)>
         void computeCompare(BaseVector *vector, int32_t vectorSize) {
+            if constexpr (std::is_same_v<T, double>) {
+                auto *values = UnsafeVector::GetRawValues(static_cast<Vector<double> *>(vector));
+                data_operator::compareDouble(op, values, vectorSize, value, bitMark);
+                return;
+            }
             BatchType broadcast = data_transfer::broadcast(value);
             int32_t step = static_cast<int32_t>(NEON_BYTE_SIZE / sizeof(T));
             Vector<T> *realVector = reinterpret_cast<Vector<T> *>(vector);

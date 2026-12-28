@@ -13,6 +13,20 @@
 #include "RegistrationHelpers.h"
 
 namespace omniruntime::vectorization {
+template <typename T>
+struct SimpleBatchKernel<RoundFunction<T>, FlatVectorReader<T>, ConstVectorReader<int32_t>> {
+    static constexpr bool enabled = true;
+
+    static void apply(T *out, int32_t size, const FlatVectorReader<T> &input, const ConstVectorReader<int32_t> &scale)
+    {
+        if constexpr (std::is_integral_v<T>) {
+            SparkRoundIntegerBatch(input.values, scale.value, out, size);
+        } else {
+            SparkRoundBatch(input.values, scale.value, out, size);
+        }
+    }
+};
+
 void RegisterMathFunctions(const std::string &prefix)
 {
     RegisterIsNullFunction(prefix + "isnull");

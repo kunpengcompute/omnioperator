@@ -19,6 +19,8 @@
 
 #include <algorithm>
 #include <unordered_map>
+#include <parquet/statistics.h>
+#include "type/floating_point_util.h"
 #include "ParquetReader.h"
 #include "reader/common/UriInfo.h"
 #include "reader/arrowadapter/FileSystemAdapter.h"
@@ -315,6 +317,122 @@ Status ParquetReader::InitRecordReader(int64_t start, int64_t end, bool hasExpre
     return arrow::Status::OK();
 }
 
+// For a single DOUBLE comparison, read the bounds once instead of constructing
+// Arrow statistics expressions and then decoding rejected groups a second time.
+static bool FilterDoubleGroups(const parquet::FileMetaData& metadata, const Expression& filter,
+    const std::vector<int>& groups, std::vector<int>& selected)
+{
+    auto call = filter.call();
+    const arrow::FieldRef* validField = nullptr;
+    if (call && call->function_name == "and_kleene" && call->arguments.size() == 2) {
+        auto check = call->arguments[0].call();
+        if (!check || check->function_name != "is_valid" || check->arguments.size() != 1 ||
+            !check->arguments[0].field_ref()) {
+            return false;
+        }
+        validField = check->arguments[0].field_ref();
+        call = call->arguments[1].call();
+    }
+    if (!call || call->arguments.size() != 2) {
+        return false;
+    }
+    const auto& lhs = call->arguments[0];
+    auto field = lhs.field_ref();
+    auto rhs = call->arguments[1].literal();
+    if (!field || !field->name() || (validField && !validField->Equals(*field)) ||
+        lhs.type()->id() != arrow::Type::DOUBLE || !rhs || !rhs->is_scalar() ||
+        rhs->type()->id() != arrow::Type::DOUBLE || !rhs->scalar()->is_valid) {
+        return false;
+    }
+    const auto& op = call->function_name;
+    if (op != "greater" && op != "greater_equal" && op != "less" && op != "less_equal" && op != "equal") {
+        return false;
+    }
+    auto schema = metadata.schema();
+    int index = schema->ColumnIndex(*field->name());
+    if (index < 0 || schema->Column(index)->physical_type() != parquet::Type::DOUBLE ||
+        schema->Column(index)->max_repetition_level() != 0) {
+        return false;
+    }
+    double value = static_cast<const arrow::DoubleScalar&>(*rhs->scalar()).value;
+    selected.clear();
+    for (int group : groups) {
+        auto rowGroup = metadata.RowGroup(group);
+        auto chunk = rowGroup->ColumnChunk(index);
+        auto stats = std::static_pointer_cast<parquet::DoubleStatistics>(chunk->statistics());
+        if (stats && stats->HasNullCount() && stats->null_count() == rowGroup->num_rows()) {
+            continue;
+        }
+        if (stats && stats->HasMinMax() && !FloatingPointUtil::IsNaN(stats->min()) &&
+            !FloatingPointUtil::IsNaN(stats->max())) {
+            auto lo = FloatingPointUtil::Compare(stats->min(), value);
+            auto hi = FloatingPointUtil::Compare(stats->max(), value);
+            if ((op == "greater" && hi <= 0) || (op == "greater_equal" && hi < 0) ||
+                (op == "less" && lo >= 0) || (op == "less_equal" && lo > 0) ||
+                (op == "equal" && (lo > 0 || hi < 0))) {
+                continue;
+            }
+        }
+        selected.push_back(group);
+    }
+    return true;
+}
+
+// Spark's Parquet writer can store NaN as a bound. Arrow may discard such a
+// group using IEEE comparisons before our Spark-ordered row filter sees it.
+static bool HasNaNBounds(const parquet::FileMetaData& metadata, int group, const std::vector<int>& columns)
+{
+    auto rowGroup = metadata.RowGroup(group);
+    for (int index : columns) {
+        auto chunk = rowGroup->ColumnChunk(index);
+        auto stats = std::static_pointer_cast<parquet::DoubleStatistics>(chunk->statistics());
+        if (stats && stats->HasMinMax() &&
+            (FloatingPointUtil::IsNaN(stats->min()) || FloatingPointUtil::IsNaN(stats->max()))) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void CollectDoubleColumns(const parquet::SchemaDescriptor& schema, const Expression& expr,
+    std::vector<int>& columns)
+{
+    if (auto call = expr.call()) {
+        for (const auto& arg : call->arguments) {
+            CollectDoubleColumns(schema, arg, columns);
+        }
+    } else if (auto ref = expr.field_ref(); ref && ref->name() && expr.type()->id() == arrow::Type::DOUBLE) {
+        int index = schema.ColumnIndex(*ref->name());
+        if (index >= 0 && schema.Column(index)->physical_type() == parquet::Type::DOUBLE &&
+            std::find(columns.begin(), columns.end(), index) == columns.end()) {
+            columns.push_back(index);
+        }
+    }
+}
+
+static void RestoreNaNGroups(const parquet::FileMetaData& metadata, const Expression& filter,
+    const std::vector<int>& groups, std::vector<int>& selected)
+{
+    std::vector<int> columns;
+    CollectDoubleColumns(*metadata.schema(), filter, columns);
+    if (columns.empty()) {
+        return;
+    }
+    // Both lists follow file order. Keep split boundaries and never duplicate a group.
+    auto next = selected.begin();
+    std::vector<int> restored;
+    restored.reserve(groups.size());
+    for (int group : groups) {
+        if (next != selected.end() && *next == group) {
+            ++next;
+        } else if (!HasNaNBounds(metadata, group, columns)) {
+            continue;
+        }
+        restored.push_back(group);
+    }
+    selected.swap(restored);
+}
+
 Status ParquetReader::GetRowGroupIndices(dataset::FileSource filesource, int64_t start, int64_t end,
     bool hasExpressionTree, Expression pushedFilterArray, std::vector<int> &out)
 {
@@ -333,12 +451,18 @@ Status ParquetReader::GetRowGroupIndices(dataset::FileSource filesource, int64_t
     auto parquet_format = std::make_shared<arrow::dataset::ParquetFileFormat>();
     std::shared_ptr<Schema> schema;
     ARROW_RETURN_NOT_OK(arrow_reader->GetSchema(&schema));
-    ARROW_ASSIGN_OR_RAISE(auto parquetFileFragment, parquet_format->MakeFragment(filesource, literal(true), schema, groups));
     ARROW_ASSIGN_OR_RAISE(auto finalExpr, pushedFilterArray.Bind(*schema));
+    if (FilterDoubleGroups(*metadata, finalExpr, groups, out)) {
+        return Status::OK();
+    }
+    ARROW_ASSIGN_OR_RAISE(auto parquetFileFragment, parquet_format->MakeFragment(filesource, literal(true), schema, groups));
     ARROW_RETURN_NOT_OK(parquetFileFragment->EnsureCompleteMetadata(arrow_reader.get()));
     ARROW_ASSIGN_OR_RAISE(auto readFragment, parquetFileFragment->Subset(finalExpr));
     auto result = static_cast<arrow::dataset::ParquetFileFragment*>(readFragment.get())->row_groups();
-    out = result;
+    out = std::move(result);
+    if (out.size() < groups.size()) {
+        RestoreNaNGroups(*metadata, finalExpr, groups, out);
+    }
     return Status::OK();
 }
 

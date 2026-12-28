@@ -5,6 +5,8 @@
 
 #include "decimal_cast_functions.h"
 
+#include "type/spark_decimal_cast.h"
+
 namespace omniruntime::codegen::function {
 
 // Cast Function
@@ -143,14 +145,13 @@ extern "C" DLLEXPORT int64_t CastDoubleToDecimal64(int64_t contextPtr, double x,
     if (isNull) {
         return 0;
     }
-    Decimal64 result(x);
-    result.ReScale(outScale);
-    if (result.IsOverflow(outPrecision) != OpStatus::SUCCESS) {
-        SetError(contextPtr,
-            CastErrorMessage(OMNI_DOUBLE, OMNI_DECIMAL64, x, OpStatus::SUCCESS, outPrecision, outScale));
+    int64_t units;
+    if (!SparkFloatingToDecimal(x, outPrecision, outScale, units)) {
+        SetError(contextPtr, CastErrorMessage(OMNI_DOUBLE, OMNI_DECIMAL64, x,
+            OpStatus::OP_OVERFLOW, outPrecision, outScale));
         return 0;
     }
-    return result.GetValue();
+    return units;
 }
 
 extern "C" DLLEXPORT void CastIntToDecimal128(int64_t contextPtr, int32_t x, bool isNull, int32_t outPrecision,
@@ -235,13 +236,13 @@ extern "C" DLLEXPORT void CastDoubleToDecimal128(int64_t contextPtr, double x, b
         *outLowPtr = 0;
         return;
     }
-    Decimal128Wrapper result(x);
-    result.ReScale(outScale);
-    if (result.IsOverflow(outPrecision) != OpStatus::SUCCESS) {
-        SetError(contextPtr,
-            CastErrorMessage(OMNI_DOUBLE, OMNI_DECIMAL128, x, OpStatus::OP_OVERFLOW, outPrecision, outScale));
+    __int128 units;
+    if (!SparkFloatingToDecimal(x, outPrecision, outScale, units)) {
+        SetError(contextPtr, CastErrorMessage(OMNI_DOUBLE, OMNI_DECIMAL128, x,
+            OpStatus::OP_OVERFLOW, outPrecision, outScale));
         return;
     }
+    const Decimal128 result(units);
     *outHighPtr = result.HighBits();
     *outLowPtr = result.LowBits();
 }
@@ -599,13 +600,12 @@ extern "C" DLLEXPORT int64_t CastLongToDecimal64RetNull(bool *isNull, int64_t x,
 extern "C" DLLEXPORT int64_t CastDoubleToDecimal64RetNull(bool *isNull, double x, int32_t outPrecision,
     int32_t outScale)
 {
-    Decimal64 result(x);
-    result.ReScale(outScale);
-    if (result.IsOverflow(outPrecision) != OpStatus::SUCCESS) {
+    int64_t units;
+    if (!SparkFloatingToDecimal(x, outPrecision, outScale, units)) {
         *isNull = true;
         return 0;
     }
-    return result.GetValue();
+    return units;
 }
 
 extern "C" DLLEXPORT void CastIntToDecimal128RetNull(bool *isNull, int32_t x, int32_t outPrecision, int32_t outScale,
@@ -651,9 +651,12 @@ extern "C" DLLEXPORT void CastLongToDecimal128RetNull(bool *isNull, int64_t x, i
 extern "C" DLLEXPORT void CastDoubleToDecimal128RetNull(bool *isNull, double x, int32_t outPrecision, int32_t outScale,
     int64_t *outHighPtr, uint64_t *outLowPtr)
 {
-    Decimal128Wrapper result(x);
-    result.ReScale(outScale);
-    CHECK_OVERFLOW_VOID_RETURN_NULL(result, outPrecision);
+    __int128 units;
+    if (!SparkFloatingToDecimal(x, outPrecision, outScale, units)) {
+        *isNull = true;
+        return;
+    }
+    const Decimal128 result(units);
     *outHighPtr = result.HighBits();
     *outLowPtr = result.LowBits();
 }

@@ -89,9 +89,8 @@ void CovarSampAggregator<IN_ID, OUT_ID>::ExtractValues(const AggregateState *sta
             reinterpret_cast<Vector<double> *>(vec->GetValue(3))->SetValue(rowIndex, s->c2);
         }
     } else {
-        // Spark: covar_samp has no result when count < 2; return NULL.
         if (s->count < 2) {
-            static_cast<OutVector *>(vectors[0])->SetNull(rowIndex);
+            WriteInsufficientPairs(static_cast<OutVector *>(vectors[0]), rowIndex, s->count);
             return;
         }
         double v = CovarSampFromState(s->count, s->meanX, s->meanY, s->c2);
@@ -142,7 +141,7 @@ void CovarSampAggregator<IN_ID, OUT_ID>::ExtractValuesBatch(std::vector<Aggregat
             if (s->IsEmpty()) {
                 v->SetNull(i);
             } else if (s->count < 2) {
-                v->SetNull(i); // Spark: covar_samp has no result when count < 2
+                WriteInsufficientPairs(v, i, s->count);
             } else if (s->IsOverFlowed()) {
                 this->SetNullOrThrowException(v, i, "covar_samp_aggregator overflow.");
             } else {
