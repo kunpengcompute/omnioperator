@@ -12,12 +12,14 @@
 #include "task.h"
 #include "codegen/time_util.h"
 #include "local_planner.h"
+#include "memory/ub_borrow_guard.h"
 #include "task_stats.h"
 
 namespace omniruntime::compute {
 
 vec::VectorBatch* OmniTask::Next(ContinueFuture* future)
 {
+    mem::UbGuardKernelScope guard(pool_, this, drivers_.empty());
     if (drivers_.empty()) {
         taskStats_.executionStartTimeMs = static_cast<uint64_t>(ThreadCpuNanos());
         // Thread the per-task pool to LocalPlanner so the
@@ -45,6 +47,7 @@ vec::VectorBatch* OmniTask::Next(ContinueFuture* future)
                 }
             }
         }
+        guard.PlanReady();
     }
     const auto numDrivers = drivers_.size();
     auto futures = OmniFuture::createValidFutures(numDrivers);
@@ -69,6 +72,7 @@ vec::VectorBatch* OmniTask::Next(ContinueFuture* future)
             futures[i] = std::move(driverFuture);
         }
     } while (runableDrivers > 0);
+    guard.Exhausted();
     return nullptr;
 }
 

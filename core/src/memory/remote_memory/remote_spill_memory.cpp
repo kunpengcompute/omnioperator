@@ -439,6 +439,12 @@ public:
         return status;
     }
 
+    bool GuardUsesRemoteOnly() const
+    {
+        std::lock_guard<std::recursive_mutex> guard(RemoteMemoryMutex());
+        return ResolveDynamicShmemConfigLocked().localMode == UbShmemLocalMode::RemoteOnly;
+    }
+
     DynamicShmemSummarySnapshot GetDynamicShmemSummarySnapshot() const
     {
         DynamicShmemSummarySnapshot snap;
@@ -2554,6 +2560,17 @@ UbBlockBackendMode GetActiveUbBlockBackendMode()
 {
     return RemoteSpillPool::Instance().ActiveBackendMode();
 }
+
+namespace detail {
+bool GuardBackendRemoteOnly() noexcept
+{
+    try {
+        return GetOrdinaryRemoteLimit() != 0 && RemoteSpillPool::Instance().GuardUsesRemoteOnly();
+    } catch (...) {
+        return false;
+    }
+}
+} // namespace detail
 
 void SetUbBlockProviderForTest(std::shared_ptr<UbBlockProvider> provider)
 {

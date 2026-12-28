@@ -2,6 +2,7 @@ file(GLOB_RECURSE VECTOR_LIST ${CMAKE_CURRENT_LIST_DIR}/*.cpp)
 set(VEC_TARGET ${OMNI_VECTOR_SO})
 
 add_library(${VEC_TARGET} SHARED ${VECTOR_LIST})
+target_sources(${VEC_TARGET} PRIVATE "${SOURCE_ROOT}/src/memory/ub_borrow_guard.cpp")
 target_link_libraries(${VEC_TARGET} PRIVATE -Wl,--whole-archive memory type -Wl,--no-whole-archive boundscheck util pthread fmt::fmt)
 target_include_directories(${VEC_TARGET} PUBLIC ${SOURCE_ROOT}/src/util)
 

@@ -8,6 +8,7 @@
 #include <limits>
 #include <string>
 #include "memory/pool_listener.h"
+#include "memory/ub_borrow_guard.h"
 #include "operator/aggregation/aggregator/aggregator_factory.h"
 #include "operator/reclaim_context.h"
 #include "operator/status.h"
@@ -381,7 +382,7 @@ void HashAggregationOperator::EnsureInputFits(const VectorBatch* vecBatch)
     const uint64_t tableIncrement = EstimateRehashReservation(incomingRows);
     // UB headroom expires with AddInput. Only this batch's arena growth and
     // the new table can consume it, never a percentage of the resident table.
-    const bool borrow = GetUbPolicy().borrow && mem::UbBorrowAllowed(pool_);
+    const bool borrow = GetUbPolicy().borrow && mem::UbPreferBorrow(pool_);
     const uint64_t increment = add(arenaGrowth, tableIncrement);
     if (borrow && increment == 0) {
         return;
@@ -1061,7 +1062,7 @@ bool HashAggregationOperator::TryGrowPartialCap(uint64_t tableBytes)
                 ReservationRequestSection request(this, reclaimableName(), "HashAggregationOperator::TryGrowPartialCap",
                                                   wanted);
                 NonReclaimableSection ownRequest(this, true);
-                reserved = GetUbPolicy().borrow && mem::UbBorrowAllowed(pool_) ?
+                reserved = GetUbPolicy().borrow && mem::UbPreferBorrow(pool_) ?
                                ReservePartialGrowth(*pool_, wanted, static_cast<int64_t>(drainRoom)) :
                                pool_->maybeReserve(wanted);
             }

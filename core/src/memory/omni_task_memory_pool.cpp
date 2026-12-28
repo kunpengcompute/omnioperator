@@ -12,6 +12,7 @@
 #include "omni_task_memory_pool.h"
 #include "allocator.h"          // full definition needed for getBoundAllocator() + ~unique_ptr<Allocator>
 #include "global_mem_tracker.h" // observe-only process-global accounting
+#include "memory/ub_borrow_guard.h"
 #include "omni_task_telemetry.h"
 #include "operator/operator.h"
 #include "operator/reclaim_context.h"
@@ -105,7 +106,17 @@ void* OmniTaskMemoryPool::chargeOrBorrow(int64_t bytes, bool zeroFill, const All
         }
         return ptr;
     };
-    if (PreferBorrow(*listener_, bytes, local, margin)) {
+    bool preferUb = false;
+    if (UbPreferBorrow(this)) {
+        preferUb = PreferBorrow(*listener_, bytes, local, margin);
+    } else if (call.ub->available() >= static_cast<size_t>(bytes)) {
+        preferUb = true;
+    } else {
+        const int64_t delta = bytes - local;
+        preferUb = margin > 0 && delta > -margin && delta <= INT64_MAX - margin &&
+                   (delta <= 0 || !listener_->wouldSpill(delta)) && listener_->wouldSpill(delta + margin);
+    }
+    if (preferUb) {
         if (auto* ptr = place(true))
             return ptr;
         if (!scope)
@@ -226,6 +237,7 @@ void ClearOmniTaskPoolTelemetry(const OmniTaskMemoryPool* pool)
 
 OmniTaskMemoryPool::~OmniTaskMemoryPool()
 {
+    DestroyTaskGuard(this);
     {
         std::lock_guard<std::mutex> guard(GlobalPoolsMutex());
         GlobalPools().erase(this);
@@ -565,7 +577,7 @@ bool OmniTaskMemoryPool::maybeReserveForOperator(int64_t bytes)
         return *result;
     // Only this synchronous operator call may consume this range. It is not
     // reusable by another operator, advertised to Spark or counted as local.
-    if (backing.reserve(static_cast<size_t>(bytes))) {
+    if (UbPreferBorrow(this) && backing.reserve(static_cast<size_t>(bytes))) {
         return true;
     }
     if (usedMargin && !denied) {
@@ -849,10 +861,11 @@ int64_t OmniTaskMemoryPool::reclaim(int64_t targetBytes)
     std::vector<EstimatedCandidate> estimatedCandidates;
     estimatedCandidates.reserve(candidates.size());
     bool hasBorrowingHashAgg = false;
+    const bool taskPrefersLocal = UbTaskPrefersLocal(this);
     for (auto* candidate : candidates) {
         const bool protectedNow = candidate->isInNonReclaimableSection();
         auto* opBase = candidate->operatorBase();
-        if (opBase && opBase->ubBorrowEnabled() &&
+        if (!taskPrefersLocal && opBase && opBase->ubBorrowEnabled() &&
             std::string_view(op::kHashAggDonorName) == candidate->reclaimableName()) {
             hasBorrowingHashAgg = true;
         }
@@ -996,6 +1009,7 @@ int64_t OmniTaskMemoryPool::reclaim(int64_t targetBytes)
             // The requestor snapshot above is still used for repayment and metrics.
             op::ActiveOperatorCallSection noBorrow(nullptr, nullptr, nullptr,
                                                    active.op != nullptr && active.op->ubBorrowEnabled());
+            UbGuardDonorScope donor(this);
             operatorFreed = candidate->reclaim(donorTarget - measuredFreed);
         } catch (const std::exception& error) {
             // Even ReservationDenied is fatal once a donor has started a

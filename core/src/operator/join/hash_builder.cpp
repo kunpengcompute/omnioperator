@@ -15,6 +15,7 @@
 #include "join_spill_state.h"
 #include "memory/omni_task_telemetry.h"
 #include "memory/reservation_denied.h"
+#include "memory/ub_borrow_guard.h"
 #include "operator/reclaim_context.h"
 #include "operator/spill/shared_vector_batch.h"
 #include "operator/spill/spiller.h"
@@ -540,7 +541,7 @@ void HashBuilderOperator::PrepareAndBuildSlot0()
 
 void HashBuilderOperator::PrepareAndBuildSlot0Adaptive()
 {
-    const bool chooseSeed = mem::UbBorrowAllowed(pool());
+    const bool chooseSeed = mem::UbPreferBorrow(pool());
     std::visit(
         [&](auto&& arg) {
             arg.Prepare(0);
@@ -643,7 +644,7 @@ int32_t HashBuilderOperator::DriveHandoffRestore()
             SpillAndClearResidentBuild();
             if (pool() != nullptr)
                 pool()->releaseUnusedReservation();
-        } else if (!buildSpillTriggered_ && broadcastHashTableId_.empty() && mem::UbBorrowAllowed(pool()) &&
+        } else if (!buildSpillTriggered_ && broadcastHashTableId_.empty() && mem::UbPreferBorrow(pool()) &&
                    std::visit([](const auto& table) { return table.CanBuildLocalIndex(); }, *hashTablesVariants)) {
             // Do not ask for a combined index + arena UB grant first. The
             // original replay path still admits a single restored bucket.

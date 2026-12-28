@@ -1,4 +1,6 @@
 aux_source_directory(${CMAKE_CURRENT_LIST_DIR} MEM_POOL_LIST)
+# Only Vector owns guard state. Some test executables link this archive directly.
+list(FILTER MEM_POOL_LIST EXCLUDE REGEX "(^|/)ub_borrow_guard[.]cpp$")
 set(MEM_TARGET memory)
 add_library(${MEM_TARGET} ${MEM_POOL_LIST})
 

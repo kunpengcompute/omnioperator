@@ -9,6 +9,7 @@
  */
 
 #include "local_planner.h"
+#include "memory/ub_borrow_guard.h"
 
 #include <operator/aggregation/group_aggregation_expr.h>
 #include <operator/aggregation/sort_aggregation_expr.h>
@@ -325,6 +326,7 @@ void planDetail(const std::shared_ptr<const PlanNode>& planNode,
 {
     OperatorFactory* factory = nullptr;
     mem::UbPolicy joinPolicy;
+    bool guardJoinSpill = false;
     if (!currentOperators) {
         drivers->emplace_back(std::make_unique<OmniDriver>(ResolveDynamicFilterPushdownEnabled(queryConfig)));
         if (building)
@@ -398,6 +400,7 @@ void planDetail(const std::shared_ptr<const PlanNode>& planNode,
         auto subPartCfg = op::JoinSubPartitionConfig::FromQueryConfig(queryConfig);
         res.second->SetSharedUbBuild(sharedBuild);
         const bool joinSpillV1Enabled = UseJoinSpillSubPartitions(joinNode, queryConfig, subPartCfg);
+        guardJoinSpill = joinSpillV1Enabled && queryConfig.passiveReclaimEffective();
         std::shared_ptr<op::JoinSpillState> joinSpillState = nullptr;
         if (joinSpillV1Enabled) {
             // Spill/replay must use the schema HashBuilder actually writes: GetBuildTypes() is
@@ -464,6 +467,8 @@ void planDetail(const std::shared_ptr<const PlanNode>& planNode,
         }
         builderDriver->operators()->emplace_back(createOperator(res.first, joinNode, pool));
         PropagateJoinUbBorrowEnabled(builderDriver->operators()->back().get(), joinPolicy.borrow);
+        if (!isBHJ && joinNode->IsShuffle())
+            mem::NoteGuardOperator(builderDriver->operators()->back().get(), guardJoinSpill && joinPolicy.borrow);
         // With handoff, keep the HashBuilder factory on the build driver: operators hold a raw
         // JoinSpillState* while the factory owns the shared_ptr; destroying the factory with the
         // probe driver would free the state while build is still blocked on restore.
@@ -518,6 +523,12 @@ void planDetail(const std::shared_ptr<const PlanNode>& planNode,
     // Only SHJ spans two drivers. Other operators bind their own resolved policy.
     if (joinPolicy.borrow)
         PropagateJoinUbBorrowEnabled(currentOperator.get(), true);
+    if (auto join = std::dynamic_pointer_cast<const HashJoinNode>(planNode);
+        join && !join->IsBHJ() && join->IsShuffle())
+        mem::NoteGuardOperator(currentOperator.get(), guardJoinSpill && joinPolicy.borrow);
+    else if (auto* agg = dynamic_cast<op::HashAggregationWithExprOperator*>(currentOperator.get()))
+        mem::NoteGuardOperator(currentOperator.get(),
+                               queryConfig.aggregationSpillEnabled() && agg->GetUbPolicy().borrow);
     currentOperator->setInputOperatorCnt(sources.size());
     currentOperators->emplace_back(currentOperator);
     factories->emplace_back(factory);
