@@ -104,6 +104,16 @@ struct OmniMetrics {
         kWriteIOTime,
         kNumWrittenFiles,
 
+        // Appended so existing metric offsets (in particular kSpilledBytes) stay stable.
+        kDiskSpilledBytes,
+        // Keep the original TaskMetrics value above. These rows describe
+        // actual allocations and committed writes, including compressed files.
+        kUbBorrowedBytes,
+        kUbBeforeReclaimBytes,
+        kLocalPoolSpilledBytes,
+        kRemotePoolSpilledBytes,
+        kPhysicalDiskSpilledBytes,
+
         // The end of enum items.
         kEnd,
         kNum = kEnd - kBegin
@@ -126,4 +136,4 @@ struct OmniMetrics {
         return &arrayRawPtr[offset];
     }
 };
-} // omniruntime
+} // namespace omniruntime

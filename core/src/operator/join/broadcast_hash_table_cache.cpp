@@ -4,7 +4,9 @@
 #include "broadcast_hash_table_cache.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -14,6 +16,18 @@
 
 namespace omniruntime {
 namespace op {
+namespace {
+std::chrono::seconds SharedWaitTimeout()
+{
+    const char* raw = std::getenv("OMNI_SHARED_BHJ_WAIT_TIMEOUT_SEC");
+    if (raw == nullptr || *raw == '\0') {
+        return std::chrono::seconds::zero();
+    }
+    char* end = nullptr;
+    const auto value = std::strtoll(raw, &end, 10);
+    return std::chrono::seconds(*end == '\0' && value > 0 && value <= INT32_MAX ? value : 0);
+}
+} // namespace
 
 BroadcastHashTableCache::Payload::~Payload() = default;
 
@@ -40,28 +54,40 @@ mem::OmniTaskMemoryPool* BroadcastHashTableCache::BuildTicket::pool()
     if (!active_) {
         throw std::logic_error("Completed broadcast build ticket has no mutable pool");
     }
-    if (entry_->memory == nullptr) {
-        MemoryFactory factory;
+    if (entry_->memory != nullptr) {
+        return entry_->memory->pool();
+    }
+    try {
         {
             std::lock_guard<std::mutex> lock(cache_->mutex_);
             if (entry_->state != EntryState::BUILDING || cache_->draining_) {
                 throw std::logic_error("Retired broadcast build cannot create entry memory");
             }
-            factory = entry_->memoryFactory;
         }
-        if (!factory) {
+        // The entry owns its immutable factory even across retirement. Invoke
+        // it without holding the cache lock (it may call the Spark listener).
+        if (!entry_->memoryFactory) {
             throw std::logic_error("Broadcast cache memory factory is not configured");
         }
-        entry_->memory = factory();
-        if (entry_->memory == nullptr || entry_->memory->pool() == nullptr) {
+        auto memory = entry_->memoryFactory();
+        auto* pool = memory ? memory->pool() : nullptr;
+        if (pool == nullptr) {
             throw std::logic_error("Broadcast cache memory factory returned no pool");
         }
+        entry_->memory = std::move(memory);
+        return pool;
+    } catch (...) {
+        // Planning can fail before the driver has registered the factory
+        // owning this ticket. Release shared waiters immediately in that case.
+        if (entry_->sharedBhj()) {
+            fail();
+        }
+        throw;
     }
-    return entry_->memory->pool();
 }
 
-void BroadcastHashTableCache::BuildTicket::publish(
-    Lease& prepared, HashTableVariants* variants, HashBuilderOperatorFactory* pinningFactory)
+void BroadcastHashTableCache::BuildTicket::publish(Lease& prepared, HashTableVariants* variants,
+                                                   HashBuilderOperatorFactory* pinningFactory)
 {
     if (!active_ || !prepared || prepared.get() != nullptr) {
         throw std::logic_error("Invalid broadcast cache publish");
@@ -116,17 +142,40 @@ void BroadcastHashTableCache::configureMemoryFactory(MemoryFactory factory)
     draining_ = false;
 }
 
-BroadcastHashTableCache::Acquisition BroadcastHashTableCache::acquire(const std::string& id, bool mayWait)
+bool BroadcastHashTableCache::wouldCycleLocked(std::thread::id caller, const Entry& target) const
 {
-    if (id.empty()) {
-        return {};
+    // Each thread blocks on at most one builder. Edges are inserted under
+    // this lock only after this walk, so the existing graph is acyclic.
+    const Entry* entry = &target;
+    while (entry->state == EntryState::BUILDING) {
+        if (entry->builderThread == caller) {
+            return true;
+        }
+        auto it = waitingOn_.find(entry->builderThread);
+        if (it == waitingOn_.end()) {
+            return false;
+        }
+        entry = it->second;
     }
-    std::unique_lock<std::mutex> lock(mutex_);
-    Acquisition result;
+    return false;
+}
+
+BroadcastHashTableCache::Acquisition BroadcastHashTableCache::acquire(const std::string& id, bool mayWait,
+                                                                      bool sharedBhj)
+{
+    Acquisition result{};
+    if (id.empty()) {
+        return result;
+    }
+    const auto exchangeKey = id.substr(0, id.find('#'));
+    const auto caller = sharedBhj ? std::this_thread::get_id() : std::thread::id{};
+    const auto timeout = sharedBhj ? SharedWaitTimeout() : std::chrono::seconds::zero();
     bool resolved = false;
     while (!resolved) {
-        const auto signature = id.find('#');
-        const std::string exchangeKey = id.substr(0, signature);
+        // Release the last reference outside mutex_: a retired entry may
+        // destroy a mapping pin and its Spark-accounted pool on this thread.
+        std::shared_ptr<Entry> entry;
+        std::unique_lock<std::mutex> lock(mutex_);
         if (draining_ || !memoryFactory_ || retiredExchangeKeys_.count(exchangeKey) != 0) {
             result.retired = true;
             resolved = true;
@@ -140,15 +189,63 @@ BroadcastHashTableCache::Acquisition BroadcastHashTableCache::acquire(const std:
         }
         auto it = entries_.find(id);
         if (it == entries_.end()) {
-            auto entry = std::make_shared<Entry>(id, memoryFactory_);
+            entry = std::make_shared<Entry>(id, memoryFactory_, caller);
             auto ticket = std::shared_ptr<BuildTicket>(new BuildTicket(this, entry));
-            entries_.emplace(id, std::move(entry));
+            entries_.emplace(id, entry);
+            ticket->active_ = true;
             ++builds_;
             result.builder = std::move(ticket);
             resolved = true;
             continue;
         }
-        auto entry = it->second;
+        entry = it->second;
+        if (sharedBhj != entry->sharedBhj()) {
+            // Identical exchange/signature across policies must not let an
+            // ordinary task acquire a table backed by a shared mapping.
+            resolved = true;
+            continue;
+        }
+        if (entry->state == EntryState::BUILDING) {
+            if (!mayWait) {
+                // The caller holds a build ticket it only redeems after planning.
+                // Waiting here could wait on itself (one plan joins the same
+                // broadcast twice) or on a task that waits on the caller.
+                result.contended = true;
+                resolved = true;
+                continue;
+            }
+            auto done = [&] {
+                return draining_ || entry->state != EntryState::BUILDING;
+            };
+            if (!sharedBhj) {
+                cv_.wait(lock, done);
+            } else {
+                if (wouldCycleLocked(caller, *entry)) {
+                    resolved = true;
+                    continue;
+                }
+                bool timedOut = false;
+                {
+                    struct WaitGuard {
+                        std::unordered_map<std::thread::id, const Entry*>& map;
+                        std::thread::id id;
+                        ~WaitGuard()
+                        {
+                            map.erase(id);
+                        }
+                    } waitGuard{waitingOn_, caller};
+                    waitingOn_.emplace(caller, entry.get());
+                    if (timeout.count() == 0)
+                        cv_.wait(lock, done);
+                    else
+                        timedOut = !cv_.wait_for(lock, timeout, done);
+                }
+                if (timedOut) {
+                    lock.unlock();
+                    throw std::runtime_error("Timed out waiting for Shared BHJ hash table build: " + id);
+                }
+            }
+        }
         if (entry->state == EntryState::READY) {
             ++hits_;
             result.reader = Lease(entry->payload);
@@ -156,18 +253,13 @@ BroadcastHashTableCache::Acquisition BroadcastHashTableCache::acquire(const std:
             continue;
         }
         if (entry->state == EntryState::FAILED || entry->state == EntryState::RETIRED) {
-            entries_.erase(it);
-            continue;
+            auto cur = entries_.find(id);
+            if (cur != entries_.end() && cur->second == entry) {
+                entries_.erase(cur);
+            }
         }
-        if (!mayWait) {
-            // The caller holds a build ticket it only redeems after planning.
-            // Waiting here could wait on itself (one plan joins the same
-            // broadcast twice) or on a task that waits on the caller.
-            result.contended = true;
-            resolved = true;
-            continue;
-        }
-        cv_.wait(lock, [&] { return draining_ || entry->state != EntryState::BUILDING; });
+        // fail/invalidate removed this generation. Recheck the exchange
+        // tombstone and elect at most one replacement under the same lock.
     }
     return result;
 }
@@ -248,6 +340,9 @@ void BroadcastHashTableCache::invalidatePrefix(const std::string& key)
     std::vector<std::shared_ptr<Entry>> retired;
     {
         std::lock_guard<std::mutex> lock(mutex_);
+        // Finish allocations before the first state change so all waiting
+        // builders are notified even if retirement runs under memory pressure.
+        retired.reserve(entries_.size());
         // Retirement is a tombstone, not just an index removal. An already
         // admitted task may reach native planning after the driver ACKs SQL
         // cleanup, and must not create an unowned entry at that point.
@@ -276,10 +371,11 @@ void BroadcastHashTableCache::invalidatePrefix(const std::string& key)
 void BroadcastHashTableCache::retireAll()
 {
     std::unordered_map<std::string, std::shared_ptr<Entry>> retired;
+    MemoryFactory oldFactory;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         draining_ = true;
-        memoryFactory_ = nullptr;
+        oldFactory.swap(memoryFactory_);
         deniedIds_.clear();
         retired.swap(entries_);
         for (auto& item : retired) {
@@ -303,8 +399,7 @@ int64_t BroadcastHashTableCache::evictIdle(int64_t targetBytes)
             auto& entry = it->second;
             // Only the entry itself references an idle payload; every lease
             // holds another reference.
-            if (entry->state != EntryState::READY || entry->payload == nullptr ||
-                entry->payload.use_count() != 1) {
+            if (entry->state != EntryState::READY || entry->payload == nullptr || entry->payload.use_count() != 1) {
                 ++it;
                 continue;
             }
@@ -320,9 +415,9 @@ int64_t BroadcastHashTableCache::evictIdle(int64_t targetBytes)
     }
     if (!evicted.empty()) {
         std::fprintf(stderr,
-            "[OmniRuntime][BroadcastCache] evicted %zu idle table(s), %ld bytes, for a task short of "
-            "execution memory (requested %ld)\n",
-            evicted.size(), static_cast<long>(released), static_cast<long>(targetBytes));
+                     "[OmniRuntime][BroadcastCache] evicted %zu idle table(s), %ld bytes, for a task short of "
+                     "execution memory (requested %ld)\n",
+                     evicted.size(), static_cast<long>(released), static_cast<long>(targetBytes));
     }
     // The payloads, and with them the Spark storage reservations, are released
     // here, outside the cache lock.

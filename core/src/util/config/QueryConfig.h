@@ -23,6 +23,7 @@
 #include <string>
 #include <unordered_map>
 #include "ConfigBase.h"
+#include "memory/ub_policy.h"
 
 namespace omniruntime::config {
 /// A simple wrapper around velox::ConfigBase. Defines constants for query
@@ -31,72 +32,98 @@ namespace omniruntime::config {
 /// Does not allow altering properties on the fly. Only at creation time.
 class QueryConfig {
 public:
-    explicit QueryConfig(): config_(
-        std::make_shared<config::ConfigBase>(std::unordered_map<std::string, std::string>()))
+    explicit QueryConfig()
+        : config_(std::make_shared<config::ConfigBase>(std::unordered_map<std::string, std::string>()))
     {
         ValidateConfig();
     }
 
-    explicit QueryConfig(const std::unordered_map<std::string, std::string> &values): config_(
-        std::make_shared<config::ConfigBase>(std::unordered_map<std::string, std::string>(values)))
+    explicit QueryConfig(const std::unordered_map<std::string, std::string>& values)
+        : config_(std::make_shared<config::ConfigBase>(std::unordered_map<std::string, std::string>(values)))
     {
         ValidateConfig();
     }
 
-    explicit QueryConfig(std::unordered_map<std::string, std::string> &&values): config_(
-        std::make_shared<config::ConfigBase>(std::move(values)))
+    explicit QueryConfig(std::unordered_map<std::string, std::string>&& values)
+        : config_(std::make_shared<config::ConfigBase>(std::move(values)))
     {
         ValidateConfig();
     }
 
     /// Global enable spilling flag.
-    static constexpr const char *kSpillEnabled = "spill_enabled";
+    static constexpr const char* kSpillEnabled = "spill_enabled";
+
+    // Direct native callers may supply a policy without query lists. An explicit
+    // list (even an empty one) overrides both permissions for this query.
+    mem::UbPolicy ubPolicy(mem::UbOperator op, mem::UbPolicy fallback = {}) const
+    {
+        const auto borrow = get<std::string>("spark.omni.ub.borrow.operators");
+        const auto spill = get<std::string>("spark.omni.ub.spill.operators");
+        if (!borrow && !spill)
+            return fallback;
+        return mem::ResolveUbPolicy(op, borrow.value_or(""), spill.value_or(""),
+                                    get<std::string>("spark.omni.ub.pool.size", "0"));
+    }
+
+    void validateUbPolicy() const
+    {
+        const auto borrow = get<std::string>("spark.omni.ub.borrow.operators");
+        const auto spill = get<std::string>("spark.omni.ub.spill.operators");
+        if (!borrow && !spill)
+            return;
+        mem::ValidateUbPolicyConfig(borrow.value_or(""), spill.value_or(""));
+    }
+
+    bool sharedBhjEnabled() const
+    {
+        return get<bool>("spark.omni.ub.sharedBhj.enabled", false) && mem::UbBackendCompiled();
+    }
 
     /// Aggregation spilling flag, only applies if "spill_enabled" flag is set.
-    static constexpr const char *kAggregationSpillEnabled = "aggregation_spill_enabled";
+    static constexpr const char* kAggregationSpillEnabled = "aggregation_spill_enabled";
     //
-    static constexpr const char *kMemFraction = "mem_fraction";
+    static constexpr const char* kMemFraction = "mem_fraction";
 
     /// Join spilling flag, only applies if "spill_enabled" flag is set.
-    static constexpr const char *kJoinSpillEnabled = "join_spill_enabled";
+    static constexpr const char* kJoinSpillEnabled = "join_spill_enabled";
     /// Compatibility flag for enabling pool reclaim on the join handoff path.
     /// The target's single-partition handoff remains the join spill protocol.
-    static constexpr const char *kJoinSpillHandoffEnabled = "join_spill_handoff_enabled";
+    static constexpr const char* kJoinSpillHandoffEnabled = "join_spill_handoff_enabled";
 
     /// Register HashBuilder with OmniTaskMemoryPool and allow pool-driven reclaim(). Default false.
     /// Orthogonal to the EOB debug force below.
-    static constexpr const char *kPassiveReclaimEnabled = "passive_reclaim_enabled";
+    static constexpr const char* kPassiveReclaimEnabled = "passive_reclaim_enabled";
 
     /// Debug-only compatibility path: spill the resident build at EOB (first GetOutput after
     /// noMoreInput) before the first handoff. Default false; does not enable pool registration.
-    static constexpr const char *kForceBuildGroupSpillAfterNoMoreInput = "force_build_group_spill_after_no_more_input";
+    static constexpr const char* kForceBuildGroupSpillAfterNoMoreInput = "force_build_group_spill_after_no_more_input";
 
     /// OrderBy spilling flag, only applies if "spill_enabled" flag is set.
-    static constexpr const char *kOrderBySpillEnabled = "order_by_spill_enabled";
+    static constexpr const char* kOrderBySpillEnabled = "order_by_spill_enabled";
 
     /// Window spilling flag, only applies if "spill_enabled" flag is set.
-    static constexpr const char *kWindowSpillEnabled = "window_spill_enabled";
+    static constexpr const char* kWindowSpillEnabled = "window_spill_enabled";
 
     /// If true, the memory arbitrator will reclaim memory from table writer by
     /// flushing its buffered data to disk. only applies if "spill_enabled" flag
     /// is set.
-    static constexpr const char *kWriterSpillEnabled = "writer_spill_enabled";
+    static constexpr const char* kWriterSpillEnabled = "writer_spill_enabled";
 
     /// RowNumber spilling flag, only applies if "spill_enabled" flag is set.
-    static constexpr const char *kRowNumberSpillEnabled = "row_number_spill_enabled";
+    static constexpr const char* kRowNumberSpillEnabled = "row_number_spill_enabled";
 
     /// TopNRowNumber spilling flag, only applies if "spill_enabled" flag is set.
-    static constexpr const char *kTopNRowNumberSpillEnabled = "topn_row_number_spill_enabled";
+    static constexpr const char* kTopNRowNumberSpillEnabled = "topn_row_number_spill_enabled";
 
     /// The max row numbers to fill and spill for each spill run (shared spill knob).
     /// HashJoin ignores this for triggering; reclaim / EOB force owns join spill.
-    static constexpr const char *kMaxSpillRunRows = "max_spill_run_rows";
+    static constexpr const char* kMaxSpillRunRows = "max_spill_run_rows";
 
     /// The max spill bytes limit set for each query. This is used to cap the
     /// storage used for spilling. If it is zero, then there is no limit and
     /// spilling might exhaust the storage or takes too long to run. The default
     /// value is set to 100 GB.
-    static constexpr const char *kMaxSpillBytes = "max_spill_bytes";
+    static constexpr const char* kMaxSpillBytes = "max_spill_bytes";
 
     /// The max allowed spilling level with zero being the initial spilling level.
     /// This only applies for hash build spilling which might trigger recursive
@@ -105,23 +132,23 @@ public:
     /// partition bits (see kSpillPartitionBits) at the end. The max spill level
     /// is used in production to prevent some bad user queries from using too much
     /// io and cpu resources.
-    static constexpr const char *kMaxSpillLevel = "max_spill_level";
+    static constexpr const char* kMaxSpillLevel = "max_spill_level";
 
     /// The max allowed spill file size. If it is zero, then there is no limit.
-    static constexpr const char *kMaxSpillFileSize = "max_spill_file_size";
+    static constexpr const char* kMaxSpillFileSize = "max_spill_file_size";
 
-    static constexpr const char *kSpillCompressionKind = "spill_compression_codec";
+    static constexpr const char* kSpillCompressionKind = "spill_compression_codec";
 
     /// Enable the prefix sort or fallback to timsort in spill. The prefix sort is
     /// faster than std::sort but requires the memory to build normalized prefix
     /// keys, which might have potential risk of running out of server memory.
-    static constexpr const char *kSpillPrefixSortEnabled = "spill_prefixsort_enabled";
+    static constexpr const char* kSpillPrefixSortEnabled = "spill_prefixsort_enabled";
 
     /// Default offset spill start partition bit. It is used with
     /// 'kJoinSpillPartitionBits' or 'kAggregationSpillPartitionBits' together to
     /// calculate the spilling partition number for join spill or aggregation
     /// spill.
-    static constexpr const char *kSpillStartPartitionBit = "spiller_start_partition_bit";
+    static constexpr const char* kSpillStartPartitionBit = "spiller_start_partition_bit";
 
     /// Default number of spill partition bits. It is the number of bits used to
     /// calculate the spill partition number for hash join and RowNumber. The
@@ -130,7 +157,7 @@ public:
     /// Spark key: spark.gluten.sql.columnar.backend.omni.spillPartitionBits.
     /// Default 4 means 16 sub-partitions. Native clamps at 6 (64 sub-partitions),
     /// matching Gluten kSpillPartitionBitsMax.
-    static constexpr const char *kSpillNumPartitionBits = "spiller_num_partition_bits";
+    static constexpr const char* kSpillNumPartitionBits = "spiller_num_partition_bits";
 
     /// The minimal available spillable memory reservation in percentage of the
     /// current memory usage. Suppose the current memory usage size of M,
@@ -139,21 +166,21 @@ public:
     /// reservation with percentage of spillableReservationGrowthPct(). This
     /// ensures we have sufficient amount of memory reservation to process the
     /// large input outlier.
-    static constexpr const char *kMinSpillableReservationPct = "min_spillable_reservation_pct";
+    static constexpr const char* kMinSpillableReservationPct = "min_spillable_reservation_pct";
 
     /// The spillable memory reservation growth percentage of the previous memory
     /// reservation size. 10 means exponential growth along a series of integer
     /// powers of 11/10. The reservation grows by this much until it no longer
     /// can, after which it starts spilling.
-    static constexpr const char *kSpillableReservationGrowthPct = "spillable_reservation_growth_pct";
+    static constexpr const char* kSpillableReservationGrowthPct = "spillable_reservation_growth_pct";
 
     /// Specifies the shuffle compression kind which is defined by
     /// CompressionKind. If it is CompressionKind_NONE, then no compression.
-    static constexpr const char *kShuffleCompressionKind = "shuffle_compression_codec";
+    static constexpr const char* kShuffleCompressionKind = "shuffle_compression_codec";
 
     /// User provided session timezone. Stores a string with the actual timezone
     /// name, e.g: "America/Los_Angeles".
-    static constexpr const char *kSessionTimezone = "session_timezone";
+    static constexpr const char* kSessionTimezone = "session_timezone";
 
     /// If true, timezone-less timestamp conversions (e.g. string to timestamp,
     /// when the string does not specify a timezone) will be adjusted to the user
@@ -165,65 +192,64 @@ public:
     ///  "1970-01-01" will be converted to -28800 instead of 0.
     ///
     /// False by default.
-    static constexpr const char *kAdjustTimestampToTimezone = "adjust_timestamp_to_session_timezone";
+    static constexpr const char* kAdjustTimestampToTimezone = "adjust_timestamp_to_session_timezone";
 
-    static constexpr const char *KRowShuffleEnabled = "rowShuffle_enabled";
-    static constexpr const char *KMaxBatchSizeInBytes = "maxBatchSizeInBytes";
-    static constexpr const char *KMaxRowCount = "maxRowCount";
-    static constexpr const char *KMaxBatchSize = "max_batch_size";
-    static constexpr const char *KAqeShuffle = "aqe_shuffle";
-    static constexpr const char *KShuffleSpillBatchRowNum = "shuffleSpillBatchRowNum";
-    static constexpr const char *KCompressBlockSize = "compressBlockSize";
-    static constexpr const char *KJoinReorderEnhance = "JoinReorderEnhance";
-    static constexpr const char *KSpillDir = "spill_dir";
-    static constexpr const char *KIsOverFlowASNull = "is_overflow_as_null";
+    static constexpr const char* KRowShuffleEnabled = "rowShuffle_enabled";
+    static constexpr const char* KMaxBatchSizeInBytes = "maxBatchSizeInBytes";
+    static constexpr const char* KMaxRowCount = "maxRowCount";
+    static constexpr const char* KMaxBatchSize = "max_batch_size";
+    static constexpr const char* KAqeShuffle = "aqe_shuffle";
+    static constexpr const char* KShuffleSpillBatchRowNum = "shuffleSpillBatchRowNum";
+    static constexpr const char* KCompressBlockSize = "compressBlockSize";
+    static constexpr const char* KJoinReorderEnhance = "JoinReorderEnhance";
+    static constexpr const char* KSpillDir = "spill_dir";
+    static constexpr const char* KIsOverFlowASNull = "is_overflow_as_null";
 
     // spill config
-    static constexpr const char *KSpillHashAggRowThreshold = "spill_hash_agg_row_threshold";
-    static constexpr const char *KSpillSortRowThreshold = "spill_sort_row_threshold";
+    static constexpr const char* KSpillHashAggRowThreshold = "spill_hash_agg_row_threshold";
+    static constexpr const char* KSpillSortRowThreshold = "spill_sort_row_threshold";
 
-    static constexpr const char *KColumnarSpillMemThreshold = "columnar_spil_mem_threshold";
-    static constexpr const char *KColumnarSpillWriteBufferSize = "columnar_spill_write_buffer_size";
-    static constexpr const char *KColumnarSpillDirDiskReserveSize = "columnar_spil_dir_disk_reserve_size";
-    static constexpr const char *KColumnarSpillEnableCompress = "columnar_spil_enable_compress";
+    static constexpr const char* KColumnarSpillMemThreshold = "columnar_spil_mem_threshold";
+    static constexpr const char* KColumnarSpillWriteBufferSize = "columnar_spill_write_buffer_size";
+    static constexpr const char* KColumnarSpillDirDiskReserveSize = "columnar_spil_dir_disk_reserve_size";
+    static constexpr const char* KColumnarSpillEnableCompress = "columnar_spil_enable_compress";
 
-    static constexpr const char *KEnableAdaptivePartialAggregation = "enable_adaptive_partial_aggregation";
-    static constexpr const char *KAdaptivePartialAggregationMinRows = "adaptive_partial_aggregation_min_rows";
-    static constexpr const char *KAdaptivePartialAggregationRatio = "adaptive_partial_aggregation_ratio";
+    static constexpr const char* KEnableAdaptivePartialAggregation = "enable_adaptive_partial_aggregation";
+    static constexpr const char* KAdaptivePartialAggregationMinRows = "adaptive_partial_aggregation_min_rows";
+    static constexpr const char* KAdaptivePartialAggregationRatio = "adaptive_partial_aggregation_ratio";
     /// Memory-driven partial aggregation flush (Velox kMaxPartialAggregationMemory /
     /// kMaxExtendedPartialAggregationMemory): when an adaptive (K_PARTIAL) hash
     /// aggregation's table exceeds this many bytes it emits the table downstream and
     /// resets, instead of growing until the task share is exhausted and spilling the
     /// whole table. 0 disables the flush.
-    static constexpr const char *KMaxPartialAggregationMemory = "max_partial_aggregation_memory";
-    static constexpr const char *KMaxExtendedPartialAggregationMemory = "max_extended_partial_aggregation_memory";
-    static constexpr const char *KPreferVectorizationExpression = "prefer_vectorization_expression";
-    static constexpr const char *KStringViewRuntimeValidationEnabled =
-        "string_view_runtime_validation_enabled";
+    static constexpr const char* KMaxPartialAggregationMemory = "max_partial_aggregation_memory";
+    static constexpr const char* KMaxExtendedPartialAggregationMemory = "max_extended_partial_aggregation_memory";
+    static constexpr const char* KPreferVectorizationExpression = "prefer_vectorization_expression";
+    static constexpr const char* KStringViewRuntimeValidationEnabled = "string_view_runtime_validation_enabled";
 
-    static constexpr const char *kPdqSortEnabled = "pdq_sort_enabled";
-    static constexpr const char *kInplacePdqSortEnabled = "inplace_pdq_sort_enabled";
-    static constexpr const char *kTimSortEnabled = "tim_sort_enabled";
+    static constexpr const char* kPdqSortEnabled = "pdq_sort_enabled";
+    static constexpr const char* kInplacePdqSortEnabled = "inplace_pdq_sort_enabled";
+    static constexpr const char* kTimSortEnabled = "tim_sort_enabled";
     /// When true, each executor builds the BHJ hash table only once and shares it
     /// across all tasks that probe the same broadcast relation.
-    static constexpr const char *KBuildHashTableOncePerExecutor = "build_hash_table_once_per_executor";
+    static constexpr const char* KBuildHashTableOncePerExecutor = "build_hash_table_once_per_executor";
 
     /// Enable Velox-style parallel broadcast hash join table build (single hash table, bucket-range partitioning).
-    static constexpr const char *KBroadcastParallelBuildEnabled = "broadcast_parallel_build_enabled";
+    static constexpr const char* KBroadcastParallelBuildEnabled = "broadcast_parallel_build_enabled";
 
     /// Minimum table rows per build partition to trigger parallel hash table build (aligned with Velox).
-    static constexpr const char *KMinTableRowsForParallelJoinBuild = "min_table_rows_for_parallel_join_build";
+    static constexpr const char* KMinTableRowsForParallelJoinBuild = "min_table_rows_for_parallel_join_build";
 
     /// Target build-side bytes per parallel build thread; used to derive thread count.
-    static constexpr const char *KBroadcastParallelBuildTargetBytesPerThread =
+    static constexpr const char* KBroadcastParallelBuildTargetBytesPerThread =
         "broadcast_parallel_build_target_bytes_per_thread";
 
     /// Spark partition id for deterministic per-partition behavior (e.g. rand(seed)). Aligned with Velox "spark.partition_id".
-    static constexpr const char *kSparkPartitionId = "spark.partition_id";
+    static constexpr const char* kSparkPartitionId = "spark.partition_id";
 
     /// Push BHJ build-side join-key filters to the probe TableScan (default off).
-    static constexpr const char *kDynamicFilterPushdownEnabled = "dynamic_filter_pushdown_enabled";
-    static constexpr const char *kDynamicFilterPushdownEnabledSpark =
+    static constexpr const char* kDynamicFilterPushdownEnabled = "dynamic_filter_pushdown_enabled";
+    static constexpr const char* kDynamicFilterPushdownEnabledSpark =
         "spark.gluten.sql.columnar.backend.omni.dynamicFilterPushdown.enabled";
 
     uint64_t maxRowCount() const
@@ -437,13 +463,13 @@ public:
     }
 
     template <typename T>
-    T get(const std::string &key, const T &defaultValue) const
+    T get(const std::string& key, const T& defaultValue) const
     {
         return config_->Get<T>(key, defaultValue);
     }
 
     template <typename T>
-    std::optional<T> get(const std::string &key) const
+    std::optional<T> get(const std::string& key) const
     {
         return std::optional<T>(config_->Get<T>(key));
     }
@@ -552,7 +578,7 @@ public:
         return false;
 #endif
     }
-    
+
     bool StringViewRuntimeValidationEnabled() const
     {
         constexpr bool kDefaultValue = false;
@@ -599,7 +625,7 @@ public:
         return get<bool>(kDynamicFilterPushdownEnabledSpark, false);
     }
 
-    static constexpr const char *kStringViewAuditMode = "stringview_audit_mode";
+    static constexpr const char* kStringViewAuditMode = "stringview_audit_mode";
     std::string stringViewAuditMode() const
     {
         return get<std::string>(kStringViewAuditMode, "off");
@@ -607,19 +633,20 @@ public:
 
     /// Test-only method to override the current query config properties.
     /// It is not thread safe.
-    void testingOverrideConfigUnsafe(std::unordered_map<std::string, std::string> &&values);
+    void testingOverrideConfigUnsafe(std::unordered_map<std::string, std::string>&& values);
 
 private:
-    double getSpillMemoryFraction(const char *key, double defaultFraction) const
+    double getSpillMemoryFraction(const char* key, double defaultFraction) const
     {
         // Entry parsers receive the complete raw string, including any invalid suffix.
-        const ConfigBase::Entry<double> entry(key, defaultFraction, ToString<double>,
-            [](const std::string &configKey, const std::string &value) {
+        const ConfigBase::Entry<double> entry(
+            key, defaultFraction, ToString<double>, [](const std::string& configKey, const std::string& value) {
                 std::istringstream input(value);
                 double fraction = 0.0;
                 input >> fraction;
                 OMNI_CHECK(input && (input >> std::ws).eof() && fraction > 0.0 && fraction <= 1.0,
-                    "Invalid spill memory fraction for '{}': '{}'; expected a number in (0, 1]", configKey, value);
+                           "Invalid spill memory fraction for '{}': '{}'; expected a number in (0, 1]", configKey,
+                           value);
                 return fraction;
             });
         return config_->Get(entry);

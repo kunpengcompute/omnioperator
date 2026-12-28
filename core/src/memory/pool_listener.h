@@ -16,10 +16,24 @@ class PoolListener {
 public:
     virtual ~PoolListener() = default;
     // Positive deltas reserve memory; negative deltas release it. Exceptions
-    // propagate to the pool's reservation rollback/repayment handling.
+    // propagate to the pool's reservation rollback/repayment handling, and a
+    // throwing negative delta must leave the listener's billed balance unchanged
+    // (uncommitted, matching rollback-on-failure adapters).
     virtual void allocationChanged(int64_t diff) = 0;
-    virtual int64_t currentBytes() { return 0; }
-    virtual int64_t peakBytes() { return 0; }
+    virtual int64_t currentBytes()
+    {
+        return 0;
+    }
+    virtual int64_t peakBytes()
+    {
+        return 0;
+    }
+    // Advisory only. Called for an eligible positive local shortfall before a
+    // reservation that could synchronously reclaim. Never grants or bills bytes.
+    virtual bool wouldSpill(int64_t /*additionalBytes*/)
+    {
+        return false;
+    }
 
 protected:
     PoolListener() = default;

@@ -8,10 +8,11 @@ namespace omniruntime {
 namespace op {
 
 // 2M entries, i.e. 16MB is the largest array based hash table.
-static constexpr uint32_t RANGE_UPPER_BOUND = 2 << 20;;
+static constexpr uint32_t RANGE_UPPER_BOUND = 2 << 20;
+;
 
-template<typename T>
-bool VectorAnalyzer::CheckArrayMap(Vector<T> *vector, size_t length)
+template <typename T>
+bool VectorAnalyzer::CheckArrayMap(Vector<T>* vector, size_t length)
 {
     int64_t min = groupbyColsRange.min;
     int64_t max = groupbyColsRange.max;
@@ -50,7 +51,7 @@ bool VectorAnalyzer::CheckArrayMap(Vector<T> *vector, size_t length)
     }
 
     auto reserveSize = std::max(50L, max - min);
-    // upate range and exppand size
+    // update range and expand size
     if (!groupbyColsRange.init || groupbyColsRange.max < max) {
         if (groupbyColsRange.max == std::numeric_limits<T>::max()) {
             return false;
@@ -81,7 +82,7 @@ bool VectorAnalyzer::CheckArrayMap(Vector<T> *vector, size_t length)
     return true;
 }
 
-bool VectorAnalyzer::DecideHashMode(omniruntime::vec::VectorBatch *&vectorBatch)
+bool VectorAnalyzer::DecideHashMode(omniruntime::vec::VectorBatch*& vectorBatch)
 {
     // skip analyze value
     if (hashMode == HashTableType::NORMAL_HASH_TABLE) {
@@ -107,9 +108,6 @@ bool VectorAnalyzer::DecideHashMode(omniruntime::vec::VectorBatch *&vectorBatch)
         case OMNI_DATE32:
             blChangeMap = HandleInputValues<OMNI_INT>(vectorBatch, idx);
             break;
-        case OMNI_BYTE:
-            blChangeMap = HandleInputValues<OMNI_BYTE>(vectorBatch, idx);
-            break;
         case OMNI_SHORT:
             blChangeMap = HandleInputValues<OMNI_SHORT>(vectorBatch, idx);
             break;
@@ -126,15 +124,15 @@ bool VectorAnalyzer::DecideHashMode(omniruntime::vec::VectorBatch *&vectorBatch)
     return blChangeMap;
 }
 
-template<type::DataTypeId typeId>
-bool VectorAnalyzer::HandleInputValues(omniruntime::vec::VectorBatch *&vectorBatch, int32_t idx)
+template <type::DataTypeId typeId>
+bool VectorAnalyzer::HandleInputValues(omniruntime::vec::VectorBatch*& vectorBatch, int32_t idx)
 {
     using RawDataType = typename NativeAndVectorType<typeId>::type;
     auto vector = vectorBatch->Get(idx);
 
     auto rowCount = vectorBatch->GetRowCount();
     if (vector->GetEncoding() == OMNI_FLAT) {
-        if (!CheckArrayMap<RawDataType>(static_cast<Vector<RawDataType> *>(vector), rowCount)) {
+        if (!CheckArrayMap<RawDataType>(static_cast<Vector<RawDataType>*>(vector), rowCount)) {
             hashMode = HashTableType::NORMAL_HASH_TABLE;
             return false;
         }
@@ -151,5 +149,5 @@ bool VectorAnalyzer::IsArrayHashTableType()
     return hashMode == HashTableType::ARRAY_HASH_TABLE;
 }
 
-}
-}
+} // namespace op
+} // namespace omniruntime

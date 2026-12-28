@@ -25,6 +25,7 @@ namespace mem {
 constexpr int64_t GLOBAL_MEM_UNLIMITED = -1;
 
 int64_t GetGlobalAccountedMemory();
+uint64_t GetActiveTaskPoolCount();
 
 void SetGlobalMemoryLimit(int64_t limit);
 int64_t GetGlobalMemoryLimit();

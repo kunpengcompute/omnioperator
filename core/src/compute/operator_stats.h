@@ -23,8 +23,8 @@
 #include <algorithm>
 #include <functional>
 #include <optional>
-#include <string>
 #include <sstream>
+#include <string>
 
 #include "cpuWall_timer.h"
 #include "metrics/metrics_config.h"
@@ -47,8 +47,7 @@ struct OperatorStats {
     /// provide a function to split the stats among all plan nodes that are being
     /// represented. For example, FilterProject would split the stats but moving
     /// cardinality reduction to Filter and making Project cardinality neutral.
-    using StatsSplitter = std::function<std::vector<OperatorStats>(
-        const OperatorStats& combinedStats)>;
+    using StatsSplitter = std::function<std::vector<OperatorStats>(const OperatorStats& combinedStats)>;
 
     std::optional<StatsSplitter> statsSplitter;
 
@@ -85,8 +84,13 @@ struct OperatorStats {
 
     CpuWallTiming getOutputTime;
 
-    // Total bytes written to file for spilling.
+    // Logical spill volume, independent of placement and compression.
     uint64_t spilledBytes{0};
+    // Spark task disk counter. Shared writers report only bytes sent to disk.
+    uint64_t diskSpilledBytes{0};
+    // Cumulative ordinary payload, excluding unused headroom and spill traffic.
+    uint64_t ubBorrowedBytes{0};
+    uint64_t ubBeforeReclaimBytes{0};
 
     // Total rows written for spilling.
     uint64_t spilledRows{0};
@@ -120,15 +124,13 @@ struct OperatorStats {
 
     OperatorStats() = default;
 
-    OperatorStats(
-        int32_t _operatorId,
-        int32_t _pipelineId,
-        PlanNodeId _planNodeId,
-        std::string _operatorType)
+    OperatorStats(int32_t _operatorId, int32_t _pipelineId, PlanNodeId _planNodeId, std::string _operatorType)
         : operatorId(_operatorId),
           pipelineId(_pipelineId),
           planNodeId(std::move(_planNodeId)),
-          operatorType(std::move(_operatorType)) {}
+          operatorType(std::move(_operatorType))
+    {
+    }
 
     void setStatSplitter(StatsSplitter splitter)
     {
@@ -151,8 +153,15 @@ struct OperatorStats {
 
     void AddSpilledBytes(uint64_t bytes, uint64_t rowCount, uint64_t cpuNanos)
     {
+        // Preserve the original metric for legacy disk-only producers.
+        AddSpilledBytes(bytes, rowCount, cpuNanos, bytes);
+    }
+
+    void AddSpilledBytes(uint64_t bytes, uint64_t rowCount, uint64_t cpuNanos, uint64_t diskBytes)
+    {
         // spilledTiming.cpuNanos += cpuNanos;
         spilledBytes += bytes;
+        diskSpilledBytes += diskBytes;
         spilledRows += rowCount;
     }
 
@@ -202,6 +211,9 @@ struct OperatorStats {
 
         numDrivers += other.numDrivers;
         spilledBytes += other.spilledBytes;
+        diskSpilledBytes += other.diskSpilledBytes;
+        ubBorrowedBytes += other.ubBorrowedBytes;
+        ubBeforeReclaimBytes += other.ubBeforeReclaimBytes;
         spilledRows += other.spilledRows;
         spilledPartitions += other.spilledPartitions;
         spilledFiles += other.spilledFiles;
@@ -229,6 +241,9 @@ struct OperatorStats {
 
         numDrivers = 0;
         spilledBytes = 0;
+        diskSpilledBytes = 0;
+        ubBorrowedBytes = 0;
+        ubBeforeReclaimBytes = 0;
         spilledRows = 0;
         spilledPartitions = 0;
         spilledFiles = 0;
@@ -237,5 +252,5 @@ struct OperatorStats {
         finishTiming.Clear();
     }
 };
-} // omniruntime::compute
+} // namespace omniruntime::compute
 #endif

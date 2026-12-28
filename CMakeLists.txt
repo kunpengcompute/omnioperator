@@ -17,6 +17,8 @@ set(OMNI_READER_SO boostkit-omniop-reader-${OMNI_RUNTIME_VERSION}-${OS_ARCHITECT
 
 # configure cmake
 set(CMAKE_CXX_STANDARD 17)
+option(ENABLE_REMOTE_MEMORY "Compile opt-in UB shared memory support (SDK loaded on first use)" OFF)
+message(STATUS "Option ENABLE_REMOTE_MEMORY: ${ENABLE_REMOTE_MEMORY}")
 set(CMAKE_CXX_COMPILER "g++")
 
 # this is used to generate LLVM IR for jitting

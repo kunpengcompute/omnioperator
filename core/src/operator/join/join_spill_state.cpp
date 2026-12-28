@@ -4,36 +4,33 @@
  */
 #include "join_spill_state.h"
 
+#include <sys/stat.h>
+#include <unistd.h>
 #include <algorithm>
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
-#include <string>
 #include <iostream>
-#include <sys/stat.h>
+#include <string>
 #include <system_error>
-#include <unistd.h>
 #include <vector>
 
 #include "join_sub_partitioner.h"
 #include "operator/config/operator_config.h"
 #include "operator/spill/spiller.h"
 #include "type/data_type.h"
-#include "util/bit_util.h"
 #include "util/debug.h"
 #include "util/global_log.h"
 #include "util/omni_exception.h"
-#include "util/type_util.h"
-#include "vector/unsafe_vector.h"
 #include "vector/vector.h"
 #include "vector/vector_helper.h"
 
 namespace omniruntime::op {
 namespace {
 
-std::string NormalizeLocalSpillDir(const std::string &path)
+std::string NormalizeLocalSpillDir(const std::string& path)
 {
     if (path.rfind("file://", 0) == 0) {
         return path.substr(7);
@@ -44,41 +41,40 @@ std::string NormalizeLocalSpillDir(const std::string &path)
     return path;
 }
 
-bool MkdirIfNeeded(const std::string &path)
+bool MkdirIfNeeded(const std::string& path)
 {
     if (path.empty()) {
-        throw omniruntime::exception::OmniException("JOIN_SPILL_WRITE_FAILED",
-            "Join spill directory is empty.");
+        throw omniruntime::exception::OmniException("JOIN_SPILL_WRITE_FAILED", "Join spill directory is empty.");
     }
     if (mkdir(path.c_str(), 0750) == 0 || errno == EEXIST) {
         return true;
     }
     const int err = errno;
-    throw omniruntime::exception::OmniException("JOIN_SPILL_WRITE_FAILED",
-        "Failed to create join spill directory '" + path + "': " + std::strerror(err));
+    throw omniruntime::exception::OmniException(
+        "JOIN_SPILL_WRITE_FAILED", "Failed to create join spill directory '" + path + "': " + std::strerror(err));
 }
 
-omniruntime::vec::BaseVector *FlattenColumnForJoinSpill(omniruntime::vec::BaseVector *col,
-    omniruntime::mem::OmniTaskMemoryPool *pool)
+omniruntime::vec::BaseVector* FlattenColumnForJoinSpill(omniruntime::vec::BaseVector* col,
+                                                        omniruntime::mem::OmniTaskMemoryPool* pool)
 {
     if (col == nullptr) {
         return nullptr;
     }
     const auto enc = col->GetEncoding();
     if (enc == omniruntime::vec::OMNI_DICTIONARY) {
-        auto *flat = omniruntime::vec::VectorHelper::DecodeDictionaryVector(col, pool);
+        auto* flat = omniruntime::vec::VectorHelper::DecodeDictionaryVector(col, pool);
         delete col;
         return flat;
     }
     if (enc == omniruntime::vec::OMNI_ENCODING_CONST) {
-        auto *flat = omniruntime::vec::VectorHelper::DecodeConstVector(col, pool);
+        auto* flat = omniruntime::vec::VectorHelper::DecodeConstVector(col, pool);
         delete col;
         return flat;
     }
     return col;
 }
 
-std::vector<uint32_t> SortedUnique(const std::vector<uint32_t> &ids)
+std::vector<uint32_t> SortedUnique(const std::vector<uint32_t>& ids)
 {
     std::vector<uint32_t> out = ids;
     std::sort(out.begin(), out.end());
@@ -86,46 +82,39 @@ std::vector<uint32_t> SortedUnique(const std::vector<uint32_t> &ids)
     return out;
 }
 
-vec::BaseVector *CreateAllFalseVisitedFlag(int32_t rowCount, mem::OmniTaskMemoryPool *pool)
+vec::BaseVector* CreateAllFalseVisitedFlag(int32_t rowCount, mem::OmniTaskMemoryPool* pool)
 {
-    auto *flags = new vec::Vector<bool>(rowCount, pool);
+    auto* flags = new vec::Vector<bool>(rowCount, pool);
     for (int32_t i = 0; i < rowCount; ++i) {
         flags->SetValue(i, false);
     }
     return flags;
 }
 
-/// Split a build-spill batch with a trailing BOOLEAN visited flag into the original
-/// build columns (for AddVecBatch) and the flag column (caller owns the flag).
-/// If the batch is not buildColCount+1 wide, return it unchanged (no flag).
-std::pair<vec::VectorBatch *, vec::BaseVector *> PeelVisitedFlagColumn(vec::VectorBatch *batch,
-    int32_t buildColCount)
-{
-    UniqueVecBatch owner(batch);
-    if (batch == nullptr) {
-        return {nullptr, nullptr};
-    }
-    const int32_t vecCount = batch->GetVectorCount();
-    if (vecCount != buildColCount + 1) {
-        return {owner.release(), nullptr};
-    }
-    const int32_t rowCount = batch->GetRowCount();
-    UniqueVecBatch buildColumns(new vec::VectorBatch(rowCount));
-    buildColumns->ResizeVectorCount(buildColCount);
-    for (int32_t col = 0; col < buildColCount; ++col) {
-        buildColumns->SetVector(col, batch->Get(col));
-        batch->SetVector(col, nullptr);
-    }
-    auto *visitedFlag = batch->Get(buildColCount);
-    batch->SetVector(buildColCount, nullptr);
-    owner.reset();
-    return {buildColumns.release(), visitedFlag};
-}
-
 } // namespace
 
-void FlattenBatchForJoinSpill(omniruntime::vec::VectorBatch *batch,
-    mem::OmniTaskMemoryPool *pool)
+UniqueVecBatch CopyJoinSpillChunk(vec::VectorBatch* source, const std::vector<int32_t>& positions, size_t& offset,
+                                  const type::DataTypes& types)
+{
+    if (!source || offset >= positions.size())
+        return {};
+    const auto columns = source->GetVectorCount();
+    if (columns > types.GetSize()) {
+        throw omniruntime::exception::OmniException("JOIN_SPILL_WRITE_FAILED",
+                                                    "Join spill batch does not match its column schema.");
+    }
+    const auto rows = static_cast<int32_t>(positions.size() - offset);
+    UniqueVecBatch batch(new vec::VectorBatch(rows));
+    batch->ResizeVectorCount(columns);
+    for (int32_t i = 0; i < columns; ++i) {
+        batch->SetVector(i, vec::VectorHelper::CopyPositionsVectorToPool(source->Get(i), positions.data() + offset, 0,
+                                                                         rows, nullptr, 0));
+    }
+    offset = positions.size();
+    return batch;
+}
+
+void FlattenBatchForJoinSpill(omniruntime::vec::VectorBatch* batch, mem::OmniTaskMemoryPool* pool)
 {
     if (batch == nullptr) {
         return;
@@ -136,8 +125,8 @@ void FlattenBatchForJoinSpill(omniruntime::vec::VectorBatch *batch,
     }
 }
 
-JoinSpillState::JoinSpillState(const std::string &spillDir, const type::DataTypes &buildTypes,
-    const type::DataTypes &probeTypes, uint32_t numSubPartitions)
+JoinSpillState::JoinSpillState(const std::string& spillDir, const type::DataTypes& buildTypes,
+                               const type::DataTypes& probeTypes, uint32_t numSubPartitions)
     : buildTypes_(buildTypes),
       probeTypes_(probeTypes),
       spillDir_(NormalizeLocalSpillDir(spillDir)),
@@ -145,16 +134,69 @@ JoinSpillState::JoinSpillState(const std::string &spillDir, const type::DataType
       buildFiles_(numSubPartitions_),
       buildWriters_(numSubPartitions_),
       pendingVisitedFlags_(numSubPartitions_)
-{}
+{
+}
+
+std::unique_ptr<SpillWriter> JoinSpillState::CreateSpillWriter(JoinSpillSide side, const type::DataTypes& types,
+                                                               const std::string& path)
+{
+    const bool build = side == JoinSpillSide::Build;
+    // Whole-stage SHJ uses unbuffered, uncompressed disk spill on both sides.
+    return std::make_unique<SpillWriter>(types, path, 0, false, build ? "join-build" : "join-probe", taskAttemptId_);
+}
+
+void AbortJoinSpillWriters(std::vector<std::unique_ptr<SpillWriter>>& writers) noexcept
+{
+    for (auto& writer : writers) {
+        if (writer) {
+            writer->AbortAndRemoveFileNoexcept();
+            writer.reset();
+        }
+    }
+}
+
+uint32_t JoinSpillState::CloseSpillWriters(JoinSpillSide side, std::vector<std::unique_ptr<SpillWriter>>& writers,
+                                           std::vector<std::vector<SpillFileInfo>>& files)
+{
+    uint64_t waveDiskBytes = 0;
+    uint32_t closed = 0;
+    size_t sp = 0;
+    try {
+        for (; sp < writers.size(); ++sp) {
+            auto& writer = writers[sp];
+            if (!writer) {
+                continue;
+            }
+            if (writer->Close() != ErrorCode::SUCCESS) {
+                throw omniruntime::exception::OmniException(
+                    "JOIN_SPILL_WRITE_FAILED", "Failed to close join spill writer for partition " + std::to_string(sp));
+            }
+            waveDiskBytes += writer->GetDiskSpilledBytes();
+            files.at(sp).emplace_back(writer->GetSpillFileInfo());
+            ++closed;
+        }
+    } catch (...) {
+        // Undo only this wave. Keep the writers until metadata allocation also
+        // succeeds, so even a failed snapshot can remove its disk file.
+        for (size_t i = 0; i < sp; ++i) {
+            if (writers[i]) {
+                files[i].pop_back();
+            }
+        }
+        AbortJoinSpillWriters(writers);
+        throw;
+    }
+    for (auto& writer : writers)
+        writer.reset();
+    (side == JoinSpillSide::Build ? buildDiskBytes_ : probeDiskBytes_)
+        .fetch_add(waveDiskBytes, std::memory_order_relaxed);
+    return closed;
+}
 
 JoinSpillState::~JoinSpillState()
 {
     try {
-        CloseBuildWriters();
-    } catch (...) {
-    }
-    try {
-        std::lock_guard<std::mutex> lock(mutex_);
+        AbortJoinSpillWriters(buildWriters_);
         RemoveBuildSpillFilesLocked();
     } catch (...) {
     }
@@ -166,7 +208,7 @@ JoinSpillState::~JoinSpillState()
             std::filesystem::remove_all(sessionDir_, error);
             if (error) {
                 LogWarn("Failed to remove join spill session directory %s: %s.", sessionDir_.c_str(),
-                    error.message().c_str());
+                        error.message().c_str());
             }
         }
     } catch (...) {
@@ -187,7 +229,8 @@ void JoinSpillState::EnsureSessionDirLocked()
     std::string pattern = spillDir_ + "/join-spill-" + std::to_string(static_cast<int>(getpid())) + "-XXXXXX";
     if (mkdtemp(pattern.data()) == nullptr) {
         const int err = errno;
-        throw omniruntime::exception::OmniException("JOIN_SPILL_WRITE_FAILED",
+        throw omniruntime::exception::OmniException(
+            "JOIN_SPILL_WRITE_FAILED",
             "Failed to create join spill session directory '" + pattern + "': " + std::strerror(err));
     }
     sessionDir_ = std::move(pattern);
@@ -199,7 +242,7 @@ uint64_t JoinSpillState::NextRunId()
     return nextRunId_++;
 }
 
-std::string JoinSpillState::MakeSubPartitionDirLocked(const char *side, uint64_t runId, uint32_t subPartition)
+std::string JoinSpillState::MakeSubPartitionDirLocked(const char* side, uint64_t runId, uint32_t subPartition)
 {
     EnsureSessionDirLocked();
     const std::string sideDir = sessionDir_ + "/" + side;
@@ -217,42 +260,74 @@ std::string JoinSpillState::ProbeSubPartitionDir(uint64_t runId, uint32_t subPar
     return MakeSubPartitionDirLocked("probe", runId, subPartition);
 }
 
-void JoinSpillState::SpillBuildSubPartition(uint64_t runId, uint32_t subPartition, vec::VectorBatch *batch,
-    mem::OmniTaskMemoryPool *pool)
+void JoinSpillState::SpillPartitionedBuild(uint64_t runId, vec::VectorBatch* source, const JoinSubPartitionConfig& cfg,
+                                           const std::vector<int32_t>& hashCols, const HashTableVariants& /*tables*/)
+{
+    if (source == nullptr || source->GetRowCount() <= 0) {
+        return;
+    }
+    const auto& types = BuildSpillTypes();
+    const JoinSubPartitioner partitioner(cfg);
+    const auto buckets = partitioner.PartitionRowsByKeyColumns(source, buildTypes_, hashCols);
+    std::vector<std::vector<int32_t>> positions(cfg.numSubPartitions);
+    const auto rows = source->GetRowCount();
+    for (int32_t row = 0; row < rows; ++row) {
+        positions[buckets[row]].push_back(row);
+    }
+    for (uint32_t sp = 0; sp < positions.size(); ++sp) {
+        size_t offset = 0;
+        while (offset < positions[sp].size()) {
+            auto batch = CopyJoinSpillChunk(source, positions[sp], offset, types);
+            SpillBuildSubPartition(runId, sp, batch.get(), nullptr);
+        }
+    }
+}
+
+void JoinSpillState::SpillBuildSubPartition(uint64_t runId, uint32_t subPartition, vec::VectorBatch* batch,
+                                            mem::OmniTaskMemoryPool* pool)
 {
     if (batch == nullptr || batch->GetRowCount() <= 0) {
         return;
     }
     if (subPartition >= numSubPartitions_) {
         throw omniruntime::exception::OmniException("JOIN_SPILL_WRITE_FAILED",
-            "Build spill sub-partition out of range.");
+                                                    "Build spill sub-partition out of range.");
     }
     const bool needFlag = NeedsVisitedFlagSpill();
-    const type::DataTypes spillTypes = BuildSpillTypes();
-    std::lock_guard<std::mutex> lock(mutex_);
-    if (!buildSpillWaveRunId_.has_value()) {
-        buildSpillWaveRunId_ = runId;
+    const auto& spillTypes = BuildSpillTypes();
+    if (batch->GetVectorCount() != buildTypes_.GetSize() && batch->GetVectorCount() != spillTypes.GetSize()) {
+        throw omniruntime::exception::OmniException("JOIN_SPILL_WRITE_FAILED",
+                                                    "Build spill batch does not match its column schema.");
     }
+    // Materialize outside the session mutex. A pool allocation may invoke reclaim.
     FlattenBatchForJoinSpill(batch, pool);
-    // On-disk schema is BuildSpillTypes(): SameSide/FULL append a trailing BOOLEAN
-    // when the batch still has only the in-memory build columns (all false until probed).
     if (needFlag && batch->GetVectorCount() == buildTypes_.GetSize()) {
-        batch->Append(CreateAllFalseVisitedFlag(batch->GetRowCount(), pool));
+        std::unique_ptr<vec::BaseVector> flag(CreateAllFalseVisitedFlag(batch->GetRowCount(), pool));
+        batch->Append(flag.get());
+        flag.release();
     }
-    if (buildWriters_[subPartition] == nullptr) {
-        const std::string path = MakeSubPartitionDirLocked("build", *buildSpillWaveRunId_, subPartition);
-        buildWriters_[subPartition] = std::make_unique<SpillWriter>(spillTypes, path);
+    const uint64_t vecBatchSize = Spiller::CollectVecBatchSize(spillTypes, batch);
+    std::lock_guard<std::mutex> lock(mutex_);
+    try {
+        AccountSpilledBytesLocked(vecBatchSize);
+        if (!buildSpillWaveRunId_.has_value()) {
+            buildSpillWaveRunId_ = runId;
+        }
+        auto& writer = buildWriters_[subPartition];
+        if (!writer) {
+            const std::string path = MakeSubPartitionDirLocked("build", *buildSpillWaveRunId_, subPartition);
+            writer = CreateSpillWriter(JoinSpillSide::Build, spillTypes, path);
+        }
+        if (writer->WriteVecBatch(batch, vecBatchSize) != ErrorCode::SUCCESS) {
+            throw omniruntime::exception::OmniException("JOIN_SPILL_WRITE_FAILED", "Failed to spill build side input.");
+        }
+    } catch (...) {
+        AbortJoinSpillWriters(buildWriters_);
+        buildSpillWaveRunId_.reset();
+        throw;
     }
-    SpillWriter *writer = buildWriters_[subPartition].get();
-    const uint64_t vecBatchSize = Spiller::CollectVecBatchSize(BuildSpillTypes(), batch);
-    AccountSpilledBytesLocked(vecBatchSize);
     if (pool == nullptr) {
         spillScratchPeakBytes_ = std::max(spillScratchPeakBytes_, vecBatchSize);
-    }
-    auto status = writer->WriteVecBatch(batch, vecBatchSize);
-    if (status != ErrorCode::SUCCESS) {
-        throw omniruntime::exception::OmniException(
-            "JOIN_SPILL_WRITE_FAILED", "Failed to spill build side input.");
     }
     buildSpilledRows_ += static_cast<uint64_t>(batch->GetRowCount());
     buildSpilledBytes_ += vecBatchSize;
@@ -261,36 +336,8 @@ void JoinSpillState::SpillBuildSubPartition(uint64_t runId, uint32_t subPartitio
 void JoinSpillState::CloseBuildWriters()
 {
     std::lock_guard<std::mutex> lock(mutex_);
-    CloseBuildWritersLocked();
-}
-
-void JoinSpillState::CloseBuildWritersLocked()
-{
-    bool closeFailed = false;
-    for (uint32_t sp = 0; sp < buildWriters_.size(); ++sp) {
-        if (buildWriters_[sp] == nullptr) {
-            continue;
-        }
-        ErrorCode status = ErrorCode::WRITE_FAILED;
-        try {
-            status = buildWriters_[sp]->Close();
-        } catch (...) {
-            status = ErrorCode::WRITE_FAILED;
-        }
-        if (status == ErrorCode::SUCCESS) {
-            buildFiles_[sp].emplace_back(buildWriters_[sp]->GetSpillFileInfo());
-            ++buildSpilledFiles_;
-        } else {
-            closeFailed = true;
-            RemoveJoinSpillFile(buildWriters_[sp]->GetSpillFileInfo().filePath);
-        }
-        buildWriters_[sp].reset();
-    }
     buildSpillWaveRunId_.reset();
-    if (closeFailed) {
-        throw omniruntime::exception::OmniException(
-            "JOIN_SPILL_WRITE_FAILED", "Failed to close one or more build side spill writers.");
-    }
+    buildSpilledFiles_ += CloseSpillWriters(JoinSpillSide::Build, buildWriters_, buildFiles_);
 }
 
 void JoinSpillState::ClearPendingVisitedFlagsLocked(uint32_t subPartition)
@@ -298,24 +345,24 @@ void JoinSpillState::ClearPendingVisitedFlagsLocked(uint32_t subPartition)
     if (subPartition >= pendingVisitedFlags_.size()) {
         return;
     }
-    for (auto *flag : pendingVisitedFlags_[subPartition]) {
+    for (auto* flag : pendingVisitedFlags_[subPartition]) {
         delete flag;
     }
     pendingVisitedFlags_[subPartition].clear();
 }
 
-void JoinSpillState::RestoreBuildSubPartition(HashTableVariants *hashTables, uint32_t subPartition,
-    mem::OmniTaskMemoryPool *pool)
+void JoinSpillState::RestoreBuildSubPartition(HashTableVariants* hashTables, uint32_t subPartition,
+                                              mem::OmniTaskMemoryPool* pool)
 {
     if (hashTables == nullptr) {
         return;
     }
     if (subPartition >= numSubPartitions_) {
-        throw omniruntime::exception::OmniException(
-            "JOIN_SPILL_RESTORE_FAILED", "Restore sub-partition is out of range.");
+        throw omniruntime::exception::OmniException("JOIN_SPILL_RESTORE_FAILED",
+                                                    "Restore sub-partition is out of range.");
     }
     const bool needFlag = NeedsVisitedFlagSpill();
-    const type::DataTypes onDiskBuildTypes = BuildSpillTypes();
+    const auto& spillTypes = BuildSpillTypes();
     const int32_t buildColCount = buildTypes_.GetSize();
     std::vector<SpillFileInfo> files;
     {
@@ -326,42 +373,65 @@ void JoinSpillState::RestoreBuildSubPartition(HashTableVariants *hashTables, uin
         ClearPendingVisitedFlagsLocked(subPartition);
         files.swap(buildFiles_[subPartition]);
     }
-    std::visit(
-        [&](auto &&arg) {
-            for (const auto &file : files) {
-                SpillReader reader(onDiskBuildTypes, file.filePath, file.fileLength, file.totalRowCount, false, pool);
-                bool isEnd = false;
-                while (!isEnd) {
-                    std::unique_ptr<vec::VectorBatch> batch = nullptr;
-                    auto status = reader.ReadVecBatch(batch, isEnd);
-                    if (status != ErrorCode::SUCCESS) {
-                        throw omniruntime::exception::OmniException(
-                            "JOIN_SPILL_READ_FAILED", "Failed to restore build side spill file.");
-                    }
-                    if (isEnd || batch == nullptr) {
-                        break;
-                    }
-                    UniqueVecBatch toAdd(batch.release());
-                    if (needFlag) {
-                        auto peeled = PeelVisitedFlagColumn(toAdd.release(), buildColCount);
-                        toAdd.reset(peeled.first);
-                        std::lock_guard<std::mutex> lock(mutex_);
-                        pendingVisitedFlags_[subPartition].push_back(peeled.second);
-                    }
-                    arg.AddVecBatch(0, toAdd.get());
-                    toAdd.release();
+    OwnedFlagColumns pending;
+    try {
+        for (auto& file : files) {
+            SpillReader reader(spillTypes, file.filePath, file.fileLength, file.totalRowCount, false, pool, false,
+                               "join-build", taskAttemptId_);
+            bool isEnd = false;
+            while (!isEnd) {
+                std::unique_ptr<vec::VectorBatch> batch;
+                if (reader.ReadVecBatch(batch, isEnd) != ErrorCode::SUCCESS || (!isEnd && !batch)) {
+                    throw omniruntime::exception::OmniException("JOIN_SPILL_READ_FAILED",
+                                                                "Failed to restore build side spill file.");
                 }
+                if (isEnd) {
+                    break;
+                }
+                UniqueVecBatch toAdd(batch.release());
+                if (needFlag) {
+                    if (toAdd->GetVectorCount() != buildColCount + 1 || !toAdd->Get(buildColCount)) {
+                        throw omniruntime::exception::OmniException("JOIN_SPILL_READ_FAILED",
+                                                                    "Missing build visited flags.");
+                    }
+                    // Until push_back succeeds the batch still owns the flag.
+                    // Shrinking its pointer vector detaches the column without copying.
+                    pending.flags.push_back(toAdd->Get(buildColCount));
+                    toAdd->ResizeVectorCount(buildColCount);
+                }
+                std::visit(
+                    [&](auto& table) {
+                        // Distinct insertion takes ownership on entry, even if its
+                        // rehash throws. It can abandon dedup between two batches.
+                        if (table.IsDistinctBuild() && !table.IsBuildStateReleased()) {
+                            table.AddVecBatch(0, toAdd.release());
+                        } else {
+                            table.AddVecBatch(0, toAdd.get());
+                            toAdd.release();
+                        }
+                    },
+                    *hashTables);
             }
-        },
-        *hashTables);
+        }
+    } catch (...) {
+        // The files have left buildFiles_. A reader only cleans the file it opened.
+        for (const auto& file : files) {
+            RemoveJoinSpillFile(file.filePath);
+        }
+        throw;
+    }
+    if (needFlag) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        pendingVisitedFlags_[subPartition].swap(pending.flags);
+    }
 }
 
-void JoinSpillState::ApplyPendingVisitedFlags(HashTableVariants *hashTables, uint32_t subPartition)
+void JoinSpillState::ApplyPendingVisitedFlags(HashTableVariants* hashTables, uint32_t subPartition)
 {
     if (hashTables == nullptr || !NeedsVisitedFlagSpill()) {
         return;
     }
-    std::vector<vec::BaseVector *> flags;
+    std::vector<vec::BaseVector*> flags;
     {
         std::lock_guard<std::mutex> lock(mutex_);
         if (subPartition >= pendingVisitedFlags_.size()) {
@@ -375,7 +445,7 @@ void JoinSpillState::ApplyPendingVisitedFlags(HashTableVariants *hashTables, uin
     }
     OwnedFlagColumns owned(std::move(flags));
     // This branch keeps a single hash-table slot; restore always rebuilds slot 0.
-    std::visit([&](auto &&arg) { arg.ApplyVisitedFlagsFromColumns(0, owned.flags); }, *hashTables);
+    std::visit([&](auto&& arg) { arg.ApplyVisitedFlagsFromColumns(0, owned.flags); }, *hashTables);
 }
 
 bool JoinSpillState::HasPendingBuildSpill(uint32_t subPartition) const
@@ -434,8 +504,8 @@ void JoinSpillState::MarkRuntimePartitioned()
     runtimeLayout_ = JoinBuildRuntimeLayout::Partitioned;
 }
 
-void JoinSpillState::PublishHandoffLocked(uint32_t numDistinct, const std::vector<uint32_t> &spillPartitionIds,
-    const std::optional<uint32_t> &restoredPartitionId)
+void JoinSpillState::PublishHandoffLocked(uint32_t numDistinct, const std::vector<uint32_t>& spillPartitionIds,
+                                          const std::optional<uint32_t>& restoredPartitionId)
 {
     pendingHandoff_.numDistinct = numDistinct;
     pendingHandoff_.spillPartitionIds = spillPartitionIds;
@@ -446,36 +516,36 @@ void JoinSpillState::PublishHandoffLocked(uint32_t numDistinct, const std::vecto
     handoffCv_.notify_all();
 }
 
-void JoinSpillState::ValidateHandoffLocked(uint32_t numDistinct, const std::vector<uint32_t> &spillPartitionIds,
-    const std::optional<uint32_t> &restoredPartitionId) const
+void JoinSpillState::ValidateHandoffLocked(uint32_t numDistinct, const std::vector<uint32_t>& spillPartitionIds,
+                                           const std::optional<uint32_t>& restoredPartitionId) const
 {
     if (numDistinct > 0 && !spillPartitionIds.empty()) {
         throw omniruntime::exception::OmniException("JOIN_SPILL_HANDOFF_INVALID",
-            "Non-empty build table handoff requires empty spillPartitionIds.");
+                                                    "Non-empty build table handoff requires empty spillPartitionIds.");
     }
     if (restoredPartitionId.has_value()) {
         if (!spillPartitionIds.empty()) {
             throw omniruntime::exception::OmniException("JOIN_SPILL_HANDOFF_INVALID",
-                "Restore round handoff requires empty spillPartitionIds.");
+                                                        "Restore round handoff requires empty spillPartitionIds.");
         }
         if (!activeRestorePartitionId_.has_value() || *restoredPartitionId != *activeRestorePartitionId_) {
             throw omniruntime::exception::OmniException("JOIN_SPILL_HANDOFF_INVALID",
-                "Restore handoff partition id mismatch.");
+                                                        "Restore handoff partition id mismatch.");
         }
         if (activeRestoreRoundComplete_) {
-            throw omniruntime::exception::OmniException("JOIN_SPILL_HANDOFF_INVALID",
-                "Restore handoff after the current restore round already completed.");
+            throw omniruntime::exception::OmniException(
+                "JOIN_SPILL_HANDOFF_INVALID", "Restore handoff after the current restore round already completed.");
         }
     }
 }
 
-void JoinSpillState::SetHashTableHandoff(uint32_t numDistinct, const std::vector<uint32_t> &spillPartitionIds,
-    const std::optional<uint32_t> &restoredPartitionId)
+void JoinSpillState::SetHashTableHandoff(uint32_t numDistinct, const std::vector<uint32_t>& spillPartitionIds,
+                                         const std::optional<uint32_t>& restoredPartitionId)
 {
     std::lock_guard<std::mutex> lock(handoffMutex_);
     if (handoffPhase_ == JoinHandoffPhase::Complete) {
         throw omniruntime::exception::OmniException("JOIN_SPILL_HANDOFF_INVALID",
-            "Cannot handoff after join handoff phase Complete.");
+                                                    "Cannot handoff after join handoff phase Complete.");
     }
     ValidateHandoffLocked(numDistinct, spillPartitionIds, restoredPartitionId);
 
@@ -489,14 +559,15 @@ void JoinSpillState::SetHashTableHandoff(uint32_t numDistinct, const std::vector
         // Empty-table handoff is normally published once from Idle. A held full table that is torn
         // under pressure re-publishes from RestoreRound and switches back to empty-table ingest.
         if (handoffPhase_ != JoinHandoffPhase::Idle && handoffPhase_ != JoinHandoffPhase::RestoreRound) {
-            throw omniruntime::exception::OmniException("JOIN_SPILL_HANDOFF_INVALID",
+            throw omniruntime::exception::OmniException(
+                "JOIN_SPILL_HANDOFF_INVALID",
                 "Empty-table handoff can be published only from Idle or a held full table.");
         }
         spillPartitionIds_ = SortedUnique(spillPartitionIds);
         for (uint32_t id : spillPartitionIds_) {
             if (id >= numSubPartitions_) {
                 throw omniruntime::exception::OmniException("JOIN_SPILL_HANDOFF_INVALID",
-                    "Empty-table handoff id out of range.");
+                                                            "Empty-table handoff id out of range.");
             }
         }
         restoreQueue_ = spillPartitionIds_;
@@ -517,7 +588,7 @@ void JoinSpillState::SetHashTableHandoff(uint32_t numDistinct, const std::vector
     PublishHandoffLocked(numDistinct, {}, std::nullopt);
 }
 
-bool JoinSpillState::TryGetHandoffForProbe(JoinHandoffSnapshot *out)
+bool JoinSpillState::TryGetHandoffForProbe(JoinHandoffSnapshot* out)
 {
     if (out == nullptr) {
         return false;
@@ -536,12 +607,12 @@ JoinHandoffSnapshot JoinSpillState::WaitHandoffForProbe()
     handoffCv_.wait(lock, [this]() { return handoffReady_ || handoffPhase_ == JoinHandoffPhase::Complete; });
     if (!handoffReady_) {
         throw omniruntime::exception::OmniException("JOIN_SPILL_HANDOFF_INVALID",
-            "Join handoff completed without a pending handoff.");
+                                                    "Join handoff completed without a pending handoff.");
     }
     return pendingHandoff_;
 }
 
-void JoinSpillState::AppendSpilledHashTablePartitions(const std::vector<uint32_t> &newIds)
+void JoinSpillState::AppendSpilledHashTablePartitions(const std::vector<uint32_t>& newIds)
 {
     std::lock_guard<std::mutex> lock(handoffMutex_);
     spillPartitionIds_ = SortedUnique(spillPartitionIds_);
@@ -567,7 +638,7 @@ void JoinSpillState::MarkProbePathAFinished()
     std::lock_guard<std::mutex> lock(handoffMutex_);
     if (handoffPhase_ != JoinHandoffPhase::ProbePathA) {
         throw omniruntime::exception::OmniException("JOIN_SPILL_HANDOFF_INVALID",
-            "MarkProbePathAFinished outside ProbePathA phase.");
+                                                    "MarkProbePathAFinished outside ProbePathA phase.");
     }
     probePathAFinished_ = true;
     handoffReady_ = false;
@@ -609,11 +680,11 @@ void JoinSpillState::ProbeFinished(uint32_t partitionId)
             return;
         }
         throw omniruntime::exception::OmniException("JOIN_SPILL_HANDOFF_INVALID",
-            "ProbeFinished without an active restore round.");
+                                                    "ProbeFinished without an active restore round.");
     }
     if (*activeRestorePartitionId_ != partitionId) {
         throw omniruntime::exception::OmniException("JOIN_SPILL_HANDOFF_INVALID",
-            "ProbeFinished partition id mismatch.");
+                                                    "ProbeFinished partition id mismatch.");
     }
     activeRestorePartitionId_ = std::nullopt;
     activeRestoreRoundComplete_ = true;
@@ -677,9 +748,8 @@ void JoinSpillState::RebuildBuildSpillTypesLocked()
             needsVisitedFlagSpill_ = true;
         } else if (spillJoinBuildSide_.has_value()) {
             const BuildSide buildSide = *spillJoinBuildSide_;
-            needsVisitedFlagSpill_ =
-                (joinType == OMNI_JOIN_TYPE_LEFT && buildSide == OMNI_BUILD_LEFT) ||
-                (joinType == OMNI_JOIN_TYPE_RIGHT && buildSide == OMNI_BUILD_RIGHT);
+            needsVisitedFlagSpill_ = (joinType == OMNI_JOIN_TYPE_LEFT && buildSide == OMNI_BUILD_LEFT) ||
+                                     (joinType == OMNI_JOIN_TYPE_RIGHT && buildSide == OMNI_BUILD_RIGHT);
         }
     }
     if (needsVisitedFlagSpill_) {
@@ -698,7 +768,7 @@ bool JoinSpillState::NeedsVisitedFlagSpill() const
     return needsVisitedFlagSpill_;
 }
 
-const type::DataTypes &JoinSpillState::BuildSpillTypes() const
+const type::DataTypes& JoinSpillState::BuildSpillTypes() const
 {
     std::lock_guard<std::mutex> lock(handoffMutex_);
     return buildSpillTypesReady_ ? buildSpillTypes_ : buildTypes_;
@@ -723,7 +793,7 @@ void JoinSpillState::SetTableInHandRestoreSmallTable(uint32_t partitionId)
     std::lock_guard<std::mutex> lock(handoffMutex_);
     if (partitionId >= numSubPartitions_) {
         throw omniruntime::exception::OmniException("JOIN_SPILL_HANDOFF_INVALID",
-            "Held restore-table partition id out of range.");
+                                                    "Held restore-table partition id out of range.");
     }
     tableInHandKind_ = JoinSpillTableInHandKind::RestoreSmallTable;
     tableInHandRestoreId_ = partitionId;
@@ -788,7 +858,8 @@ bool JoinSpillState::IsHeldTableJoinAllowed() const
         return true;
     }
     if ((joinType == OMNI_JOIN_TYPE_LEFT_SEMI || joinType == OMNI_JOIN_TYPE_LEFT_ANTI ||
-            joinType == OMNI_JOIN_TYPE_EXISTENCE) && buildSide == OMNI_BUILD_RIGHT) {
+         joinType == OMNI_JOIN_TYPE_EXISTENCE) &&
+        buildSide == OMNI_BUILD_RIGHT) {
         return true;
     }
     return false;
@@ -805,8 +876,7 @@ bool JoinSpillState::CanFlushHeldTable() const
     }
     // Debounce: a restore bucket flushed once in this session is not flushed again, so a
     // persistent memory pressure cannot loop (tear -> replay -> tear) on the same bucket.
-    if (tableInHandKind_ == JoinSpillTableInHandKind::RestoreSmallTable &&
-        tableInHandRestoreId_.has_value() &&
+    if (tableInHandKind_ == JoinSpillTableInHandKind::RestoreSmallTable && tableInHandRestoreId_.has_value() &&
         flushedRestorePartitions_.count(*tableInHandRestoreId_) > 0) {
         return false;
     }
@@ -820,17 +890,17 @@ bool JoinSpillState::CanFlushHeldTable() const
     return true;
 }
 
-void JoinSpillState::PublishHeldTableFlush(const std::vector<uint32_t> &ids)
+void JoinSpillState::PublishHeldTableFlush(const std::vector<uint32_t>& ids)
 {
     const auto sorted = SortedUnique(ids);
     if (sorted.empty()) {
         throw omniruntime::exception::OmniException("JOIN_SPILL_HANDOFF_INVALID",
-            "Held-table flush requires non-empty spill partition ids.");
+                                                    "Held-table flush requires non-empty spill partition ids.");
     }
     for (uint32_t id : sorted) {
         if (id >= numSubPartitions_) {
             throw omniruntime::exception::OmniException("JOIN_SPILL_HANDOFF_INVALID",
-                "Held-table flush id out of range.");
+                                                        "Held-table flush id out of range.");
         }
     }
 
@@ -841,7 +911,7 @@ void JoinSpillState::PublishHeldTableFlush(const std::vector<uint32_t> &ids)
     }
     if (kind == JoinSpillTableInHandKind::None) {
         throw omniruntime::exception::OmniException("JOIN_SPILL_HANDOFF_INVALID",
-            "Held-table flush without a table in hand.");
+                                                    "Held-table flush without a table in hand.");
     }
     if (kind == JoinSpillTableInHandKind::FullTable) {
         // Re-publish as an empty-table handoff (RestoreRound -> ProbePathA).
@@ -871,8 +941,7 @@ void JoinSpillState::AccountSpilledBytesLocked(uint64_t bytes)
     }
     const uint64_t limit = spillConfig_->GetMaxSpillBytes();
     if (cappedSpillBytes_ > limit || bytes > limit - cappedSpillBytes_) {
-        throw omniruntime::exception::OmniException("JOIN_SPILL_WRITE_FAILED",
-            "Join spill exceeded maxSpillBytes.");
+        throw omniruntime::exception::OmniException("JOIN_SPILL_WRITE_FAILED", "Join spill exceeded maxSpillBytes.");
     }
     cappedSpillBytes_ += bytes;
 }
@@ -885,15 +954,15 @@ void JoinSpillState::AccountSpilledBytes(uint64_t bytes)
 
 void JoinSpillState::RemoveBuildSpillFilesLocked()
 {
-    for (auto &files : buildFiles_) {
-        for (const auto &file : files) {
+    for (auto& files : buildFiles_) {
+        for (const auto& file : files) {
             RemoveJoinSpillFile(file.filePath);
         }
         files.clear();
     }
 }
 
-void RemoveJoinSpillFile(const std::string &path)
+void RemoveJoinSpillFile(const std::string& path)
 {
     if (path.empty()) {
         return;
@@ -914,52 +983,28 @@ bool JoinSpillState::WasRestorePartitionFlushed(uint32_t partitionId) const
     return flushedRestorePartitions_.count(partitionId) > 0;
 }
 
-void JoinSpillState::FlushHeldBuildTable(HashTableVariants *hashTables, const JoinSubPartitionConfig &cfg,
-    mem::OmniTaskMemoryPool *pool)
+void JoinSpillState::FlushHeldBuildTable(HashTableVariants* hashTables, const JoinSubPartitionConfig& cfg,
+                                         mem::OmniTaskMemoryPool* pool)
 {
     if (hashTables == nullptr) {
         throw omniruntime::exception::OmniException("JOIN_SPILL_HANDOFF_INVALID",
-            "Held-table flush without a hash table.");
+                                                    "Held-table flush without a hash table.");
     }
     const auto hand = TableInHand();
     if (hand.kind == JoinSpillTableInHandKind::None) {
         throw omniruntime::exception::OmniException("JOIN_SPILL_HANDOFF_INVALID",
-            "Held-table flush without a table in hand.");
+                                                    "Held-table flush without a table in hand.");
     }
     if (NeedsVisitedFlagSpill()) {
-        std::visit([&](auto &&arg) { arg.AppendVisitedFlagsToResident(0); }, *hashTables);
+        std::visit([&](auto&& arg) { arg.AppendVisitedFlagsToResident(0); }, *hashTables);
     }
-    OwnedVecBatchList resident(std::visit([&](auto &&arg) { return arg.TakeOwnershipOfResidentBatches(0); }, *hashTables));
+    OwnedVecBatchList resident(
+        std::visit([&](auto&& arg) { return arg.TakeOwnershipOfResidentBatches(0); }, *hashTables));
     const uint64_t runId = NextRunId();
     std::vector<uint32_t> ids;
     if (hand.kind == JoinSpillTableInHandKind::FullTable) {
-        JoinSubPartitioner partitioner(cfg);
-        for (auto *source : resident.batches) {
-            if (source == nullptr || source->GetRowCount() <= 0) {
-                resident.Free(source);
-                continue;
-            }
-            const auto buckets = partitioner.PartitionRowsByKeyColumns(source, buildTypes_, buildHashCols_);
-            std::vector<std::vector<int32_t>> positions(cfg.numSubPartitions);
-            for (size_t row = 0; row < buckets.size(); ++row) {
-                positions[buckets[row]].push_back(static_cast<int32_t>(row));
-            }
-            const int32_t vectorCount = source->GetVectorCount();
-            for (uint32_t subPartition = 0; subPartition < positions.size(); ++subPartition) {
-                auto &bucketPositions = positions[subPartition];
-                if (bucketPositions.empty()) {
-                    continue;
-                }
-                UniqueVecBatch subBatch(new vec::VectorBatch(static_cast<int32_t>(bucketPositions.size())));
-                subBatch->ResizeVectorCount(vectorCount);
-                // Spill working memory, built outside the task pool: this runs inside reclaim.
-                for (int32_t col = 0; col < vectorCount; ++col) {
-                    subBatch->SetVector(col, vec::VectorHelper::CopyPositionsVectorToPool(
-                        source->Get(col), bucketPositions.data(), 0, static_cast<int32_t>(bucketPositions.size()),
-                        nullptr));
-                }
-                SpillBuildSubPartition(runId, subPartition, subBatch.get(), nullptr);
-            }
+        for (auto* source : resident.batches) {
+            SpillPartitionedBuild(runId, source, cfg, buildHashCols_, *hashTables);
             resident.Free(source);
         }
         MarkRuntimePartitioned();
@@ -967,7 +1012,7 @@ void JoinSpillState::FlushHeldBuildTable(HashTableVariants *hashTables, const Jo
         ids = CollectBuildSpillPartitionIds();
     } else {
         const uint32_t dest = *hand.restorePartitionId;
-        for (auto *source : resident.batches) {
+        for (auto* source : resident.batches) {
             if (source != nullptr) {
                 // The flattened columns and the visited-flag column are spill working memory:
                 // build them outside the task pool, this runs inside reclaim.
@@ -978,16 +1023,16 @@ void JoinSpillState::FlushHeldBuildTable(HashTableVariants *hashTables, const Jo
         CloseBuildWriters();
         ids = {dest};
     }
-    std::visit([&](auto &&arg) { arg.ReclaimBuildPartition(0); }, *hashTables);
+    std::visit([&](auto&& arg) { arg.ReclaimBuildPartition(0); }, *hashTables);
     if (ids.empty()) {
         throw omniruntime::exception::OmniException("JOIN_SPILL_HANDOFF_INVALID",
-            "Held-table flush produced no spill partition ids.");
+                                                    "Held-table flush produced no spill partition ids.");
     }
     PublishHeldTableFlush(ids);
 }
 
-void LogJoinSpillMemCheckpoint(const char *site, int64_t accounted, int64_t threshold, bool overThreshold,
-    const char *action, const char *detail)
+void LogJoinSpillMemCheckpoint(const char* site, int64_t accounted, int64_t threshold, bool overThreshold,
+                               const char* action, const char* detail)
 {
     if (!IsDebugEnable()) {
         return;

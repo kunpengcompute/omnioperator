@@ -7,6 +7,7 @@
 #define OMNI_RUNTIME_SPILL_TRACKER_H
 
 #include <atomic>
+#include <cstdint>
 
 namespace omniruntime {
 namespace op {
@@ -18,18 +19,25 @@ public:
 
     virtual bool CheckIfExceedAndReserve(uint64_t bytes) = 0;
 
+    virtual void Release(uint64_t bytes) noexcept = 0;
+
     virtual uint64_t GetSpilledBytes() = 0;
 };
 
 class ChildSpillTracker : public SpillTracker {
 public:
-    explicit ChildSpillTracker(SpillTracker *parentSpillTracker, uint64_t maxSpillBytes)
-        : parentSpillTracker(parentSpillTracker), spilledBytes(0), maxSpillBytes(maxSpillBytes)
-    {}
+    explicit ChildSpillTracker(SpillTracker* parentSpillTracker, uint64_t maxSpillBytes)
+        : parentSpillTracker(parentSpillTracker),
+          spilledBytes(0),
+          maxSpillBytes(maxSpillBytes)
+    {
+    }
 
     ~ChildSpillTracker() override = default;
 
     bool CheckIfExceedAndReserve(uint64_t bytes) override;
+
+    void Release(uint64_t bytes) noexcept override;
 
     uint64_t GetSpilledBytes() override
     {
@@ -37,14 +45,16 @@ public:
     }
 
 private:
-    SpillTracker *parentSpillTracker;
+    // Preserve the upstream per-spiller quota. Child reservations are not
+    // propagated to the root, which may be shared by unrelated tasks.
+    [[maybe_unused]] SpillTracker* parentSpillTracker;
     uint64_t spilledBytes;
     uint64_t maxSpillBytes;
 };
 
 class RootSpillTracker : public SpillTracker {
 public:
-    RootSpillTracker() noexcept : maxBytes(UINT64_MAX), spilledBytes(0), totalSpilledBytes(0) {}
+    RootSpillTracker() noexcept : maxBytes(UINT64_MAX), spilledBytes(0) {}
 
     ~RootSpillTracker() override;
 
@@ -55,12 +65,14 @@ public:
 
     uint64_t GetSpilledBytes() override
     {
-        return totalSpilledBytes;
+        return spilledBytes.load(std::memory_order_relaxed);
     }
 
     bool CheckIfExceedAndReserve(uint64_t bytes) override;
 
-    SpillTracker *CreateSpillTracker(uint64_t maxSpillBytes)
+    void Release(uint64_t bytes) noexcept override;
+
+    SpillTracker* CreateSpillTracker(uint64_t maxSpillBytes)
     {
         return new ChildSpillTracker(this, maxSpillBytes);
     }
@@ -68,12 +80,11 @@ public:
 private:
     uint64_t maxBytes;
     std::atomic<uint64_t> spilledBytes;
-    uint64_t totalSpilledBytes;
 };
 
 void InitRootSpillTracker(uint64_t maxSize);
-RootSpillTracker &GetRootSpillTracker();
-}
-}
+RootSpillTracker& GetRootSpillTracker();
+} // namespace op
+} // namespace omniruntime
 
 #endif // OMNI_RUNTIME_SPILL_TRACKER_H

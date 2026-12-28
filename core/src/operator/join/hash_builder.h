@@ -10,16 +10,16 @@
 #include <stdexcept>
 #include <string>
 
-#include "plannode/planNode.h"
-#include "operator/operator_factory.h"
-#include "operator/operator.h"
-#include "operator/spillable_operator.h"
-#include "util/config/QueryConfig.h"
-#include "operator/config/operator_config.h"
-#include "join_hash_table_variants.h"
 #include "broadcast_hash_table_cache.h"
 #include "common_join.h"
+#include "join_hash_table_variants.h"
 #include "join_sub_partitioner.h"
+#include "operator/config/operator_config.h"
+#include "operator/operator.h"
+#include "operator/operator_factory.h"
+#include "operator/spillable_operator.h"
+#include "plannode/planNode.h"
+#include "util/config/QueryConfig.h"
 
 namespace omniruntime {
 namespace op {
@@ -30,7 +30,7 @@ struct BroadcastParallelBuildPolicy {
     uint32_t minTableRowsForParallelJoinBuild = 1'000;
     uint64_t targetBytesPerThread = 16UL << 20;
 
-    static BroadcastParallelBuildPolicy FromQueryConfig(const config::QueryConfig &queryConfig)
+    static BroadcastParallelBuildPolicy FromQueryConfig(const config::QueryConfig& queryConfig)
     {
         BroadcastParallelBuildPolicy policy;
         policy.enabled = queryConfig.broadcastParallelBuildEnabled();
@@ -42,10 +42,10 @@ struct BroadcastParallelBuildPolicy {
 
 class HashBuilderOperatorFactory : public OperatorFactory {
 public:
-    HashBuilderOperatorFactory(JoinType joinType, const DataTypes &buildTypes, const int32_t *buildHashCols,
-        int32_t buildHashColsCount, int32_t operatorCount);
-    HashBuilderOperatorFactory(JoinType joinType, BuildSide buildSide, const DataTypes &buildTypes,
-        const int32_t *buildHashCols, int32_t buildHashColsCount, int32_t operatorCount);
+    HashBuilderOperatorFactory(JoinType joinType, const DataTypes& buildTypes, const int32_t* buildHashCols,
+                               int32_t buildHashColsCount, int32_t operatorCount);
+    HashBuilderOperatorFactory(JoinType joinType, BuildSide buildSide, const DataTypes& buildTypes,
+                               const int32_t* buildHashCols, int32_t buildHashColsCount, int32_t operatorCount);
     ~HashBuilderOperatorFactory()
     {
         // Only delete if this factory owns the variants (not injected from cache).
@@ -53,22 +53,27 @@ public:
             delete hashTablesVariants;
         }
     }
-    static HashBuilderOperatorFactory *CreateHashBuilderOperatorFactory(JoinType joinType, const DataTypes &buildTypes,
-        const int32_t *buildHashCols, int32_t buildHashColsCount, int32_t operatorCount);
-    static HashBuilderOperatorFactory *CreateHashBuilderOperatorFactory(JoinType joinType, BuildSide buildSide,
-        const DataTypes &buildTypes, const int32_t *buildHashCols, int32_t buildHashColsCount, int32_t operatorCount);
+    static HashBuilderOperatorFactory* CreateHashBuilderOperatorFactory(JoinType joinType, const DataTypes& buildTypes,
+                                                                        const int32_t* buildHashCols,
+                                                                        int32_t buildHashColsCount,
+                                                                        int32_t operatorCount);
+    static HashBuilderOperatorFactory* CreateHashBuilderOperatorFactory(JoinType joinType, BuildSide buildSide,
+                                                                        const DataTypes& buildTypes,
+                                                                        const int32_t* buildHashCols,
+                                                                        int32_t buildHashColsCount,
+                                                                        int32_t operatorCount);
     /// One hash table slot. Pool reclaim may spill resident input from this slot;
     /// restore also rebuilds into slot 0.
-    static HashBuilderOperatorFactory *CreateHashBuilderOperatorFactory(
-        std::shared_ptr<const HashJoinNode> planNode, int32_t operatorCount = 1);
+    static HashBuilderOperatorFactory* CreateHashBuilderOperatorFactory(std::shared_ptr<const HashJoinNode> planNode,
+                                                                        int32_t operatorCount = 1);
 
     /**
      * Create a factory wrapping a pre-built hash table from the executor-level cache.
      * The factory does NOT own `cachedVariants`; the cache retains ownership.
      * Operators created from this factory skip AddInput/BuildHashTable entirely.
      */
-    static HashBuilderOperatorFactory *CreateFromCachedVariants(
-        std::shared_ptr<const HashJoinNode> planNode, HashTableVariants* cachedVariants);
+    static HashBuilderOperatorFactory* CreateFromCachedVariants(std::shared_ptr<const HashJoinNode> planNode,
+                                                                HashTableVariants* cachedVariants);
 
     /**
      * Replace this factory's hash table with a pre-built one from the executor-level cache.
@@ -76,9 +81,10 @@ public:
      */
     void InjectCachedVariants(HashTableVariants* cachedVariants, const std::string& broadcastHashTableId = "");
 
-    omniruntime::op::Operator *CreateOperator(omniruntime::mem::OmniTaskMemoryPool *pool) override;
+    omniruntime::op::Operator* CreateOperator(omniruntime::mem::OmniTaskMemoryPool* pool) override;
     void SetJoinSpillSubPartitionPolicy(bool enabled, uint64_t, JoinSubPartitionConfig cfg,
-        bool passiveReclaimEnabled = false, bool forceBuildGroupSpillAfterNoMoreInput = false, int32_t = 10);
+                                        bool passiveReclaimEnabled = false,
+                                        bool forceBuildGroupSpillAfterNoMoreInput = false, int32_t = 10);
     void SetJoinSpillHandoffSessionEnabled(bool enabled);
     void SetJoinSpillPolicy(bool joinSpillEnabled, JoinSubPartitionConfig joinSubPartCfg);
     void SetJoinSpillState(std::shared_ptr<JoinSpillState> joinSpillState);
@@ -92,19 +98,27 @@ public:
     /// Keep one build row per join key. Only valid when the probe never needs
     /// duplicate build rows: semi/anti/existence joins without a join filter.
     void SetDistinctBuild(bool enabled);
+    void SetSharedUbBuild(bool enabled) noexcept
+    {
+        sharedUbBuild_ = enabled;
+    }
+    bool SharedUbBuild() const noexcept
+    {
+        return sharedUbBuild_;
+    }
 
     bool IsDynamicFilterPushdownEnabled() const
     {
         return dynamicFilterPushdownEnabled_;
     }
 
-    const BroadcastParallelBuildPolicy &GetBroadcastParallelBuildPolicy() const
+    const BroadcastParallelBuildPolicy& GetBroadcastParallelBuildPolicy() const
     {
         return broadcastParallelBuildPolicy_;
     }
 
     void SetSpillConfig(std::shared_ptr<SparkSpillConfig> spillConfig);
-    const std::vector<int32_t> &GetBuildHashCols() const
+    const std::vector<int32_t>& GetBuildHashCols() const
     {
         return buildHashCols;
     }
@@ -114,12 +128,12 @@ public:
         return joinSpillState_;
     }
 
-    const DataTypes &GetBuildTypes() const
+    const DataTypes& GetBuildTypes() const
     {
         return buildTypes;
     }
 
-    HashTableVariants *GetHashTablesVariants()
+    HashTableVariants* GetHashTablesVariants()
     {
         return hashTablesVariants;
     }
@@ -191,7 +205,7 @@ public:
 private:
     DataTypes buildTypes;
     std::vector<int32_t> buildHashCols;
-    HashTableVariants *hashTablesVariants;
+    HashTableVariants* hashTablesVariants;
     std::atomic<int32_t> operatorIndex;
     bool joinSpillEnabled_ = false;
     bool passiveReclaimEnabled_ = false;
@@ -202,7 +216,8 @@ private:
 
     // BHJ cache support
     std::string broadcastHashTableId_;
-    bool prebuilt_ = false;   // true when variants were injected from cache
+    bool sharedUbBuild_ = false;
+    bool prebuilt_ = false;    // true when variants were injected from cache
     bool ownsVariants_ = true; // false when variants are owned by cache
     bool cachePinned_ = false; // true when cache owns this factory after publish
     std::shared_ptr<BroadcastHashTableCache::BuildTicket> cacheBuildTicket_;
@@ -215,22 +230,24 @@ private:
     void SyncSpillBindingsToState();
 
     template <class RowRefListType>
-    HashTableVariants *InitVariant(int32_t buildHashColsCount, int32_t operatorCount, JoinType joinType,
-        BuildSide buildSide = OMNI_BUILD_UNKNOWN, bool isMultiCols = false);
+    HashTableVariants* InitVariant(int32_t buildHashColsCount, int32_t operatorCount, JoinType joinType,
+                                   BuildSide buildSide = OMNI_BUILD_UNKNOWN, bool isMultiCols = false);
 
     // Constructor for cache-reuse path: takes pre-built variants directly, no InitVariant call.
-    HashBuilderOperatorFactory(const DataTypes &buildTypes, HashTableVariants *cachedVariants);
+    HashBuilderOperatorFactory(const DataTypes& buildTypes, HashTableVariants* cachedVariants);
 };
 
-class HashBuilderOperator : public Operator, public SpillableOperator {
+class HashBuilderOperator
+    : public Operator
+    , public SpillableOperator {
 public:
-    HashBuilderOperator(omniruntime::mem::OmniTaskMemoryPool *pool, const DataTypes &buildTypes,
-        HashTableVariants *hashTables, int32_t partitionIndex,
-        bool joinSpillEnabled, JoinSubPartitionConfig joinSubPartCfg, std::vector<int32_t> buildHashCols,
-        JoinSpillState *joinSpillState, bool passiveReclaimEnabled,
-        bool forceBuildGroupSpillAfterNoMoreInput, bool prebuilt, std::string broadcastHashTableId,
-        HashBuilderOperatorFactory *ownerFactory, BroadcastParallelBuildPolicy broadcastParallelBuildPolicy,
-        bool dynamicFilterPushdownEnabled);
+    HashBuilderOperator(omniruntime::mem::OmniTaskMemoryPool* pool, const DataTypes& buildTypes,
+                        HashTableVariants* hashTables, int32_t partitionIndex, bool joinSpillEnabled,
+                        JoinSubPartitionConfig joinSubPartCfg, std::vector<int32_t> buildHashCols,
+                        JoinSpillState* joinSpillState, bool passiveReclaimEnabled,
+                        bool forceBuildGroupSpillAfterNoMoreInput, bool prebuilt, std::string broadcastHashTableId,
+                        HashBuilderOperatorFactory* ownerFactory,
+                        BroadcastParallelBuildPolicy broadcastParallelBuildPolicy, bool dynamicFilterPushdownEnabled);
 
     ~HashBuilderOperator();
 
@@ -240,19 +257,25 @@ public:
     {
         return Operator::isInNonReclaimableSection();
     }
-    Operator *operatorBase() noexcept override { return this; }
-    const char *reclaimableName() const noexcept override { return "HashBuilderOperator"; }
+    Operator* operatorBase() noexcept override
+    {
+        return this;
+    }
+    const char* reclaimableName() const noexcept override
+    {
+        return "HashBuilderOperator";
+    }
 
-    int32_t AddInput(omniruntime::vec::VectorBatch *vecBatch) override;
+    int32_t AddInput(omniruntime::vec::VectorBatch* vecBatch) override;
 
-    int32_t GetOutput(omniruntime::vec::VectorBatch **outputVecBatch) override;
+    int32_t GetOutput(omniruntime::vec::VectorBatch** outputVecBatch) override;
 
     OmniStatus Close() override;
 
-    BlockingReason IsBlocked(ContinueFuture *future) override;
+    BlockingReason IsBlocked(ContinueFuture* future) override;
 
     // for test
-    DataTypes &GetBuildTypes()
+    DataTypes& GetBuildTypes()
     {
         return buildTypes;
     }
@@ -260,25 +283,24 @@ public:
     HashTableImplementationType GetHashTableType()
     {
         return std::visit(
-            [&](auto &&arg) -> HashTableImplementationType { return arg.GetHashTableTypes(partitionIndex); },
+            [&](auto&& arg) -> HashTableImplementationType { return arg.GetHashTableTypes(partitionIndex); },
             *hashTablesVariants);
     }
 
     uint32_t GetHashTableSize()
     {
-        return std::visit([&](auto &&arg) -> uint32_t { return arg.GetHashTableSize(); }, *hashTablesVariants);
+        return std::visit([&](auto&& arg) -> uint32_t { return arg.GetHashTableSize(); }, *hashTablesVariants);
     }
 
     uint32_t GetHashTableCount()
     {
-        return std::visit([&](auto &&arg) -> uint32_t { return arg.GetHashTableCount(); }, *hashTablesVariants);
+        return std::visit([&](auto&& arg) -> uint32_t { return arg.GetHashTableCount(); }, *hashTablesVariants);
     }
 
     uint32_t GetResidentBuildPartitionCount() const
     {
-        return std::visit([&](auto &&arg) -> uint32_t {
-            return arg.GetResidentBuildPartitionCount();
-        }, *hashTablesVariants);
+        return std::visit([&](auto&& arg) -> uint32_t { return arg.GetResidentBuildPartitionCount(); },
+                          *hashTablesVariants);
     }
 
     void KeepJoinSpillState(std::shared_ptr<JoinSpillState> state);
@@ -287,7 +309,7 @@ public:
     /// Spill the probe-held build table and publish spilled partition ids.
     void FlushHeldBuildTable();
 
-    /// True if the last restore open chose BuildHashTableAdaptive after reservation denial.
+    /// True if the last restore started from the small growable table.
     bool LastRestoreUsedAdaptiveOpen() const
     {
         return lastRestoreUsedAdaptiveOpen_;
@@ -298,28 +320,28 @@ private:
     void BuildBroadcastTable(uint32_t rowCount, uint64_t estimatedBuildBytes);
     // Broadcast cache build: copy the collected input into the cache as merged batches.
     void FlushPendingCacheInput();
-    void AddCacheInputBatch(omniruntime::vec::VectorBatch *vecBatch);
-    void AddCachedBuildBatch(omniruntime::vec::VectorBatch *vecBatch);
+    void AddCacheInputBatch(omniruntime::vec::VectorBatch* vecBatch);
+    void AddCachedBuildBatch(omniruntime::vec::VectorBatch* vecBatch);
     // Spark refused storage for the cached build: move the resident input to
     // the task pool, drop any partial table, and continue as a task-local build.
-    void DegradeCacheBuildToTaskLocal(const char *site);
-    void AddLatchedInput(omniruntime::vec::VectorBatch *vecBatch);
-    void AddBuildBatch(int32_t slot, omniruntime::vec::VectorBatch *vecBatch);
+    void DegradeCacheBuildToTaskLocal(const char* site);
+    void AddLatchedInput(omniruntime::vec::VectorBatch* vecBatch);
+    void AddBuildBatch(int32_t slot, omniruntime::vec::VectorBatch* vecBatch);
     void SpillAndClearResidentBuild();
     void TryPublishEmptyTableHandoff();
     int32_t DriveHandoffRestore();
     void PrepareAndBuildSlot0();
     void PrepareAndBuildSlot0Adaptive();
     void PrepareAndBuildSlot0ForRestore();
-    bool TryReserveSlot0Table(const char *site);
-    void EnsureDistinctInputFits(int32_t slot, omniruntime::vec::VectorBatch *vecBatch);
+    bool TryReserveSlot0Table(const char* site);
+    void EnsureDistinctInputFits(int32_t slot, omniruntime::vec::VectorBatch* vecBatch);
     void ResetSlot0();
     uint32_t DistinctCountSlot0() const;
     uint32_t ResidentRowCountSlot0() const;
 
     DataTypes buildTypes;
     int32_t partitionIndex;
-    HashTableVariants *hashTablesVariants;
+    HashTableVariants* hashTablesVariants;
     bool joinSpillEnabled_ = false;
     bool passiveReclaimEnabled_ = false;
     bool forceBuildGroupSpillAfterNoMoreInput_ = false;
@@ -330,24 +352,24 @@ private:
     JoinSubPartitionConfig joinSubPartCfg_;
     BroadcastParallelBuildPolicy broadcastParallelBuildPolicy_;
     std::vector<int32_t> buildHashCols_;
-    JoinSpillState *joinSpillState_ = nullptr;
+    JoinSpillState* joinSpillState_ = nullptr;
     std::shared_ptr<JoinSpillState> joinSpillStateKeep_;
 
     // BHJ cache support: skip build and publish when pre-built from cache.
     const bool prebuilt_ = false;
     const std::string broadcastHashTableId_;
     // Back-pointer to factory so we can release its ownership after cache publish.
-    HashBuilderOperatorFactory *ownerFactory_ = nullptr;
+    HashBuilderOperatorFactory* ownerFactory_ = nullptr;
     // Owned by entry memory. Non-null exactly while this operator builds for the cache.
-    omniruntime::mem::OmniTaskMemoryPool *cachePool_ = nullptr;
+    omniruntime::mem::OmniTaskMemoryPool* cachePool_ = nullptr;
     // Task-pool input waiting for one merged copy into the cache (kCacheCoalesceRows rows).
     static constexpr int64_t kCacheCoalesceRows = 4096;
-    std::vector<omniruntime::vec::VectorBatch *> pendingCacheInput_;
+    std::vector<omniruntime::vec::VectorBatch*> pendingCacheInput_;
     int64_t pendingCacheRows_ = 0;
     const bool dynamicFilterPushdownEnabled_ = false;
 };
 
 int32_t GetTypeLength(int buildHashColsCount, DataTypes& buildTypes, std::vector<int32_t>& buildHashCols);
-} // end of op
-} // end of omniruntime
+} // namespace op
+} // namespace omniruntime
 #endif

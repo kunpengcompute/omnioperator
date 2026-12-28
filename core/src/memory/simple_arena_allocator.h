@@ -5,6 +5,8 @@
 #ifndef SIMPLE_ARENA_ALLOCATOR_H
 #define SIMPLE_ARENA_ALLOCATOR_H
 
+#include <limits>
+#include <utility>
 #include <vector>
 #include "chunk.h"
 
@@ -19,8 +21,8 @@ public:
     // supply a pool-bound Allocator* from their ExecutionContext. Bridge callers
     // (e.g., ExecutionContext member init) pass the legacy singleton allocator
     // until it is replaced with the pool-bound one.
-    explicit SimpleArenaAllocator(int64_t minChunkSize, Allocator *allocator,
-        uint32_t growthFactor = 2, int64_t linearGrowthThreshold = 512 * 1024)
+    explicit SimpleArenaAllocator(int64_t minChunkSize, Allocator* allocator, uint32_t growthFactor = 2,
+                                  int64_t linearGrowthThreshold = 512 * 1024)
         // POOL-BOUND: default allocator is process-global. Join/HashAgg task observability requires
         // passing OmniTaskMemoryPool::getBoundAllocator() (or equivalent) at construction.
         : minChunkSize(minChunkSize),
@@ -32,7 +34,8 @@ public:
           allocator(allocator),
           growthFactor(growthFactor),
           linearGrowthThreshold(linearGrowthThreshold)
-    {}
+    {
+    }
 
     // Default ctor + SetAllocator() late-bind pattern is RETIRED.
     // The only documented caller of the deferred-init pattern was
@@ -71,18 +74,18 @@ public:
         }
     }
 
-    uint8_t *Allocate(int64_t sizeInBytes)
+    uint8_t* Allocate(int64_t sizeInBytes)
     {
         if (sizeInBytes == 0) {
             // a non-null pointer is returned if allocated size is 0.
             static int64_t zeroAddress[1];
-            return reinterpret_cast<uint8_t *>(&zeroAddress);
+            return reinterpret_cast<uint8_t*>(&zeroAddress);
         }
         if (availBytes < sizeInBytes) {
             AllocateChunk(GetNextSize(static_cast<uint64_t>(sizeInBytes)));
         }
         continuousUsedMemoryBytes = sizeInBytes;
-        uint8_t *ret = availBuf;
+        uint8_t* ret = availBuf;
         availBuf += sizeInBytes;
         availBytes -= sizeInBytes;
         usedBytes += sizeInBytes;
@@ -90,7 +93,7 @@ public:
         return ret;
     }
 
-    uint8_t *GetAvailBuf()
+    uint8_t* GetAvailBuf()
     {
         return availBuf;
     }
@@ -110,17 +113,17 @@ public:
         return minChunkSize;
     }
 
-    uint8_t *AllocateContinue(int64_t sizeInBytes, const uint8_t *&start)
+    uint8_t* AllocateContinue(int64_t sizeInBytes, const uint8_t*& start)
     {
         continuousUsed = true;
         // null means a new begin of allocate
         if (start == nullptr) {
-            uint8_t *ret = (Allocate(sizeInBytes));
+            uint8_t* ret = (Allocate(sizeInBytes));
             start = (ret);
             return ret;
         }
 
-        uint8_t *ret = AllocateContinueNotNull(sizeInBytes, start);
+        uint8_t* ret = AllocateContinueNotNull(sizeInBytes, start);
         usedBytes += sizeInBytes;
         return ret;
     }
@@ -139,7 +142,7 @@ public:
         }
 
         auto chunk = chunks[0];
-        availBuf = reinterpret_cast<uint8_t *>(chunk->GetAddress());
+        availBuf = reinterpret_cast<uint8_t*>(chunk->GetAddress());
         availBytes = totalBytes = chunk->GetSizeInBytes();
         continuousUsedMemoryBytes = 0;
         usedBytes = 0;
@@ -148,7 +151,7 @@ public:
     /// A position in the arena. RollbackTo() releases everything allocated after it.
     struct Mark {
         size_t chunkCount;
-        uint8_t *availBuf;
+        uint8_t* availBuf;
         uint64_t availBytes;
         uint64_t usedBytes;
         uint64_t totalBytes;
@@ -161,7 +164,7 @@ public:
 
     /// Returns the arena to `mark`, freeing the chunks added since. The caller guarantees that
     /// nothing allocated after the mark is still referenced.
-    void RollbackTo(const Mark &mark)
+    void RollbackTo(const Mark& mark)
     {
         while (chunks.size() > mark.chunkCount) {
             delete chunks.back();
@@ -200,6 +203,28 @@ public:
         return totalBytes - chunks.front()->GetSizeInBytes();
     }
 
+    template <typename Pred>
+    int64_t AllocatedBytesIf(Pred&& pred, size_t startChunk = 0) const
+    {
+        uint64_t bytes = 0;
+        for (size_t i = startChunk; i < chunks.size(); ++i) {
+            if (pred(chunks[i]->GetAddress())) {
+                const uint64_t sz = chunks[i]->GetSizeInBytes();
+                bytes = sz > static_cast<uint64_t>(std::numeric_limits<int64_t>::max()) - bytes ?
+                            static_cast<uint64_t>(std::numeric_limits<int64_t>::max()) :
+                            bytes + sz;
+            }
+        }
+        return static_cast<int64_t>(bytes);
+    }
+
+    template <typename Predicate>
+    uint64_t ReclaimableBytesIf(Predicate include) const
+    {
+        // Reset retains chunks[0] regardless of where it was allocated.
+        return static_cast<uint64_t>(AllocatedBytesIf(std::forward<Predicate>(include), 1));
+    }
+
     ALWAYS_INLINE uint64_t UsedBytes()
     {
         return usedBytes;
@@ -210,7 +235,7 @@ public:
         return availBytes;
     }
 
-    ALWAYS_INLINE Allocator *GetAllocator()
+    ALWAYS_INLINE Allocator* GetAllocator()
     {
         return this->allocator;
     }
@@ -218,17 +243,17 @@ public:
 private:
     void AllocateChunk(int64_t sizeInBytes)
     {
-        Chunk *chunk = Chunk::NewChunk(allocator, sizeInBytes);
+        Chunk* chunk = Chunk::NewChunk(allocator, sizeInBytes);
 
         chunks.emplace_back(chunk);
-        availBuf = reinterpret_cast<uint8_t *>(chunk->GetAddress());
+        availBuf = reinterpret_cast<uint8_t*>(chunk->GetAddress());
         availBytes = sizeInBytes; // left-over bytes in the previous chunk cannot be used anymore.
         totalBytes += sizeInBytes;
     }
 
     void ReleaseChunks(bool retainFirst)
     {
-        for (auto &chunk : chunks) {
+        for (auto& chunk : chunks) {
             if (retainFirst) {
                 // skip freeing first chunk.
                 retainFirst = false;
@@ -239,10 +264,10 @@ private:
         continuousUsedMemoryBytes = 0;
     }
 
-    uint8_t *AllocateContinueNotNull(int64_t sizeInBytes, const uint8_t *&start)
+    uint8_t* AllocateContinueNotNull(int64_t sizeInBytes, const uint8_t*& start)
     {
-        auto *p = const_cast<uint8_t *>(start);
-        uint8_t *ret = p;
+        auto* p = const_cast<uint8_t*>(start);
+        uint8_t* ret = p;
         if (sizeInBytes == 0) {
             return ret;
         }
@@ -265,13 +290,13 @@ private:
     uint64_t totalBytes;
     uint64_t usedBytes;
     uint64_t availBytes;
-    uint8_t *availBuf;
+    uint8_t* availBuf;
     // Record the size of the memory used continuously.
     uint64_t continuousUsedMemoryBytes;
     uint32_t continuousUsed = false;
     uint32_t growthFactor;
-    std::vector<Chunk *> chunks;
-    Allocator *allocator;
+    std::vector<Chunk*> chunks;
+    Allocator* allocator;
     uint64_t linearGrowthThreshold;
 };
 } // namespace mem

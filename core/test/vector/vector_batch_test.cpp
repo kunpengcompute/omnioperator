@@ -2,10 +2,10 @@
  * Copyright (c) Huawei Technologies Co., Ltd. 2022-2022. All rights reserved.
  */
 
-#include "gtest/gtest.h"
 #include "vector/vector_batch.h"
-#include "vector_test_util.h"
+#include "gtest/gtest.h"
 #include "vector/dictionary_container.h"
+#include "vector_test_util.h"
 
 namespace omniruntime::vec::test {
 TEST(vector2, vec_batch)
@@ -21,7 +21,7 @@ TEST(vector2, vec_batch)
     }
 
     int32_t dictSize = 4;
-    int32_t *values = new int32_t[rowCnt];
+    int32_t* values = new int32_t[rowCnt];
     for (int32_t i = 0; i < rowCnt; i++) {
         values[i] = i % dictSize;
     }
@@ -39,9 +39,9 @@ TEST(vector2, vec_batch)
     vectorBatch.Append(stringVec.release());
     vectorBatch.Append(intDictVec.release());
 
-    auto intCol0 = reinterpret_cast<Vector<int32_t> *>(vectorBatch.Get(0));
-    auto stringCol1 = reinterpret_cast<Vector<LargeStringContainer<std::string_view>> *>(vectorBatch.Get(1));
-    auto intDictCol2 = reinterpret_cast<Vector<DictionaryContainer<int32_t>> *>(vectorBatch.Get(2));
+    auto intCol0 = reinterpret_cast<Vector<int32_t>*>(vectorBatch.Get(0));
+    auto stringCol1 = reinterpret_cast<Vector<LargeStringContainer<std::string_view>>*>(vectorBatch.Get(1));
+    auto intDictCol2 = reinterpret_cast<Vector<DictionaryContainer<int32_t>>*>(vectorBatch.Get(2));
     for (int32_t i = 0; i < rowCnt; i++) {
         EXPECT_EQ(intCol0->GetValue(i), i * 2);
         EXPECT_EQ(stringCol1->GetValue(i), "hello" + std::to_string(i));
@@ -55,11 +55,11 @@ TEST(vector2, vec_batch_resize)
 {
     int rowCount = 100;
     int resizeCount = 50;
-    auto *pVec1 = new Vector<NativeType<OMNI_LONG>::type>(rowCount, OMNI_LONG);
-    auto *pVec2= new Vector<NativeType<OMNI_DOUBLE>::type>(rowCount, OMNI_DOUBLE);
-    auto *pVec3= new Vector<NativeType<OMNI_DOUBLE>::type>(rowCount, OMNI_DOUBLE);
+    auto* pVec1 = new Vector<NativeType<OMNI_LONG>::type>(rowCount, OMNI_LONG);
+    auto* pVec2 = new Vector<NativeType<OMNI_DOUBLE>::type>(rowCount, OMNI_DOUBLE);
+    auto* pVec3 = new Vector<NativeType<OMNI_DOUBLE>::type>(rowCount, OMNI_DOUBLE);
 
-    auto *pVb = new VectorBatch(rowCount);
+    auto* pVb = new VectorBatch(rowCount);
     pVb->Append(pVec1);
     pVb->Append(pVec2);
     pVb->Append(pVec3);
@@ -84,8 +84,7 @@ TEST(vector2, flat_size_is_bytes_not_column_element_count)
     constexpr int32_t rowCount = 3;
     auto intVector = std::make_unique<Vector<int32_t>>(rowCount);
     constexpr int32_t stringCapacity = 16;
-    auto stringVector = std::make_unique<Vector<LargeStringContainer<std::string_view>>>(
-        rowCount, stringCapacity);
+    auto stringVector = std::make_unique<Vector<LargeStringContainer<std::string_view>>>(rowCount, stringCapacity);
     const std::string values[] = {"a", "bb", "ccc"};
     for (int32_t i = 0; i < rowCount; ++i) {
         intVector->SetValue(i, i);
@@ -97,11 +96,24 @@ TEST(vector2, flat_size_is_bytes_not_column_element_count)
     batch.Append(stringVector.release());
 
     EXPECT_EQ(batch.CalculateTotalSize(), 6);
-    const uint64_t expectedBytes =
-        2 * NullsBuffer::CalculateNbytes(rowCount) +
-        rowCount * sizeof(int32_t) +
-        (rowCount + 1) * sizeof(int32_t) +
-        stringCapacity;
+    const uint64_t expectedBytes = 2 * NullsBuffer::CalculateNbytes(rowCount) + rowCount * sizeof(int32_t) +
+                                   (rowCount + 1) * sizeof(int32_t) + stringCapacity;
     EXPECT_EQ(batch.EstimateFlatSize(), expectedBytes);
 }
+
+TEST(vector2, free_all_vectors_handles_duplicate_slots)
+{
+    constexpr int32_t rowCount = 4;
+    auto* sharedVec = new Vector<int32_t>(rowCount);
+    for (int32_t i = 0; i < rowCount; ++i) {
+        sharedVec->SetValue(i, i + 10);
+    }
+    VectorBatch batch(rowCount);
+    batch.Append(sharedVec);
+    batch.Append(nullptr);
+    batch.Append(sharedVec);
+    EXPECT_EQ(batch.GetVectorCount(), 3);
+    batch.FreeAllVectors();
+    EXPECT_EQ(batch.GetVectorCount(), 0);
 }
+} // namespace omniruntime::vec::test

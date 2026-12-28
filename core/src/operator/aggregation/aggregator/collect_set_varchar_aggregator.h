@@ -7,8 +7,8 @@
 #define OMNI_RUNTIME_COLLECT_SET_VARCHAR_AGGREGATOR_H
 
 #include <vector>
-#include "typed_aggregator.h"
 #include "operator/hashmap/base_hash_map.h"
+#include "typed_aggregator.h"
 
 namespace omniruntime::op {
 
@@ -22,36 +22,45 @@ namespace omniruntime::op {
  */
 class CollectSetVarcharAggregator : public TypedAggregator {
 public:
-    CollectSetVarcharAggregator(const DataTypes &inputTypes, const DataTypes &outputTypes,
-        const std::vector<int32_t> &channels, bool inputRaw, bool outputPartial, bool isOverflowAsNull);
+    CollectSetVarcharAggregator(const DataTypes& inputTypes, const DataTypes& outputTypes,
+                                const std::vector<int32_t>& channels, bool inputRaw, bool outputPartial,
+                                bool isOverflowAsNull);
     ~CollectSetVarcharAggregator() override;
 
-    void ExtractValues(const AggregateState *state, std::vector<BaseVector *> &vectors, int32_t rowIndex) override;
-    void ExtractValuesBatch(std::vector<AggregateState *> &groupStates, std::vector<BaseVector *> &vectors,
-        int32_t rowOffset, int32_t rowCount) override;
-    void ExtractValuesForSpill(std::vector<AggregateState *> &groupStates, std::vector<BaseVector *> &vectors) override;
-    void InitState(AggregateState *state) override;
-    void InitStates(std::vector<AggregateState *> &groupStates) override;
-    void DestroyState(AggregateState *state);
+    void ExtractValues(const AggregateState* state, std::vector<BaseVector*>& vectors, int32_t rowIndex) override;
+    void ExtractValuesBatch(std::vector<AggregateState*>& groupStates, std::vector<BaseVector*>& vectors,
+                            int32_t rowOffset, int32_t rowCount) override;
+    void ExtractValuesForSpill(std::vector<AggregateState*>& groupStates, std::vector<BaseVector*>& vectors) override;
+    void InitState(AggregateState* state) override;
+    void InitStates(std::vector<AggregateState*>& groupStates) override;
+    void DestroyState(AggregateState* state);
     std::vector<DataTypePtr> GetSpillType() override;
-    size_t GetStateSize() override { return 8u; }
+    size_t GetStateSize() override
+    {
+        return 8u;
+    }
 
-    void ProcessGroupUnspill(std::vector<UnspillRowInfo> &unspillRows, int32_t rowCount, int32_t &vectorIndex) override;
-    void ProcessAlignAggSchema(VectorBatch *result, BaseVector *originVector,
-        const std::shared_ptr<NullsHelper> nullMap, const bool aggFilter) override;
+    void ProcessGroupUnspill(std::vector<UnspillRowInfo>& unspillRows, int32_t rowCount, int32_t& vectorIndex) override;
+    void ProcessAlignAggSchema(VectorBatch* result, BaseVector* originVector,
+                               const std::shared_ptr<NullsHelper> nullMap, const bool aggFilter) override;
 
 protected:
-    void ProcessSingleInternal(AggregateState *state, BaseVector *vector, const int32_t rowOffset,
-        const int32_t rowCount, const std::shared_ptr<NullsHelper> nullMap) override;
-    void ProcessGroupInternal(std::vector<AggregateState *> &rowStates, BaseVector *vector, const int32_t rowOffset,
-        const std::shared_ptr<NullsHelper> nullMap) override;
+    void ProcessSingleInternal(AggregateState* state, BaseVector* vector, const int32_t rowOffset,
+                               const int32_t rowCount, const std::shared_ptr<NullsHelper> nullMap) override;
+    void ProcessGroupInternal(std::vector<AggregateState*>& rowStates, BaseVector* vector, const int32_t rowOffset,
+                              const std::shared_ptr<NullsHelper> nullMap) override;
 
 private:
+    void ExtractSingleRow(const AggregateState* state, ArrayVector* v, int32_t rowIndex,
+                          omniruntime::mem::OmniTaskMemoryPool* elemPool);
+    void ExtractValuesBatchImpl(std::vector<AggregateState*>& groupStates, std::vector<BaseVector*>& vectors,
+                                int32_t rowOffset, int32_t rowCount, omniruntime::mem::OmniTaskMemoryPool* elemPool);
+
     std::vector<int64_t> allocatedUniqueValuesAddrs_;
-    type::DataTypeId elementTypeId_;  // OMNI_VARCHAR, OMNI_CHAR, or OMNI_VARBINARY for output element vector
-    bool isStringViewInput_ = false;  // true when the raw input column's runtime type is OMNI_STRING_VIEW
+    type::DataTypeId elementTypeId_; // OMNI_VARCHAR, OMNI_CHAR, or OMNI_VARBINARY for output element vector
+    bool isStringViewInput_ = false; // true when the raw input column's runtime type is OMNI_STRING_VIEW
 };
 
-}  // namespace omniruntime::op
+} // namespace omniruntime::op
 
-#endif  // OMNI_RUNTIME_COLLECT_SET_VARCHAR_AGGREGATOR_H
+#endif // OMNI_RUNTIME_COLLECT_SET_VARCHAR_AGGREGATOR_H

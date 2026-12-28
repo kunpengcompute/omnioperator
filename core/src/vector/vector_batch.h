@@ -20,24 +20,24 @@ public:
      * Set the vector at the indicated index, need ResizeVectorCount before SetVector
      * @param vector
      */
-    void SetVector(int32_t index, BaseVector *vector);
+    void SetVector(int32_t index, BaseVector* vector);
 
     /* *
      * @param vector
      *     */
-    void Append(BaseVector *vector);
+    void Append(BaseVector* vector);
 
-    void AppendFlat(BaseVector *vector);
+    void AppendFlat(BaseVector* vector);
 
     /* *
      * @param index
      */
-    BaseVector *Get(int32_t index)
+    BaseVector* Get(int32_t index)
     {
         return vectors[index];
     }
 
-    BaseVector **GetVectors();
+    BaseVector** GetVectors();
 
     int32_t GetRowCount() const;
 
@@ -64,6 +64,9 @@ public:
     // this batch. This is the Omni counterpart of Velox BaseVector::estimateFlatSize().
     uint64_t EstimateFlatSize() const;
 
+    // Value part of the flat estimate for one fixed-width or string leaf.
+    static uint64_t EstimateFlatValueBytes(BaseVector* vector);
+
 protected:
     void Pop()
     {
@@ -73,8 +76,8 @@ protected:
     int32_t flatSize = 0;
     size_t capacity; // max row count that can be held
     size_t rowCnt;
-    std::vector<BaseVector *> vectors;
+    std::vector<BaseVector*> vectors;
 };
-}
+} // namespace omniruntime::vec
 
 #endif // OMNI_RUNTIME_VECTOR_BATCH_H

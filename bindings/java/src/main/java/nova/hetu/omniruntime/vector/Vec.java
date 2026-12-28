@@ -11,7 +11,9 @@ import nova.hetu.omniruntime.utils.OmniErrorType;
 import nova.hetu.omniruntime.utils.OmniRuntimeException;
 
 import java.io.Closeable;
+import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.locks.ReentrantReadWriteLock;
 
 /**
  * base class of vec.
@@ -71,6 +73,10 @@ public abstract class Vec implements Closeable {
 
     private boolean isCloseable = true;
 
+    private volatile Object closeOwner;
+
+    private volatile ReentrantReadWriteLock sharedLock;
+
     private AtomicBoolean isClosed = new AtomicBoolean(false);
 
     /**
@@ -106,8 +112,14 @@ public abstract class Vec implements Closeable {
     }
 
     public Vec(Vec dictionary, int[] ids, int capacityInBytes, DataType dataType) {
-        this(newDictionaryVectorNative(dictionary.nativeVector, ids, ids.length, dataType.getId().toValue()),
+        this(newDictionaryVectorLocked(dictionary, ids, dataType),
                 capacityInBytes, ids.length, dataType, true);
+    }
+
+    private static long newDictionaryVectorLocked(Vec dictionary, int[] ids, DataType dataType) {
+        ReentrantReadWriteLock.ReadLock readLock = dictionary.acquireSharedRead();
+        try { return newDictionaryVectorNative(dictionary.nativeVector, ids, ids.length, dataType.getId().toValue()); }
+        finally { if (readLock != null) readLock.unlock(); }
     }
 
     /**
@@ -120,7 +132,10 @@ public abstract class Vec implements Closeable {
      * @param capacityInBytes the number of capacityInBytes
      */
     protected Vec(Vec vec, int offset, int length, int capacityInBytes) {
-        this(sliceVectorNative(vec.nativeVector, offset, length), capacityInBytes, length, vec.dataType, false);
+        this(sliceVectorLocked(vec, offset, length), capacityInBytes, length, vec.dataType, false);
+        if (vec.valuesBuf instanceof ReadOnlyOmniBuffer) {
+            protectSharedBuffers();
+        }
     }
 
     /**
@@ -133,8 +148,20 @@ public abstract class Vec implements Closeable {
      * @param capacityInBytes the number of capacityInBytes
      */
     protected Vec(Vec vec, int[] positions, int offset, int length, int capacityInBytes) {
-        this(copyPositionsNative(vec.nativeVector, positions, offset, length), capacityInBytes, length, vec.dataType,
+        this(copyPositionsLocked(vec, positions, offset, length), capacityInBytes, length, vec.dataType,
                 true);
+    }
+
+    private static long sliceVectorLocked(Vec vec, int offset, int length) {
+        ReentrantReadWriteLock.ReadLock readLock = vec.acquireSharedRead();
+        try { return sliceVectorNative(vec.nativeVector, offset, length); }
+        finally { if (readLock != null) readLock.unlock(); }
+    }
+
+    private static long copyPositionsLocked(Vec vec, int[] positions, int offset, int length) {
+        ReentrantReadWriteLock.ReadLock readLock = vec.acquireSharedRead();
+        try { return copyPositionsNative(vec.nativeVector, positions, offset, length); }
+        finally { if (readLock != null) readLock.unlock(); }
     }
 
     /**
@@ -260,12 +287,27 @@ public abstract class Vec implements Closeable {
     private static native boolean hasNullNative(long nativeVector);
 
     /**
-     * get native vector.
+     * get native vector. For shared vectors, the returned raw address is only valid
+     * while the caller keeps the owning vector/batch open.
      *
      * @return native vector address
      */
     public long getNativeVector() {
+        ReentrantReadWriteLock.ReadLock readLock = acquireSharedRead();
+        if (readLock != null) readLock.unlock();
         return nativeVector;
+    }
+
+    private ReentrantReadWriteLock.ReadLock acquireSharedRead() {
+        ReentrantReadWriteLock lock = sharedLock;
+        if (lock == null) return null;
+        ReentrantReadWriteLock.ReadLock readLock = lock.readLock();
+        readLock.lock();
+        if (isClosed.get()) {
+            readLock.unlock();
+            throw new IllegalStateException("Shared vector is closed");
+        }
+        return readLock;
     }
 
     /**
@@ -282,6 +324,7 @@ public abstract class Vec implements Closeable {
      * @param size size value
      */
     public void setSize(int size) {
+        checkSharedWrite();
         this.size = size;
         setSizeNative(nativeVector, size);
     }
@@ -366,6 +409,7 @@ public abstract class Vec implements Closeable {
      * @param index the element offset in vec
      */
     public void setNull(int index) {
+        checkSharedWrite();
         NullsBufHelper.setBit(nullsBuf, index);
         setNullFlagNative(nativeVector, true);
     }
@@ -379,6 +423,7 @@ public abstract class Vec implements Closeable {
      * @param length number of elements
      */
     public void setNulls(int index, boolean[] isNulls, int start, int length) {
+        checkSharedWrite();
         byte[] values = transformBooleanToByte(isNulls, start, length);
         NullsBufHelper.setBit(nullsBuf, index, values, 0, length);
         setNullFlagNative(nativeVector, true);
@@ -393,6 +438,7 @@ public abstract class Vec implements Closeable {
      * @param length number of elements
      */
     public void setNulls(int index, byte[] isNulls, int start, int length) {
+        checkSharedWrite();
         NullsBufHelper.setBit(nullsBuf, index, isNulls, start, length);
         setNullFlagNative(nativeVector, true);
     }
@@ -406,6 +452,7 @@ public abstract class Vec implements Closeable {
      * @param length number of elements (Bit)
      */
     public void setNullsByBits(int index, byte[] isBitNulls, int start, int length) {
+        checkSharedWrite();
         NullsBufHelper.setBitByBits(nullsBuf, index, isBitNulls, start, length);
         setNullFlagNative(nativeVector, true);
     }
@@ -437,7 +484,9 @@ public abstract class Vec implements Closeable {
      * @return if yes, return true otherwise false
      */
     public boolean hasNull() {
-        return hasNullNative(nativeVector);
+        ReentrantReadWriteLock.ReadLock readLock = acquireSharedRead();
+        try { return hasNullNative(nativeVector); }
+        finally { if (readLock != null) readLock.unlock(); }
     }
 
     /**
@@ -513,6 +562,38 @@ public abstract class Vec implements Closeable {
         return isWritable;
     }
 
+    /** Mark a mapped Build column read-only before returning it to the caller. */
+    public final void makeSharedReadOnly() {
+        protectSharedBuffers();
+        if (this instanceof VariableWidthVec) {
+            VariableWidthVec strings = (VariableWidthVec) this;
+            strings.offsetsBuf = sharedBuffer(strings.offsetsBuf);
+        }
+    }
+
+    private void protectSharedBuffers() {
+        valuesBuf = sharedBuffer(valuesBuf);
+        nullsBuf = sharedBuffer(nullsBuf);
+        isWritable = false;
+    }
+
+    // Each slice owns its own native pin; tie its buffers to this wrapper's close state and lock.
+    final OmniBuffer sharedBuffer(OmniBuffer buffer) {
+        if (buffer instanceof ReadOnlyOmniBuffer) return buffer;
+        ReentrantReadWriteLock lock = sharedLock;
+        if (lock == null) {
+            synchronized (this) {
+                if (sharedLock == null) sharedLock = new ReentrantReadWriteLock();
+                lock = sharedLock;
+            }
+        }
+        return new ReadOnlyOmniBuffer(buffer, isClosed, lock);
+    }
+
+    private void checkSharedWrite() {
+        if (valuesBuf instanceof ReadOnlyOmniBuffer) throw new java.nio.ReadOnlyBufferException();
+    }
+
     /**
      * split a vec into two vec according to the specified index and length.
      *
@@ -541,19 +622,62 @@ public abstract class Vec implements Closeable {
      * @param length Number of Positions in the Source Vector
      */
     public void append(Vec other, int offset, int length) {
-        appendVectorNative(this.nativeVector, offset, other.nativeVector, length);
+        checkSharedWrite();
+        ReentrantReadWriteLock.ReadLock readLock = other.acquireSharedRead();
+        try { appendVectorNative(this.nativeVector, offset, other.nativeVector, length); }
+        finally { if (readLock != null) readLock.unlock(); }
+    }
+
+    /** Bind close ownership to an opaque batch token; only closeByOwner(owner) may release it. */
+    public final void lockCloseToOwner(Object owner) {
+        Objects.requireNonNull(owner, "owner");
+        synchronized (this) {
+            if (isClosed.get()) throw new IllegalStateException("Vec has already been closed");
+            if (closeOwner != null && closeOwner != owner) {
+                throw new IllegalStateException("Vec is already owned by another batch");
+            }
+            closeOwner = owner;
+            isCloseable = false;
+        }
+    }
+
+    /** Roll back ownership binding if owner construction fails before publication. */
+    public final void unlockCloseOwner(Object owner) {
+        if (owner == null) return;
+        synchronized (this) {
+            if (closeOwner == owner) {
+                closeOwner = null;
+                isCloseable = true;
+            }
+        }
+    }
+
+    /** Release a vector bound via lockCloseToOwner(owner). */
+    public final void closeByOwner(Object owner) {
+        if (owner == null || closeOwner != owner) {
+            throw new IllegalStateException("Vec can only be closed by its owner");
+        }
+        if (!isClosed.get()) closeNative();
     }
 
     @Override
     public void close() {
-        if (!isCloseable) {
-            return;
-        }
-        if (isClosed.compareAndSet(false, true)) {
-            freeVectorNative(this.nativeVector);
-        } else {
-            throw new OmniRuntimeException(OmniErrorType.OMNI_DOUBLE_FREE, "vec has been closed:" + this
-                    + ",threadName:" + Thread.currentThread().getName() + ",native:" + nativeVector);
+        if (closeOwner != null || !isCloseable) return;
+        closeNative();
+    }
+
+    private void closeNative() {
+        ReentrantReadWriteLock lock = sharedLock;
+        if (lock != null) lock.writeLock().lock();
+        try {
+            if (isClosed.compareAndSet(false, true)) {
+                freeVectorNative(this.nativeVector);
+            } else {
+                throw new OmniRuntimeException(OmniErrorType.OMNI_DOUBLE_FREE, "vec has been closed:" + this
+                        + ",threadName:" + Thread.currentThread().getName() + ",native:" + nativeVector);
+            }
+        } finally {
+            if (lock != null) lock.writeLock().unlock();
         }
     }
 
@@ -572,7 +696,10 @@ public abstract class Vec implements Closeable {
      * @param isCloseable can vec be closed
      */
     public void setClosable(boolean isCloseable) {
-        this.isCloseable = isCloseable;
+        if (closeOwner != null) return;
+        synchronized (this) {
+            if (closeOwner == null) this.isCloseable = isCloseable;
+        }
     }
 
     /**

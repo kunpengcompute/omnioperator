@@ -7,23 +7,23 @@
 
 #include <exception>
 #include <iostream>
+#include "debug.h"
 #include "format.h"
 #include "trace_util.h"
-#include "debug.h"
 #include "util/compiler_util.h"
 
 namespace omniruntime::exception {
 class OmniException : public std::exception {
 public:
-    OmniException(const std::string &errorCode, const std::string &message) : errorCode(errorCode), message(message) {}
+    OmniException(const std::string& errorCode, const std::string& message) : errorCode(errorCode), message(message) {}
 
-    OmniException(const char *errorCode, const char *message) : errorCode(errorCode), message(message) {}
+    OmniException(const char* errorCode, const char* message) : errorCode(errorCode), message(message) {}
 
-    OmniException(const char *message) : errorCode("RUNTIME_ERROR:"), message(message) {}
+    OmniException(const char* message) : errorCode("RUNTIME_ERROR:"), message(message) {}
 
-    OmniException(const std::string &message) : errorCode("RUNTIME_ERROR:"), message(message) {}
+    OmniException(const std::string& message) : errorCode("RUNTIME_ERROR:"), message(message) {}
 
-    const char *what() const noexcept override
+    const char* what() const noexcept override
     {
         FillMessage();
         return elaborateMessage.c_str();
@@ -32,6 +32,12 @@ public:
     bool isUserError() const
     {
         return errorCode == "USER_ERROR";
+    }
+
+    // Recovery from an allocation failure must not format a stack trace via what().
+    bool matches(const char* code, const char* reason) const noexcept
+    {
+        return errorCode == code && message == reason;
     }
 
 private:
@@ -47,17 +53,17 @@ private:
     mutable std::string elaborateMessage;
 };
 
-inline std::exception_ptr toOmniException(const std::exception_ptr& exceptionPtr) {
+inline std::exception_ptr toOmniException(const std::exception_ptr& exceptionPtr)
+{
     try {
         std::rethrow_exception(exceptionPtr);
     } catch (const OmniException&) {
         return exceptionPtr;
     } catch (const std::exception& e) {
-        return std::make_exception_ptr(
-            OmniException("USER_ERROR", e.what()));
+        return std::make_exception_ptr(OmniException("USER_ERROR", e.what()));
     }
 }
-}
+} // namespace omniruntime::exception
 
 #define OMNI_THROW(errorCode, ...)                                                                \
     do {                                                                                          \

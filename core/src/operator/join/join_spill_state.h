@@ -5,9 +5,10 @@
 #ifndef OMNI_RUNTIME_JOIN_SPILL_STATE_H
 #define OMNI_RUNTIME_JOIN_SPILL_STATE_H
 
+#include <atomic>
+#include <condition_variable>
 #include <cstdint>
 #include <memory>
-#include <condition_variable>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -15,8 +16,8 @@
 #include <vector>
 
 #include "join_hash_table_variants.h"
-#include "plannode/planNode.h"
 #include "operator/spill/spill_merger.h"
+#include "plannode/planNode.h"
 #include "type/data_types.h"
 #include "vector/vector_batch.h"
 #include "vector/vector_helper.h"
@@ -66,24 +67,59 @@ struct JoinHandoffSnapshot {
     JoinBuildRuntimeLayout runtimeLayout = JoinBuildRuntimeLayout::Single;
 };
 
+enum class JoinSpillSide {
+    Build,
+    Probe
+};
+
 class JoinSpillState {
 public:
-    void SetHandoffSessionEnabled(bool enabled) { handoffSessionEnabled_ = enabled; }
-    bool IsHandoffSessionEnabled() const { return handoffSessionEnabled_; }
-    JoinSpillState(const std::string &spillDir, const type::DataTypes &buildTypes,
-        const type::DataTypes &probeTypes, uint32_t numSubPartitions);
+    void SetHandoffSessionEnabled(bool enabled)
+    {
+        handoffSessionEnabled_ = enabled;
+    }
+    bool IsHandoffSessionEnabled() const
+    {
+        return handoffSessionEnabled_;
+    }
+    JoinSpillState(const std::string& spillDir, const type::DataTypes& buildTypes, const type::DataTypes& probeTypes,
+                   uint32_t numSubPartitions);
     ~JoinSpillState();
 
+    void SetTaskAttemptId(int64_t id)
+    {
+        taskAttemptId_ = id;
+    }
+    int64_t TaskAttemptId() const
+    {
+        return taskAttemptId_;
+    }
+    uint64_t BuildDiskSpilledBytes() const
+    {
+        return buildDiskBytes_.load(std::memory_order_relaxed);
+    }
+    uint64_t ProbeDiskSpilledBytes() const
+    {
+        return probeDiskBytes_.load(std::memory_order_relaxed);
+    }
+    std::unique_ptr<SpillWriter> CreateSpillWriter(JoinSpillSide side, const type::DataTypes& types,
+                                                   const std::string& path);
+
+    // Each side owns its writers. Publish only after the whole wave closes.
+    uint32_t CloseSpillWriters(JoinSpillSide side, std::vector<std::unique_ptr<SpillWriter>>& writers,
+                               std::vector<std::vector<SpillFileInfo>>& files);
     uint64_t NextRunId();
 
-    void SpillBuildSubPartition(uint64_t runId, uint32_t subPartition, vec::VectorBatch *batch,
-        mem::OmniTaskMemoryPool *pool = nullptr);
+    void SpillPartitionedBuild(uint64_t runId, vec::VectorBatch* source, const JoinSubPartitionConfig& cfg,
+                               const std::vector<int32_t>& hashCols, const HashTableVariants& tables);
+    void SpillBuildSubPartition(uint64_t runId, uint32_t subPartition, vec::VectorBatch* batch,
+                                mem::OmniTaskMemoryPool* pool = nullptr);
     void CloseBuildWriters();
 
-    void RestoreBuildSubPartition(HashTableVariants *hashTables, uint32_t subPartition,
-        mem::OmniTaskMemoryPool *pool = nullptr);
+    void RestoreBuildSubPartition(HashTableVariants* hashTables, uint32_t subPartition,
+                                  mem::OmniTaskMemoryPool* pool = nullptr);
     /// After RestoreBuildSubPartition + BuildHashTable, write peeled visited flags into the table.
-    void ApplyPendingVisitedFlags(HashTableVariants *hashTables, uint32_t subPartition);
+    void ApplyPendingVisitedFlags(HashTableVariants* hashTables, uint32_t subPartition);
     bool HasPendingBuildSpill(uint32_t subPartition) const;
 
     std::string ProbeSubPartitionDir(uint64_t runId, uint32_t subPartition);
@@ -126,9 +162,9 @@ public:
         return GetRuntimeLayout() == JoinBuildRuntimeLayout::Partitioned;
     }
 
-    void SetHashTableHandoff(uint32_t numDistinct, const std::vector<uint32_t> &spillPartitionIds,
-        const std::optional<uint32_t> &restoredPartitionId = std::nullopt);
-    bool TryGetHandoffForProbe(JoinHandoffSnapshot *out);
+    void SetHashTableHandoff(uint32_t numDistinct, const std::vector<uint32_t>& spillPartitionIds,
+                             const std::optional<uint32_t>& restoredPartitionId = std::nullopt);
+    bool TryGetHandoffForProbe(JoinHandoffSnapshot* out);
     JoinHandoffSnapshot WaitHandoffForProbe();
 
     void MarkProbePathAFinished();
@@ -138,7 +174,7 @@ public:
     // A downstream operator can stop consuming before the probe drains.
     // Release the builder's handoff wait without restoring unused partitions.
     void AbandonProbe();
-    void AppendSpilledHashTablePartitions(const std::vector<uint32_t> &newIds);
+    void AppendSpilledHashTablePartitions(const std::vector<uint32_t>& newIds);
     std::vector<uint32_t> SpillPartitionIds() const;
     bool BuildCanAdvanceRestore() const;
 
@@ -148,7 +184,7 @@ public:
     // Held-table flush support (post-handoff, probe-held build table).
     void SetSpillJoinType(JoinType joinType, BuildSide buildSide = OMNI_BUILD_UNKNOWN);
     bool NeedsVisitedFlagSpill() const;
-    const type::DataTypes &BuildSpillTypes() const;
+    const type::DataTypes& BuildSpillTypes() const;
 
     void SetTableInHandNone();
     void SetTableInHandFullTable();
@@ -161,10 +197,10 @@ public:
     bool ProbeInNrs() const;
 
     bool CanFlushHeldTable() const;
-    void PublishHeldTableFlush(const std::vector<uint32_t> &ids);
+    void PublishHeldTableFlush(const std::vector<uint32_t>& ids);
     /// Spill the probe-held build table and publish spilled partition ids.
-    void FlushHeldBuildTable(HashTableVariants *hashTables, const JoinSubPartitionConfig &cfg,
-        mem::OmniTaskMemoryPool *pool = nullptr);
+    void FlushHeldBuildTable(HashTableVariants* hashTables, const JoinSubPartitionConfig& cfg,
+                             mem::OmniTaskMemoryPool* pool = nullptr);
     bool WasRestorePartitionFlushed(uint32_t partitionId) const;
 
     void BindSpillConfig(std::shared_ptr<SparkSpillConfig> spillConfig);
@@ -172,27 +208,29 @@ public:
     void AccountSpilledBytes(uint64_t bytes);
     void SetBuildHashCols(std::vector<int32_t> hashCols);
 
-    const type::DataTypes &BuildTypes() const
+    const type::DataTypes& BuildTypes() const
     {
         return buildTypes_;
     }
 
-    const type::DataTypes &ProbeTypes() const
+    const type::DataTypes& ProbeTypes() const
     {
         return probeTypes_;
     }
 
 private:
+    std::atomic<uint64_t> buildDiskBytes_{0};
+    std::atomic<uint64_t> probeDiskBytes_{0};
+    int64_t taskAttemptId_ = -1;
     bool handoffSessionEnabled_ = false;
     void EnsureSessionDirLocked();
-    std::string MakeSubPartitionDirLocked(const char *side, uint64_t runId, uint32_t subPartition);
-    void CloseBuildWritersLocked();
+    std::string MakeSubPartitionDirLocked(const char* side, uint64_t runId, uint32_t subPartition);
     void AccountSpilledBytesLocked(uint64_t bytes);
     void RemoveBuildSpillFilesLocked();
-    void PublishHandoffLocked(uint32_t numDistinct, const std::vector<uint32_t> &spillPartitionIds,
-        const std::optional<uint32_t> &restoredPartitionId);
-    void ValidateHandoffLocked(uint32_t numDistinct, const std::vector<uint32_t> &spillPartitionIds,
-        const std::optional<uint32_t> &restoredPartitionId) const;
+    void PublishHandoffLocked(uint32_t numDistinct, const std::vector<uint32_t>& spillPartitionIds,
+                              const std::optional<uint32_t>& restoredPartitionId);
+    void ValidateHandoffLocked(uint32_t numDistinct, const std::vector<uint32_t>& spillPartitionIds,
+                               const std::optional<uint32_t>& restoredPartitionId) const;
     void RebuildBuildSpillTypesLocked();
     bool IsHeldTableJoinAllowed() const;
     void ClearPendingVisitedFlagsLocked(uint32_t subPartition);
@@ -232,7 +270,7 @@ private:
     type::DataTypes buildSpillTypes_;
     bool buildSpillTypesReady_ = false;
     bool needsVisitedFlagSpill_ = false;
-    std::vector<std::vector<vec::BaseVector *>> pendingVisitedFlags_;
+    std::vector<std::vector<vec::BaseVector*>> pendingVisitedFlags_;
 
     JoinSpillTableInHandKind tableInHandKind_ = JoinSpillTableInHandKind::None;
     std::optional<uint32_t> tableInHandRestoreId_;
@@ -244,13 +282,14 @@ private:
     std::vector<int32_t> buildHashCols_;
 };
 
-void FlattenBatchForJoinSpill(omniruntime::vec::VectorBatch *batch,
-    mem::OmniTaskMemoryPool *pool = nullptr);
+void AbortJoinSpillWriters(std::vector<std::unique_ptr<SpillWriter>>& writers) noexcept;
+
+void FlattenBatchForJoinSpill(omniruntime::vec::VectorBatch* batch, mem::OmniTaskMemoryPool* pool = nullptr);
 /// Best-effort delete; a missing file is not an error.
-void RemoveJoinSpillFile(const std::string &path);
+void RemoveJoinSpillFile(const std::string& path);
 
 struct VecBatchDeleter {
-    void operator()(omniruntime::vec::VectorBatch *batch) const noexcept
+    void operator()(omniruntime::vec::VectorBatch* batch) const noexcept
     {
         omniruntime::vec::VectorHelper::FreeVecBatch(batch);
     }
@@ -258,30 +297,35 @@ struct VecBatchDeleter {
 
 using UniqueVecBatch = std::unique_ptr<omniruntime::vec::VectorBatch, VecBatchDeleter>;
 
+// Advance offset by the number of rows copied. The scratch batch lives outside
+// the task pool, including during a Spark reclaim with no reservation left.
+UniqueVecBatch CopyJoinSpillChunk(vec::VectorBatch* source, const std::vector<int32_t>& positions, size_t& offset,
+                                  const type::DataTypes& types);
+
 /// Frees leftover batches on every exit, including exceptions after TakeResidentBatches.
 struct OwnedVecBatchList {
-    std::vector<omniruntime::vec::VectorBatch *> batches;
+    std::vector<omniruntime::vec::VectorBatch*> batches;
 
     OwnedVecBatchList() = default;
-    explicit OwnedVecBatchList(std::vector<omniruntime::vec::VectorBatch *> &&src) : batches(std::move(src)) {}
-    OwnedVecBatchList(const OwnedVecBatchList &) = delete;
-    OwnedVecBatchList &operator=(const OwnedVecBatchList &) = delete;
-    OwnedVecBatchList(OwnedVecBatchList &&) = default;
-    OwnedVecBatchList &operator=(OwnedVecBatchList &&) = default;
+    explicit OwnedVecBatchList(std::vector<omniruntime::vec::VectorBatch*>&& src) : batches(std::move(src)) {}
+    OwnedVecBatchList(const OwnedVecBatchList&) = delete;
+    OwnedVecBatchList& operator=(const OwnedVecBatchList&) = delete;
+    OwnedVecBatchList(OwnedVecBatchList&&) = default;
+    OwnedVecBatchList& operator=(OwnedVecBatchList&&) = default;
 
     ~OwnedVecBatchList()
     {
-        for (auto *batch : batches) {
+        for (auto* batch : batches) {
             omniruntime::vec::VectorHelper::FreeVecBatch(batch);
         }
     }
 
-    void Free(omniruntime::vec::VectorBatch *batch)
+    void Free(omniruntime::vec::VectorBatch* batch)
     {
         if (batch == nullptr) {
             return;
         }
-        for (auto &slot : batches) {
+        for (auto& slot : batches) {
             if (slot == batch) {
                 omniruntime::vec::VectorHelper::FreeVecBatch(slot);
                 slot = nullptr;
@@ -292,15 +336,16 @@ struct OwnedVecBatchList {
 };
 
 struct OwnedFlagColumns {
-    std::vector<omniruntime::vec::BaseVector *> flags;
+    std::vector<omniruntime::vec::BaseVector*> flags;
 
-    explicit OwnedFlagColumns(std::vector<omniruntime::vec::BaseVector *> &&src) : flags(std::move(src)) {}
-    OwnedFlagColumns(const OwnedFlagColumns &) = delete;
-    OwnedFlagColumns &operator=(const OwnedFlagColumns &) = delete;
+    OwnedFlagColumns() = default;
+    explicit OwnedFlagColumns(std::vector<omniruntime::vec::BaseVector*>&& src) : flags(std::move(src)) {}
+    OwnedFlagColumns(const OwnedFlagColumns&) = delete;
+    OwnedFlagColumns& operator=(const OwnedFlagColumns&) = delete;
 
     ~OwnedFlagColumns()
     {
-        for (auto *flag : flags) {
+        for (auto* flag : flags) {
             delete flag;
         }
         flags.clear();
@@ -309,8 +354,8 @@ struct OwnedFlagColumns {
 
 /// E2E debug (IsDebugEnable): proactive spill memory checkpoint at build/probe AddInput and
 /// probe restore batch boundary. action: skip | check | build_spill | held_flush
-void LogJoinSpillMemCheckpoint(const char *site, int64_t accounted, int64_t threshold, bool overThreshold,
-    const char *action, const char *detail = nullptr);
+void LogJoinSpillMemCheckpoint(const char* site, int64_t accounted, int64_t threshold, bool overThreshold,
+                               const char* action, const char* detail = nullptr);
 
 } // namespace omniruntime::op
 

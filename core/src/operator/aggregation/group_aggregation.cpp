@@ -7,15 +7,16 @@
 #include <cmath>
 #include <limits>
 #include <string>
-#include "vector/vector_helper.h"
+#include "memory/pool_listener.h"
+#include "operator/aggregation/aggregator/aggregator_factory.h"
+#include "operator/reclaim_context.h"
 #include "operator/status.h"
 #include "operator/util/operator_util.h"
-#include "operator/reclaim_context.h"
-#include "util/type_util.h"
-#include "util/debug.h"
-#include "operator/aggregation/aggregator/aggregator_factory.h"
 #include "type/data_type.h"
+#include "util/debug.h"
 #include "util/telemetry.h"
+#include "util/type_util.h"
+#include "vector/vector_helper.h"
 
 #if defined(DEBUG_OPERATOR) && defined(TRACE)
 #include <sstream>
@@ -52,22 +53,19 @@ static ALWAYS_INLINE uint8_t PackedBitWidthForType(int32_t typeId)
 
 // The function-pointer dispatch table carries a trailing OmniTaskMemoryPool*,
 // so every Set* helper allocates its output vectors from the task pool.
-using SetVector = void (*)(VectorBatch *vecBatch, int32_t rowCount,
-                           omniruntime::mem::OmniTaskMemoryPool *pool);
-template <typename V> void SetVectorImpl(VectorBatch *vecBatch, int32_t rowCount,
-                                         omniruntime::mem::OmniTaskMemoryPool *pool)
+using SetVector = void (*)(VectorBatch* vecBatch, int32_t rowCount, omniruntime::mem::OmniTaskMemoryPool* pool);
+template <typename V>
+void SetVectorImpl(VectorBatch* vecBatch, int32_t rowCount, omniruntime::mem::OmniTaskMemoryPool* pool)
 {
     vecBatch->Append(new V(rowCount, pool));
 }
 
-void SetVarcharVector(VectorBatch *vecBatch, int32_t rowCount,
-                      omniruntime::mem::OmniTaskMemoryPool *pool)
+void SetVarcharVector(VectorBatch* vecBatch, int32_t rowCount, omniruntime::mem::OmniTaskMemoryPool* pool)
 {
     vecBatch->Append(new Vector<LargeStringContainer<std::string_view>>(rowCount, pool));
 }
 
-void SetContainerVector(VectorBatch *vecBatch, int32_t rowCount,
-                        omniruntime::mem::OmniTaskMemoryPool *pool)
+void SetContainerVector(VectorBatch* vecBatch, int32_t rowCount, omniruntime::mem::OmniTaskMemoryPool* pool)
 {
     // ContainerVector is pool-bound: its NullsBuffer and values buffer are charged
     // to the task pool and released symmetrically by ~ContainerVector.
@@ -78,7 +76,7 @@ void SetContainerVector(VectorBatch *vecBatch, int32_t rowCount,
     std::vector<int64_t> vectorAddresses(AVG_VECTOR_COUNT);
     vectorAddresses[0] = reinterpret_cast<int64_t>(doubleVector);
     vectorAddresses[1] = reinterpret_cast<int64_t>(longVector);
-    std::vector<DataTypePtr> dataTypes{ DoubleType(), LongType() };
+    std::vector<DataTypePtr> dataTypes{DoubleType(), LongType()};
     auto containerVector = new ContainerVector(rowCount, vectorAddresses, dataTypes, pool);
     vecBatch->Append(containerVector);
 }
@@ -102,24 +100,24 @@ static constexpr SetVector GROUP_AGG_FUNCTIONS[DATA_TYPE_MAX_COUNT] = {
     SetVarcharVector,
     SetVarcharVector,
     SetContainerVector,
-    SetVectorImpl<Vector<int8_t>>,  // OMNI_BYTE (tinyint), e.g. approx_percentile(byte_col,...) with GROUP BY
+    SetVectorImpl<Vector<int8_t>>, // OMNI_BYTE (tinyint), e.g. approx_percentile(byte_col,...) with GROUP BY
     SetVectorImpl<Vector<float>>,
-    SetVarcharVector,                   // OMNI_VARBINARY, 20
-    nullptr,                            // 21
-    nullptr,                            // 22
-    nullptr,                            // 23
-    nullptr,                            // 24
-    nullptr,                            // 25
-    SetVectorImpl<Vector<StringView>>,  // OMNI_STRING_VIEW, 26 (group-key output vector)
-    nullptr                             // 27
+    SetVarcharVector,                  // OMNI_VARBINARY, 20
+    nullptr,                           // 21
+    nullptr,                           // 22
+    nullptr,                           // 23
+    nullptr,                           // 24
+    nullptr,                           // 25
+    SetVectorImpl<Vector<StringView>>, // OMNI_STRING_VIEW, 26 (group-key output vector)
+    nullptr                            // 27
 };
 
 OmniStatus HashAggregationOperatorFactory::Init()
 {
-    for (auto groupByCol: groupByColsVector) {
+    for (auto groupByCol : groupByColsVector) {
         groupByColIndices.push_back(groupByCol);
     }
-    for (auto aggInputColsVector: aggsInputColsVector) {
+    for (auto aggInputColsVector : aggsInputColsVector) {
         std::vector<int32_t> aggInputCols;
         for (uint32_t i = 0; i < aggInputColsVector.size(); ++i) {
             aggInputCols.push_back(aggInputColsVector[i]);
@@ -137,13 +135,15 @@ OmniStatus HashAggregationOperatorFactory::Close()
     return OMNI_STATUS_NORMAL;
 }
 
-Operator *HashAggregationOperatorFactory::CreateOperator(omniruntime::mem::OmniTaskMemoryPool *pool)
+Operator* HashAggregationOperatorFactory::CreateOperator(omniruntime::mem::OmniTaskMemoryPool* pool)
 {
+    OperatorConfig instanceConfig(operatorConfig);
+    BindSortedUbPolicy(instanceConfig, queryConfig_, mem::UbOperator::HashAgg);
     std::vector<ColumnIndex> groupByIndex(groupByColIndices.size(), ColumnIndex());
     std::vector<std::unique_ptr<Aggregator>> aggs;
 
     for (uint32_t i = 0; i < this->groupByColIndices.size(); ++i) {
-        auto &type = this->groupByTypes.GetType(i);
+        auto& type = this->groupByTypes.GetType(i);
         groupByIndex[i] = {this->groupByColIndices[i], type, type};
     }
 
@@ -174,10 +174,10 @@ Operator *HashAggregationOperatorFactory::CreateOperator(omniruntime::mem::OmniT
         auto inputTypes = DataTypes(inputDataTypesPtr).Instance();
         auto outputTypes = aggOutputTypes[i].Instance();
         auto aggregator = aggregatorFactories[i]->CreateAggregator(*inputTypes, *outputTypes, aggInputColIdxVec,
-            inputRaws[i], outputPartials[i], isOverflowAsNull);
+                                                                   inputRaws[i], outputPartials[i], isOverflowAsNull);
         if (UNLIKELY(aggregator == nullptr)) {
             throw OmniException("OPERATOR_RUNTIME_ERROR", "Unable to create aggregator " + std::to_string(i) + " / " +
-                std::to_string(this->aggregatorFactories.size()));
+                                                              std::to_string(this->aggregatorFactories.size()));
         }
         aggregator->SetStatisticalAggregate(isStatisticalAggregate);
         // Bind the per-task pool so result/spill Vector<T> allocations
@@ -186,9 +186,9 @@ Operator *HashAggregationOperatorFactory::CreateOperator(omniruntime::mem::OmniT
         aggs.push_back(std::move(aggregator));
     }
 
-    auto groupByOperator = new HashAggregationOperator(pool, groupByIndex, aggsInputCols, aggInputColsSize,
-        aggInputTypes, aggOutputTypes, std::move(aggs), inputRaws, outputPartials, hasAggFilters, operatorConfig,
-        aggFuncTypesVector, step);
+    auto groupByOperator = new HashAggregationOperator(
+        pool, groupByIndex, aggsInputCols, aggInputColsSize, aggInputTypes, aggOutputTypes, std::move(aggs), inputRaws,
+        outputPartials, hasAggFilters, instanceConfig, aggFuncTypesVector, step);
     groupByOperator->SetGroupByColumnsHandleType(handleType);
     groupByOperator->Init();
     return groupByOperator;
@@ -200,7 +200,7 @@ void HashAggregationOperatorFactory::ChooseGroupByType()
     // The serialization method can be continuously evolved based on different types.
     // The singleFix method is used for OMNI_INT/OMNI_LONG which is only one column.
     if (groupByTypes.GetSize() == 1) {
-        auto &type = groupByTypes.GetIds()[0];
+        auto& type = groupByTypes.GetIds()[0];
         if (type == OMNI_INT || type == OMNI_DATE32) {
             handleType = HandleType::fixedInt32;
             return;
@@ -349,13 +349,11 @@ void HashAggregationOperator::EnsureReservationPctsCached()
     reservationPctsCached_ = true;
 }
 
-void HashAggregationOperator::EnsureInputFits(const VectorBatch *vecBatch)
+void HashAggregationOperator::EnsureInputFits(const VectorBatch* vecBatch)
 {
     // Match Velox GroupingSet::ensureInputFits: an empty table relies on normal
-    // allocation/arbitration instead of reserving. Unlike Velox, partial
-    // aggregation reserves too: Omni has no memory-driven partial flush, so a
-    // partial table otherwise grows only inside AddInput, where arbitration
-    // cannot spill it, and the task fails once its memory share is used up.
+    // allocation/arbitration instead of reserving. Partial aggregation also
+    // checks for room before insertion, where it cannot spill or flush.
     if (pool_ == nullptr || !operatorConfig.GetSpillConfig()->IsSpillEnabled() || GetElementsSize() == 0) {
         return;
     }
@@ -370,17 +368,24 @@ void HashAggregationOperator::EnsureInputFits(const VectorBatch *vecBatch)
     };
 
     const uint64_t incomingRows = static_cast<uint64_t>(vecBatch->GetRowCount());
-    const uint64_t aggregateStateBytes = multiply(
-        incomingRows, static_cast<uint64_t>(std::max<int32_t>(totalAggStatesSize, 0)));
-    const uint64_t serializedKeyBytes = groupByColumnsHandleType == HandleType::serialize
-        ? multiply(std::min<uint64_t>(vecBatch->EstimateFlatSize(), kMax), 2)
-        : 0;
+    const uint64_t aggregateStateBytes =
+        multiply(incomingRows, static_cast<uint64_t>(std::max<int32_t>(totalAggStatesSize, 0)));
+    const uint64_t serializedKeyBytes = groupByColumnsHandleType == HandleType::serialize ?
+                                            multiply(std::min<uint64_t>(vecBatch->EstimateFlatSize(), kMax), 2) :
+                                            0;
     const uint64_t arenaDemand = add(aggregateStateBytes, serializedKeyBytes);
-    const uint64_t arenaFree = executionContext == nullptr || executionContext->GetArena() == nullptr
-        ? 0
-        : executionContext->GetArena()->AvailBytes();
+    const uint64_t arenaFree = executionContext == nullptr || executionContext->GetArena() == nullptr ?
+                                   0 :
+                                   executionContext->GetArena()->AvailBytes();
     const uint64_t arenaGrowth = arenaDemand > arenaFree ? arenaDemand - arenaFree : 0;
     const uint64_t tableIncrement = EstimateRehashReservation(incomingRows);
+    // UB headroom expires with AddInput. Only this batch's arena growth and
+    // the new table can consume it, never a percentage of the resident table.
+    const bool borrow = GetUbPolicy().borrow && mem::UbBorrowAllowed(pool_);
+    const uint64_t increment = add(arenaGrowth, tableIncrement);
+    if (borrow && increment == 0) {
+        return;
+    }
     // tableIncrement is the whole new ctrl/slot array of a rehash. The rehash
     // fills it while the old array is still live and frees the old one after,
     // so the new array is needed once. Doubling it asked for twice the real
@@ -393,11 +398,11 @@ void HashAggregationOperator::EnsureInputFits(const VectorBatch *vecBatch)
     // operators hold most of the task's Spark share, each request is denied
     // and the table is spilled while still small. Scale by what this
     // aggregation could spill.
-    const uint64_t currentUsage = reclaimableBytes();
+    const uint64_t currentUsage = EstimateReclaimableBytes(/*localOnly=*/false);
     EnsureReservationPctsCached();
     const uint64_t minimumReservation =
         multiply(currentUsage, static_cast<uint64_t>(minSpillableReservationPct_)) / 100;
-    const uint64_t availableReservation = static_cast<uint64_t>(pool_->availableReservation());
+    const uint64_t availableReservation = borrow ? pool_->availableForOperator() : pool_->availableReservation();
 
     if (availableReservation >= minimumReservation) {
         // EstimateRehashAllocation()==0 is Omni's equivalent of enough free
@@ -415,23 +420,22 @@ void HashAggregationOperator::EnsureInputFits(const VectorBatch *vecBatch)
     // aggregation: its table is capped and flushes. Keep only the batch's own
     // demand for a capped partial table, so a denial brings the flush forward
     // without asking the siblings for a growth cushion first.
-    const uint64_t growthReservation = PartialFlushActive() ? 0 :
-        multiply(currentUsage, static_cast<uint64_t>(spillableReservationGrowthPct_)) / 100;
-    const int64_t target = static_cast<int64_t>(std::max(headroom, growthReservation));
-    ReservationRequestSection request(
-        this, reclaimableName(), "HashAggregationOperator::EnsureInputFits", target);
+    const uint64_t growthReservation =
+        PartialFlushActive() ? 0 : multiply(currentUsage, static_cast<uint64_t>(spillableReservationGrowthPct_)) / 100;
+    const int64_t target = static_cast<int64_t>(borrow ? increment : std::max(headroom, growthReservation));
+    ReservationRequestSection request(this, reclaimableName(), "HashAggregationOperator::EnsureInputFits", target);
     ReclaimableReservationSection safeReservation(this);
-    if (pool_->maybeReserve(target)) {
+    if (borrow ? pool_->maybeReserveForOperator(target) : pool_->maybeReserve(target)) {
         return;
     }
     // Velox treats a failed speculative reservation as non-fatal. Normal
     // allocation remains authoritative and can still trigger arbitration.
     if (omniruntime::telemetry::IsReclaimVerboseEnabled()) {
         std::fprintf(stderr,
-            "[OMNI-HASHAGG] event=ensure_input_fits outcome=reservation_denied pool=%p incoming_rows=%ld target=%ld used=%ld reserved=%ld\n",
-            static_cast<void *>(pool_), static_cast<long>(vecBatch->GetRowCount()),
-            static_cast<long>(target), static_cast<long>(pool_->currentBytes()),
-            static_cast<long>(pool_->reservedBytes()));
+                     "[OMNI-HASHAGG] event=ensure_input_fits outcome=reservation_denied pool=%p incoming_rows=%ld "
+                     "target=%ld used=%ld reserved=%ld\n",
+                     static_cast<void*>(pool_), static_cast<long>(vecBatch->GetRowCount()), static_cast<long>(target),
+                     static_cast<long>(pool_->currentBytes()), static_cast<long>(pool_->reservedBytes()));
     }
     // A flushable partial aggregation whose share is already taken by its
     // siblings (a final aggregation in its output phase, the shuffle writer)
@@ -481,38 +485,30 @@ void HashAggregationOperator::EnsureOutputFits()
     // out of isStepPartials) emits its flush from the memory it already holds;
     // reserving an output cushion for every flush only spills its siblings.
     if (pool_ == nullptr || isStepPartials || PartialFlushActive() ||
-        !operatorConfig.GetSpillConfig()->IsSpillEnabled() || hasSpill ||
-        spillMerger != nullptr || GetElementsSize() == 0) {
+        !operatorConfig.GetSpillConfig()->IsSpillEnabled() || hasSpill || spill.merger != nullptr ||
+        GetElementsSize() == 0) {
         return;
     }
     // Omni output batches are capped by this byte budget. Keep Velox's 1.2x
     // output cushion without introducing floating-point truncation.
-    constexpr int64_t kOutputReservation =
-        static_cast<int64_t>(OperatorUtil::MAX_VEC_BATCH_SIZE_IN_BYTES) * 6 / 5;
-    // maybeReserve quantizes the request to the 8 MiB growth quantum before it
-    // subtracts the headroom already available in the pool, so it grants this
-    // request without touching the ledgers when `availableReservation()` is at
-    // least the quantized size. Match that admission test first and skip the
-    // request context / reclaim guard / mutex path entirely (mirrors
-    // HashBuilderOperator::TryReserveTableBuild). The caller's hasSpill /
-    // spillMerger guard above means the post-reserve spill handoff cannot be
-    // missed on this path: no listener callback runs here, so no arbitration
-    // can select this operator between the check and the return.
-    const int64_t desiredHeadroom =
-        omniruntime::mem::OmniTaskMemoryPool::quantizedReservationSize(kOutputReservation);
-    if (desiredHeadroom >= 0 && pool_->availableReservation() >= desiredHeadroom) {
+    constexpr int64_t kOutputReservation = static_cast<int64_t>(OperatorUtil::MAX_VEC_BATCH_SIZE_IN_BYTES) * 6 / 5;
+    // The output buffers use the task allocator. Reuse eligible headroom
+    // without reopening self-reclaim when the rounded request already fits.
+    const int64_t desiredHeadroom = omniruntime::mem::OmniTaskMemoryPool::quantizedReservationSize(kOutputReservation);
+    const auto available = pool_->availableForOperator();
+    if (desiredHeadroom >= 0 && available >= desiredHeadroom) {
         if (omniruntime::telemetry::IsReclaimVerboseEnabled()) {
             std::fprintf(stderr,
-                "[OMNI-HASHAGG] event=ensure_output_fits outcome=reservation_already_available pool=%p available=%ld desired=%ld\n",
-                static_cast<void *>(pool_), static_cast<long>(pool_->availableReservation()),
-                static_cast<long>(desiredHeadroom));
+                         "[OMNI-HASHAGG] event=ensure_output_fits outcome=reservation_already_available pool=%p "
+                         "available=%ld desired=%ld\n",
+                         static_cast<void*>(pool_), static_cast<long>(available), static_cast<long>(desiredHeadroom));
         }
         return;
     }
-    ReservationRequestSection request(
-        this, reclaimableName(), "HashAggregationOperator::EnsureOutputFits", kOutputReservation);
+    ReservationRequestSection request(this, reclaimableName(), "HashAggregationOperator::EnsureOutputFits",
+                                      kOutputReservation);
     ReclaimableReservationSection safeReservation(this);
-    if (pool_->maybeReserve(kOutputReservation)) {
+    if (pool_->maybeReserveForOperator(kOutputReservation)) {
         // Arbitration may have selected and spilled this operator while the
         // request was in flight. Its disk output path does not need the full
         // in-memory output cushion.
@@ -523,46 +519,46 @@ void HashAggregationOperator::EnsureOutputFits()
     }
     if (omniruntime::telemetry::IsReclaimVerboseEnabled()) {
         std::fprintf(stderr,
-            "[OMNI-HASHAGG] event=ensure_output_fits outcome=reservation_denied pool=%p target=%ld used=%ld reserved=%ld\n",
-            static_cast<void *>(pool_), static_cast<long>(kOutputReservation),
-            static_cast<long>(pool_->currentBytes()), static_cast<long>(pool_->reservedBytes()));
+                     "[OMNI-HASHAGG] event=ensure_output_fits outcome=reservation_denied pool=%p target=%ld used=%ld "
+                     "reserved=%ld\n",
+                     static_cast<void*>(pool_), static_cast<long>(kOutputReservation),
+                     static_cast<long>(pool_->currentBytes()), static_cast<long>(pool_->reservedBytes()));
     }
 }
 
 uint64_t HashAggregationOperator::reclaimableBytes() const
 {
-    if (!isInited || outputStarted_ || spillMerger != nullptr ||
-        reclaimInProgress_.load(std::memory_order_acquire) ||
-        const_cast<HashAggregationOperator *>(this)->GetElementsSize() == 0 ||
-        const_cast<HashAggregationOperator *>(this)->PartialFlushPreferredOverSpill()) {
+    return EstimateReclaimableBytes(ubBorrowEnabled());
+}
+
+uint64_t HashAggregationOperator::EstimateReclaimableBytes(bool localOnly) const
+{
+    if (!isInited || outputStarted_ || spill.merger != nullptr || reclaimInProgress_.load(std::memory_order_acquire) ||
+        const_cast<HashAggregationOperator*>(this)->GetElementsSize() == 0 ||
+        const_cast<HashAggregationOperator*>(this)->PartialFlushPreferredOverSpill()) {
         return 0;
     }
     // reclaim() resets the arena but deliberately retains its first chunk;
     // BaseHashMap::Release returns all ctrl/slot/null storage. Advertise only
     // bytes those exact operations can return to the task pool. Element-count
     // times row-width could overstate the real reclaimable allocation.
-    uint64_t bytes = executionContext->GetArena()->ReclaimableBytesOnReset();
-    const auto addReclaimable = [&bytes](uint64_t value) {
-        bytes = value > std::numeric_limits<uint64_t>::max() - bytes
-            ? std::numeric_limits<uint64_t>::max()
-            : bytes + value;
+    auto* arena = executionContext->GetArena();
+    uint64_t bytes = localOnly ? arena->ReclaimableBytesIf(IsLocalAllocation) : arena->ReclaimableBytesOnReset();
+    auto tryTable = [&](const auto& handler) {
+        if (handler == nullptr)
+            return false;
+        const auto& table = *handler->table;
+        if (!localOnly || IsLocalAllocation(table.ChunkStorage())) {
+            bytes = SaturatingAdd(bytes, table.ReclaimableBytesOnRelease());
+        }
+        return true;
     };
     if (arrayTable != nullptr) {
-        addReclaimable(arrayTable->AllocatedBytes());
-    } else if (serialize != nullptr) {
-        addReclaimable(serialize->table->ReclaimableBytesOnRelease());
-    } else if (fixedInt32 != nullptr) {
-        addReclaimable(fixedInt32->table->ReclaimableBytesOnRelease());
-    } else if (fixedInt64 != nullptr) {
-        addReclaimable(fixedInt64->table->ReclaimableBytesOnRelease());
-    } else if (fixedInt16 != nullptr) {
-        addReclaimable(fixedInt16->table->ReclaimableBytesOnRelease());
-    } else if (packedInt32 != nullptr) {
-        addReclaimable(packedInt32->table->ReclaimableBytesOnRelease());
-    } else if (packedInt64 != nullptr) {
-        addReclaimable(packedInt64->table->ReclaimableBytesOnRelease());
-    } else if (packedInt128 != nullptr) {
-        addReclaimable(packedInt128->table->ReclaimableBytesOnRelease());
+        bytes = SaturatingAdd(
+            bytes, localOnly ? arrayTable->AllocatedBytesIf(IsLocalAllocation) : arrayTable->AllocatedBytes());
+    } else {
+        (void)(tryTable(serialize) || tryTable(fixedInt32) || tryTable(fixedInt64) || tryTable(fixedInt16) ||
+               tryTable(packedInt32) || tryTable(packedInt64) || tryTable(packedInt128));
     }
     return bytes;
 }
@@ -581,7 +577,7 @@ bool HashAggregationOperator::PartialFlushPreferredOverSpill()
     // (the driver has not drained a pending flush yet) the table stays a
     // donor, so a request that nothing else can serve is still honoured.
     return PartialFlushActive() && !outputStarted_ && !partialFlushing_ &&
-        PartialTableBytes() <= std::max(maxExtendedPartialAggregationMemory_, maxPartialAggregationMemory_);
+           PartialTableBytes() <= std::max(maxExtendedPartialAggregationMemory_, maxPartialAggregationMemory_);
 }
 
 int64_t HashAggregationOperator::reclaim(int64_t targetBytes)
@@ -603,8 +599,11 @@ int64_t HashAggregationOperator::reclaim(int64_t targetBytes)
         return 0;
     }
     struct ResetFlag {
-        std::atomic<bool> &flag;
-        ~ResetFlag() { flag.store(false, std::memory_order_release); }
+        std::atomic<bool>& flag;
+        ~ResetFlag()
+        {
+            flag.store(false, std::memory_order_release);
+        }
     } resetFlag{reclaimInProgress_};
 
     const int64_t before = pool_->currentBytes();
@@ -643,7 +642,7 @@ OmniStatus HashAggregationOperator::Init()
         // Multi-column group-by uses nullable keys (speculative mode)
         std::vector<int32_t> keySizes;
         keySizes.reserve(groupByCols.size());
-        for (const auto &c : groupByCols) {
+        for (const auto& c : groupByCols) {
             keySizes.push_back(OperatorUtil::GetTypeSize(c.input));
         }
         // For variable-length types, store a pointer to the serialized data in the row.
@@ -677,33 +676,37 @@ OmniStatus HashAggregationOperator::Init()
         }
         serialize->InitRowContainer(keySizes, isVariableLen, typeIds, varcharColIndices, *executionContext->GetArena());
     } else if (groupByColumnsHandleType == HandleType::fixedInt32) {
-        fixedInt32 = std::make_unique<TaperGroupbySingleFixHandler<int32_t>>(*executionContext->GetArena(), totalAggStatesSize);
+        fixedInt32 =
+            std::make_unique<TaperGroupbySingleFixHandler<int32_t>>(*executionContext->GetArena(), totalAggStatesSize);
     } else if (groupByColumnsHandleType == HandleType::fixedInt64) {
-        fixedInt64 = std::make_unique<TaperGroupbySingleFixHandler<int64_t>>(*executionContext->GetArena(), totalAggStatesSize);
+        fixedInt64 =
+            std::make_unique<TaperGroupbySingleFixHandler<int64_t>>(*executionContext->GetArena(), totalAggStatesSize);
     } else if (groupByColumnsHandleType == HandleType::fixedInt16) {
-        fixedInt16 = std::make_unique<TaperGroupbySingleFixHandler<int16_t>>(*executionContext->GetArena(), totalAggStatesSize);
-    } else if (groupByColumnsHandleType == HandleType::packedInt32 || groupByColumnsHandleType == HandleType::packedInt64 ||
-        groupByColumnsHandleType == HandleType::packedInt128) {
+        fixedInt16 =
+            std::make_unique<TaperGroupbySingleFixHandler<int16_t>>(*executionContext->GetArena(), totalAggStatesSize);
+    } else if (groupByColumnsHandleType == HandleType::packedInt32 ||
+               groupByColumnsHandleType == HandleType::packedInt64 ||
+               groupByColumnsHandleType == HandleType::packedInt128) {
         std::vector<int32_t> typeIds;
         std::vector<uint8_t> bitWidths;
         typeIds.reserve(groupByCols.size());
         bitWidths.reserve(groupByCols.size());
-        for (const auto &c : groupByCols) {
+        for (const auto& c : groupByCols) {
             auto typeId = static_cast<int32_t>(c.input->GetId());
             auto bits = PackedBitWidthForType(typeId);
             if (bits == 0) {
-                throw omniruntime::exception::OmniException("UNSUPPORTED_ERROR",
-                    "Packed group-by key does not support typeId " + std::to_string(typeId));
+                throw omniruntime::exception::OmniException(
+                    "UNSUPPORTED_ERROR", "Packed group-by key does not support typeId " + std::to_string(typeId));
             }
             typeIds.emplace_back(typeId);
             bitWidths.emplace_back(bits);
         }
         if (groupByColumnsHandleType == HandleType::packedInt32) {
-            packedInt32 = std::make_unique<TaperGroupbySingleFixHandler<int32_t, true>>(*executionContext->GetArena(),
-                totalAggStatesSize, std::move(typeIds), std::move(bitWidths));
+            packedInt32 = std::make_unique<TaperGroupbySingleFixHandler<int32_t, true>>(
+                *executionContext->GetArena(), totalAggStatesSize, std::move(typeIds), std::move(bitWidths));
         } else if (groupByColumnsHandleType == HandleType::packedInt64) {
-            packedInt64 = std::make_unique<TaperGroupbySingleFixHandler<int64_t, true>>(*executionContext->GetArena(),
-                totalAggStatesSize, std::move(typeIds), std::move(bitWidths));
+            packedInt64 = std::make_unique<TaperGroupbySingleFixHandler<int64_t, true>>(
+                *executionContext->GetArena(), totalAggStatesSize, std::move(typeIds), std::move(bitWidths));
         } else {
             packedInt128 = std::make_unique<TaperGroupbySingleFixHandler<omniruntime::type::int128_t, true>>(
                 *executionContext->GetArena(), totalAggStatesSize, std::move(typeIds), std::move(bitWidths));
@@ -720,7 +723,7 @@ OmniStatus HashAggregationOperator::Init()
     auto colSize = groupByCols.size() + aggInputColsSize;
     sourceTypes = new int32_t[colSize];
     // group by source types
-    for (const auto &c: groupByCols) {
+    for (const auto& c : groupByCols) {
         sourceTypes[c.idx] = static_cast<int32_t>(c.input->GetId());
         memoryChunkSize += OperatorUtil::GetTypeSize(c.input);
     }
@@ -732,9 +735,9 @@ OmniStatus HashAggregationOperator::Init()
         }
     }
 
-    for (auto &aggregator: aggregators) {
-        const std::vector<DataTypePtr> &aggTypes = aggregator->GetOutputTypes().Get();
-        for (auto dataType: aggTypes) {
+    for (auto& aggregator : aggregators) {
+        const std::vector<DataTypePtr>& aggTypes = aggregator->GetOutputTypes().Get();
+        for (auto dataType : aggTypes) {
             memoryChunkSize += OperatorUtil::GetTypeSize(dataType);
         }
     }
@@ -771,7 +774,7 @@ void HashAggregationOperator::ResizeArrayMap(int64_t oldMin)
     bool hasAgg = aggregators.size() > 0;
     errno_t res1 = EOK;
     if (hasAgg) {
-        memcpy(newSlots + 1 + offSet, oldSlots + 1, (oldTableSize - 1) * sizeof(void *));
+        memcpy(newSlots + 1 + offSet, oldSlots + 1, (oldTableSize - 1) * sizeof(void*));
     }
     memcpy(newAssigned + 1 + offSet, oldAssigned + 1, (oldTableSize - 1) * sizeof(bool));
     newArrayTable->AddElementsSize(arrayTable->GetElementsSize());
@@ -782,32 +785,32 @@ void HashAggregationOperator::ResizeArrayMap(int64_t oldMin)
 void HashAggregationOperator::MoveEntryArrayTableToHashMap(int64_t minValue)
 {
     bool hasAgg = aggregators.size() > 0;
-    arrayTable->ForEachValue([&](const auto &value, const auto &index) {
+    arrayTable->ForEachValue([&](const auto& value, const auto& index) {
         if (index != 0) {
             if (groupByColumnsHandleType == HandleType::fixedInt32) {
                 fixedInt32->InsertOneValueToHashmap<false>(static_cast<int32_t>(index + minValue - 1),
-                            reinterpret_cast<AggregateState *>(value));
+                                                           reinterpret_cast<AggregateState*>(value));
             } else if (groupByColumnsHandleType == HandleType::fixedInt64) {
                 fixedInt64->InsertOneValueToHashmap<false>(static_cast<int64_t>(index + minValue - 1),
-                            reinterpret_cast<AggregateState *>(value));
+                                                           reinterpret_cast<AggregateState*>(value));
             } else if (groupByColumnsHandleType == HandleType::fixedInt16) {
                 fixedInt16->InsertOneValueToHashmap<false>(static_cast<int16_t>(index + minValue - 1),
-                            reinterpret_cast<AggregateState *>(value));
+                                                           reinterpret_cast<AggregateState*>(value));
             }
             return;
         }
         if (groupByColumnsHandleType == HandleType::fixedInt32) {
-            fixedInt32->InsertOneValueToHashmap<true>(0, reinterpret_cast<AggregateState *>(value));
+            fixedInt32->InsertOneValueToHashmap<true>(0, reinterpret_cast<AggregateState*>(value));
         } else if (groupByColumnsHandleType == HandleType::fixedInt64) {
-            fixedInt64->InsertOneValueToHashmap<true>(0, reinterpret_cast<AggregateState *>(value));
+            fixedInt64->InsertOneValueToHashmap<true>(0, reinterpret_cast<AggregateState*>(value));
         } else if (groupByColumnsHandleType == HandleType::fixedInt16) {
-            fixedInt16->InsertOneValueToHashmap<true>(0, reinterpret_cast<AggregateState *>(value));
+            fixedInt16->InsertOneValueToHashmap<true>(0, reinterpret_cast<AggregateState*>(value));
         }
     });
     arrayTable.reset();
 }
 
-int32_t HashAggregationOperator::AddInput(VectorBatch *vecBatch)
+int32_t HashAggregationOperator::AddInput(VectorBatch* vecBatch)
 {
     auto rowCount = vecBatch->GetRowCount();
     if (rowCount <= 0) {
@@ -818,7 +821,11 @@ int32_t HashAggregationOperator::AddInput(VectorBatch *vecBatch)
 
     // The active operator is reclaimable only here: no analyzer, hashmap,
     // aggregate state, or ownership mutation has happened for this batch yet.
+    ResidentGrowthSection growth(ubBorrowEnabled() && !IsStepPartials() && !PartialFlushActive() && !hasSpill);
     EnsureInputFits(vecBatch);
+    // The admission callback may have spilled this very table.
+    if (hasSpill)
+        growth.Disable();
     setInputedData(true);
     partialInputRowsSinceFlush_ += static_cast<uint64_t>(rowCount);
 
@@ -838,12 +845,13 @@ int32_t HashAggregationOperator::AddInput(VectorBatch *vecBatch)
         }
         if (vectorAnalyzer->IsArrayHashTableType()) {
             // array hash mode
-            auto &groupByCol = this->groupByCols[0];
-            BaseVector *groupVector = vecBatch->Get(groupByCol.idx);
+            auto& groupByCol = this->groupByCols[0];
+            BaseVector* groupVector = vecBatch->Get(groupByCol.idx);
             rowsAggStates.resize(rowCount);
             EmplaceToArrayMap(vecBatch, groupVector);
             VectorHelper::FreeVecBatch(vecBatch);
             ResetInputVecBatch();
+            growth.Disable();
             MaybeMarkPartialFull();
             return 0;
         }
@@ -860,9 +868,9 @@ int32_t HashAggregationOperator::AddInput(VectorBatch *vecBatch)
     if (serialize != nullptr) {
         serialize->ResetSerializer();
     }
-    BaseVector *groupVectors[groupColNum];
+    BaseVector* groupVectors[groupColNum];
     for (int32_t i = 0; i < groupColNum; ++i) {
-        auto &groupByCol = this->groupByCols[i];
+        auto& groupByCol = this->groupByCols[i];
         auto curVector = vecBatch->Get(groupByCol.idx);
         auto omniId = groupByCol.input->GetId();
 
@@ -905,7 +913,7 @@ int32_t HashAggregationOperator::AddInput(VectorBatch *vecBatch)
     // point, stage 16: 128 MB denied in the insert that followed a denied
     // reservation). The batch goes into the free slots instead.
     struct ExpansionHold {
-        HashAggregationOperator *op;
+        HashAggregationOperator* op;
         ~ExpansionHold()
         {
             if (op != nullptr) {
@@ -944,6 +952,7 @@ int32_t HashAggregationOperator::AddInput(VectorBatch *vecBatch)
     }
     VectorHelper::FreeVecBatch(vecBatch);
     ResetInputVecBatch();
+    growth.Disable();
     MaybeMarkPartialFull();
     return 0;
 }
@@ -965,6 +974,52 @@ void HashAggregationOperator::SetPartialFlushMemory(uint64_t maxBytes, uint64_t 
     constexpr uint32_t kPartialDrainPct = 50;
     partialGrowLimit_ = maxExtendedPartialAggregationMemory_ / 100 * kPartialGrowLimitPct;
     partialDrainPct_ = kPartialDrainPct;
+}
+
+// The downstream copy must fit locally. Only the part of future table growth
+// beyond the remaining local headroom may use this call's UB reservation.
+static bool ReservePartialGrowth(mem::OmniTaskMemoryPool& pool, int64_t wanted, int64_t drainRoom)
+{
+    auto* listener = pool.getListener();
+    if (!listener || drainRoom == 0) {
+        return pool.maybeReserveForOperator(wanted);
+    }
+    auto local = pool.availableReservation();
+    if (local >= wanted) {
+        return true;
+    }
+    auto& ub = *CurrentActiveOperatorCall().ub;
+    const auto localTarget = listener->wouldSpill(wanted - local) ? drainRoom : wanted;
+    if (local < localTarget) {
+        if (localTarget == drainRoom && listener->wouldSpill(drainRoom - local)) {
+            return false;
+        }
+        // A leftover input grant cannot satisfy a local reservation. The
+        // listener prediction may also change, so verify the actual ledger.
+        ub.release();
+        if (!pool.maybeReserveForOperator(localTarget)) {
+            return false;
+        }
+        local = pool.availableReservation();
+        if (local >= wanted) {
+            return true;
+        }
+        // A stale hint may have placed the local request on UB instead.
+        // Discard that grant before sizing the growth against the ledger.
+        ub.release();
+        if (local < drainRoom) {
+            return false;
+        }
+    }
+    if (!ub.reserve(static_cast<size_t>(wanted - local))) {
+        return pool.maybeReserve(wanted);
+    }
+    if (pool.availableReservation() >= local) {
+        return true;
+    }
+    // A sibling consumed some of the local share while UB was acquired.
+    ub.release();
+    return false;
 }
 
 bool HashAggregationOperator::TryGrowPartialCap(uint64_t tableBytes)
@@ -1003,10 +1058,12 @@ bool HashAggregationOperator::TryGrowPartialCap(uint64_t tableBytes)
             const int64_t wanted = static_cast<int64_t>(cap - tableBytes + drainRoom);
             bool reserved = true;
             if (pool_ != nullptr) {
-                ReservationRequestSection request(
-                    this, reclaimableName(), "HashAggregationOperator::TryGrowPartialCap", wanted);
+                ReservationRequestSection request(this, reclaimableName(), "HashAggregationOperator::TryGrowPartialCap",
+                                                  wanted);
                 NonReclaimableSection ownRequest(this, true);
-                reserved = pool_->maybeReserve(wanted);
+                reserved = GetUbPolicy().borrow && mem::UbBorrowAllowed(pool_) ?
+                               ReservePartialGrowth(*pool_, wanted, static_cast<int64_t>(drainRoom)) :
+                               pool_->maybeReserve(wanted);
             }
             if (reserved) {
                 maxPartialAggregationMemory_ = cap;
@@ -1018,10 +1075,11 @@ bool HashAggregationOperator::TryGrowPartialCap(uint64_t tableBytes)
         }
     }
     if (omniruntime::telemetry::IsReclaimSuccessTelemetryEnabled()) {
-        std::fprintf(stderr,
+        std::fprintf(
+            stderr,
             "[OMNI-HASHAGG] event=partial_cap operator=%p action=%s table_bytes=%lu cap=%lu limit=%lu groups=%lu "
             "window_rows=%lu flush_times=%lu grow_times=%lu grow_denied=%lu drain_room=%lu flushed_rows=%lu\n",
-            static_cast<void *>(this), grown ? "grow" : "flush", static_cast<unsigned long>(tableBytes),
+            static_cast<void*>(this), grown ? "grow" : "flush", static_cast<unsigned long>(tableBytes),
             static_cast<unsigned long>(maxPartialAggregationMemory_), static_cast<unsigned long>(partialGrowLimit_),
             static_cast<unsigned long>(GetElementsSize()), static_cast<unsigned long>(partialInputRowsSinceFlush_),
             static_cast<unsigned long>(flushTimes_), static_cast<unsigned long>(growTimes_),
@@ -1088,7 +1146,8 @@ void HashAggregationOperator::CompletePartialFlush(int32_t outputRows)
     // reclaim already uses (arena reset + table release), minus the disk write;
     // the next AddInput reinitializes the table.
     const uint64_t inputRows = partialInputRowsSinceFlush_;
-    const double aggregationPct = inputRows == 0 ? 0.0 : 100.0 * static_cast<double>(outputRows) / static_cast<double>(inputRows);
+    const double aggregationPct =
+        inputRows == 0 ? 0.0 : 100.0 * static_cast<double>(outputRows) / static_cast<double>(inputRows);
     const int64_t usedBefore = pool_ == nullptr ? 0 : pool_->currentBytes();
 
     flushedRows_ += static_cast<uint64_t>(outputRows);
@@ -1119,9 +1178,9 @@ void HashAggregationOperator::CompletePartialFlush(int32_t outputRows)
         // SF1000 st16: 112 MB of 99 % distinct keys next to a shuffle writer
         // that spilled 13 GB for want of 60 MB).
         constexpr uint64_t kFirstLastDegradedCapDivisor = 8;
-        maxPartialAggregationMemory_ = isStepPartials
-            ? std::max<uint64_t>(1, basePartialAggregationMemory_)
-            : std::max<uint64_t>(1, maxExtendedPartialAggregationMemory_ / kFirstLastDegradedCapDivisor);
+        maxPartialAggregationMemory_ =
+            isStepPartials ? std::max<uint64_t>(1, basePartialAggregationMemory_) :
+                             std::max<uint64_t>(1, maxExtendedPartialAggregationMemory_ / kFirstLastDegradedCapDivisor);
     } else {
         // A cap the first table grew past the extended cap stays.
         if (maxPartialAggregationMemory_ < maxExtendedPartialAggregationMemory_) {
@@ -1134,12 +1193,12 @@ void HashAggregationOperator::CompletePartialFlush(int32_t outputRows)
     if (pool_ != nullptr && omniruntime::telemetry::IsReclaimSuccessTelemetryEnabled()) {
         const int64_t usedAfter = pool_->currentBytes();
         std::fprintf(stderr,
-            "[OMNI-HASHAGG] event=partial_flush operator=%p flush_times=%lu output_rows=%d input_rows=%lu "
-            "aggregation_pct=%.1f next_cap=%lu used_before=%ld used_after=%ld reserved=%ld\n",
-            static_cast<void *>(this), static_cast<unsigned long>(flushTimes_), outputRows,
-            static_cast<unsigned long>(inputRows), aggregationPct,
-            static_cast<unsigned long>(maxPartialAggregationMemory_),
-            static_cast<long>(usedBefore), static_cast<long>(usedAfter), static_cast<long>(pool_->reservedBytes()));
+                     "[OMNI-HASHAGG] event=partial_flush operator=%p flush_times=%lu output_rows=%d input_rows=%lu "
+                     "aggregation_pct=%.1f next_cap=%lu used_before=%ld used_after=%ld reserved=%ld\n",
+                     static_cast<void*>(this), static_cast<unsigned long>(flushTimes_), outputRows,
+                     static_cast<unsigned long>(inputRows), aggregationPct,
+                     static_cast<unsigned long>(maxPartialAggregationMemory_), static_cast<long>(usedBefore),
+                     static_cast<long>(usedAfter), static_cast<long>(pool_->reservedBytes()));
     }
 }
 
@@ -1152,13 +1211,13 @@ void HashAggregationOperator::CompletePartialFlush(int32_t outputRows)
 int32_t HashAggregationOperator::InitMaxRowCountAndOutputTypes()
 {
     int32_t rowSize = 0;
-    for (auto &i: groupByCols) {
+    for (auto& i : groupByCols) {
         outputTypes.push_back(i.input);
         rowSize += OperatorUtil::GetTypeSize(i.input);
     }
-    for (auto &aggregator: aggregators) {
-        const std::vector<DataTypePtr> &aggTypes = aggregator->GetOutputTypes().Get();
-        for (auto dataType: aggTypes) {
+    for (auto& aggregator : aggregators) {
+        const std::vector<DataTypePtr>& aggTypes = aggregator->GetOutputTypes().Get();
+        for (auto dataType : aggTypes) {
             outputTypes.push_back(dataType);
             rowSize += OperatorUtil::GetTypeSize(dataType);
         }
@@ -1172,7 +1231,7 @@ void HashAggregationOperator::InitSpillInfos()
         spillTypes.push_back(LongType());
     }
     spillTypes.push_back(VarcharType());
-    for (auto &aggregator: aggregators) {
+    for (auto& aggregator : aggregators) {
         auto currentSpillType = aggregator->GetSpillType();
         aggTypes.insert(aggTypes.end(), currentSpillType.begin(), currentSpillType.end());
         spillTypes.insert(spillTypes.end(), currentSpillType.begin(), currentSpillType.end());
@@ -1190,8 +1249,8 @@ void HashAggregationOperator::InitSpillInfos()
 // Scalar leaf vectors are pool-bound; the ArrayVector/MapVector/RowVector
 // containers themselves are not. Nested complex types go through the
 // CreateComplexVector(pool, ...) overload (the no-pool overload is deprecated).
-void SetArrayVector(VectorBatch *vecBatch, DataTypePtr elementType, int32_t rowCount,
-                    omniruntime::mem::OmniTaskMemoryPool *pool)
+void SetArrayVector(VectorBatch* vecBatch, DataTypePtr elementType, int32_t rowCount,
+                    omniruntime::mem::OmniTaskMemoryPool* pool)
 {
     std::shared_ptr<BaseVector> elementVector;
     auto elemTypeId = elementType->GetId();
@@ -1239,50 +1298,52 @@ void SetArrayVector(VectorBatch *vecBatch, DataTypePtr elementType, int32_t rowC
             elementVector = std::shared_ptr<BaseVector>(VectorHelper::CreateComplexVector(pool, elementType.get(), 0));
             break;
         default:
-            throw omniruntime::exception::OmniException("Set ArrayVector error, unsupport element type:", std::to_string(elemTypeId));
+            throw omniruntime::exception::OmniException("Set ArrayVector error, unsupported element type:",
+                                                        std::to_string(elemTypeId));
     }
 
     auto arrayVector = new ArrayVector(rowCount, elementVector, pool);
     vecBatch->Append(arrayVector);
 }
 
-void SetMapVector(VectorBatch *vecBatch, DataTypePtr keyType, DataTypePtr valueType, int32_t rowCount,
-                  omniruntime::mem::OmniTaskMemoryPool *pool)
+void SetMapVector(VectorBatch* vecBatch, DataTypePtr keyType, DataTypePtr valueType, int32_t rowCount,
+                  omniruntime::mem::OmniTaskMemoryPool* pool)
 {
     std::shared_ptr<BaseVector> keyVector(VectorHelper::CreateComplexVector(pool, keyType.get(), 0));
     std::shared_ptr<BaseVector> valueVector(VectorHelper::CreateComplexVector(pool, valueType.get(), 0));
-    auto *mapVector = new MapVector(rowCount, keyVector, valueVector, pool);
+    auto* mapVector = new MapVector(rowCount, keyVector, valueVector, pool);
     vecBatch->Append(mapVector);
 }
 
-void SetRowVector(VectorBatch *vecBatch, const std::vector<DataTypePtr> &fieldTypes, int32_t rowCount,
-                  omniruntime::mem::OmniTaskMemoryPool *pool)
+void SetRowVector(VectorBatch* vecBatch, const std::vector<DataTypePtr>& fieldTypes, int32_t rowCount,
+                  omniruntime::mem::OmniTaskMemoryPool* pool)
 {
     std::vector<std::shared_ptr<BaseVector>> children;
-    for (const auto &fieldType : fieldTypes) {
-        children.push_back(std::shared_ptr<BaseVector>(VectorHelper::CreateComplexVector(pool, fieldType.get(), rowCount)));
+    for (const auto& fieldType : fieldTypes) {
+        children.push_back(
+            std::shared_ptr<BaseVector>(VectorHelper::CreateComplexVector(pool, fieldType.get(), rowCount)));
     }
-    auto *rowVector = new RowVector(rowCount, children, pool);
+    auto* rowVector = new RowVector(rowCount, children, pool);
     vecBatch->Append(rowVector);
 }
 
-void HashAggregationOperator::SetVectors(VectorBatch *output, const std::vector<DataTypePtr> &types, int32_t rowCount)
+void HashAggregationOperator::SetVectors(VectorBatch* output, const std::vector<DataTypePtr>& types, int32_t rowCount)
 {
     // Every dispatch site passes this->pool(), so the function-pointer table and
     // the Set{Array,Map,Row}Vector helpers allocate scalar leaf vectors from the
     // task pool.
-    auto *pool = this->pool();
+    auto* pool = this->pool();
     auto colSize = types.size();
     for (size_t colIndex = 0; colIndex < colSize; ++colIndex) {
-        const DataTypePtr &type = types[colIndex];
+        const DataTypePtr& type = types[colIndex];
         auto typeId = type->GetId();
         if (typeId < DATA_TYPE_MAX_COUNT) {
             auto setVector = GROUP_AGG_FUNCTIONS[typeId];
             if (UNLIKELY(setVector == nullptr)) {
                 throw OmniException("UNSUPPORTED_HASH_AGG_OUTPUT_TYPE",
-                    "HashAggregate cannot construct output vector (operator=" + operatorType() +
-                    ", plan node=" + planNodeId() + ", column=" + std::to_string(colIndex) +
-                    ", type=" + std::to_string(typeId) + ")");
+                                    "HashAggregate cannot construct output vector (operator=" + operatorType() +
+                                        ", plan node=" + planNodeId() + ", column=" + std::to_string(colIndex) +
+                                        ", type=" + std::to_string(typeId) + ")");
             }
             setVector(output, rowCount, pool);
         } else if (typeId == OMNI_ARRAY) {
@@ -1303,7 +1364,7 @@ void HashAggregationOperator::SetVectors(VectorBatch *output, const std::vector<
     }
 }
 
-int32_t HashAggregationOperator::GetOutput(VectorBatch **outputVecBatch)
+int32_t HashAggregationOperator::GetOutput(VectorBatch** outputVecBatch)
 {
     if (!hasInputedData()) {
         return 0;
@@ -1365,14 +1426,8 @@ OmniStatus HashAggregationOperator::Close()
     }
     delete[] sourceTypes;
     sourceTypes = nullptr;
-    // delete spiller object when exception occurs
-    if (spiller != nullptr) {
-        spiller->RemoveSpillFiles();
-    }
-    delete spiller;
-    spiller = nullptr;
-    delete spillMerger;
-    spillMerger = nullptr;
+    compactedBatch_ = nullptr;
+    spill.Close();
     delete vectorAnalyzer;
     vectorAnalyzer = nullptr;
 
@@ -1381,12 +1436,11 @@ OmniStatus HashAggregationOperator::Close()
     return OMNI_STATUS_NORMAL;
 }
 
-template<typename T, typename GroupMap>
-void HashAggregationOperator::InsertValueToArrayMap(GroupMap &arrayMap, BaseVector *groupVector,
-                                                    int32_t rowIdx)
+template <typename T, typename GroupMap>
+void HashAggregationOperator::InsertValueToArrayMap(GroupMap& arrayMap, BaseVector* groupVector, int32_t rowIdx)
 {
     // just one columnar
-    auto curVector = reinterpret_cast<Vector<T> *>(groupVector);
+    auto curVector = reinterpret_cast<Vector<T>*>(groupVector);
     if (!curVector->IsNull(rowIdx)) {
         auto key = curVector->GetValue(rowIdx);
         arrayMap.InsertJoinKeysToHashmap(static_cast<size_t>(vectorAnalyzer->ComputeKey(key)));
@@ -1398,20 +1452,20 @@ void HashAggregationOperator::InsertValueToArrayMap(GroupMap &arrayMap, BaseVect
 void HashAggregationOperator::InitState(int64_t aggStateAddress)
 {
     size_t aggNum = aggregators.size();
-    auto aggState = reinterpret_cast<AggregateState *>(aggStateAddress);
+    auto aggState = reinterpret_cast<AggregateState*>(aggStateAddress);
     for (size_t aggIdx = 0; aggIdx < aggNum; ++aggIdx) {
-        auto &aggregator = aggregators[aggIdx];
+        auto& aggregator = aggregators[aggIdx];
         aggregator->InitState(aggState);
     }
 }
 
-void HashAggregationOperator::ProcessStates(VectorBatch *vecBatch)
+void HashAggregationOperator::ProcessStates(VectorBatch* vecBatch)
 {
     size_t aggNum = aggregators.size();
     if (aggFiltersCount > 0) {
         int32_t filterOffset = vecBatch->GetVectorCount() - aggFiltersCount;
         for (size_t aggIdx = 0; aggIdx < aggNum; ++aggIdx) {
-            auto &aggregator = aggregators[aggIdx];
+            auto& aggregator = aggregators[aggIdx];
             if (hasAggFilters[aggIdx] == 1) {
                 aggregator->ProcessGroupFilter(rowsAggStates, aggIdx, vecBatch, filterOffset, 0);
                 filterOffset++;
@@ -1421,14 +1475,14 @@ void HashAggregationOperator::ProcessStates(VectorBatch *vecBatch)
         }
     } else {
         for (size_t aggIdx = 0; aggIdx < aggNum; ++aggIdx) {
-            auto &aggregator = aggregators[aggIdx];
+            auto& aggregator = aggregators[aggIdx];
             aggregator->ProcessGroup(rowsAggStates, vecBatch, 0);
         }
     }
 }
 
 template <bool hasNull>
-void ComputeHashSIMD(int64_t *key, uint8_t nullMask, uint64_t *hashes, int64x2_t vMin, uint64x2_t vOne)
+void ComputeHashSIMD(int64_t* key, uint8_t nullMask, uint64_t* hashes, int64x2_t vMin, uint64x2_t vOne)
 {
     constexpr int32_t vecLanes = 8;
     int64x2x4_t vKey = vld4q_s64(key);
@@ -1453,7 +1507,7 @@ void ComputeHashSIMD(int64_t *key, uint8_t nullMask, uint64_t *hashes, int64x2_t
 }
 
 template <bool hasNull>
-void ComputeHashSIMD(int32_t *key, uint16_t nullMask, uint32_t *hashes, int32x4_t vMin, uint32x4_t vOne)
+void ComputeHashSIMD(int32_t* key, uint16_t nullMask, uint32_t* hashes, int32x4_t vMin, uint32x4_t vOne)
 {
     constexpr int32_t vecLanes = 16;
     int32x4x4_t vKey = vld4q_s32(key);
@@ -1478,7 +1532,7 @@ void ComputeHashSIMD(int32_t *key, uint16_t nullMask, uint32_t *hashes, int32x4_
 }
 
 template <bool hasNull>
-void ComputeHashSIMD(int16_t *key, uint32_t nullMask, uint16_t *hashes, int16x8_t vMin, uint16x8_t vOne)
+void ComputeHashSIMD(int16_t* key, uint32_t nullMask, uint16_t* hashes, int16x8_t vMin, uint16x8_t vOne)
 {
     constexpr int32_t vecLanes = 32;
     int16x8x4_t vKey = vld4q_s16(key);
@@ -1503,11 +1557,11 @@ void ComputeHashSIMD(int16_t *key, uint32_t nullMask, uint16_t *hashes, int16x8_
 }
 
 template <typename T>
-void HashAggregationOperator::InsertAggStatesToArrayMap(T *hashes, int32_t vecLanes, bool *isAssigned, int64_t *slots,
-                                                        mem::SimpleArenaAllocator &arenaAllocator,
+void HashAggregationOperator::InsertAggStatesToArrayMap(T* hashes, int32_t vecLanes, bool* isAssigned, int64_t* slots,
+                                                        mem::SimpleArenaAllocator& arenaAllocator,
                                                         int32_t probePosition)
 {
-    int64_t *matchSlotsData = reinterpret_cast<int64_t*>(rowsAggStates.data());
+    int64_t* matchSlotsData = reinterpret_cast<int64_t*>(rowsAggStates.data());
     auto arrayTablePtr = arrayTable.get();
     int32_t missCnt = 0;
     for (auto miss = 0; miss < vecLanes; ++miss) {
@@ -1527,18 +1581,18 @@ void HashAggregationOperator::InsertAggStatesToArrayMap(T *hashes, int32_t vecLa
     }
 }
 
-template<typename T, bool hasNull>
-void HashAggregationOperator::ArrayGroupProbeSIMD(BaseVector *groupVector, VectorBatch *vecBatch)
+template <typename T, bool hasNull>
+void HashAggregationOperator::ArrayGroupProbeSIMD(BaseVector* groupVector, VectorBatch* vecBatch)
 {
     using namespace omniruntime::type;
     using unsignedT = typename std::make_unsigned<T>::type;
-    auto &arenaAllocator = *(executionContext->GetArena());
-    T *groupValueBase = reinterpret_cast<T *>(VectorHelper::UnsafeGetValues(groupVector));
+    auto& arenaAllocator = *(executionContext->GetArena());
+    T* groupValueBase = reinterpret_cast<T*>(VectorHelper::UnsafeGetValues(groupVector));
     __builtin_prefetch(groupValueBase, 0, 3);
     auto rowCount = groupVector->GetSize();
     auto arrayTablePtr = arrayTable.get();
-    bool *isAssigned = arrayTablePtr->GetAssigned();
-    auto slots = reinterpret_cast<int64_t *>(arrayTablePtr->GetSlots());
+    bool* isAssigned = arrayTablePtr->GetAssigned();
+    auto slots = reinterpret_cast<int64_t*>(arrayTablePtr->GetSlots());
     int32_t probePosition = 0;
     T min = static_cast<T>(vectorAnalyzer->MinValue());
     // 4*128/8
@@ -1546,9 +1600,9 @@ void HashAggregationOperator::ArrayGroupProbeSIMD(BaseVector *groupVector, Vecto
     constexpr int32_t vecLanes = simdLen / sizeof(T);
     int32_t end = rowCount / vecLanes * vecLanes;
     alignas(ALIGNMENT_SIZE) unsignedT hashes[vecLanes];
-    int64_t *matchSlotsData = reinterpret_cast<int64_t *>(rowsAggStates.data());
+    int64_t* matchSlotsData = reinterpret_cast<int64_t*>(rowsAggStates.data());
     if constexpr (std::is_same_v<T, int64_t>) {
-        auto nulls = reinterpret_cast<uint8_t *>(unsafe::UnsafeBaseVector::GetNulls(groupVector));
+        auto nulls = reinterpret_cast<uint8_t*>(unsafe::UnsafeBaseVector::GetNulls(groupVector));
         int64x2_t vMin = vdupq_n_s64(min);
         uint64x2_t vOne = vdupq_n_u64(1);
         for (; probePosition < end; probePosition += vecLanes) {
@@ -1564,7 +1618,7 @@ void HashAggregationOperator::ArrayGroupProbeSIMD(BaseVector *groupVector, Vecto
         }
     }
     if constexpr (std::is_same_v<T, int32_t>) {
-        auto nulls = reinterpret_cast<uint16_t *>(unsafe::UnsafeBaseVector::GetNulls(groupVector));
+        auto nulls = reinterpret_cast<uint16_t*>(unsafe::UnsafeBaseVector::GetNulls(groupVector));
         int32x4_t vMin = vdupq_n_s32(min);
         uint32x4_t vOne = vdupq_n_u32(1);
         for (; probePosition < end; probePosition += vecLanes) {
@@ -1580,7 +1634,7 @@ void HashAggregationOperator::ArrayGroupProbeSIMD(BaseVector *groupVector, Vecto
         }
     }
     if constexpr (std::is_same_v<T, int16_t>) {
-        auto nulls = reinterpret_cast<uint32_t *>(unsafe::UnsafeBaseVector::GetNulls(groupVector));
+        auto nulls = reinterpret_cast<uint32_t*>(unsafe::UnsafeBaseVector::GetNulls(groupVector));
         int16x8_t vMin = vdupq_n_s16(min);
         uint16x8_t vOne = vdupq_n_u16(1);
         for (; probePosition < end; probePosition += vecLanes) {
@@ -1619,7 +1673,7 @@ void HashAggregationOperator::ArrayGroupProbeSIMD(BaseVector *groupVector, Vecto
     ProcessStates(vecBatch);
 }
 
-void HashAggregationOperator::EmplaceToArrayMap(VectorBatch *vecBatch, BaseVector *groupVector)
+void HashAggregationOperator::EmplaceToArrayMap(VectorBatch* vecBatch, BaseVector* groupVector)
 {
     int32_t rowCount = vecBatch->GetRowCount();
     size_t aggNum = aggregators.size();
@@ -1696,8 +1750,8 @@ void HashAggregationOperator::EmplaceToArrayMap(VectorBatch *vecBatch, BaseVecto
     }
 }
 
-template<typename Serialize>
-void HashAggregationOperator::Emplace(Serialize &emplaceKey, VectorBatch *vecBatch, BaseVector **groupVectors,
+template <typename Serialize>
+void HashAggregationOperator::Emplace(Serialize& emplaceKey, VectorBatch* vecBatch, BaseVector** groupVectors,
                                       int32_t groupColNum)
 {
     int32_t rowCount = vecBatch->GetRowCount();
@@ -1705,10 +1759,11 @@ void HashAggregationOperator::Emplace(Serialize &emplaceKey, VectorBatch *vecBat
     currentRowStates.resize(rowCount);
     newGroupStates.reserve(rowCount);
 
-    auto *curVector = groupVectors[0];
+    auto* curVector = groupVectors[0];
     auto curEncoding = curVector->GetEncoding();
     emplaceKey->EmplaceTable(groupVectors, groupColNum, rowCount, currentRowStates, newGroupStates, curEncoding);
     if (aggNum == 0) {
+        newGroupStates.clear();
         return;
     }
 
@@ -1722,7 +1777,7 @@ void HashAggregationOperator::Emplace(Serialize &emplaceKey, VectorBatch *vecBat
         for (int32_t i = 0; i < rowCount; ++i) {
             currentRowStates[i] = currentRowStates[i] + aggStateOffset;
         }
-        for (auto &state : newGroupStates) {
+        for (auto& state : newGroupStates) {
             state = state + aggStateOffset;
         }
     }
@@ -1730,7 +1785,7 @@ void HashAggregationOperator::Emplace(Serialize &emplaceKey, VectorBatch *vecBat
     if (aggFiltersCount > 0) {
         int32_t filterOffset = vecBatch->GetVectorCount() - aggFiltersCount;
         for (size_t aggIdx = 0; aggIdx < aggNum; ++aggIdx) {
-            auto &aggregator = aggregators[aggIdx];
+            auto& aggregator = aggregators[aggIdx];
             if (!newGroupStates.empty()) {
                 aggregator->InitStates(newGroupStates);
             }
@@ -1743,7 +1798,7 @@ void HashAggregationOperator::Emplace(Serialize &emplaceKey, VectorBatch *vecBat
         }
     } else {
         for (size_t aggIdx = 0; aggIdx < aggNum; ++aggIdx) {
-            auto &aggregator = aggregators[aggIdx];
+            auto& aggregator = aggregators[aggIdx];
             if (!newGroupStates.empty()) {
                 aggregator->InitStates(newGroupStates);
             }
@@ -1753,53 +1808,57 @@ void HashAggregationOperator::Emplace(Serialize &emplaceKey, VectorBatch *vecBat
     newGroupStates.clear();
 }
 
-template<typename Deserialize>
-void HashAggregationOperator::TraverseHashmapToGetOneResult(Deserialize &deserializeHashmap, VectorBatch *output)
+template <typename Deserialize>
+void HashAggregationOperator::TraverseHashmapToGetOneResult(Deserialize& deserializeHashmap, VectorBatch* output)
 {
     const int32_t expectSize = output->GetRowCount();
     int32_t groupColNum = static_cast<int32_t>(this->groupByCols.size());
-    std::vector<BaseVector *> groupOutputVectors(groupColNum);
+    std::vector<BaseVector*> groupOutputVectors(groupColNum);
     for (int32_t i = 0; i < groupColNum; i++) {
         groupOutputVectors[i] = output->Get(i);
     }
 
-    std::vector<AggregateState *> groupStates(expectSize);
+    std::vector<AggregateState*> groupStates(expectSize);
 
     // For the serialize handler, use the new RowContainer-based Extract
     // which returns row pointers with key data at column offsets and
     // AggState at aggStateOffset
     if (groupByColumnsHandleType == HandleType::serialize && serialize != nullptr) {
         int32_t aggStateOffset = serialize->AggStateOffset();
-        serialize->Extract(expectSize, outputState,
+        serialize->Extract(
+            expectSize, outputState,
             [&](uint8_t* rowPtr, uint8_t* value, int32_t idx) mutable {
                 // Parse key columns from RowContainer row
                 serialize->ParseKeyToCols(rowPtr, groupOutputVectors, groupColNum, idx);
                 // AggState is at row + aggStateOffset
                 groupStates[idx] = reinterpret_cast<AggregateState*>(rowPtr + aggStateOffset);
-            }, [&](uint8_t* rowPtr, uint8_t* value, int32_t idx) mutable {
+            },
+            [&](uint8_t* rowPtr, uint8_t* value, int32_t idx) mutable {
                 // Null key row
                 serialize->ParseNull(reinterpret_cast<char*>(rowPtr), groupOutputVectors, groupColNum, idx);
                 groupStates[idx] = reinterpret_cast<AggregateState*>(rowPtr + aggStateOffset);
             });
     } else {
         // For fixed/packed handlers, use the existing hash table traversal
-        deserializeHashmap->Extract(expectSize, outputState,
-            [&](const auto &key, uint8_t *value, int32_t idx) mutable {
+        deserializeHashmap->Extract(
+            expectSize, outputState,
+            [&](const auto& key, uint8_t* value, int32_t idx) mutable {
                 deserializeHashmap->ParseKeyToCols(key, groupOutputVectors, groupColNum, idx);
                 groupStates[idx] = value;
-            }, [&](const auto &key, uint8_t *value, int32_t idx) mutable {
+            },
+            [&](const auto& key, uint8_t* value, int32_t idx) mutable {
                 deserializeHashmap->ParseNull(key, groupOutputVectors, groupColNum, idx);
                 groupStates[idx] = value;
-        });
+            });
     }
 
     const size_t aggNum = this->aggregators.size();
     if (aggNum > 0) {
         auto aggOutputStartIndex = groupColNum;
         for (size_t aggIndex = 0; aggIndex < aggNum; ++aggIndex) {
-            auto &aggregator = aggregators[aggIndex];
+            auto& aggregator = aggregators[aggIndex];
             const auto oneAggOutputCols = aggOutputTypes[aggIndex].GetSize();
-            std::vector<BaseVector *> adaptAggVectors(oneAggOutputCols);
+            std::vector<BaseVector*> adaptAggVectors(oneAggOutputCols);
             for (auto j = 0; j < oneAggOutputCols; j++) {
                 adaptAggVectors[j] = output->Get(aggOutputStartIndex + j);
             }
@@ -1809,15 +1868,15 @@ void HashAggregationOperator::TraverseHashmapToGetOneResult(Deserialize &deseria
     }
 }
 
-template<bool hasAgg, typename T>
-void HashAggregationOperator::TraverseArrayMapGetOutput(BaseVector *groupVector,
-                                                        std::vector<AggregateState *> *states, int64_t minValue)
+template <bool hasAgg, typename T>
+void HashAggregationOperator::TraverseArrayMapGetOutput(BaseVector* groupVector, std::vector<AggregateState*>* states,
+                                                        int64_t minValue)
 {
     int32_t lambdaRowIndex = 0;
     int32_t outputRows = groupVector->GetSize();
-    auto func = [&](const auto &value, const auto &index) {
+    auto func = [&](const auto& value, const auto& index) {
         if (index != 0) {
-            static_cast<Vector<T> *>(groupVector)->SetValue(lambdaRowIndex, index + minValue - 1);
+            static_cast<Vector<T>*>(groupVector)->SetValue(lambdaRowIndex, index + minValue - 1);
         } else {
             groupVector->SetNull(lambdaRowIndex);
         }
@@ -1829,9 +1888,8 @@ void HashAggregationOperator::TraverseArrayMapGetOutput(BaseVector *groupVector,
     this->arrayTable->OutputEachValue(func, outputState.outputHashmapPos, outputRows);
 }
 
-template<bool hasAgg>
-void HashAggregationOperator::TraverseArrayMap(BaseVector *groupVector,
-                                               std::vector<AggregateState *> *states)
+template <bool hasAgg>
+void HashAggregationOperator::TraverseArrayMap(BaseVector* groupVector, std::vector<AggregateState*>* states)
 {
     auto typeId = groupVector->GetTypeId();
     auto minValue = vectorAnalyzer->MinValue();
@@ -1853,14 +1911,13 @@ void HashAggregationOperator::TraverseArrayMap(BaseVector *groupVector,
             TraverseArrayMapGetOutput<hasAgg, int64_t>(groupVector, states, minValue);
             break;
         default:
-            std::string omniExceptionInfo =
-                    std::to_string(typeId) + "should not call TraverseArrayMapToGetOneResult";
+            std::string omniExceptionInfo = std::to_string(typeId) + "should not call TraverseArrayMapToGetOneResult";
             throw omniruntime::exception::OmniException("UNSUPPORTED_ERROR", omniExceptionInfo);
     }
     outputState.hasBeenOutputNum += outputRows;
 }
 
-void HashAggregationOperator::TraverseArrayMapToGetOneResult(VectorBatch *output)
+void HashAggregationOperator::TraverseArrayMapToGetOneResult(VectorBatch* output)
 {
     const size_t aggNum = this->aggregators.size();
     const int32_t expectSize = output->GetRowCount();
@@ -1870,13 +1927,13 @@ void HashAggregationOperator::TraverseArrayMapToGetOneResult(VectorBatch *output
         return;
     }
 
-    std::vector<AggregateState *> states(expectSize);
+    std::vector<AggregateState*> states(expectSize);
     TraverseArrayMap<true>(groupVector, &states);
     auto aggOutputStartIndex = 1;
     for (size_t aggIndex = 0; aggIndex < aggNum; ++aggIndex) {
-        auto &aggregator = aggregators[aggIndex];
+        auto& aggregator = aggregators[aggIndex];
         const auto oneAggOutputCols = aggOutputTypes[aggIndex].GetSize();
-        std::vector<BaseVector *> adaptAggVectors(oneAggOutputCols);
+        std::vector<BaseVector*> adaptAggVectors(oneAggOutputCols);
         for (auto j = 0; j < oneAggOutputCols; j++) {
             adaptAggVectors[j] = output->Get(aggOutputStartIndex + j);
         }
@@ -1919,13 +1976,14 @@ ErrorCode HashAggregationOperator::SpillToDisk()
         while (spilledRows < totalSpillCount) {
             const int32_t runRows = std::min(kMaxRowsPerRun, totalSpillCount - spilledRows);
             aggregationSort->ResizeKvVector(runRows);
-            const int32_t extractedRows = serialize->SpillExtract(runRows, kMaxScratchBytesPerRun,
-                scratch, spillOutputState,
-                [&](const auto &key, int64_t hashVal, uint8_t *value, int32_t idx) mutable {
-                aggregationSortPtr->ParseHashMapToVectorWithHashVal(key, value, idx, hashVal);
-                }, [&](const auto &key, int64_t hashVal, uint8_t *value, int32_t idx) mutable {
-                aggregationSortPtr->ParseHashMapToVectorWithHashVal(key, value, idx, hashVal);
-            });
+            const int32_t extractedRows = serialize->SpillExtract(
+                runRows, kMaxScratchBytesPerRun, scratch, spillOutputState,
+                [&](const auto& key, int64_t hashVal, uint8_t* value, int32_t idx) mutable {
+                    aggregationSortPtr->ParseHashMapToVectorWithHashVal(key, value, idx, hashVal);
+                },
+                [&](const auto& key, int64_t hashVal, uint8_t* value, int32_t idx) mutable {
+                    aggregationSortPtr->ParseHashMapToVectorWithHashVal(key, value, idx, hashVal);
+                });
             if (extractedRows == 0) {
                 aggregationSort->ClearVector();
                 LogError("Serialized hash aggregation spill stopped before all rows were extracted.");
@@ -1933,9 +1991,9 @@ ErrorCode HashAggregationOperator::SpillToDisk()
             }
             aggregationSort->ResizeKvVector(extractedRows);
             aggregationSort->SortKvVector(true);
-            auto result = spiller->Spill(aggregationSort.get(), this, true);
+            auto result = spill.Write(aggregationSort.get(), this, true);
             stats_.spillScratchPeakBytes = std::max<uint64_t>(stats_.spillScratchPeakBytes,
-                scratch.TotalBytes() + spiller->ScratchPeakBytes());
+                                                              scratch.TotalBytes() + spill.writer->ScratchPeakBytes());
             aggregationSort->ClearVector();
             if (result != ErrorCode::SUCCESS) {
                 return result;
@@ -1952,13 +2010,13 @@ ErrorCode HashAggregationOperator::SpillToDisk()
     // so write bounded sorted runs; the unspill merge already handles several runs.
     constexpr int32_t kMaxFixedRowsPerRun = kMaxFixedRowsPerSpillRun;
     auto extractRun = [&](int32_t runRows) -> int32_t {
-        auto parse = [&](const auto &key, uint8_t *value, int32_t idx) mutable {
+        auto parse = [&](const auto& key, uint8_t* value, int32_t idx) mutable {
             aggregationSortPtr->ParseHashMapToVector(key, value, idx);
         };
-        auto parseBytes = [&](const auto &key, uint8_t *value, int32_t idx) mutable {
+        auto parseBytes = [&](const auto& key, uint8_t* value, int32_t idx) mutable {
             aggregationSortPtr->ParseHashMapToVectorAsBytes(key, value, idx);
         };
-        auto parseNull = [&](const auto &key, uint8_t *value, int32_t idx) mutable {
+        auto parseNull = [&](const auto& key, uint8_t* value, int32_t idx) mutable {
             aggregationSortPtr->ParseNullHashMapToVector(key, value, idx);
         };
         if (fixedInt32 != nullptr) {
@@ -1988,7 +2046,7 @@ ErrorCode HashAggregationOperator::SpillToDisk()
         aggregationSort->ResizeKvVector(extractedRows);
         aggregationSort->SortKvVector(false);
         LogDebug("Spill data to disk starting in hash aggregation operator, rowCount=%d\n", extractedRows);
-        result = spiller->Spill(aggregationSort.get(), this, false);
+        result = spill.Write(aggregationSort.get(), this, false);
         aggregationSort->ClearVector();
         if (result != ErrorCode::SUCCESS) {
             break;
@@ -2012,15 +2070,17 @@ ErrorCode HashAggregationOperator::SpillArrayTable()
     auto extractRun = [&](auto typedKey, int32_t runRows) {
         using KeyType = decltype(typedKey);
         int32_t row = 0;
-        arrayTable->OutputEachValue([&](const auto &value, const auto &index) {
-            auto *state = reinterpret_cast<AggregateState *>(value);
-            if (index != 0) {
-                aggregationSortPtr->ParseHashMapToVector(static_cast<KeyType>(index + minValue - 1), state, row);
-            } else {
-                aggregationSortPtr->ParseNullHashMapToVector(KeyType{}, state, row);
-            }
-            ++row;
-        }, slotCursor, runRows);
+        arrayTable->OutputEachValue(
+            [&](const auto& value, const auto& index) {
+                auto* state = reinterpret_cast<AggregateState*>(value);
+                if (index != 0) {
+                    aggregationSortPtr->ParseHashMapToVector(static_cast<KeyType>(index + minValue - 1), state, row);
+                } else {
+                    aggregationSortPtr->ParseNullHashMapToVector(KeyType{}, state, row);
+                }
+                ++row;
+            },
+            slotCursor, runRows);
     };
     ErrorCode result = ErrorCode::SUCCESS;
     int32_t spilledRows = 0;
@@ -2036,7 +2096,7 @@ ErrorCode HashAggregationOperator::SpillArrayTable()
         }
         aggregationSort->SortKvVector(false);
         LogDebug("Spill array table to disk in hash aggregation operator, rowCount=%d\n", runRows);
-        result = spiller->Spill(aggregationSort.get(), this, false);
+        result = spill.Write(aggregationSort.get(), this, false);
         aggregationSort->ClearVector();
         if (result != ErrorCode::SUCCESS) {
             break;
@@ -2052,9 +2112,10 @@ ErrorCode HashAggregationOperator::SpillHashMap()
     // Array-map groups are spilled directly from the array table (SpillArrayTable); afterwards
     // the operator continues on the normal hash table. Handler types the array path does not
     // cover keep the old route through the already-initialized fixed-key handler.
-    const bool spillArray = vectorAnalyzer != nullptr && vectorAnalyzer->IsArrayHashTableType() &&
-        arrayTable != nullptr && (groupByColumnsHandleType == HandleType::fixedInt32 ||
-        groupByColumnsHandleType == HandleType::fixedInt64 || groupByColumnsHandleType == HandleType::fixedInt16);
+    const bool spillArray =
+        vectorAnalyzer != nullptr && vectorAnalyzer->IsArrayHashTableType() && arrayTable != nullptr &&
+        (groupByColumnsHandleType == HandleType::fixedInt32 || groupByColumnsHandleType == HandleType::fixedInt64 ||
+         groupByColumnsHandleType == HandleType::fixedInt16);
     if (!spillArray && vectorAnalyzer != nullptr && vectorAnalyzer->IsArrayHashTableType() && arrayTable != nullptr) {
         if (UNLIKELY(hashmapCapacityReleased_)) {
             ReinitializeHashmapAfterRelease();
@@ -2088,13 +2149,11 @@ ErrorCode HashAggregationOperator::SpillHashMap()
         return ErrorCode::SUCCESS;
     }
 
-    if (spiller == nullptr) {
+    if (spill.writer == nullptr) {
         auto spillConfig = operatorConfig.GetSpillConfig();
         OperatorConfig::CheckSpillConfig(spillConfig);
         InitSpillInfos();
-        spiller = new Spiller(DataTypes(spillTypes), groupByCloIdx, sortOrders,
-                              operatorConfig.GetSpillConfig()->GetSpillPath(), spillConfig->GetMaxSpillBytes(),
-                              spillConfig->GetWriteBufferSize(), spillConfig->IsSpillCompressEnabled());
+        spill.Start(DataTypes(spillTypes), groupByCloIdx, sortOrders, operatorConfig, "hashagg");
         hasSpill = true;
     }
     UpdateSpillTimesInfo();
@@ -2108,7 +2167,7 @@ ErrorCode HashAggregationOperator::SpillHashMap()
     } else {
         result = SpillToDisk();
     }
-    stats_.spillScratchPeakBytes = std::max(stats_.spillScratchPeakBytes, spiller->ScratchPeakBytes());
+    stats_.spillScratchPeakBytes = std::max(stats_.spillScratchPeakBytes, spill.writer->ScratchPeakBytes());
     if (result == ErrorCode::SUCCESS) {
         spilledRows_ += static_cast<uint64_t>(rowCount);
     }
@@ -2121,7 +2180,7 @@ ErrorCode HashAggregationOperator::SpillHashMap()
 
 uint64_t HashAggregationOperator::GetSpilledBytes()
 {
-    return spilledBytes;
+    return spill.spilledBytes;
 }
 
 uint64_t HashAggregationOperator::GetUsedMemBytes()
@@ -2136,7 +2195,7 @@ uint64_t HashAggregationOperator::GetTotalMemBytes()
 
 std::vector<uint64_t> HashAggregationOperator::GetSpecialMetricsInfo()
 {
-    int arrayLength = 2;  // 根据返回元素个数修改长度
+    int arrayLength = 2; // 根据返回元素个数修改长度
     std::vector<uint64_t> specialMetricsInfoArray(arrayLength);
     specialMetricsInfoArray[0] = GetUsedMemBytes();
     specialMetricsInfoArray[1] = GetTotalMemBytes();
@@ -2161,17 +2220,17 @@ uint64_t HashAggregationOperator::CumulativeDistinctKeys()
     return static_cast<uint64_t>(GetElementsSize()) + flushedRows_ + spilledRows_;
 }
 
-VectorBatch *HashAggregationOperator::AlignSchema(VectorBatch *inputVecBatch)
+VectorBatch* HashAggregationOperator::AlignSchema(VectorBatch* inputVecBatch)
 {
     // release hashmap memory
     executionContext->GetArena()->Reset();
 
     int32_t rowCount = inputVecBatch->GetRowCount();
-    VectorBatch *result = new VectorBatch(rowCount);
+    VectorBatch* result = new VectorBatch(rowCount);
     // handle group columns
     auto groupColNum = static_cast<int32_t>(this->groupByCols.size());
     for (int i = 0; i < groupColNum; ++i) {
-        auto &groupByCol = this->groupByCols[i];
+        auto& groupByCol = this->groupByCols[i];
         auto curVector = inputVecBatch->Get(groupByCol.idx);
         result->Append(VectorHelper::SliceVector(curVector, 0, rowCount));
     }
@@ -2181,7 +2240,7 @@ VectorBatch *HashAggregationOperator::AlignSchema(VectorBatch *inputVecBatch)
     if (aggFiltersCount > 0) {
         int32_t filterOffset = inputVecBatch->GetVectorCount() - aggFiltersCount;
         for (int32_t aggIdx = 0; aggIdx < aggNum; ++aggIdx) {
-            auto &aggregator = aggregators[aggIdx];
+            auto& aggregator = aggregators[aggIdx];
             if (hasAggFilters[aggIdx] == 1) {
                 aggregator->AlignAggSchemaWithFilter(result, inputVecBatch, filterOffset);
                 filterOffset++;
@@ -2191,7 +2250,7 @@ VectorBatch *HashAggregationOperator::AlignSchema(VectorBatch *inputVecBatch)
         }
     } else {
         for (int32_t aggIdx = 0; aggIdx < aggNum; ++aggIdx) {
-            auto &aggregator = aggregators[aggIdx];
+            auto& aggregator = aggregators[aggIdx];
             aggregator->AlignAggSchema(result, inputVecBatch);
         }
     }
@@ -2199,13 +2258,13 @@ VectorBatch *HashAggregationOperator::AlignSchema(VectorBatch *inputVecBatch)
     return result;
 }
 
-void HashAggregationOperator::SetStateOutputVecBatch(VectorBatch *outputVecBatch, int32_t rowCount, int32_t groupColNum,
+void HashAggregationOperator::SetStateOutputVecBatch(VectorBatch* outputVecBatch, int32_t rowCount, int32_t groupColNum,
                                                      int32_t aggNum)
 {
-    std::vector<BaseVector *> adaptAggVectors;
+    std::vector<BaseVector*> adaptAggVectors;
     auto aggOutputStartIndex = groupColNum;
     for (int32_t aggIndex = 0; aggIndex < aggNum; aggIndex++) {
-        auto &aggregator = aggregators[aggIndex];
+        auto& aggregator = aggregators[aggIndex];
         const auto oneAggOutputCols = aggOutputTypes[aggIndex].GetSize();
         adaptAggVectors.resize(oneAggOutputCols);
         for (auto j = 0; j < oneAggOutputCols; j++) {
@@ -2214,7 +2273,7 @@ void HashAggregationOperator::SetStateOutputVecBatch(VectorBatch *outputVecBatch
         aggOutputStartIndex += oneAggOutputCols;
         try {
             aggregator->ExtractValuesBatch(rowStates, adaptAggVectors, 0, rowCount);
-        } catch (const OmniException &oneException) {
+        } catch (const OmniException& oneException) {
             // release VectorBatch when aggregator.ExtractValues throw exception
             // when spark hash agg sum/avg decimal overflow, it will throw exception when
             // OverflowConfigId==OVERFLOW_CONFIG_EXCEPTION
@@ -2223,21 +2282,63 @@ void HashAggregationOperator::SetStateOutputVecBatch(VectorBatch *outputVecBatch
     }
 }
 
-static VectorBatch *GetVectorBatchFromSlice(VectorBatch *vectorBatch, int32_t rowCount)
+static VectorBatch* GetVectorBatchFromSlice(VectorBatch* vectorBatch, int32_t rowCount)
 {
     auto outputColCount = vectorBatch->GetVectorCount();
-    auto *sliceBatch = new VectorBatch(rowCount);
+    auto* sliceBatch = new VectorBatch(rowCount);
     for (int32_t columnIdx = 0; columnIdx < outputColCount; columnIdx++) {
-        auto *vector = vectorBatch->Get(columnIdx);
+        auto* vector = vectorBatch->Get(columnIdx);
         sliceBatch->Append(vec::VectorHelper::SliceVector(vector, 0, rowCount));
     }
     return sliceBatch;
 }
 
-VectorBatch *HashAggregationOperator::GetOutputFromDiskWithoutAgg(VectorBatch *output)
+VectorBatch* HashAggregationOperator::CurrentSpillBatch(bool& equalAcrossStreams)
+{
+    if (spillRowOffset == spillTotalRowCount) {
+        return nullptr;
+    }
+    return compactedBatch_ ? compactedBatch_ : spill.merger->CurrentBatchWithEqual(equalAcrossStreams);
+}
+
+bool HashAggregationOperator::PopSpillRowAndCheckGroupEnd(bool equalAcrossStreams)
+{
+    if (!compactedBatch_) {
+        // Original runs have at most one state per key in each stream.
+        spill.merger->Pop();
+        ++spillRowOffset;
+        return !equalAcrossStreams;
+    }
+
+    // A compacted run can contain adjacent states for the same key. Compare
+    // consecutive winners of the entire merge, even across page boundaries.
+    using KeyVector = Vector<LargeStringContainer<std::string_view>>;
+    const int32_t keyColumn = serialize ? 1 : 0;
+    bool lastInBatch = false;
+    const auto row = spill.merger->CurrentRowIndex(lastInBatch);
+    const auto hash = serialize ? static_cast<Vector<int64_t>*>(compactedBatch_->Get(0))->GetValue(row) : 0;
+    std::string_view key = static_cast<KeyVector*>(compactedBatch_->Get(keyColumn))->GetValue(row);
+    // Pop can refill or destroy the current page only at its last row.
+    std::string savedKey;
+    if (lastInBatch) {
+        savedKey.assign(key);
+        key = savedKey;
+    }
+    spill.merger->Pop();
+    ++spillRowOffset;
+    compactedBatch_ = spill.merger->CurrentBatch();
+    if (!compactedBatch_) {
+        return true;
+    }
+    const auto next = spill.merger->CurrentRowIndex();
+    return (serialize && hash != static_cast<Vector<int64_t>*>(compactedBatch_->Get(0))->GetValue(next)) ||
+           key != static_cast<KeyVector*>(compactedBatch_->Get(keyColumn))->GetValue(next);
+}
+
+VectorBatch* HashAggregationOperator::GetOutputFromDiskWithoutAgg(VectorBatch* output)
 {
     auto groupColNum = static_cast<int32_t>(this->groupByCols.size());
-    std::vector<BaseVector *> groupOutputVectors(groupColNum);
+    std::vector<BaseVector*> groupOutputVectors(groupColNum);
     for (int32_t i = 0; i < groupColNum; i++) {
         groupOutputVectors[i] = output->Get(i);
     }
@@ -2247,7 +2348,7 @@ VectorBatch *HashAggregationOperator::GetOutputFromDiskWithoutAgg(VectorBatch *o
     bool isEqual = false;
     bool nextKeyIsNew = true;
     for (;;) {
-        auto currentVecBatch = spillMerger->CurrentBatchWithEqual(isEqual);
+        auto currentVecBatch = CurrentSpillBatch(isEqual);
         if (currentVecBatch == nullptr) {
             // construct the final output
             if (rowIdx < rowCount) {
@@ -2256,13 +2357,14 @@ VectorBatch *HashAggregationOperator::GetOutputFromDiskWithoutAgg(VectorBatch *o
                 return output;
             }
         }
-        auto currentRowIndex = spillMerger->CurrentRowIndex();
+        auto currentRowIndex = spill.merger->CurrentRowIndex();
         if (nextKeyIsNew) {
             // construct the final output
             auto keyIndex = serialize != nullptr ? 1 : 0;
-            auto keyVector = static_cast<Vector<LargeStringContainer<std::string_view>> *>(currentVecBatch->Get(keyIndex));
+            auto keyVector =
+                static_cast<Vector<LargeStringContainer<std::string_view>>*>(currentVecBatch->Get(keyIndex));
             auto key = keyVector->GetValue(currentRowIndex);
-            StringRef keyRef(const_cast<char *>(key.data()), key.size());
+            StringRef keyRef(const_cast<char*>(key.data()), key.size());
             if (serialize != nullptr) {
                 serialize->ParseKeyToCols(keyRef, groupOutputVectors, groupColNum, rowIdx);
             } else if (fixedInt32 != nullptr) {
@@ -2288,24 +2390,24 @@ VectorBatch *HashAggregationOperator::GetOutputFromDiskWithoutAgg(VectorBatch *o
                 }
             } else if (packedInt32 != nullptr) {
                 if (UNLIKELY(key.size() != sizeof(int32_t))) {
-                    throw omniruntime::exception::OmniException("SPILL_FAILED",
-                        "Invalid spilled packedInt32 key size " + std::to_string(key.size()));
+                    throw omniruntime::exception::OmniException(
+                        "SPILL_FAILED", "Invalid spilled packedInt32 key size " + std::to_string(key.size()));
                 }
                 int32_t packedKey = 0;
                 memcpy(&packedKey, key.data(), sizeof(packedKey));
                 packedInt32->ParseKeyToCols(packedKey, groupOutputVectors, groupColNum, rowIdx);
             } else if (packedInt64 != nullptr) {
                 if (UNLIKELY(key.size() != sizeof(int64_t))) {
-                    throw omniruntime::exception::OmniException("SPILL_FAILED",
-                        "Invalid spilled packedInt64 key size " + std::to_string(key.size()));
+                    throw omniruntime::exception::OmniException(
+                        "SPILL_FAILED", "Invalid spilled packedInt64 key size " + std::to_string(key.size()));
                 }
                 int64_t packedKey = 0;
                 memcpy(&packedKey, key.data(), sizeof(packedKey));
                 packedInt64->ParseKeyToCols(packedKey, groupOutputVectors, groupColNum, rowIdx);
             } else if (packedInt128 != nullptr) {
                 if (UNLIKELY(key.size() != sizeof(omniruntime::type::int128_t))) {
-                    throw omniruntime::exception::OmniException("SPILL_FAILED",
-                        "Invalid spilled packedInt128 key size " + std::to_string(key.size()));
+                    throw omniruntime::exception::OmniException(
+                        "SPILL_FAILED", "Invalid spilled packedInt128 key size " + std::to_string(key.size()));
                 }
                 omniruntime::type::int128_t packedKey = 0;
                 memcpy(&packedKey, key.data(), sizeof(packedKey));
@@ -2314,19 +2416,17 @@ VectorBatch *HashAggregationOperator::GetOutputFromDiskWithoutAgg(VectorBatch *o
             rowIdx++;
         }
 
-        nextKeyIsNew = !isEqual;
-        spillMerger->Pop();
-        spillRowOffset++;
+        nextKeyIsNew = PopSpillRowAndCheckGroupEnd(isEqual);
         if (nextKeyIsNew && rowIdx >= rowCount) {
             return output;
         }
     }
 }
 
-VectorBatch *HashAggregationOperator::GetOutputFromDiskWithAgg(VectorBatch *output)
+VectorBatch* HashAggregationOperator::GetOutputFromDiskWithAgg(VectorBatch* output)
 {
     auto groupColNum = static_cast<int32_t>(this->groupByCols.size());
-    std::vector<BaseVector *> groupOutputVectors(groupColNum);
+    std::vector<BaseVector*> groupOutputVectors(groupColNum);
     for (int32_t i = 0; i < groupColNum; i++) {
         groupOutputVectors[i] = output->Get(i);
     }
@@ -2338,14 +2438,14 @@ VectorBatch *HashAggregationOperator::GetOutputFromDiskWithAgg(VectorBatch *outp
     rowStates.resize(rowCount);
 
     std::vector<UnspillRowInfo> unspillRows(UNSPILL_ROW_COUNT_ONE_BATCH);
-    std::vector<AggregateState *> newGroupStates;
+    std::vector<AggregateState*> newGroupStates;
     int32_t offset = 0;
 
     bool isEqual = false;
     bool nextKeyIsNew = true;
-    AggregateState *currentGroupStates = nullptr;
+    AggregateState* currentGroupStates = nullptr;
     for (;;) {
-        auto currentVecBatch = spillMerger->CurrentBatchWithEqual(isEqual);
+        auto currentVecBatch = CurrentSpillBatch(isEqual);
         if (currentVecBatch == nullptr) {
             if (!newGroupStates.empty()) {
                 for (int32_t aggIdx = 0; aggIdx < aggNum; aggIdx++) {
@@ -2369,13 +2469,14 @@ VectorBatch *HashAggregationOperator::GetOutputFromDiskWithAgg(VectorBatch *outp
             }
         }
         bool isLastRow = false;
-        auto currentRowIndex = spillMerger->CurrentRowIndex(isLastRow);
+        auto currentRowIndex = spill.merger->CurrentRowIndex(isLastRow);
         if (nextKeyIsNew) {
             // this is a new key
             auto keyIndex = serialize != nullptr ? 1 : 0;
-            auto keyVector = static_cast<Vector<LargeStringContainer<std::string_view>> *>(currentVecBatch->Get(keyIndex));
+            auto keyVector =
+                static_cast<Vector<LargeStringContainer<std::string_view>>*>(currentVecBatch->Get(keyIndex));
             auto key = keyVector->GetValue(currentRowIndex);
-            StringRef keyRef(const_cast<char *>(key.data()), key.size());
+            StringRef keyRef(const_cast<char*>(key.data()), key.size());
             if (serialize != nullptr) {
                 serialize->ParseKeyToCols(keyRef, groupOutputVectors, groupColNum, rowIdx);
             } else if (fixedInt32 != nullptr) {
@@ -2401,24 +2502,24 @@ VectorBatch *HashAggregationOperator::GetOutputFromDiskWithAgg(VectorBatch *outp
                 }
             } else if (packedInt32 != nullptr) {
                 if (UNLIKELY(key.size() != sizeof(int32_t))) {
-                    throw omniruntime::exception::OmniException("SPILL_FAILED",
-                        "Invalid spilled packedInt32 key size " + std::to_string(key.size()));
+                    throw omniruntime::exception::OmniException(
+                        "SPILL_FAILED", "Invalid spilled packedInt32 key size " + std::to_string(key.size()));
                 }
                 int32_t packedKey = 0;
                 memcpy(&packedKey, key.data(), sizeof(packedKey));
                 packedInt32->ParseKeyToCols(packedKey, groupOutputVectors, groupColNum, rowIdx);
             } else if (packedInt64 != nullptr) {
                 if (UNLIKELY(key.size() != sizeof(int64_t))) {
-                    throw omniruntime::exception::OmniException("SPILL_FAILED",
-                        "Invalid spilled packedInt64 key size " + std::to_string(key.size()));
+                    throw omniruntime::exception::OmniException(
+                        "SPILL_FAILED", "Invalid spilled packedInt64 key size " + std::to_string(key.size()));
                 }
                 int64_t packedKey = 0;
                 memcpy(&packedKey, key.data(), sizeof(packedKey));
                 packedInt64->ParseKeyToCols(packedKey, groupOutputVectors, groupColNum, rowIdx);
             } else if (packedInt128 != nullptr) {
                 if (UNLIKELY(key.size() != sizeof(omniruntime::type::int128_t))) {
-                    throw omniruntime::exception::OmniException("SPILL_FAILED",
-                        "Invalid spilled packedInt128 key size " + std::to_string(key.size()));
+                    throw omniruntime::exception::OmniException(
+                        "SPILL_FAILED", "Invalid spilled packedInt128 key size " + std::to_string(key.size()));
                 }
                 omniruntime::type::int128_t packedKey = 0;
                 memcpy(&packedKey, key.data(), sizeof(packedKey));
@@ -2430,7 +2531,7 @@ VectorBatch *HashAggregationOperator::GetOutputFromDiskWithAgg(VectorBatch *outp
             rowStates[rowIdx] = currentGroupStates;
             rowIdx++;
         }
-        auto &unspillRow = unspillRows[offset];
+        auto& unspillRow = unspillRows[offset];
         unspillRow.state = currentGroupStates;
         unspillRow.batch = currentVecBatch;
         unspillRow.rowIdx = currentRowIndex;
@@ -2449,9 +2550,7 @@ VectorBatch *HashAggregationOperator::GetOutputFromDiskWithAgg(VectorBatch *outp
             offset = 0;
         }
 
-        nextKeyIsNew = !isEqual;
-        spillMerger->Pop();
-        spillRowOffset++;
+        nextKeyIsNew = PopSpillRowAndCheckGroupEnd(isEqual);
         if (nextKeyIsNew && rowIdx >= rowCount) {
             if (!newGroupStates.empty()) {
                 for (int32_t aggIdx = 0; aggIdx < aggNum; aggIdx++) {
@@ -2472,9 +2571,9 @@ VectorBatch *HashAggregationOperator::GetOutputFromDiskWithAgg(VectorBatch *outp
     }
 }
 
-void HashAggregationOperator::GetOutputFromDisk(VectorBatch **outputVecBatch)
+void HashAggregationOperator::GetOutputFromDisk(VectorBatch** outputVecBatch)
 {
-    if (spillMerger == nullptr) {
+    if (spill.merger == nullptr) {
         if (GetElementsSize() > 0) {
             auto result = SpillHashMap();
             if (UNLIKELY(result != ErrorCode::SUCCESS)) {
@@ -2484,28 +2583,26 @@ void HashAggregationOperator::GetOutputFromDisk(VectorBatch **outputVecBatch)
             ReleaseHashmapCapacity();
         }
 
-        spilledBytes = spiller->GetSpilledBytes();
-        auto spillFiles = spiller->FinishSpill();
-        stats_.spilledFiles = spillFiles.size();
-        UpdateSpillFileInfo(spillFiles.size());
-        spillMerger = spiller->CreateSpillMerger(spillFiles, spiller->isSpillCompressEnable(), serialize != nullptr, this->pool());
-        delete spiller;
-        spiller = nullptr;
-        if (spillMerger == nullptr) {
-            throw omniruntime::exception::OmniException("SPILL_FAILED", "Create spill merger failed.");
+        const auto originalRuns = spill.writer ? spill.writer->GetSpillFileCount() : 0;
+        stats_.spilledFiles = spill.StartMerge(*this, true, serialize != nullptr);
+        UpdateSpillFileInfo(stats_.spilledFiles);
+        spillTotalRowCount = spill.merger->GetTotalRowCount();
+        if (stats_.spilledFiles < originalRuns) {
+            compactedBatch_ = spill.merger->CurrentBatch();
         }
-        spillTotalRowCount = spillMerger->GetTotalRowCount();
 
         if (!aggregators.empty()) {
             groupStates = std::make_unique<AggregateState[]>(totalAggStatesSize * rowsPerBatch);
         }
     }
 
-    auto rowCount = std::min(rowsPerBatch, static_cast<int32_t>(spillTotalRowCount - spillRowOffset));
+    const auto remaining = spillTotalRowCount - spillRowOffset;
+    // Both direct and compacted merges may span more than INT32_MAX rows.
+    const auto rowCount = static_cast<int32_t>(std::min<uint64_t>(rowsPerBatch, remaining));
     auto output = std::make_unique<VectorBatch>(rowCount);
     auto outputPtr = output.get();
     SetVectors(outputPtr, outputTypes, rowCount);
-    VectorBatch *result = nullptr;
+    VectorBatch* result = nullptr;
     if (aggregators.empty()) {
         result = GetOutputFromDiskWithoutAgg(outputPtr);
     } else {
@@ -2522,14 +2619,14 @@ void HashAggregationOperator::GetOutputFromDisk(VectorBatch **outputVecBatch)
 void HashAggregationOperator::CalcAndSetStatesSize()
 {
     totalAggStatesSize = 0;
-    for (auto &agg: aggregators) {
+    for (auto& agg : aggregators) {
         agg->SetStateOffset(totalAggStatesSize);
         totalAggStatesSize += agg->GetStateSize();
     }
 }
 
-template<typename Deserialize>
-int32_t HashAggregationOperator::Output(Deserialize &deserializeHashmap, VectorBatch **outputVecBatch)
+template <typename Deserialize>
+int32_t HashAggregationOperator::Output(Deserialize& deserializeHashmap, VectorBatch** outputVecBatch)
 {
     usedMemBytes = executionContext->GetArena()->UsedBytes();
     totalMemBytes = executionContext->GetArena()->TotalBytes();
@@ -2633,10 +2730,10 @@ void HashAggregationOperator::ReleaseFinishedOutputState()
     executionContext->GetArena()->Reset();
     ReleaseHashmapCapacity();
     groupStates.reset();
-    std::vector<AggregateState *>().swap(rowStates);
+    std::vector<AggregateState*>().swap(rowStates);
     aggregationSort.reset();
-    delete spillMerger;
-    spillMerger = nullptr;
+    compactedBatch_ = nullptr;
+    spill.merger.reset();
     if (pool_ != nullptr) {
         pool_->unregisterSpillable(this);
     }
@@ -2644,11 +2741,11 @@ void HashAggregationOperator::ReleaseFinishedOutputState()
     if (pool_ != nullptr && omniruntime::telemetry::IsReclaimVerboseEnabled()) {
         const int64_t usedAfter = pool_->currentBytes();
         std::fprintf(stderr,
-            "[OMNI-HASHAGG] event=finished_state_release operator=%p has_spill=%d used_before=%ld used_after=%ld freed=%ld reserved=%ld\n",
-            static_cast<void *>(this), static_cast<int>(hasSpill),
-            static_cast<long>(usedBefore), static_cast<long>(usedAfter),
-            static_cast<long>(std::max<int64_t>(0, usedBefore - usedAfter)),
-            static_cast<long>(pool_->reservedBytes()));
+                     "[OMNI-HASHAGG] event=finished_state_release operator=%p has_spill=%d used_before=%ld "
+                     "used_after=%ld freed=%ld reserved=%ld\n",
+                     static_cast<void*>(this), static_cast<int>(hasSpill), static_cast<long>(usedBefore),
+                     static_cast<long>(usedAfter), static_cast<long>(std::max<int64_t>(0, usedBefore - usedAfter)),
+                     static_cast<long>(pool_->reservedBytes()));
     }
 }
 } // end of namespace op

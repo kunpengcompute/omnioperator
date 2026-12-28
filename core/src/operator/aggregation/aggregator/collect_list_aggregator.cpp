@@ -4,14 +4,14 @@
  */
 
 #include "collect_list_aggregator.h"
-#include "vector/vector_helper.h"
-#include "vector/nulls_buffer.h"
 #include <algorithm>
+#include "vector/nulls_buffer.h"
+#include "vector/vector_helper.h"
 
 namespace omniruntime::op {
 
-static std::shared_ptr<NullsHelper> SliceNullMapForSingleRow(const std::shared_ptr<NullsHelper> &nullMap,
-    int32_t rowIdx)
+static std::shared_ptr<NullsHelper> SliceNullMapForSingleRow(const std::shared_ptr<NullsHelper>& nullMap,
+                                                             int32_t rowIdx)
 {
     if (nullMap == nullptr) {
         return nullptr;
@@ -32,24 +32,26 @@ static std::shared_ptr<NullsHelper> SliceNullMapForSingleRow(const std::shared_p
  * @param rowIndex Normally 0 for non-group aggregation.
  */
 template <DataTypeId IN_ID, DataTypeId OUT_ID>
-void CollectListAggregator<IN_ID, OUT_ID>::ExtractValues(const AggregateState *state, std::vector<BaseVector *> &vectors, int32_t rowIndex) {
-    auto v = static_cast<ArrayVector *>(vectors[0]);
+void CollectListAggregator<IN_ID, OUT_ID>::ExtractValues(const AggregateState* state, std::vector<BaseVector*>& vectors,
+                                                         int32_t rowIndex)
+{
+    auto v = static_cast<ArrayVector*>(vectors[0]);
     using stateType = typename AggNativeAndVectorType<IN_ID>::type;
-    const ListState<stateType> *listState = ListState<stateType>::ConstCastState(state + aggStateOffset);
-    std::vector<stateType> *list = reinterpret_cast<std::vector<stateType> *>(listState->listAddr);
+    const ListState<stateType>* listState = ListState<stateType>::ConstCastState(state + aggStateOffset);
+    std::vector<stateType>* list = reinterpret_cast<std::vector<stateType>*>(listState->listAddr);
     if (list->empty()) {
-        auto elementVector = static_cast<Vector<stateType> *>(VectorHelper::CreateVector(this->pool_, OMNI_FLAT, IN_ID, 0));
-        v->SetValue(rowIndex, elementVector);
-        delete elementVector;
+        std::unique_ptr<Vector<stateType>> elementVector(
+            static_cast<Vector<stateType>*>(VectorHelper::CreateVector(this->pool_, OMNI_FLAT, IN_ID, 0)));
+        v->SetValue(rowIndex, elementVector.get());
         return;
     }
     size_t elementSize = list->size();
-    auto elementVector = static_cast<Vector<stateType> *>(VectorHelper::CreateVector(this->pool_, OMNI_FLAT, IN_ID, static_cast<int32_t>(elementSize)));
+    std::unique_ptr<Vector<stateType>> elementVector(static_cast<Vector<stateType>*>(
+        VectorHelper::CreateVector(this->pool_, OMNI_FLAT, IN_ID, static_cast<int32_t>(elementSize))));
     for (size_t i = 0; i < elementSize; i++) {
         elementVector->SetValue(static_cast<int32_t>(i), (*list)[i]);
     }
-    v->SetValue(rowIndex, elementVector);
-    delete elementVector;
+    v->SetValue(rowIndex, elementVector.get());
 }
 
 /**
@@ -64,26 +66,39 @@ void CollectListAggregator<IN_ID, OUT_ID>::ExtractValues(const AggregateState *s
  * @param rowCount Number of groups (same as groupBy keys number).
  */
 template <DataTypeId IN_ID, DataTypeId OUT_ID>
-void CollectListAggregator<IN_ID, OUT_ID>::ExtractValuesBatch(std::vector<AggregateState *> &groupStates, std::vector<BaseVector *> &vectors, int32_t rowOffset, int32_t rowCount) {
+void CollectListAggregator<IN_ID, OUT_ID>::ExtractValuesBatchImpl(std::vector<AggregateState*>& groupStates,
+                                                                  std::vector<BaseVector*>& vectors, int32_t rowOffset,
+                                                                  int32_t rowCount,
+                                                                  omniruntime::mem::OmniTaskMemoryPool* elemPool)
+{
     using stateType = typename AggNativeAndVectorType<IN_ID>::type;
-    auto v = static_cast<ArrayVector *>(vectors[0]);
+    auto v = static_cast<ArrayVector*>(vectors[0]);
     for (int32_t rowIndex = 0; rowIndex < rowCount; rowIndex++) {
-        const ListState<stateType> *listState = ListState<stateType>::ConstCastState(groupStates[rowIndex] + aggStateOffset);
-        std::vector<stateType> *list = reinterpret_cast<std::vector<stateType> *>(listState->listAddr);
+        const ListState<stateType>* listState =
+            ListState<stateType>::ConstCastState(groupStates[rowIndex] + aggStateOffset);
+        std::vector<stateType>* list = reinterpret_cast<std::vector<stateType>*>(listState->listAddr);
         if (list->empty()) {
-            auto elementVector = static_cast<Vector<stateType> *>(VectorHelper::CreateVector(this->pool_, OMNI_FLAT, IN_ID, 0));
-            v->SetValue(rowOffset + rowIndex, elementVector);
-            delete elementVector;
+            std::unique_ptr<Vector<stateType>> elementVector(
+                static_cast<Vector<stateType>*>(VectorHelper::CreateVector(elemPool, OMNI_FLAT, IN_ID, 0)));
+            v->SetValue(rowOffset + rowIndex, elementVector.get());
             continue;
         }
         size_t elementSize = list->size();
-        auto elementVector = static_cast<Vector<stateType> *>(VectorHelper::CreateVector(this->pool_, OMNI_FLAT, IN_ID, static_cast<int32_t>(elementSize)));
+        std::unique_ptr<Vector<stateType>> elementVector(static_cast<Vector<stateType>*>(
+            VectorHelper::CreateVector(elemPool, OMNI_FLAT, IN_ID, static_cast<int32_t>(elementSize))));
         for (size_t i = 0; i < elementSize; i++) {
             elementVector->SetValue(static_cast<int32_t>(i), (*list)[i]);
         }
-        v->SetValue(rowOffset + rowIndex, elementVector);
-        delete elementVector;
+        v->SetValue(rowOffset + rowIndex, elementVector.get());
     }
+}
+
+template <DataTypeId IN_ID, DataTypeId OUT_ID>
+void CollectListAggregator<IN_ID, OUT_ID>::ExtractValuesBatch(std::vector<AggregateState*>& groupStates,
+                                                              std::vector<BaseVector*>& vectors, int32_t rowOffset,
+                                                              int32_t rowCount)
+{
+    ExtractValuesBatchImpl(groupStates, vectors, rowOffset, rowCount, this->pool_);
 }
 
 /**
@@ -91,7 +106,8 @@ void CollectListAggregator<IN_ID, OUT_ID>::ExtractValuesBatch(std::vector<Aggreg
  * @return Vector of one DataTypePtr: the aggregator output type (OMNI_ARRAY of element type).
  */
 template <DataTypeId IN_ID, DataTypeId OUT_ID>
-std::vector<DataTypePtr> CollectListAggregator<IN_ID, OUT_ID>::GetSpillType() {
+std::vector<DataTypePtr> CollectListAggregator<IN_ID, OUT_ID>::GetSpillType()
+{
     std::vector<DataTypePtr> spillTypes;
     spillTypes.push_back(GetOutputTypes().GetType(0));
     return spillTypes;
@@ -104,8 +120,10 @@ std::vector<DataTypePtr> CollectListAggregator<IN_ID, OUT_ID>::GetSpillType() {
  * @param vectors Pre-allocated spill vectors; vectors[0] must be an ArrayVector.
  */
 template <DataTypeId IN_ID, DataTypeId OUT_ID>
-void CollectListAggregator<IN_ID, OUT_ID>::ExtractValuesForSpill(std::vector<AggregateState *> &groupStates, std::vector<BaseVector *> &vectors) {
-    ExtractValuesBatch(groupStates, vectors, 0, static_cast<int32_t>(groupStates.size()));
+void CollectListAggregator<IN_ID, OUT_ID>::ExtractValuesForSpill(std::vector<AggregateState*>& groupStates,
+                                                                 std::vector<BaseVector*>& vectors)
+{
+    ExtractValuesBatchImpl(groupStates, vectors, 0, static_cast<int32_t>(groupStates.size()), nullptr);
 }
 
 /**
@@ -113,10 +131,11 @@ void CollectListAggregator<IN_ID, OUT_ID>::ExtractValuesForSpill(std::vector<Agg
  * @param state Single state to initialize (caller provides buffer of at least GetStateSize() bytes at state + aggStateOffset).
  */
 template <DataTypeId IN_ID, DataTypeId OUT_ID>
-void CollectListAggregator<IN_ID, OUT_ID>::InitState(AggregateState *state) {
-    ListState<InType> *listState = ListState<InType>::CastState(state + aggStateOffset);
+void CollectListAggregator<IN_ID, OUT_ID>::InitState(AggregateState* state)
+{
+    ListState<InType>* listState = ListState<InType>::CastState(state + aggStateOffset);
     using stateType = typename AggNativeAndVectorType<IN_ID>::type;
-    std::vector<stateType> *list = new std::vector<stateType>();
+    std::vector<stateType>* list = new std::vector<stateType>();
     listState->listAddr = reinterpret_cast<int64_t>(list);
     allocatedListAddrs_.push_back(listState->listAddr);
 }
@@ -126,14 +145,15 @@ void CollectListAggregator<IN_ID, OUT_ID>::InitState(AggregateState *state) {
  * Call before freeing the state buffer if you want to release early; otherwise destructor will free all tracked lists.
  */
 template <DataTypeId IN_ID, DataTypeId OUT_ID>
-void CollectListAggregator<IN_ID, OUT_ID>::DestroyState(AggregateState *state) {
+void CollectListAggregator<IN_ID, OUT_ID>::DestroyState(AggregateState* state)
+{
     using stateType = typename AggNativeAndVectorType<IN_ID>::type;
-    ListState<stateType> *listState = ListState<stateType>::CastState(state + aggStateOffset);
+    ListState<stateType>* listState = ListState<stateType>::CastState(state + aggStateOffset);
     int64_t addr = listState->listAddr;
     if (addr == 0) {
         return;
     }
-    std::vector<stateType> *list = reinterpret_cast<std::vector<stateType> *>(addr);
+    std::vector<stateType>* list = reinterpret_cast<std::vector<stateType>*>(addr);
     delete list;
     listState->listAddr = 0;
     auto it = std::find(allocatedListAddrs_.begin(), allocatedListAddrs_.end(), addr);
@@ -147,7 +167,8 @@ void CollectListAggregator<IN_ID, OUT_ID>::DestroyState(AggregateState *state) {
  * @param groupStates Vector of per-group state pointers to initialize.
  */
 template <DataTypeId IN_ID, DataTypeId OUT_ID>
-void CollectListAggregator<IN_ID, OUT_ID>::InitStates(std::vector<AggregateState *> &groupStates) {
+void CollectListAggregator<IN_ID, OUT_ID>::InitStates(std::vector<AggregateState*>& groupStates)
+{
     for (auto state : groupStates) {
         InitState(state);
     }
@@ -164,7 +185,10 @@ void CollectListAggregator<IN_ID, OUT_ID>::InitStates(std::vector<AggregateState
  * @param nullMap Optional null map; if null, all rows are considered non-null.
  */
 template <DataTypeId IN_ID, DataTypeId OUT_ID>
-void CollectListAggregator<IN_ID, OUT_ID>::ProcessSingleInternal(AggregateState *state, BaseVector *vector, const int32_t rowOffset, const int32_t rowCount, const std::shared_ptr<NullsHelper> nullMap) {
+void CollectListAggregator<IN_ID, OUT_ID>::ProcessSingleInternal(AggregateState* state, BaseVector* vector,
+                                                                 const int32_t rowOffset, const int32_t rowCount,
+                                                                 const std::shared_ptr<NullsHelper> nullMap)
+{
     if (rowCount == 0) {
         return;
     }
@@ -172,15 +196,15 @@ void CollectListAggregator<IN_ID, OUT_ID>::ProcessSingleInternal(AggregateState 
     bool isConst = vector->GetEncoding() == vec::OMNI_ENCODING_CONST;
     using stateType = typename AggNativeAndVectorType<IN_ID>::type;
     // Caller (TypedAggregator::ProcessGroup) already passes state + aggStateOffset for this aggregator.
-    ListState<stateType> *listState = ListState<stateType>::CastState(state);
+    ListState<stateType>* listState = ListState<stateType>::CastState(state);
     if (IsInputRaw()) {
         if (isConst) {
-            auto *constVector = static_cast<vec::ConstVector<stateType> *>(vector);
+            auto* constVector = static_cast<vec::ConstVector<stateType>*>(vector);
             if (constVector->IsNull(0)) {
                 return;
             }
             stateType value = constVector->GetConstValue();
-            std::vector<stateType> *list = reinterpret_cast<std::vector<stateType> *>(listState->listAddr);
+            std::vector<stateType>* list = reinterpret_cast<std::vector<stateType>*>(listState->listAddr);
             for (int32_t i = 0; i < rowCount; i++) {
                 if (nullMap == nullptr || !(*nullMap)[rowOffset + i]) {
                     list->push_back(value);
@@ -190,7 +214,7 @@ void CollectListAggregator<IN_ID, OUT_ID>::ProcessSingleInternal(AggregateState 
             listState->UpdatePartialState(vector, rowCount, nullMap, isDictionary, rowOffset);
         }
     } else {
-        auto arrayVector = static_cast<ArrayVector *>(vector);
+        auto arrayVector = static_cast<ArrayVector*>(vector);
         listState->UpdateFinalState(arrayVector, rowCount, nullMap, isDictionary, rowOffset);
     }
 }
@@ -205,7 +229,10 @@ void CollectListAggregator<IN_ID, OUT_ID>::ProcessSingleInternal(AggregateState 
  * @param nullMap Optional null map.
  */
 template <DataTypeId IN_ID, DataTypeId OUT_ID>
-void CollectListAggregator<IN_ID, OUT_ID>::ProcessGroupInternal(std::vector<AggregateState *> &rowStates, BaseVector *vector, const int32_t rowOffset, const std::shared_ptr<NullsHelper> nullMap) {
+void CollectListAggregator<IN_ID, OUT_ID>::ProcessGroupInternal(std::vector<AggregateState*>& rowStates,
+                                                                BaseVector* vector, const int32_t rowOffset,
+                                                                const std::shared_ptr<NullsHelper> nullMap)
+{
     const size_t rowCount = rowStates.size();
     if (rowCount == 0) {
         return;
@@ -216,17 +243,17 @@ void CollectListAggregator<IN_ID, OUT_ID>::ProcessGroupInternal(std::vector<Aggr
     int32_t rowIdx = rowOffset;
     for (size_t rowIndex = 0; rowIndex < rowCount; rowIndex++) {
         using stateType = typename AggNativeAndVectorType<IN_ID>::type;
-        ListState<stateType> *listState = ListState<stateType>::CastState(rowStates[rowIndex] + aggStateOffset);
+        ListState<stateType>* listState = ListState<stateType>::CastState(rowStates[rowIndex] + aggStateOffset);
         if (IsInputRaw()) {
-            BaseVector *sliced = vector->Slice(rowIdx, 1);
+            BaseVector* sliced = vector->Slice(rowIdx, 1);
             auto rowNullMap = SliceNullMapForSingleRow(nullMap, rowIdx);
             listState->UpdatePartialState(sliced, 1, rowNullMap, isDictionary, 0);
             delete sliced;
         } else {
-            auto arrayVector = reinterpret_cast<ArrayVector *>(vector);
-            BaseVector *sliced = arrayVector->Slice(rowIdx, 1);
+            auto arrayVector = reinterpret_cast<ArrayVector*>(vector);
+            BaseVector* sliced = arrayVector->Slice(rowIdx, 1);
             auto rowNullMap = SliceNullMapForSingleRow(nullMap, rowIdx);
-            listState->UpdateFinalState(static_cast<ArrayVector *>(sliced), 1, rowNullMap, isDictionary, 0);
+            listState->UpdateFinalState(static_cast<ArrayVector*>(sliced), 1, rowNullMap, isDictionary, 0);
             delete sliced;
         }
         ++rowIdx;
@@ -241,28 +268,30 @@ void CollectListAggregator<IN_ID, OUT_ID>::ProcessGroupInternal(std::vector<Aggr
  * @param vectorIndex Index of this aggregator's spill column in the batch; incremented by one on return.
  */
 template <DataTypeId IN_ID, DataTypeId OUT_ID>
-void CollectListAggregator<IN_ID, OUT_ID>::ProcessGroupUnspill(std::vector<UnspillRowInfo> &unspillRows, int32_t rowCount, int32_t &vectorIndex) {
+void CollectListAggregator<IN_ID, OUT_ID>::ProcessGroupUnspill(std::vector<UnspillRowInfo>& unspillRows,
+                                                               int32_t rowCount, int32_t& vectorIndex)
+{
     int32_t arrayVecIdx = vectorIndex++;
     using stateType = typename AggNativeAndVectorType<IN_ID>::type;
     for (int32_t rowIdx = 0; rowIdx < rowCount; rowIdx++) {
-        UnspillRowInfo &row = unspillRows[rowIdx];
+        UnspillRowInfo& row = unspillRows[rowIdx];
         if (row.batch == nullptr || arrayVecIdx >= row.batch->GetVectorCount()) {
             continue;
         }
-        BaseVector *arrayVec = row.batch->Get(arrayVecIdx);
+        BaseVector* arrayVec = row.batch->Get(arrayVecIdx);
         if (arrayVec == nullptr || arrayVec->IsNull(row.rowIdx)) {
             continue;
         }
-        ArrayVector *arrVec = static_cast<ArrayVector *>(arrayVec);
+        ArrayVector* arrVec = static_cast<ArrayVector*>(arrayVec);
         std::shared_ptr<BaseVector> elementVecHolder = arrVec->GetArrayAt(row.rowIdx, false);
-        BaseVector *elementVec = elementVecHolder.get();
+        BaseVector* elementVec = elementVecHolder.get();
         if (elementVec == nullptr || elementVec->GetSize() == 0) {
             continue;
         }
-        ListState<stateType> *listState = ListState<stateType>::CastState(row.state + aggStateOffset);
-        std::vector<stateType> *list = reinterpret_cast<std::vector<stateType> *>(listState->listAddr);
-        auto *flatElementVec = static_cast<Vector<stateType> *>(elementVec);
-        stateType *ptr = reinterpret_cast<stateType *>(unsafe::UnsafeVector::GetRawValues<stateType>(flatElementVec));
+        ListState<stateType>* listState = ListState<stateType>::CastState(row.state + aggStateOffset);
+        std::vector<stateType>* list = reinterpret_cast<std::vector<stateType>*>(listState->listAddr);
+        auto* flatElementVec = static_cast<Vector<stateType>*>(elementVec);
+        stateType* ptr = reinterpret_cast<stateType*>(unsafe::UnsafeVector::GetRawValues<stateType>(flatElementVec));
         for (int32_t j = 0, n = elementVec->GetSize(); j < n; j++) {
             if (!elementVec->IsNull(j)) {
                 list->push_back(ptr[j]);
@@ -278,10 +307,14 @@ void CollectListAggregator<IN_ID, OUT_ID>::ProcessGroupUnspill(std::vector<Unspi
  * - When input is partial (array column): each row is already partial state, so we pass through.
  */
 template <DataTypeId IN_ID, DataTypeId OUT_ID>
-void CollectListAggregator<IN_ID, OUT_ID>::ProcessAlignAggSchema(VectorBatch *vecBatch, BaseVector *originVector, const std::shared_ptr<NullsHelper> nullMap, const bool aggFilter) {
+void CollectListAggregator<IN_ID, OUT_ID>::ProcessAlignAggSchema(VectorBatch* vecBatch, BaseVector* originVector,
+                                                                 const std::shared_ptr<NullsHelper> nullMap,
+                                                                 const bool aggFilter)
+{
     const int32_t rowCount = (originVector != nullptr) ? originVector->GetSize() : 0;
     if (rowCount == 0) {
-        auto *emptyArr = static_cast<ArrayVector *>(VectorHelper::CreateComplexVector(this->pool_, GetOutputTypes().GetType(0).get(), 0));
+        auto* emptyArr = static_cast<ArrayVector*>(
+            VectorHelper::CreateComplexVector(this->pool_, GetOutputTypes().GetType(0).get(), 0));
         vecBatch->Append(emptyArr);
         return;
     }
@@ -302,10 +335,13 @@ void CollectListAggregator<IN_ID, OUT_ID>::ProcessAlignAggSchema(VectorBatch *ve
  */
 template <DataTypeId IN_ID, DataTypeId OUT_ID>
 template <typename U>
-void CollectListAggregator<IN_ID, OUT_ID>::ProcessAlignAggSchemaInteranal(VectorBatch *result, BaseVector *originVector, const std::shared_ptr<NullsHelper> nullMap) {
+void CollectListAggregator<IN_ID, OUT_ID>::ProcessAlignAggSchemaInteranal(VectorBatch* result, BaseVector* originVector,
+                                                                          const std::shared_ptr<NullsHelper> nullMap)
+{
     using stateType = typename AggNativeAndVectorType<IN_ID>::type;
     const int32_t rowCount = originVector->GetSize();
-    auto *arrayVector = static_cast<ArrayVector *>(VectorHelper::CreateComplexVector(this->pool_, GetOutputTypes().GetType(0).get(), rowCount));
+    auto* arrayVector = static_cast<ArrayVector*>(
+        VectorHelper::CreateComplexVector(this->pool_, GetOutputTypes().GetType(0).get(), rowCount));
 
     int32_t nonNullCount = 0;
     for (int32_t i = 0; i < rowCount; i++) {
@@ -314,9 +350,10 @@ void CollectListAggregator<IN_ID, OUT_ID>::ProcessAlignAggSchemaInteranal(Vector
         }
     }
 
-    auto *elementVector = static_cast<Vector<stateType> *>(VectorHelper::CreateVector(this->pool_, OMNI_FLAT, IN_ID, nonNullCount));
+    auto* elementVector =
+        static_cast<Vector<stateType>*>(VectorHelper::CreateVector(this->pool_, OMNI_FLAT, IN_ID, nonNullCount));
     int32_t elemIdx = 0;
-    auto *vector = reinterpret_cast<U *>(originVector);
+    auto* vector = reinterpret_cast<U*>(originVector);
 
     for (int32_t i = 0; i < rowCount; i++) {
         if ((nullMap != nullptr && (*nullMap)[i]) || originVector->IsNull(i)) {
@@ -327,9 +364,9 @@ void CollectListAggregator<IN_ID, OUT_ID>::ProcessAlignAggSchemaInteranal(Vector
             if constexpr (std::is_same_v<U, Vector<stateType>>) {
                 val = vector->GetValue(i);
             } else {
-                auto *dictVector = reinterpret_cast<Vector<DictionaryContainer<stateType>> *>(originVector);
-                stateType *valuePtr = unsafe::UnsafeDictionaryVector::GetDictionary(dictVector);
-                const int32_t *ids = unsafe::UnsafeDictionaryVector::GetIds(dictVector);
+                auto* dictVector = reinterpret_cast<Vector<DictionaryContainer<stateType>>*>(originVector);
+                stateType* valuePtr = unsafe::UnsafeDictionaryVector::GetDictionary(dictVector);
+                const int32_t* ids = unsafe::UnsafeDictionaryVector::GetIds(dictVector);
                 val = valuePtr[ids[i]];
             }
             elementVector->SetValue(elemIdx, val);
@@ -343,23 +380,23 @@ void CollectListAggregator<IN_ID, OUT_ID>::ProcessAlignAggSchemaInteranal(Vector
 }
 
 template <DataTypeId IN_ID, DataTypeId OUT_ID>
-CollectListAggregator<IN_ID, OUT_ID>::~CollectListAggregator() {
+CollectListAggregator<IN_ID, OUT_ID>::~CollectListAggregator()
+{
     using stateType = typename AggNativeAndVectorType<IN_ID>::type;
     for (int64_t addr : allocatedListAddrs_) {
-        delete reinterpret_cast<std::vector<stateType> *>(addr);
+        delete reinterpret_cast<std::vector<stateType>*>(addr);
     }
     allocatedListAddrs_.clear();
 }
 
 template <DataTypeId IN_ID, DataTypeId OUT_ID>
-CollectListAggregator<IN_ID, OUT_ID>::CollectListAggregator(
-    const DataTypes &inputTypes,
-    const DataTypes &outputTypes,
-    const std::vector<int32_t> &channels,
-    const bool inputRaw,
-    const bool outputPartial,
-    const bool isOverflowAsNull)
-    : TypedAggregator(OMNI_AGGREGATION_TYPE_COLLECT_LIST, inputTypes, outputTypes, channels, inputRaw, outputPartial, isOverflowAsNull) {}
+CollectListAggregator<IN_ID, OUT_ID>::CollectListAggregator(const DataTypes& inputTypes, const DataTypes& outputTypes,
+                                                            const std::vector<int32_t>& channels, const bool inputRaw,
+                                                            const bool outputPartial, const bool isOverflowAsNull)
+    : TypedAggregator(OMNI_AGGREGATION_TYPE_COLLECT_LIST, inputTypes, outputTypes, channels, inputRaw, outputPartial,
+                      isOverflowAsNull)
+{
+}
 
 template class CollectListAggregator<OMNI_BOOLEAN, OMNI_BOOLEAN>;
 template class CollectListAggregator<OMNI_BYTE, OMNI_BYTE>;
@@ -375,4 +412,4 @@ template class CollectListAggregator<OMNI_DECIMAL64, OMNI_DECIMAL64>;
 template class CollectListAggregator<OMNI_DECIMAL128, OMNI_DECIMAL128>;
 // CHAR/VARCHAR/VARBINARY/ARRAY: Factory throws for these. Only basic numeric types (incl. DECIMAL128) are instantiated here.
 
-}  // omniruntime::op
+} // namespace omniruntime::op

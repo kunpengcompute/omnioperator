@@ -10,12 +10,12 @@
  */
 
 #include "task.h"
-#include "local_planner.h"
 #include "codegen/time_util.h"
+#include "local_planner.h"
 #include "task_stats.h"
 
 namespace omniruntime::compute {
- 
+
 vec::VectorBatch* OmniTask::Next(ContinueFuture* future)
 {
     if (drivers_.empty()) {
@@ -25,22 +25,21 @@ vec::VectorBatch* OmniTask::Next(ContinueFuture* future)
         // pool. Without this, pool=nullptr fell through to codegen .so's
         // CreateFlatVector(pool, ...) which dereferenced pool via OmniTaskMemoryPool::
         // getBoundAllocator() → SIGSEGV under the gluten JNI path.
-        LocalPlanner::plan(
-            planFragment_, &drivers_, queryConfig_,
-            getSplitsStoreLocked(getScanNodeId(planFragment_.planNode)),
-            pool_);
+        LocalPlanner::plan(planFragment_, &drivers_, queryConfig_,
+                           getSplitsStoreLocked(getScanNodeId(planFragment_.planNode)), pool_);
         std::reverse(drivers_.begin(), drivers_.end());
         if (stringViewAudit_) {
             std::unordered_map<std::string, type::DataTypesPtr> schemas;
-            std::function<void(const std::shared_ptr<const PlanNode> &)> declare = [&](const auto &node) {
+            std::function<void(const std::shared_ptr<const PlanNode>&)> declare = [&](const auto& node) {
                 schemas[node->Id()] = node->OutputType();
-                for (const auto &source : node->Sources()) declare(source);
+                for (const auto& source : node->Sources())
+                    declare(source);
             };
             declare(planFragment_.planNode);
             std::unordered_set<std::string> declared;
-            for (auto &driver : drivers_) {
+            for (auto& driver : drivers_) {
                 driver->SetStringViewAudit(stringViewAudit_);
-                for (const auto &op : *driver->operators()) {
+                for (const auto& op : *driver->operators()) {
                     if (declared.insert(op->planNodeId()).second)
                         stringViewAudit_->Declare(op->planNodeId() + "/output", *schemas.at(op->planNodeId()));
                 }
@@ -49,30 +48,28 @@ vec::VectorBatch* OmniTask::Next(ContinueFuture* future)
     }
     const auto numDrivers = drivers_.size();
     auto futures = OmniFuture::createValidFutures(numDrivers);
-    for (;;) {
-        int runableDrivers = 0;
+    int runableDrivers = 0;
+    do {
+        runableDrivers = 0;
         for (auto i = 0; i < numDrivers; ++i) {
             if (drivers_[i]->isFinished()) {
                 // This driver has finished processing.
                 continue;
             }
- 
+
             ++runableDrivers;
- 
+
             ContinueFuture driverFuture = OmniFuture::makeEmpty();
             StopReason stopReason = StopReason::kNone;
             auto result = drivers_[i]->Next(&driverFuture, &stopReason);
             if (result) {
                 return result;
             }
- 
+
             futures[i] = std::move(driverFuture);
         }
- 
-        if (runableDrivers == 0) {
-            return nullptr;
-        }
-    }
+    } while (runableDrivers > 0);
+    return nullptr;
 }
 
 TaskStats OmniTask::GetTaskStats() const
@@ -102,8 +99,7 @@ void OmniTask::addSplit(const omniruntime::PlanNodeId& planNodeId, Split&& split
     addSplitLocked(*splitsStorePtr, std::move(split));
 }
 
-std::shared_ptr<SplitsStore> OmniTask::getSplitsStoreLocked(
-    const omniruntime::PlanNodeId& planNodeId)
+std::shared_ptr<SplitsStore> OmniTask::getSplitsStoreLocked(const omniruntime::PlanNodeId& planNodeId)
 {
     auto it = splitsStore_.find(planNodeId);
     return (it != splitsStore_.end()) ? it->second : nullptr;
@@ -111,7 +107,7 @@ std::shared_ptr<SplitsStore> OmniTask::getSplitsStoreLocked(
 
 std::shared_ptr<SplitsStore> OmniTask::getOrcreateSplitsStoreLocked(const omniruntime::PlanNodeId& planNodeId)
 {
-    std::shared_ptr <SplitsStore> existing = getSplitsStoreLocked(planNodeId);
+    std::shared_ptr<SplitsStore> existing = getSplitsStoreLocked(planNodeId);
     if (existing != nullptr) {
         return existing;
     }
@@ -131,7 +127,7 @@ void OmniTask::addSplitToStoreLocked(SplitsStore& splitsStore, Split&& split)
 
 std::vector<omniruntime::PlanNodeId> OmniTask::getScanNodeIds(std::shared_ptr<const PlanNode>& planNode)
 {
-    std::vector <omniruntime::PlanNodeId> ids;
+    std::vector<omniruntime::PlanNodeId> ids;
 
     if (!planNode) {
         return ids;
@@ -143,7 +139,7 @@ std::vector<omniruntime::PlanNodeId> OmniTask::getScanNodeIds(std::shared_ptr<co
     }
 
     auto sources = planNode->Sources();
-    for (auto &source: sources) {
+    for (auto& source : sources) {
         auto childIds = getScanNodeIds(source);
         ids.insert(ids.end(), childIds.begin(), childIds.end());
     }
@@ -167,5 +163,4 @@ void OmniTask::noMoreSplits(const omniruntime::PlanNodeId& planNodeId)
         it->second->noMoreSplits = true;
     }
 }
-
-} // end of omniruntime
+} // namespace omniruntime::compute

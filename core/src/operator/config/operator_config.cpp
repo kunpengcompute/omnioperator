@@ -9,20 +9,20 @@
  * See the Mulan PSL v2 for more details.
  */
 
+#include "operator_config.h"
 #include <sys/stat.h>
 #include <sys/vfs.h>
 #include <unistd.h>
-#include "util/error_code.h"
 #include "operator/spill/spill_tracker.h"
+#include "util/error_code.h"
 #include "util/omni_exception.h"
-#include "operator_config.h"
 
 namespace omniruntime {
 namespace op {
 constexpr int32_t GB_UNIT = (1 << 30);
 constexpr double DEFAULT_AVAILABLE_THRESHOLD = 0.9;
 
-OperatorConfig::OperatorConfig(const OperatorConfig &operatorConfig)
+OperatorConfig::OperatorConfig(const OperatorConfig& operatorConfig)
 {
     auto inputSpillConfig = operatorConfig.GetSpillConfig();
     auto configId = inputSpillConfig->GetSpillConfigId();
@@ -30,11 +30,14 @@ OperatorConfig::OperatorConfig(const OperatorConfig &operatorConfig)
         case SPILL_CONFIG_NONE:
         case SPILL_CONFIG_OLK:
         case SPILL_CONFIG_INVALID: {
-            spillConfig = std::make_shared<SpillConfig>(*inputSpillConfig);
+            spillConfig = std::make_shared<SpillConfig>(
+                inputSpillConfig->GetSpillConfigId(), inputSpillConfig->IsSpillEnabled(),
+                inputSpillConfig->GetSpillPath(), inputSpillConfig->GetMaxSpillBytes(),
+                inputSpillConfig->GetWriteBufferSize(), inputSpillConfig->IsSpillCompressEnabled());
             break;
         }
         case SPILL_CONFIG_SPARK: {
-            auto sparkSpillConfig = static_cast<SparkSpillConfig *>(inputSpillConfig);
+            auto sparkSpillConfig = static_cast<SparkSpillConfig*>(inputSpillConfig);
             spillConfig = std::make_shared<SparkSpillConfig>(*sparkSpillConfig);
             break;
         }
@@ -46,12 +49,13 @@ OperatorConfig::OperatorConfig(const OperatorConfig &operatorConfig)
     this->pdqSortEnabled = operatorConfig.PdqSortEnabled();
     this->inplacePdqSortEnabled = operatorConfig.InplacePdqSortEnabled();
     this->timSortEnabled = operatorConfig.TimSortEnabled();
+    ubPolicy_ = operatorConfig.GetUbPolicy();
 }
 
-OperatorConfig OperatorConfig::DeserializeOperatorConfig(const std::string &configString)
+OperatorConfig OperatorConfig::DeserializeOperatorConfig(const std::string& configString)
 {
-    SpillConfig *resultSpillConfig = nullptr;
-    OverflowConfig *resultOverflowConfig = nullptr;
+    SpillConfig* resultSpillConfig = nullptr;
+    OverflowConfig* resultOverflowConfig = nullptr;
     bool needSkipVerify = false;
     int adaptThreshold = -1;
     bool curIsRowOutput = false;
@@ -85,12 +89,13 @@ OperatorConfig OperatorConfig::DeserializeOperatorConfig(const std::string &conf
                 auto memUsageFractionForSpillThreshold =
                     result.at("spillConfig").at("memUsageFractionForSpillThreshold").get<double>();
                 resultSpillConfig = new SparkSpillConfig(spillEnabled, spillPath, maxSpillBytes,
-                    numElementsForSpillThreshold, memUsageFractionForSpillThreshold, writeBufferSize, false);
+                                                         numElementsForSpillThreshold,
+                                                         memUsageFractionForSpillThreshold, writeBufferSize, false);
                 break;
             }
             default: {
-                std::string omniExceptionInfo = "In fucntion DeserializeOperatorConfig, no such data type " +
-                    std::to_string(static_cast<int>(spillConfigId));
+                std::string omniExceptionInfo = "In function DeserializeOperatorConfig, no such data type " +
+                                                std::to_string(static_cast<int>(spillConfigId));
                 throw omniruntime::exception::OmniException("UNSUPPORTED_ERROR", omniExceptionInfo);
             }
         }
@@ -111,17 +116,22 @@ OperatorConfig OperatorConfig::DeserializeOperatorConfig(const std::string &conf
     if (result.contains("preferVectorizationExpression")) {
         curPreferVectorizationExpression = result.at("preferVectorizationExpression").get<bool>();
     }
-    return OperatorConfig{resultSpillConfig, resultOverflowConfig, needSkipVerify, adaptThreshold, curIsRowOutput,
-        isStatisticalAggregate, curPreferVectorizationExpression};
+    return OperatorConfig{resultSpillConfig,
+                          resultOverflowConfig,
+                          needSkipVerify,
+                          adaptThreshold,
+                          curIsRowOutput,
+                          isStatisticalAggregate,
+                          curPreferVectorizationExpression};
 }
 
-void CheckHasEnoughDiskSpace(const char *spillPathChars, SpillConfig &spillConfig)
+void CheckHasEnoughDiskSpace(const char* spillPathChars, SpillConfig& spillConfig)
 {
     struct statfs diskInfo;
     auto result = statfs(spillPathChars, &diskInfo);
     if (result != 0) {
         std::string message = GetErrorMessage(ErrorCode::DISK_STAT_FAILED) + "Get stat for " + spillPathChars +
-            " failed since " + strerror(errno) + ".";
+                              " failed since " + strerror(errno) + ".";
         throw exception::OmniException(GetErrorCode(ErrorCode::DISK_STAT_FAILED), message);
     }
 
@@ -130,24 +140,24 @@ void CheckHasEnoughDiskSpace(const char *spillPathChars, SpillConfig &spillConfi
     auto maxSpillBytes = spillConfig.GetMaxSpillBytes();
     if (availableDiskSize < maxSpillBytes) {
         std::string message = GetErrorMessage(ErrorCode::DISK_SPACE_NOT_ENOUGH) +
-            "The available size of the disk where the spill directory " + spillPathChars +
-            " located:" + std::to_string(availableDiskSize / GB_UNIT) +
-            "GB and the max spill size:" + std::to_string(maxSpillBytes / GB_UNIT) + "GB.";
+                              "The available size of the disk where the spill directory " + spillPathChars +
+                              " located:" + std::to_string(availableDiskSize / GB_UNIT) +
+                              "GB and the max spill size:" + std::to_string(maxSpillBytes / GB_UNIT) + "GB.";
         throw exception::OmniException(GetErrorCode(ErrorCode::DISK_SPACE_NOT_ENOUGH), message);
     }
 }
 
-static void CreateSpillDirectory(const char *spillPathChars)
+static void CreateSpillDirectory(const char* spillPathChars)
 {
     mkdir(spillPathChars, 0750);
     if (access(spillPathChars, 0) != 0) {
         std::string message = GetErrorMessage(ErrorCode::MKDIR_FAILED) + "Create spill directory " + spillPathChars +
-            " failed since " + strerror(errno) + ".";
+                              " failed since " + strerror(errno) + ".";
         throw exception::OmniException(GetErrorCode(ErrorCode::MKDIR_FAILED), message);
     }
 }
 
-static void CreateSpillDirectories(std::string &spillPath)
+static void CreateSpillDirectories(std::string& spillPath)
 {
     size_t curPos = 0;
     size_t len = spillPath.size();
@@ -167,9 +177,9 @@ static void CreateSpillDirectories(std::string &spillPath)
     CreateSpillDirectory(spillPath.c_str());
 }
 
-void OperatorConfig::CheckSpillConfig(SpillConfig *spillConfig)
+void OperatorConfig::CheckSpillConfig(SpillConfig* spillConfig)
 {
-    auto &spillPath = spillConfig->GetSpillPath();
+    auto& spillPath = spillConfig->GetSpillPath();
     if (spillPath.empty()) {
         // enable spill but the spill path is invalid
         throw exception::OmniException(GetErrorCode(ErrorCode::EMPTY_PATH), GetErrorMessage(ErrorCode::EMPTY_PATH));
@@ -177,5 +187,5 @@ void OperatorConfig::CheckSpillConfig(SpillConfig *spillConfig)
     CreateSpillDirectories(spillPath);
     CheckHasEnoughDiskSpace(spillPath.c_str(), *spillConfig);
 }
-}
-}
+} // namespace op
+} // namespace omniruntime

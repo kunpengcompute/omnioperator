@@ -54,6 +54,9 @@ public abstract class VariableWidthVec extends Vec {
         super(vec, offset, length, vec.getCapacityInBytes());
         this.offsetsBuf = OmniBufferFactory.create(getValueOffsetsNative(getNativeVector()),
                 (length + 1) * Integer.BYTES);
+        if (valuesBuf instanceof ReadOnlyOmniBuffer) {
+            offsetsBuf = sharedBuffer(offsetsBuf);
+        }
     }
 
     /**

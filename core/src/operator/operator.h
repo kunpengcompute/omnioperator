@@ -4,22 +4,22 @@
 #ifndef __OMNI_OPERATOR_H__
 #define __OMNI_OPERATOR_H__
 
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <optional>
 #include <unordered_map>
 #include <vector>
-#include <array>
 
+#include "compute/operator_stats.h"
+#include "compute/reason.h"
 #include "execution_context.h"
+#include "memory/omni_task_memory_pool.h"
+#include "metrics/metrics.h"
+#include "reader/common/Filter.h"
 #include "status.h"
 #include "vector/vector_batch.h"
 #include "vector/vector_helper.h"
-#include "metrics/metrics.h"
-#include "compute/reason.h"
-#include "compute/operator_stats.h"
-#include "reader/common/Filter.h"
-#include "memory/omni_task_memory_pool.h"
 
 namespace omniruntime {
 namespace op {
@@ -28,7 +28,10 @@ using namespace omniruntime::compute;
 
 struct IdentityProjection {
     IdentityProjection(uint32_t _inputChannel, uint32_t _outputChannel)
-        : inputChannel(_inputChannel), outputChannel(_outputChannel) {}
+        : inputChannel(_inputChannel),
+          outputChannel(_outputChannel)
+    {
+    }
 
     uint32_t inputChannel;
     uint32_t outputChannel;
@@ -38,13 +41,16 @@ class Operator {
 public:
     // Generic StringView residual filter stats of this operator: calls, candidate rows, largest
     // ExprEval batch; zero means no observed generic SV residual.
-    virtual std::array<uint64_t, 3> StringViewFilterStats() const { return {0, 0, 0}; }
+    virtual std::array<uint64_t, 3> StringViewFilterStats() const
+    {
+        return {0, 0, 0};
+    }
 
     // Pool-bound primary constructor. pool may be nullptr (test/no-pool path) — accounting
     // is then skipped throughout the Operator's ExecutionContext, and the OMNI_DEBUG gate
     // flags any allocation taken on this path. Production callers always supply a real
     // per-task pool (via JNI nmmHandle decode).
-    explicit Operator(omniruntime::mem::OmniTaskMemoryPool *pool)
+    explicit Operator(omniruntime::mem::OmniTaskMemoryPool* pool)
         : sourceTypes(nullptr),
           executionContext(std::make_unique<ExecutionContext>(4096, pool)),
           inputVecBatch(nullptr),
@@ -55,16 +61,25 @@ public:
 
     // Pool accessor — subclasses use this when constructing Vectors so each Vector binds
     // to the operator's per-task pool (per-task accounting + cross-scope free safety).
-    omniruntime::mem::OmniTaskMemoryPool *pool() const { return pool_; }
+    omniruntime::mem::OmniTaskMemoryPool* pool() const
+    {
+        return pool_;
+    }
+
+    // Bound once when the operator is created. A task can run operators with different policies.
+    void setUbBorrowEnabled(bool enabled) noexcept
+    {
+        ubBorrowEnabled_ = enabled;
+    }
+    bool ubBorrowEnabled() const noexcept
+    {
+        return ubBorrowEnabled_;
+    }
 
     class NonReclaimableSection {
     public:
-        explicit NonReclaimableSection(Operator *op) noexcept
-            : NonReclaimableSection(op, op->reclaimGuardEnabled())
-        {
-        }
-        NonReclaimableSection(Operator *op, bool enabled) noexcept
-            : op_(op), enabled_(enabled)
+        explicit NonReclaimableSection(Operator* op) noexcept : NonReclaimableSection(op, op->reclaimGuardEnabled()) {}
+        NonReclaimableSection(Operator* op, bool enabled) noexcept : op_(op), enabled_(enabled)
         {
             if (enabled_) {
                 saved_ = op_->nonReclaimableSection_.exchange(true, std::memory_order_acq_rel);
@@ -76,10 +91,11 @@ public:
                 op_->nonReclaimableSection_.store(saved_, std::memory_order_release);
             }
         }
-        NonReclaimableSection(const NonReclaimableSection &) = delete;
-        NonReclaimableSection &operator=(const NonReclaimableSection &) = delete;
+        NonReclaimableSection(const NonReclaimableSection&) = delete;
+        NonReclaimableSection& operator=(const NonReclaimableSection&) = delete;
+
     private:
-        Operator *op_;
+        Operator* op_;
         bool enabled_;
         bool saved_{false};
     };
@@ -88,8 +104,7 @@ public:
     // reviewed pre-reservation which occurs before operator state mutation.
     class ReclaimableReservationSection {
     public:
-        explicit ReclaimableReservationSection(Operator *op) noexcept
-            : op_(op), enabled_(op->reclaimGuardEnabled())
+        explicit ReclaimableReservationSection(Operator* op) noexcept : op_(op), enabled_(op->reclaimGuardEnabled())
         {
             if (enabled_) {
                 saved_ = op_->nonReclaimableSection_.exchange(false, std::memory_order_acq_rel);
@@ -101,10 +116,11 @@ public:
                 op_->nonReclaimableSection_.store(saved_, std::memory_order_release);
             }
         }
-        ReclaimableReservationSection(const ReclaimableReservationSection &) = delete;
-        ReclaimableReservationSection &operator=(const ReclaimableReservationSection &) = delete;
+        ReclaimableReservationSection(const ReclaimableReservationSection&) = delete;
+        ReclaimableReservationSection& operator=(const ReclaimableReservationSection&) = delete;
+
     private:
-        Operator *op_;
+        Operator* op_;
         bool enabled_;
         bool saved_{false};
     };
@@ -131,14 +147,14 @@ public:
     // free pool-accounted memory against the wrong pool; fail loudly instead (mirrors
     // JoinHashTableVariants::SetPool). A single Spark task owns a single pool, so the throw
     // never fires in normal flow but catches cross-task aliasing loudly.
-    void SetPool(omniruntime::mem::OmniTaskMemoryPool *pool)
+    void SetPool(omniruntime::mem::OmniTaskMemoryPool* pool)
     {
         if (pool == nullptr || pool == pool_) {
             return;
         }
         if (pool_ != nullptr) {
-            throw omniruntime::exception::OmniException("OPERATOR_RUNTIME_ERROR",
-                "Operator::SetPool called with a different pool; operator is task-scoped");
+            throw omniruntime::exception::OmniException(
+                "OPERATOR_RUNTIME_ERROR", "Operator::SetPool called with a different pool; operator is task-scoped");
         }
         pool_ = pool;
         // Rebind this operator's own ExecutionContext so executionContext-driven allocations
@@ -147,9 +163,7 @@ public:
         executionContext = std::make_unique<ExecutionContext>(4096, pool);
     }
 
-    virtual ~Operator()
-    {
-    }
+    virtual ~Operator() {}
 
     virtual int32_t AddInput(omniruntime::vec::VectorBatch* vecBatch) = 0;
 
@@ -343,7 +357,7 @@ public:
     /// was blocked (e.g. ValueStream) and the join must keep probing.
     virtual void onDynamicFiltersPushed(size_t /*appliedCount*/) {}
 
-    const std::vector<IdentityProjection> &identityProjections() const
+    const std::vector<IdentityProjection>& identityProjections() const
     {
         return identityProjections_;
     }
@@ -366,7 +380,7 @@ protected:
     vec::VectorBatch* inputVecBatch = nullptr;
     // Per-task memory pool. nullptr on the no-pool (test) path; non-null when
     // constructed via Operator(pool).
-    omniruntime::mem::OmniTaskMemoryPool *pool_ = nullptr;
+    omniruntime::mem::OmniTaskMemoryPool* pool_ = nullptr;
     bool noMoreInput_{true};
     int32_t inputOperatorCnt_{0};
     std::vector<IdentityProjection> identityProjections_;
@@ -374,6 +388,7 @@ protected:
     // Enabled only while this operator is registered as a reclaim candidate.
     // Non-spill plans therefore avoid an atomic RMW around every operator call.
     std::atomic<bool> reclaimGuardEnabled_{false};
+    bool ubBorrowEnabled_{false};
 
     void UpdateAddInputInfo(int32_t rowCount)
     {
@@ -430,6 +445,8 @@ protected:
     {
         auto sortOpStats = op->stats();
         stats_.spilledBytes = sortOpStats.spilledBytes;
+        stats_.diskSpilledBytes = sortOpStats.diskSpilledBytes;
+        // Borrow counters belong to the active outer operator itself.
         stats_.spilledRows = sortOpStats.spilledRows;
         stats_.spilledFiles = sortOpStats.spilledFiles;
     }
@@ -443,6 +460,6 @@ private:
     // for pipeline
     bool hasInputedData_{false};
 };
-}  // namespace op
-}  // namespace omniruntime
+} // namespace op
+} // namespace omniruntime
 #endif

@@ -53,27 +53,27 @@
 #ifndef OMNI_RUNTIME_BASE_HASH_MAP_H
 #define OMNI_RUNTIME_BASE_HASH_MAP_H
 
-#include <iostream>
-#include <vector>
+#include <folly/CppAttributes.h>
+#include <jemalloc/jemalloc.h>
+#include <atomic>
 #include <cmath>
 #include <cstring>
-#include <sstream>
-#include <unordered_map>
 #include <functional>
-#include <atomic>
+#include <iostream>
 #include <limits>
 #include <optional>
-#include <jemalloc/jemalloc.h>
-#include <folly/CppAttributes.h>
+#include <sstream>
+#include <unordered_map>
+#include <vector>
 #ifdef __aarch64__
 #include <arm_neon.h>
 #endif
 #include "simd/func/match.h"
 
-#include "operator/hash_util.h"
 #include "group_hasher.h"
-#include "memory/memory_pool.h"
 #include "memory/allocator.h"
+#include "memory/memory_pool.h"
+#include "operator/hash_util.h"
 #include "type/string_ref.h"
 
 /**
@@ -110,35 +110,36 @@ static const double MAX_LOAD_FACTOR = 0.9;
  * @tparam KeyType the key type of hashmap
  * @tparam ValueType the value type of hashmap
  */
-template <typename KeyType, typename ValueType, bool kStoreHash = true> class HashSlot {
+template <typename KeyType, typename ValueType, bool kStoreHash = true>
+class HashSlot {
 public:
     static constexpr bool kStoresHash = true;
     HashSlot() = default;
 
     ~HashSlot() = default;
 
-    explicit HashSlot(const KeyType &keyParam)
+    explicit HashSlot(const KeyType& keyParam)
     {
         kv.first = keyParam;
     }
 
-    explicit HashSlot(KeyType &&keyParam) : kv(std::move(keyParam), ValueType {}) {}
+    explicit HashSlot(KeyType&& keyParam) : kv(std::move(keyParam), ValueType{}) {}
 
-    HashSlot(HashSlot &&o) noexcept : kv(std::move(o.kv)), hashVal(o.hashVal)
+    HashSlot(HashSlot&& o) noexcept : kv(std::move(o.kv)), hashVal(o.hashVal)
     {
         o.hashVal = 0;
     }
 
-    HashSlot(const KeyType &key, const ValueType &value) : kv(key, value) {}
+    HashSlot(const KeyType& key, const ValueType& value) : kv(key, value) {}
 
-    HashSlot &operator = (HashSlot &&o) noexcept
+    HashSlot& operator=(HashSlot&& o) noexcept
     {
         kv = std::move(o.kv);
         SetHashVal(o.GetHashVal());
         return *this;
     }
 
-    bool ALWAYS_INLINE  IsSameKey(const size_t &otherHashVal, const KeyType &key1)
+    bool ALWAYS_INLINE IsSameKey(const size_t& otherHashVal, const KeyType& key1)
     {
         return kv.first == key1;
     }
@@ -148,22 +149,22 @@ public:
         return hashVal;
     }
 
-    void SetValue(const ValueType &value)
+    void SetValue(const ValueType& value)
     {
         kv.second = value;
     }
 
-    const KeyType &GetKey() const
+    const KeyType& GetKey() const
     {
         return kv.first;
     }
 
-    ValueType &GetValue()
+    ValueType& GetValue()
     {
         return kv.second;
     }
 
-    const ValueType &GetValue() const
+    const ValueType& GetValue() const
     {
         return kv.second;
     }
@@ -173,14 +174,14 @@ public:
         hashVal = hashValueIn;
     }
 
-    HashSlot &operator = (const HashSlot &o)
+    HashSlot& operator=(const HashSlot& o)
     {
         kv = o.kv;
         SetHashVal(o.GetHashVal());
         return *this;
     }
 
-    HashSlot(const HashSlot &o)
+    HashSlot(const HashSlot& o)
     {
         kv = o.kv;
         SetHashVal(o.GetHashVal());
@@ -196,59 +197,60 @@ private:
  * cached value only serves rehash; maps that rarely rehash recompute it there instead of
  * spending 8 bytes (a third of an int64 slot) per slot.
  */
-template <typename KeyType, typename ValueType> class HashSlot<KeyType, ValueType, false> {
+template <typename KeyType, typename ValueType>
+class HashSlot<KeyType, ValueType, false> {
 public:
     static constexpr bool kStoresHash = false;
     HashSlot() = default;
 
     ~HashSlot() = default;
 
-    explicit HashSlot(const KeyType &keyParam)
+    explicit HashSlot(const KeyType& keyParam)
     {
         kv.first = keyParam;
     }
 
-    explicit HashSlot(KeyType &&keyParam) : kv(std::move(keyParam), ValueType {}) {}
+    explicit HashSlot(KeyType&& keyParam) : kv(std::move(keyParam), ValueType{}) {}
 
-    HashSlot(HashSlot &&o) noexcept : kv(std::move(o.kv)) {}
+    HashSlot(HashSlot&& o) noexcept : kv(std::move(o.kv)) {}
 
-    HashSlot(const KeyType &key, const ValueType &value) : kv(key, value) {}
+    HashSlot(const KeyType& key, const ValueType& value) : kv(key, value) {}
 
-    HashSlot &operator = (HashSlot &&o) noexcept
+    HashSlot& operator=(HashSlot&& o) noexcept
     {
         kv = std::move(o.kv);
         return *this;
     }
 
-    HashSlot &operator = (const HashSlot &o)
+    HashSlot& operator=(const HashSlot& o)
     {
         kv = o.kv;
         return *this;
     }
 
-    HashSlot(const HashSlot &o) : kv(o.kv) {}
+    HashSlot(const HashSlot& o) : kv(o.kv) {}
 
-    bool ALWAYS_INLINE IsSameKey(const size_t &otherHashVal, const KeyType &key1)
+    bool ALWAYS_INLINE IsSameKey(const size_t& otherHashVal, const KeyType& key1)
     {
         return kv.first == key1;
     }
 
-    void SetValue(const ValueType &value)
+    void SetValue(const ValueType& value)
     {
         kv.second = value;
     }
 
-    const KeyType &GetKey() const
+    const KeyType& GetKey() const
     {
         return kv.first;
     }
 
-    ValueType &GetValue()
+    ValueType& GetValue()
     {
         return kv.second;
     }
 
-    const ValueType &GetValue() const
+    const ValueType& GetValue() const
     {
         return kv.second;
     }
@@ -269,39 +271,40 @@ public:
     // Pool-bound ctor: callers pass a pool-bound Allocator* from their ExecutionContext.
     // No default ctor — all instantiation sites must supply an explicit allocator so
     // alloc/free routes to the correct pool.
-    explicit OmniHashmapAllocator(mem::Allocator *allocator) : pool(allocator) {}
+    explicit OmniHashmapAllocator(mem::Allocator* allocator) : pool(allocator) {}
 
     ~OmniHashmapAllocator() = default;
 
     // OmniHashmapAllocator is value-stored in BaseHashMap/ArrayMap; allow default-move
     // construction so callers can pass OmniHashmapAllocator(alloc) as a ctor arg.
-    OmniHashmapAllocator(OmniHashmapAllocator &&) = default;
-    OmniHashmapAllocator &operator=(OmniHashmapAllocator &&) = default;
-    OmniHashmapAllocator(const OmniHashmapAllocator &) = default;
-    OmniHashmapAllocator &operator=(const OmniHashmapAllocator &) = default;
+    OmniHashmapAllocator(OmniHashmapAllocator&&) = default;
+    OmniHashmapAllocator& operator=(OmniHashmapAllocator&&) = default;
+    OmniHashmapAllocator(const OmniHashmapAllocator&) = default;
+    OmniHashmapAllocator& operator=(const OmniHashmapAllocator&) = default;
 
-    int Allocate(uint64_t size, uint8_t **buffer)
+    int Allocate(uint64_t size, uint8_t** buffer)
     {
         auto ret = pool->Alloc(static_cast<int64_t>(size), false);
         if (ret == nullptr) {
             throw exception::OmniException("allocate in OmniHashmapAllocator", "allocate memory fail");
         }
-        *buffer = static_cast<uint8_t *>(ret);
+        *buffer = static_cast<uint8_t*>(ret);
         return size;
     }
 
-    void Release(uint8_t *buffer, uint64_t size)
+    void Release(uint8_t* buffer, uint64_t size)
     {
-        pool->Free((void *)buffer, size);
+        pool->Free((void*)buffer, size);
     }
 
 private:
-    mem::Allocator *pool = nullptr;
+    mem::Allocator* pool = nullptr;
 };
 
-template <typename ValueType> class InsertResult {
+template <typename ValueType>
+class InsertResult {
 public:
-    explicit InsertResult(ValueType &emplaceValue, bool ins = false) : emplaceValue(emplaceValue), inserted(ins) {}
+    explicit InsertResult(ValueType& emplaceValue, bool ins = false) : emplaceValue(emplaceValue), inserted(ins) {}
 
     ~InsertResult() = default;
 
@@ -311,29 +314,29 @@ public:
     }
 
     // for copyable object use value itself, for only movable object use std::move(value)
-    void SetValue(const ValueType &value)
+    void SetValue(const ValueType& value)
     {
         emplaceValue = value;
     }
 
     // this interface will be used for only movable object
-    void SetValue(ValueType &&value)
+    void SetValue(ValueType&& value)
     {
         emplaceValue = std::move(value);
     }
 
-    const ValueType &GetValue() const
+    const ValueType& GetValue() const
     {
         return emplaceValue;
     }
 
-    ValueType &GetValue()
+    ValueType& GetValue()
     {
         return emplaceValue;
     }
 
 private:
-    ValueType &emplaceValue;
+    ValueType& emplaceValue;
     bool inserted = false;
 };
 
@@ -394,16 +397,17 @@ struct OutputState {
     int32_t rowOffset = 0;
     char* FOLLY_NULLABLE rowBegin{nullptr};
 
-
-    void UpdateState(OutputState &o)
+    void UpdateState(OutputState& o)
     {
         outputHashmapPos = o.outputHashmapPos;
         hasBeenOutputNum += o.hasBeenOutputNum;
     }
 
     explicit OutputState(uint32_t outputHashmapPos = 0, uint32_t hasBeenOutputNum = 0)
-        : outputHashmapPos(outputHashmapPos), hasBeenOutputNum(hasBeenOutputNum)
-    {}
+        : outputHashmapPos(outputHashmapPos),
+          hasBeenOutputNum(hasBeenOutputNum)
+    {
+    }
 };
 
 ALWAYS_INLINE static uint32_t CountTrailingZerosNonZero64(uint64_t n)
@@ -416,7 +420,8 @@ ALWAYS_INLINE static uint32_t CountTrailingZerosNonZero32(uint32_t n)
     return __builtin_ctz(n);
 }
 
-template <typename T> ALWAYS_INLINE uint32_t TrailingZeros(T x)
+template <typename T>
+ALWAYS_INLINE uint32_t TrailingZeros(T x)
 {
     if constexpr (sizeof(T) == 8) {
         return CountTrailingZerosNonZero64(static_cast<uint64_t>(x));
@@ -434,11 +439,12 @@ template <typename T> ALWAYS_INLINE uint32_t TrailingZeros(T x)
  * for (i : BitMask<uint32_t, 16>(0x5)) -> yields 0, 2
  * for (i : BitMask<uint64_t, 8, 3>(0x0000000080800000)) -> yields 2, 3
  */
-template <class T, int SignificantBits, int Shift = 0> class BitMask {
+template <class T, int SignificantBits, int Shift = 0>
+class BitMask {
 public:
     explicit BitMask(T mask) : mask_(mask) {}
 
-    BitMask &operator ++ ()
+    BitMask& operator++()
     {
         mask_ &= (mask_ - 1);
         return *this;
@@ -470,12 +476,12 @@ public:
     }
 
 private:
-    friend bool operator == (const BitMask &left, const BitMask &right)
+    friend bool operator==(const BitMask& left, const BitMask& right)
     {
         return left.mask_ == right.mask_;
     }
 
-    friend bool operator != (const BitMask &left, const BitMask &right)
+    friend bool operator!=(const BitMask& left, const BitMask& right)
     {
         return left.mask_ != right.mask_;
     }
@@ -521,7 +527,8 @@ struct TableInsertPartitionInfo {
 
 static constexpr size_t kPartitionOverflow = std::numeric_limits<size_t>::max();
 
-template <size_t Width> class ProbeSeq {
+template <size_t Width>
+class ProbeSeq {
 public:
     ProbeSeq(size_t hashVal, size_t mask)
     {
@@ -566,9 +573,9 @@ private:
  * @tparam Allocator memory allocator
  */
 template <typename KeyType, typename ValueType, typename HashType, typename GrowStrategy, typename Allocator,
-    std::enable_if_t<std::is_move_constructible_v<KeyType> && std::is_move_constructible_v<ValueType> &&
-    (std::is_move_assignable_v<ValueType> || std::is_copy_assignable_v<ValueType>)>* = nullptr,
-    bool kStoreHash = true>
+          std::enable_if_t<std::is_move_constructible_v<KeyType> && std::is_move_constructible_v<ValueType> &&
+                           (std::is_move_assignable_v<ValueType> || std::is_copy_assignable_v<ValueType>)>* = nullptr,
+          bool kStoreHash = true>
 class BaseHashMap {
 public:
     using Slot = HashSlot<KeyType, ValueType, kStoreHash>;
@@ -581,7 +588,9 @@ public:
     // Pool-bound ctor: pass a pre-constructed Allocator so all hash-table memory
     // routes to the caller's pool.
     BaseHashMap(Allocator alloc, uint8_t initDegree = defaultDegreeSize)
-        : allocator(std::move(alloc)), initialDegree(initDegree), grower(initDegree)
+        : allocator(std::move(alloc)),
+          initialDegree(initDegree),
+          grower(initDegree)
     {
         InitSlots(grower.GetCurrentSize());
     }
@@ -619,8 +628,7 @@ public:
         const uint64_t targetElements = elementsSize + additionalElements;
         uint64_t projectedCapacity = capacity == 0 ? grower.GetCurrentSize() : capacity;
         uint8_t projectedDegree = static_cast<uint8_t>(63 - __builtin_clzll(projectedCapacity));
-        uint64_t threshold = static_cast<uint64_t>(
-            std::ceil(static_cast<double>(projectedCapacity) * MAX_LOAD_FACTOR));
+        uint64_t threshold = static_cast<uint64_t>(std::ceil(static_cast<double>(projectedCapacity) * MAX_LOAD_FACTOR));
         if (targetElements <= threshold) {
             if (capacity == 0 && targetElements > 0) {
                 return static_cast<uint64_t>(EstimateInitSlotsBytes(projectedCapacity));
@@ -629,12 +637,12 @@ public:
         }
         const uint8_t fixedStep = grower.GetFixedStep();
         do {
-            projectedDegree += fixedStep != 0 ? fixedStep
-                : (projectedDegree >= Grower::enlargeThreshold ? Grower::expandFactoryOne
-                                                               : Grower::expandFactoryTwo);
+            projectedDegree +=
+                fixedStep != 0 ?
+                    fixedStep :
+                    (projectedDegree >= Grower::enlargeThreshold ? Grower::expandFactoryOne : Grower::expandFactoryTwo);
             projectedCapacity = 1ULL << projectedDegree;
-            threshold = static_cast<uint64_t>(
-                std::ceil(static_cast<double>(projectedCapacity) * MAX_LOAD_FACTOR));
+            threshold = static_cast<uint64_t>(std::ceil(static_cast<double>(projectedCapacity) * MAX_LOAD_FACTOR));
         } while (targetElements > threshold);
         return static_cast<uint64_t>(EstimateInitSlotsBytes(projectedCapacity));
     }
@@ -652,19 +660,18 @@ public:
             return static_cast<uint64_t>(EstimateInitSlotsBytes(projectedCapacity));
         }
         do {
-            projectedDegree += projectedDegree >= Grower::enlargeThreshold ? Grower::expandFactoryOne
-                                                                           : Grower::expandFactoryTwo;
+            projectedDegree += projectedDegree >= Grower::enlargeThreshold ? Grower::expandFactoryOne :
+                                                                             Grower::expandFactoryTwo;
             projectedCapacity = 1ULL << projectedDegree;
-            threshold = static_cast<uint64_t>(
-                std::ceil(static_cast<double>(projectedCapacity) * MAX_LOAD_FACTOR));
+            threshold = static_cast<uint64_t>(std::ceil(static_cast<double>(projectedCapacity) * MAX_LOAD_FACTOR));
         } while (targetElements > threshold);
         return static_cast<uint64_t>(EstimateInitSlotsBytes(projectedCapacity));
     }
 
     ALWAYS_INLINE void InitSlots(uint64_t newCapacity)
     {
-        uint8_t *newCtrlAddress = nullptr;
-        uint8_t *newSlotsAddress = nullptr;
+        uint8_t* newCtrlAddress = nullptr;
+        uint8_t* newSlotsAddress = nullptr;
         const uint64_t ctrlBytes = (newCapacity + Group::kWidth) * sizeof(ctrl_t);
         const uint64_t slotBytes = newCapacity * sizeof(Slot);
         allocator.Allocate(ctrlBytes, &newCtrlAddress);
@@ -677,20 +684,20 @@ public:
 
         capacity = newCapacity;
         ctrlAddress = newCtrlAddress;
-        identifiers = reinterpret_cast<ctrl_t *>(newCtrlAddress);
+        identifiers = reinterpret_cast<ctrl_t*>(newCtrlAddress);
         slotsAddress = newSlotsAddress;
-        slots = reinterpret_cast<Slot *>(newSlotsAddress);
+        slots = reinterpret_cast<Slot*>(newSlotsAddress);
         memset(identifiers, kEmpty, sizeof(ctrl_t) * newCapacity);
         memset(identifiers + newCapacity, kSentinel, sizeof(ctrl_t) * Group::kWidth);
     }
 
-    BaseHashMap(const BaseHashMap &) = delete;
+    BaseHashMap(const BaseHashMap&) = delete;
 
-    BaseHashMap &operator = (const BaseHashMap &) = delete;
+    BaseHashMap& operator=(const BaseHashMap&) = delete;
 
-    BaseHashMap &operator = (BaseHashMap &&) = delete;
+    BaseHashMap& operator=(BaseHashMap&&) = delete;
 
-    BaseHashMap(BaseHashMap &&o) = delete;
+    BaseHashMap(BaseHashMap&& o) = delete;
 
     bool HasNullCell() const
     {
@@ -722,7 +729,7 @@ public:
         grower.SetFixedStep(step);
     }
 
-    void EnableParallelBuildCounter(std::atomic<size_t> *counter)
+    void EnableParallelBuildCounter(std::atomic<size_t>* counter)
     {
         elementsSizeCounter_ = counter;
     }
@@ -740,6 +747,24 @@ public:
             bytes += (capacity + Group::kWidth) * sizeof(ctrl_t) + capacity * sizeof(Slot);
         }
         if (nullSlot != nullptr) {
+            bytes += sizeof(Slot);
+        }
+        return bytes;
+    }
+
+    template <typename Predicate>
+    uint64_t AllocatedBytesIf(Predicate&& include) const
+    {
+        uint64_t bytes = 0;
+        if (capacity > 0) {
+            if (ctrlAddress != nullptr && include(ctrlAddress)) {
+                bytes += CtrlAllocationBytes(capacity);
+            }
+            if (slotsAddress != nullptr && include(slotsAddress)) {
+                bytes += SlotAllocationBytes(capacity);
+            }
+        }
+        if (nullSlot != nullptr && include(nullSlot)) {
             bytes += sizeof(Slot);
         }
         return bytes;
@@ -767,8 +792,8 @@ public:
      * Note: We use the second element of InsertResult to indicate whether to find the matched position or not.
      */
     template <typename T,
-        std::enable_if_t<std::is_same_v<std::remove_reference_t<std::remove_cv_t<T>>, KeyType>>* = nullptr>
-    ALWAYS_INLINE InsertResult<ValueType> FindMatchPosition(T &&key)
+              std::enable_if_t<std::is_same_v<std::remove_reference_t<std::remove_cv_t<T>>, KeyType>>* = nullptr>
+    ALWAYS_INLINE InsertResult<ValueType> FindMatchPosition(T&& key)
     {
         auto hashValue = CalculateHash(key);
         bool notHasKey = false;
@@ -776,7 +801,7 @@ public:
         if (LIKELY(notHasKey)) {
             return InsertResult<ValueType>(nullSlot->GetValue(), false);
         }
-        auto &curSlot = slots[pos];
+        auto& curSlot = slots[pos];
         return InsertResult<ValueType>(curSlot.GetValue(), true);
     }
 
@@ -788,8 +813,8 @@ public:
      * value reference.
      */
     template <typename T,
-        std::enable_if_t<std::is_same_v<std::remove_reference_t<std::remove_cv_t<T>>, KeyType>>* = nullptr>
-    InsertResult<ValueType> Emplace(T &&key)
+              std::enable_if_t<std::is_same_v<std::remove_reference_t<std::remove_cv_t<T>>, KeyType>>* = nullptr>
+    InsertResult<ValueType> Emplace(T&& key)
     {
         if (NeedRehash()) {
             Rehash();
@@ -803,36 +828,41 @@ public:
             identifiers[pos] = (h2_t)H2(hashValue);
             ++elementsSize;
         }
-        auto &slot = slots[pos];
+        auto& slot = slots[pos];
         slot.SetHashVal(hashValue);
         return InsertResult<ValueType>(slot.GetValue(), inserted);
     }
 
     // Growth-free fast path. Builders that pre-size via BuildHashTable() can
     // never cross the load threshold, so this insert must stay check-free.
-    template <typename T> ALWAYS_INLINE InsertResult<ValueType> EmplaceNotNullKey(T &&key)
+    template <typename T>
+    ALWAYS_INLINE InsertResult<ValueType> EmplaceNotNullKey(T&& key)
     {
         return EmplaceNotNullKeyImpl<false>(std::forward<T>(key));
     }
 
-    template <typename T> ALWAYS_INLINE InsertResult<ValueType> EmplaceNotNullKey(T &&key, size_t &hashValue)
+    template <typename T>
+    ALWAYS_INLINE InsertResult<ValueType> EmplaceNotNullKey(T&& key, size_t& hashValue)
     {
         return EmplaceNotNullKeyImpl<false>(std::forward<T>(key), hashValue);
     }
 
     // Growth-enabled insert for adaptive builders that start from a small seed
     // (BuildHashTableAdaptive restore fallback). Do not use on pre-sized tables.
-    template <typename T> ALWAYS_INLINE InsertResult<ValueType> EmplaceNotNullKeyGrowing(T &&key)
+    template <typename T>
+    ALWAYS_INLINE InsertResult<ValueType> EmplaceNotNullKeyGrowing(T&& key)
     {
         return EmplaceNotNullKeyImpl<true>(std::forward<T>(key));
     }
 
-    template <typename T> ALWAYS_INLINE InsertResult<ValueType> EmplaceNotNullKeyGrowing(T &&key, size_t &hashValue)
+    template <typename T>
+    ALWAYS_INLINE InsertResult<ValueType> EmplaceNotNullKeyGrowing(T&& key, size_t& hashValue)
     {
         return EmplaceNotNullKeyImpl<true>(std::forward<T>(key), hashValue);
     }
 
-    template <bool kGrow, typename T> ALWAYS_INLINE InsertResult<ValueType> EmplaceNotNullKeyImpl(T &&key)
+    template <bool kGrow, typename T>
+    ALWAYS_INLINE InsertResult<ValueType> EmplaceNotNullKeyImpl(T&& key)
     {
         if constexpr (kGrow) {
             if (UNLIKELY(NeedRehash())) {
@@ -852,8 +882,8 @@ public:
         return InsertResult<ValueType>(slots[pos].GetValue(), inserted);
     }
 
-    template <bool kGrow, typename T> ALWAYS_INLINE InsertResult<ValueType> EmplaceNotNullKeyImpl(T &&key,
-        size_t &hashValue)
+    template <bool kGrow, typename T>
+    ALWAYS_INLINE InsertResult<ValueType> EmplaceNotNullKeyImpl(T&& key, size_t& hashValue)
     {
         if constexpr (kGrow) {
             if (UNLIKELY(NeedRehash())) {
@@ -874,8 +904,8 @@ public:
 
     /// Partition-bounded insert for parallel join build. Returns nullopt when the row overflows the partition range.
     template <typename T>
-    ALWAYS_INLINE std::optional<InsertResult<ValueType>> TryEmplaceNotNullKeyWithPartition(
-        T &&key, size_t hashValue, const TableInsertPartitionInfo *partitionInfo)
+    ALWAYS_INLINE std::optional<InsertResult<ValueType>>
+    TryEmplaceNotNullKeyWithPartition(T&& key, size_t hashValue, const TableInsertPartitionInfo* partitionInfo)
     {
         bool inserted = false;
         auto pos = FindPositionWithPartition(key, hashValue, inserted, partitionInfo);
@@ -893,19 +923,21 @@ public:
     }
 
     // key can be any data
-    template <typename T> InsertResult<ValueType> EmplaceNullValue(T &&key)
+    template <typename T>
+    InsertResult<ValueType> EmplaceNullValue(T&& key)
     {
         if (nullSlot == nullptr) {
             ++elementsSize;
-            allocator.Allocate(sizeof(Slot), reinterpret_cast<uint8_t **>(&nullSlot));
-            new (nullSlot)Slot(std::forward<T>(key));
-            return InsertResult<ValueType>{ nullSlot->GetValue(), true };
+            allocator.Allocate(sizeof(Slot), reinterpret_cast<uint8_t**>(&nullSlot));
+            new (nullSlot) Slot(std::forward<T>(key));
+            return InsertResult<ValueType>{nullSlot->GetValue(), true};
         } else {
-            return InsertResult<ValueType>{ nullSlot->GetValue(), false };
+            return InsertResult<ValueType>{nullSlot->GetValue(), false};
         }
     }
 
-    template <class Func> void ForEachKV(Func &&func)
+    template <class Func>
+    void ForEachKV(Func&& func)
     {
         int remainNum = elementsSize;
         if (HasNullCell()) {
@@ -925,7 +957,7 @@ public:
                 size_t shift = CountLeadingValue<ctrl_t, Group::kWidth>(kEmpty, identifiers + index);
                 index += shift;
             }
-            auto &slot = slots[index];
+            auto& slot = slots[index];
             func(slot.GetKey(), slot.GetValue());
             ++index;
             --remainNum;
@@ -933,7 +965,8 @@ public:
         return;
     }
 
-    template <class Func> void ForEachKV(Func &&func) const
+    template <class Func>
+    void ForEachKV(Func&& func) const
     {
         int remainNum = elementsSize;
         if (HasNullCell()) {
@@ -953,7 +986,7 @@ public:
                 size_t shift = CountLeadingValue<ctrl_t, Group::kWidth>(kEmpty, identifiers + index);
                 index += shift;
             }
-            auto &slot = slots[index];
+            auto& slot = slots[index];
             func(slot.GetKey(), slot.GetValue());
             ++index;
             --remainNum;
@@ -961,7 +994,8 @@ public:
         return;
     }
 
-    template <class Func> void ForEachValue(Func &&func)
+    template <class Func>
+    void ForEachValue(Func&& func)
     {
         int remainNum = elementsSize;
         if (HasNullCell()) {
@@ -980,13 +1014,13 @@ public:
                 size_t shift = CountLeadingValue<ctrl_t, Group::kWidth>(kEmpty, identifiers + index);
                 index += shift;
             }
-            auto &slot = slots[index];
+            auto& slot = slots[index];
             func(slot.GetValue(), index);
             ++index;
             --remainNum;
         }
     }
-    size_t CalculateHash(const KeyType &key)
+    size_t CalculateHash(const KeyType& key)
     {
         return hasher(key);
     }
@@ -1005,7 +1039,7 @@ public:
         ReleaseSlots(capacity);
         if (nullSlot != nullptr) {
             nullSlot->~Slot();
-            allocator.Release(reinterpret_cast<uint8_t *>(nullSlot), sizeof(Slot));
+            allocator.Release(reinterpret_cast<uint8_t*>(nullSlot), sizeof(Slot));
         }
     }
 
@@ -1024,7 +1058,7 @@ public:
         elementsSize = 0;
         if (nullSlot != nullptr) {
             nullSlot->~Slot();
-            allocator.Release(reinterpret_cast<uint8_t *>(nullSlot), sizeof(Slot));
+            allocator.Release(reinterpret_cast<uint8_t*>(nullSlot), sizeof(Slot));
             nullSlot = nullptr;
         }
         if (capacity > 0) {
@@ -1042,7 +1076,7 @@ public:
         ReleaseSlots(capacity);
         if (nullSlot != nullptr) {
             nullSlot->~Slot();
-            allocator.Release(reinterpret_cast<uint8_t *>(nullSlot), sizeof(Slot));
+            allocator.Release(reinterpret_cast<uint8_t*>(nullSlot), sizeof(Slot));
         }
         slotsAddress = nullptr;
         slots = nullptr;
@@ -1066,8 +1100,7 @@ public:
 
     class HashmapIteratorOutput {
     public:
-        HashmapIteratorOutput(BaseHashMap *mapPtr, uint32_t pos,
-            uint32_t hasBeenOutputCount, ctrl_t *identifiers)
+        HashmapIteratorOutput(BaseHashMap* mapPtr, uint32_t pos, uint32_t hasBeenOutputCount, ctrl_t* identifiers)
             : hashMapPtr(mapPtr)
         {
             remainSlot = hashMapPtr->GetElementsSize() - (hashMapPtr->HasNullCell() ? 1 : 0) - hasBeenOutputCount;
@@ -1076,8 +1109,8 @@ public:
             this->pos = pos;
         }
 
-        template <class Func, class NullFunc> OutputState HandleElements(uint32_t expectSize, Func func,
-            NullFunc nullFunc)
+        template <class Func, class NullFunc>
+        OutputState HandleElements(uint32_t expectSize, Func func, NullFunc nullFunc)
         {
             uint32_t remainHandleSize = expectSize;
             while (remainSlot && remainHandleSize) {
@@ -1098,15 +1131,16 @@ public:
             return OutputState(pos, expectSize - remainHandleSize);
         }
 
-        template <class Func, class NullFunc> OutputState HandleElementsWithHashVal(uint32_t expectSize, Func func,
-            NullFunc nullFunc)
+        template <class Func, class NullFunc>
+        OutputState HandleElementsWithHashVal(uint32_t expectSize, Func func, NullFunc nullFunc)
         {
             uint32_t remainHandleSize = expectSize;
             while (remainSlot && remainHandleSize) {
                 FindNext();
                 --remainSlot;
                 --remainHandleSize;
-                func((hashMapPtr->slots + pos)->GetKey(), (hashMapPtr->slots + pos)->GetValue(), (hashMapPtr->slots + pos)->GetHashVal());
+                func((hashMapPtr->slots + pos)->GetKey(), (hashMapPtr->slots + pos)->GetValue(),
+                     (hashMapPtr->slots + pos)->GetHashVal());
                 // value in cur pos has been assigned , so we need to plus one
                 MoveToNext();
             }
@@ -1115,14 +1149,15 @@ public:
             }
             if (hashMapPtr->HasNullCell()) {
                 --remainHandleSize;
-                nullFunc(hashMapPtr->nullSlot->GetKey(), hashMapPtr->nullSlot->GetValue(), (hashMapPtr->slots + pos)->GetHashVal());
+                nullFunc(hashMapPtr->nullSlot->GetKey(), hashMapPtr->nullSlot->GetValue(),
+                         (hashMapPtr->slots + pos)->GetHashVal());
             }
             return OutputState(pos, expectSize - remainHandleSize);
         }
 
     private:
-        BaseHashMap *hashMapPtr;
-        ctrl_t *identifiers_ = EmptyGroup();
+        BaseHashMap* hashMapPtr;
+        ctrl_t* identifiers_ = EmptyGroup();
         uint32_t pos = 0;
         uint32_t remainSlot = 0;
 
@@ -1150,7 +1185,7 @@ public:
     }
 
 private:
-    void Reinsert(Slot &&cell)
+    void Reinsert(Slot&& cell)
     {
         size_t hashVal;
         if constexpr (Slot::kStoresHash) {
@@ -1167,7 +1202,7 @@ private:
     {
         auto oldIdentifiersAddress = ctrlAddress;
         auto oldElements = elementsSize;
-        Slot *oldSlots = slots;
+        Slot* oldSlots = slots;
         auto oldSlotsAddress = slotsAddress;
         auto oldIdentifiers = identifiers;
         auto oldCapacity = capacity;
@@ -1221,7 +1256,7 @@ private:
     }
 
     size_t FindPositionWithPartition(const KeyType& key, size_t hashValue, bool& inserted,
-        const TableInsertPartitionInfo *partitionInfo)
+                                     const TableInsertPartitionInfo* partitionInfo)
     {
         auto seq = Probe<Group::kWidth>(hashValue);
         auto hashValueH2 = static_cast<ctrl_t>(H2(hashValue));
@@ -1239,7 +1274,8 @@ private:
                 }
             }
             __builtin_prefetch(identifiers + seq.GetOffset() + Group::kWidth, 0, 3);
-            auto maskIter = FindMatchNibbles<ctrl_t, Group::kWidth>(static_cast<ctrl_t>(hashValueH2), identifiers + seq.GetOffset());
+            auto maskIter = FindMatchNibbles<ctrl_t, Group::kWidth>(static_cast<ctrl_t>(hashValueH2),
+                                                                    identifiers + seq.GetOffset());
             while (maskIter.HasNext()) {
                 auto v = maskIter.Next();
                 if (slots[seq.GetOffset((size_t)v)].IsSameKey(hashValue, key)) {
@@ -1295,7 +1331,7 @@ private:
     }
 
     // update newIsAssigned when rehash
-    size_t FindPosition(const KeyType &key, size_t hashValue)
+    size_t FindPosition(const KeyType& key, size_t hashValue)
     {
         auto noFlag = false;
         return FindPosition(key, hashValue, noFlag);
@@ -1333,23 +1369,22 @@ private:
         return;
     }
 
-    static ctrl_t *EmptyGroup()
+    static ctrl_t* EmptyGroup()
     {
-        alignas(16) static constexpr ctrl_t empty_group[] = {
-            kSentinel, kEmpty, kEmpty, kEmpty, kEmpty, kEmpty, kEmpty, kEmpty,
-            kEmpty,    kEmpty, kEmpty, kEmpty, kEmpty, kEmpty, kEmpty, kEmpty
-        };
-        return const_cast<ctrl_t *>(empty_group);
+        alignas(16) static constexpr ctrl_t empty_group[] = {kSentinel, kEmpty, kEmpty, kEmpty, kEmpty, kEmpty,
+                                                             kEmpty,    kEmpty, kEmpty, kEmpty, kEmpty, kEmpty,
+                                                             kEmpty,    kEmpty, kEmpty, kEmpty};
+        return const_cast<ctrl_t*>(empty_group);
     }
 
     Allocator allocator;
-    uint8_t *slotsAddress = nullptr;
-    Slot *slots = nullptr;
-    ctrl_t *identifiers = EmptyGroup();
-    uint8_t *ctrlAddress = nullptr;
-    Slot *nullSlot = nullptr;
+    uint8_t* slotsAddress = nullptr;
+    Slot* slots = nullptr;
+    ctrl_t* identifiers = EmptyGroup();
+    uint8_t* ctrlAddress = nullptr;
+    Slot* nullSlot = nullptr;
     size_t elementsSize = 0; // the number of hash keys
-    std::atomic<size_t> *elementsSizeCounter_ = nullptr;
+    std::atomic<size_t>* elementsSizeCounter_ = nullptr;
     bool rehashDisabled_ = false;
     HashType hasher;
     uint64_t capacity = 0; // the number of hashmap capacity
@@ -1360,6 +1395,6 @@ private:
 
 template <typename KeyType, typename ValueType>
 using DefaultHashMap = BaseHashMap<KeyType, ValueType, GroupbyHashCalculator<KeyType>, Grower, OmniHashmapAllocator>;
-}
-}
+} // namespace op
+} // namespace omniruntime
 #endif // OMNI_RUNTIME_BASE_HASH_MAP_H

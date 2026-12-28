@@ -11,6 +11,9 @@ file(GLOB VECTOR_HEAD_FILES ${SOURCE_ROOT}/src/vector/*.h)
 install(FILES ${VECTOR_HEAD_FILES} DESTINATION ${CMAKE_INSTALL_PREFIX}/include/vector)
 file(GLOB MEMORY_HEAD_FILES ${SOURCE_ROOT}/src/memory/*.h)
 install(FILES ${MEMORY_HEAD_FILES} DESTINATION ${CMAKE_INSTALL_PREFIX}/include/memory)
+install(DIRECTORY ${SOURCE_ROOT}/src/memory/remote_memory
+    DESTINATION ${CMAKE_INSTALL_PREFIX}/include/memory
+    FILES_MATCHING PATTERN "*.h" PATTERN "ub_sdk.h" EXCLUDE)
 file(GLOB UTIL_HEAD_FILES ${SOURCE_ROOT}/src/util/*.h)
 install(FILES ${UTIL_HEAD_FILES} DESTINATION ${CMAKE_INSTALL_PREFIX}/include/util)
 file(GLOB CONFIG_HEAD_FILES ${SOURCE_ROOT}/src/util/config/*.h)
