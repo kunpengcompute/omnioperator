@@ -54,13 +54,53 @@ endif ()
     find_package(folly REQUIRED)
     find_package(gflags REQUIRED)
 
+    # A small, independently linkable regression gate. Do not pull in operator
+    # benchmarks, Arrow, or an installed copy of Omni's shared libraries.
+    set(OMNI_TARGET_PROCESSOR "${CMAKE_SYSTEM_PROCESSOR}")
+    if(NOT OMNI_TARGET_PROCESSOR)
+        set(OMNI_TARGET_PROCESSOR "${CMAKE_HOST_SYSTEM_PROCESSOR}")
+    endif()
+    string(TOLOWER "${OMNI_TARGET_PROCESSOR}" OMNI_TARGET_ARCH)
+    if(OMNI_TARGET_ARCH MATCHES "^(aarch64|arm64)$")
+        enable_language(ASM)
+        file(GLOB UB_MEMORY_CASES CONFIGURE_DEPENDS "${CMAKE_CURRENT_LIST_DIR}/memory/*.cpp")
+        add_executable(ub_memory_gtest EXCLUDE_FROM_ALL
+            ${UB_MEMORY_CASES}
+            vector/ub_shared_view_test.cpp
+            ${SOURCE_ROOT}/src/operator/hashmap/crc32_X4.S
+            ${SOURCE_ROOT}/src/operator/aggregation/container_vector.cpp
+            ${SOURCE_ROOT}/src/vectorization/Status.cpp)
+        target_include_directories(ub_memory_gtest PRIVATE ${SOURCE_ROOT}/src/memory ${SOURCE_ROOT}/test)
+        if(ENABLE_REMOTE_MEMORY)
+            target_compile_definitions(ub_memory_gtest PRIVATE ENABLE_REMOTE_MEMORY)
+        endif()
+        target_link_libraries(ub_memory_gtest PRIVATE ${OMNI_VECTOR_SO} util
+            ${GTEST_BOTH_LIBRARIES} pthread dl boundscheck jemalloc fmt::fmt)
+    else()
+        message(STATUS "Skipping ub_memory_gtest on non-aarch64 processor: ${OMNI_TARGET_PROCESSOR}")
+    endif()
+
+    file(GLOB UB_OPERATOR_CASES CONFIGURE_DEPENDS "${CMAKE_CURRENT_LIST_DIR}/operator/ub_*_test.cpp")
+    add_executable(ub_operator_gtest EXCLUDE_FROM_ALL
+        ${UB_OPERATOR_CASES}
+        operator/aggregator/typed_aggregator_input_test.cpp
+        operator/join_distinct_build_test.cpp
+        operator/join_adaptive_seed_test.cpp
+        operator/aggregator/min_aggregator_test.cpp
+        operator/aggregator/max_aggregator_test.cpp)
+    target_include_directories(ub_operator_gtest PRIVATE
+        ${SOURCE_ROOT}/src/util ${SOURCE_ROOT}/src/operator/algorithm ${SOURCE_ROOT}/test)
+    target_link_libraries(ub_operator_gtest PRIVATE testutil ${OMNI_OPERATOR_SO}
+        ${OMNI_CODEGEN_SO} ${OMNI_VECTOR_SO} util ${GTEST_BOTH_LIBRARIES}
+        gmock pthread dl boundscheck jemalloc fmt::fmt LLVM-15 re2::re2 Folly::folly z-ng)
+
     # Fast, isolated cache ownership check. The regular omtest target also
     # contains this source, but linking it requires every unrelated test suite.
     add_executable(bhjCacheTest EXCLUDE_FROM_ALL
         operator/broadcast_hash_table_cache_test.cpp)
     target_link_libraries(bhjCacheTest PRIVATE
         ${GTEST_BOTH_LIBRARIES}
-        memory type ${OMNI_CODEGEN_SO} ${OMNI_OPERATOR_SO} ${OMNI_VECTOR_SO}
+        testutil memory type ${OMNI_CODEGEN_SO} ${OMNI_OPERATOR_SO} ${OMNI_VECTOR_SO}
         gtest gmock pthread stdc++ dl LLVM-15 re2::re2 Folly::folly z-ng)
     target_include_directories(bhjCacheTest PRIVATE
         ${SOURCE_ROOT}/src/util ${SOURCE_ROOT}/src/operator/algorithm ${SOURCE_ROOT}/test)

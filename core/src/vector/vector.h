@@ -6,34 +6,33 @@
 #define OMNI_RUNTIME_VECTOR_H
 #pragma once
 
+#include <jemalloc/jemalloc.h>
 #include <algorithm>
 #include <cstdlib>
-#include <limits>
 #include <functional>
 #include <limits>
+#include <memory>
 #include <string>
 #include <type_traits>
-#include <jemalloc/jemalloc.h>
-#include <memory>
-#include "type_utils.h"
 #include "dictionary_container.h"
-#include "util/debug.h"
-#include "util/bit_map.h"
-#include "util/compiler_util.h"
 #include "large_string_container.h"
-#include "string_view.h"
+#include "libboundscheck/include/securec.h"
 #include "memory/aligned_buffer.h"
 #include "memory/omni_task_memory_pool.h"
-#include "type/data_type.h"
 #include "nulls_buffer.h"
-#include "libboundscheck/include/securec.h"
+#include "string_view.h"
+#include "type/data_type.h"
+#include "type_utils.h"
+#include "util/bit_map.h"
+#include "util/compiler_util.h"
+#include "util/debug.h"
 
 namespace omniruntime::vec::unsafe {
 class UnsafeBaseVector;
 class UnsafeVector;
 class UnsafeDictionaryVector;
 class UnsafeStringVector;
-}
+} // namespace omniruntime::vec::unsafe
 
 namespace omniruntime::vec {
 using namespace type;
@@ -61,24 +60,33 @@ public:
     BaseVector() = default;
     explicit BaseVector(int32_t size) : BaseVector(size, OMNI_FLAT /* * ordinary vector */) {}
 
-    BaseVector(int32_t size, Encoding encoding, NullsBuffer *nullsBufferPtr = nullptr, int32_t sliceOffset = 0,
-        omniruntime::mem::Allocator *allocator = nullptr)
-        : size(size), encoding(encoding), offset(0), isSliced(false)
+    BaseVector(int32_t size, Encoding encoding, NullsBuffer* nullsBufferPtr = nullptr, int32_t sliceOffset = 0,
+               omniruntime::mem::Allocator* allocator = nullptr)
+        : size(size),
+          encoding(encoding),
+          offset(0),
+          isSliced(false)
     {
         this->nullsBuffer = std::make_shared<NullsBuffer>(size, nullsBufferPtr, sliceOffset, allocator);
     }
 
-    BaseVector(int32_t size, Encoding encoding, NullsBuffer *nullsBufferPtr, int32_t sliceOffset,
-        omniruntime::mem::Allocator *allocator,
-        const OmniTaskMemoryPool::AllocationAccountingScope &scope)
-        : size(size), encoding(encoding), offset(0), isSliced(false)
+    BaseVector(int32_t size, Encoding encoding, NullsBuffer* nullsBufferPtr, int32_t sliceOffset,
+               omniruntime::mem::Allocator* allocator, const OmniTaskMemoryPool::AllocationAccountingScope& scope)
+        : size(size),
+          encoding(encoding),
+          offset(0),
+          isSliced(false)
     {
         this->nullsBuffer = std::make_shared<NullsBuffer>(size, nullsBufferPtr, sliceOffset, allocator, scope);
     }
 
-    BaseVector(int32_t size, Encoding encoding, DataTypeId dataTypeId, NullsBuffer *nullsBufferPtr = nullptr,
-        int32_t sliceOffset = 0, omniruntime::mem::Allocator *allocator = nullptr)
-        : size(size), encoding(encoding), dataTypeId(dataTypeId), offset(0), isSliced(false)
+    BaseVector(int32_t size, Encoding encoding, DataTypeId dataTypeId, NullsBuffer* nullsBufferPtr = nullptr,
+               int32_t sliceOffset = 0, omniruntime::mem::Allocator* allocator = nullptr)
+        : size(size),
+          encoding(encoding),
+          dataTypeId(dataTypeId),
+          offset(0),
+          isSliced(false)
     {
         // Thread the per-task pool allocator into the validity NullsBuffer so the
         // complex-wrapper (Array/Map/Row) top-level nulls are pool-accounted (#15).
@@ -103,7 +111,7 @@ public:
         nullsBuffer->SetNotNull(index);
     }
 
-    void SetNulls(int startIndex, NullsBuffer *nullsPtr, int length)
+    void SetNulls(int startIndex, NullsBuffer* nullsPtr, int length)
     {
         if (UNLIKELY(startIndex + length > size)) {
             std::string message("vector is out of range(needed size:%d, real size:%d).", startIndex + length, size);
@@ -181,7 +189,7 @@ public:
         dataType_ = std::move(dt);
     }
 
-    virtual BaseVector *CopyPositions(const int *positions, int positionOffset, int length)
+    virtual BaseVector* CopyPositions(const int* positions, int positionOffset, int length)
     {
         return nullptr;
     }
@@ -189,11 +197,9 @@ public:
     /**
      * using caller suggestedCapacity to reverse enough values buffer
     */
-    virtual void Reserve(int32_t suggestedCapacity, bool copyNulls, bool copyValues)
-    {
-    }
+    virtual void Reserve(int32_t suggestedCapacity, bool copyNulls, bool copyValues) {}
 
-    virtual BaseVector *Slice(int positionOffset, int length, bool isCopy = false)
+    virtual BaseVector* Slice(int positionOffset, int length, bool isCopy = false)
     {
         return nullptr;
     }
@@ -201,7 +207,7 @@ public:
     // Polymorphic per-task pool accessor. Pool-bound vector implementations override this
     // to return their construction-time pool_. No-pool bridge vectors return nullptr.
     // Appended to the vtable tail — existing virtual slot offsets are unchanged (ABI-safe).
-    virtual omniruntime::mem::OmniTaskMemoryPool *GetPool() const
+    virtual omniruntime::mem::OmniTaskMemoryPool* GetPool() const
     {
         return nullptr;
     }
@@ -250,10 +256,7 @@ public:
     }
 
     template <typename T = BaseVector>
-    static std::shared_ptr<T> create(
-        const RowTypePtr& type,
-        int32_t size,
-        mem::MemoryPool* pool)
+    static std::shared_ptr<T> create(const RowTypePtr& type, int32_t size, mem::MemoryPool* pool)
     {
         return std::static_pointer_cast<T>(createInternal(type, size, pool));
     }
@@ -267,7 +270,7 @@ public:
 protected:
     bool isField_ = false;
     friend class unsafe::UnsafeBaseVector;
-    int32_t size;
+    int32_t size = 0;
     Encoding encoding; // vector encoding, such as flat, dictionary
     int32_t offset = 0;
     std::shared_ptr<NullsBuffer> nullsBuffer;
@@ -278,25 +281,22 @@ protected:
     tsan_atomic<int32_t> length_{0};
 
 private:
-    static VectorPtr createInternal(
-            const RowTypePtr& type,
-            int32_t size,
-            mem::MemoryPool* pool);
+    static VectorPtr createInternal(const RowTypePtr& type, int32_t size, mem::MemoryPool* pool);
 };
 
 template <typename RAW_DATA_TYPE>
 class ConstVector final : public BaseVector {
 public:
-    ConstVector(RAW_DATA_TYPE value, DataTypeId dataTypeId): value(value)
+    ConstVector(RAW_DATA_TYPE value, DataTypeId dataTypeId)
+        : BaseVector(1, OMNI_ENCODING_CONST, dataTypeId),
+          value(value)
     {
-        this->dataTypeId = dataTypeId;
-        this->encoding = OMNI_ENCODING_CONST;
-        this->nullsBuffer = std::make_shared<NullsBuffer>(1, nullptr, 0);
         MakeOwnedCopy();
     }
 
     ConstVector(RAW_DATA_TYPE value, DataTypeId dataTypeId, int32_t size)
-        : BaseVector(size, OMNI_ENCODING_CONST, dataTypeId), value(value)
+        : BaseVector(size, OMNI_ENCODING_CONST, dataTypeId),
+          value(value)
     {
         MakeOwnedCopy();
     }
@@ -307,10 +307,9 @@ public:
     // the bound allocator). pool may be nullptr (legacy / test callers with no
     // per-task pool context) → falls back to the no-pool NullsBuffer bridge,
     // accounting skipped.
-    ConstVector(RAW_DATA_TYPE value, DataTypeId dataTypeId, int32_t size,
-        omniruntime::mem::OmniTaskMemoryPool *pool)
-        : BaseVector(size, OMNI_ENCODING_CONST, /*nullsBufferPtr*/nullptr, /*sliceOffset*/0,
-              (pool != nullptr ? pool->getBoundAllocator() : nullptr)),
+    ConstVector(RAW_DATA_TYPE value, DataTypeId dataTypeId, int32_t size, omniruntime::mem::OmniTaskMemoryPool* pool)
+        : BaseVector(size, OMNI_ENCODING_CONST, /*nullsBufferPtr*/ nullptr, /*sliceOffset*/ 0,
+                     (pool != nullptr ? pool->getBoundAllocator() : nullptr)),
           value(value),
           pool_(pool)
     {
@@ -328,7 +327,7 @@ public:
         return value;
     }
 
-    omniruntime::mem::OmniTaskMemoryPool *GetPool() const override
+    omniruntime::mem::OmniTaskMemoryPool* GetPool() const override
     {
         return pool_;
     }
@@ -358,32 +357,35 @@ private:
     }
 
     RAW_DATA_TYPE value;
-    std::string ownedData_;  // Only meaningful for string-like view types.
+    std::string ownedData_; // Only meaningful for string-like view types.
     // Construction-time task pool. nullptr for legacy/no-pool ConstVectors.
-    omniruntime::mem::OmniTaskMemoryPool *pool_ = nullptr;
+    omniruntime::mem::OmniTaskMemoryPool* pool_ = nullptr;
 };
 
 /**
  * The partially specialized implementation for primitive types without encoding
  * @tparam RAW_DATA_TYPE
  */
-template <typename RAW_DATA_TYPE> class Vector : public BaseVector {
+template <typename RAW_DATA_TYPE>
+class Vector : public BaseVector {
 public:
     // No-pool bridge ctor. Required by vector_helper.h DecodeFlatDictionaryVector
     // (helper allocates a result Vector without access to a pool). Do not delete
     // until DecodeFlatDictionaryVector / DecodeVarcharDictionaryVector callers are
     // pool-threaded.
-    [[deprecated("no-pool bridge; vector_helper.h DecodeFlatDictionaryVector / DecodeVarcharDictionaryVector callers still need pool-threading")]]
+    [[deprecated("no-pool bridge; vector_helper.h DecodeFlatDictionaryVector / DecodeVarcharDictionaryVector callers "
+                 "still need pool-threading")]]
     explicit Vector(int vSize, DataTypeId dataTypeId = TYPE_ID<RAW_DATA_TYPE>)
-        : BaseVector(vSize), pool_(nullptr)
+        : BaseVector(vSize),
+          pool_(nullptr)
     {
         static omniruntime::mem::Allocator nullBridge{nullptr};
         this->dataTypeId = dataTypeId;
         valuesBuffer = std::make_shared<AlignedBuffer<RAW_DATA_TYPE>>(vSize, &nullBridge);
         values = valuesBuffer->GetBuffer();
         capacity = vSize;
-        int64_t vectorCapacity = sizeof(Vector<RAW_DATA_TYPE>) + sizeof(NullsBuffer) +
-            sizeof(AlignedBuffer<uint8_t>) + sizeof(AlignedBuffer<RAW_DATA_TYPE>);
+        int64_t vectorCapacity = sizeof(Vector<RAW_DATA_TYPE>) + sizeof(NullsBuffer) + sizeof(AlignedBuffer<uint8_t>) +
+                                 sizeof(AlignedBuffer<RAW_DATA_TYPE>);
     }
 
     /* *
@@ -398,13 +400,12 @@ public:
      * @param pool   owning per-task memory pool (non-null, non-owning)
      * @param dataTypeId  optional override (defaults to TYPE_ID<RAW_DATA_TYPE>)
      */
-    Vector(int vSize, omniruntime::mem::OmniTaskMemoryPool *pool,
-        DataTypeId dataTypeId = TYPE_ID<RAW_DATA_TYPE>)
+    Vector(int vSize, omniruntime::mem::OmniTaskMemoryPool* pool, DataTypeId dataTypeId = TYPE_ID<RAW_DATA_TYPE>)
         // Thread the per-task pool's bound allocator into the NullsBuffer alloc so the
         // validity buffer is pool-accounted instead of going through the [[deprecated]]
         // no-pool bridge. Values buffer is pool-bound below via allocForCtor.
-        : BaseVector(vSize, OMNI_FLAT, /*nullsBufferPtr*/nullptr, /*sliceOffset*/0,
-              (pool != nullptr ? pool->getBoundAllocator() : nullptr)),
+        : BaseVector(vSize, OMNI_FLAT, /*nullsBufferPtr*/ nullptr, /*sliceOffset*/ 0,
+                     (pool != nullptr ? pool->getBoundAllocator() : nullptr)),
           pool_(pool)
     {
         this->dataTypeId = dataTypeId;
@@ -413,36 +414,37 @@ public:
         // → CreateFlatVector(pool=nullptr)). Route allocator through nullBridge;
         // per-task accounting skipped until those callers are pool-threaded.
         static omniruntime::mem::Allocator nullBridgePrimaryCtor{nullptr};
-        omniruntime::mem::Allocator *allocForCtor =
-            (pool_ != nullptr) ? pool_->getBoundAllocator() : &nullBridgePrimaryCtor;
+        omniruntime::mem::Allocator* allocForCtor = (pool_ != nullptr) ? pool_->getBoundAllocator() :
+                                                                         &nullBridgePrimaryCtor;
         valuesBuffer = std::make_shared<AlignedBuffer<RAW_DATA_TYPE>>(vSize, allocForCtor);
         values = valuesBuffer->GetBuffer();
         capacity = vSize;
         // vector class capacity, valuesBuffer class capacity and nullsBuffer class capacity
         int64_t vectorCapacity = sizeof(Vector<RAW_DATA_TYPE>) + sizeof(NullsBuffer) + sizeof(AlignedBuffer<uint8_t>) +
-            sizeof(AlignedBuffer<RAW_DATA_TYPE>);
+                                 sizeof(AlignedBuffer<RAW_DATA_TYPE>);
         if (pool_ != nullptr) {
-            pool_->AddMemory(vectorCapacity);   // direct — no TLS (Velox pool_ invariant, const after ctor)
+            pool_->AddMemory(vectorCapacity); // direct — no TLS (Velox pool_ invariant, const after ctor)
         }
     }
 
-    Vector(int vSize, const OmniTaskMemoryPool::AllocationAccountingScope &scope,
-        DataTypeId dataTypeId = TYPE_ID<RAW_DATA_TYPE>)
+    Vector(int vSize, const OmniTaskMemoryPool::AllocationAccountingScope& scope,
+           DataTypeId dataTypeId = TYPE_ID<RAW_DATA_TYPE>)
         // The scope commits each charge; buffers keep their persistent allocator.
-        : BaseVector(vSize, OMNI_FLAT, /*nullsBufferPtr*/nullptr, /*sliceOffset*/0,
-              scope.pool()->getBoundAllocator(), scope),
+        : BaseVector(vSize, OMNI_FLAT, /*nullsBufferPtr*/ nullptr, /*sliceOffset*/ 0, scope.pool()->getBoundAllocator(),
+                     scope),
           pool_(scope.pool())
     {
         this->dataTypeId = dataTypeId;
-        auto *allocForCtor = pool_->getBoundAllocator();
+        auto* allocForCtor = pool_->getBoundAllocator();
         valuesBuffer = std::make_shared<AlignedBuffer<RAW_DATA_TYPE>>(vSize, allocForCtor, false, scope);
         values = valuesBuffer->GetBuffer();
         capacity = vSize;
         // vector class capacity, valuesBuffer class capacity and nullsBuffer class capacity
         int64_t vectorCapacity = sizeof(Vector<RAW_DATA_TYPE>) + sizeof(NullsBuffer) + sizeof(AlignedBuffer<uint8_t>) +
-            sizeof(AlignedBuffer<RAW_DATA_TYPE>);
+                                 sizeof(AlignedBuffer<RAW_DATA_TYPE>);
         if (pool_ != nullptr) {
-            pool_->AddMemoryWithScope(vectorCapacity, scope);   // direct — no TLS (Velox pool_ invariant, const after ctor)
+            pool_->AddMemoryWithScope(vectorCapacity,
+                                      scope); // direct — no TLS (Velox pool_ invariant, const after ctor)
         }
     }
 
@@ -469,15 +471,15 @@ public:
 
     // Pool-bound variant for container/dictionary/varchar subclasses.
     // Used by ContainerVector and specialization ctors that inherit from Vector<T>.
-    Vector(int vSize, Encoding encoding, omniruntime::mem::OmniTaskMemoryPool *pool,
-        NullsBuffer *nullsBufferPtr = nullptr, int32_t sliceOffset = 0)
+    Vector(int vSize, Encoding encoding, omniruntime::mem::OmniTaskMemoryPool* pool,
+           NullsBuffer* nullsBufferPtr = nullptr, int32_t sliceOffset = 0)
         // Thread the per-task pool's bound allocator into the validity NullsBuffer so the
         // varchar/dictionary vectors' null bitmaps are pool-accounted. When
         // nullsBufferPtr!=nullptr the NullsBuffer shares the parent buffer (allocator
         // unused), so this is inert for the dict-slice path; otherwise it is purely
         // additive — this ctor charges no bitmap bytes itself, so no double-count.
         : BaseVector(vSize, encoding, nullsBufferPtr, sliceOffset,
-              (pool != nullptr ? pool->getBoundAllocator() : nullptr)),
+                     (pool != nullptr ? pool->getBoundAllocator() : nullptr)),
           pool_(pool)
     {
         capacity = vSize;
@@ -496,20 +498,23 @@ public:
     // SubMemory); the AddMemory side is symmetric to avoid SIGSEGV at construction.
     // Without this guard, every Projection::Project on a shuffle-deserialized vector
     // crashes at slice time.
-    Vector(int vSize, Encoding encoding, NullsBuffer *nullsBufferPtr,
-        std::shared_ptr<AlignedBuffer<RAW_DATA_TYPE>> valuesBuffer,
-        omniruntime::mem::OmniTaskMemoryPool *pool,
-        DataTypeId dataTypeId = TYPE_ID<RAW_DATA_TYPE>,
-        int32_t sliceOffset = 0) : BaseVector(vSize, encoding, nullsBufferPtr, sliceOffset), pool_(pool)
+    Vector(int vSize, Encoding encoding, NullsBuffer* nullsBufferPtr,
+           std::shared_ptr<AlignedBuffer<RAW_DATA_TYPE>> valuesBuffer, omniruntime::mem::OmniTaskMemoryPool* pool,
+           DataTypeId dataTypeId = TYPE_ID<RAW_DATA_TYPE>, int32_t sliceOffset = 0)
+        : BaseVector(vSize, encoding, nullsBufferPtr, sliceOffset),
+          pool_(pool)
     {
         this->dataTypeId = dataTypeId;
         this->valuesBuffer = valuesBuffer; // copy the data field shared_ptr
         values = valuesBuffer->GetBuffer();
+        if (UNLIKELY(valuesBuffer->IsBorrowed())) {
+            this->nullsBuffer->MakeReadOnly();
+        }
         capacity = vSize;
         // vector class capacity (slice only charges Vector + NullsBuffer; shared buffer not re-charged)
         int64_t vectorCapacity = sizeof(Vector<RAW_DATA_TYPE>) + sizeof(NullsBuffer);
         if (pool_ != nullptr) {
-            pool_->AddMemory(vectorCapacity);   // direct — no TLS
+            pool_->AddMemory(vectorCapacity); // direct — no TLS
         }
         // pool_==nullptr: no-pool bridge / shuffle path — per-task accounting skipped.
     }
@@ -521,6 +526,7 @@ public:
      */
     void ALWAYS_INLINE SetValue(int index, typename PARAM_TYPE<RAW_DATA_TYPE>::type value)
     {
+        CheckSharedWrite();
         values[index + offset] = value;
     }
 
@@ -530,14 +536,15 @@ public:
      * @param values
      * @param length
      */
-    void ALWAYS_INLINE SetValues(int startIndex, const void *values, int length)
+    void ALWAYS_INLINE SetValues(int startIndex, const void* values, int length)
     {
+        CheckSharedWrite();
         if (UNLIKELY(startIndex + length > size)) {
             std::string message("vector is out of range(needed size:%d, real size:%d).", startIndex + length, size);
             throw OmniException("OPERATOR_RUNTIME_ERROR", message);
         }
 
-        RAW_DATA_TYPE *startAddr = reinterpret_cast<RAW_DATA_TYPE *>(this->values);
+        RAW_DATA_TYPE* startAddr = reinterpret_cast<RAW_DATA_TYPE*>(this->values);
         memcpy(startAddr + startIndex, values, length * sizeof(RAW_DATA_TYPE));
     }
 
@@ -558,20 +565,20 @@ public:
      * @param positionOffset element position
      * @param length number of elements
      */
-    void Append(BaseVector *other, int positionOffset, int length)
+    void Append(BaseVector* other, int positionOffset, int length)
     {
         if (UNLIKELY(positionOffset + length > size)) {
             std::string message("append vector out of range(needed size:%d, real size:%d).", positionOffset + length,
-                size);
+                                size);
             throw OmniException("OPERATOR_RUNTIME_ERROR", message);
         }
 
         if (other->GetEncoding() == OMNI_FLAT) {
-            auto src = reinterpret_cast<Vector<RAW_DATA_TYPE> *>(other);
+            auto src = reinterpret_cast<Vector<RAW_DATA_TYPE>*>(other);
             SetNulls(positionOffset, src->nullsBuffer.get(), length);
             SetValues(positionOffset, src->values + src->offset, length);
         } else { // for dictionary
-            auto src = reinterpret_cast<Vector<DictionaryContainer<RAW_DATA_TYPE>> *>(other);
+            auto src = reinterpret_cast<Vector<DictionaryContainer<RAW_DATA_TYPE>>*>(other);
             for (int32_t i = 0; i < length; i++) {
                 auto index = i + positionOffset;
                 nullsBuffer->SetNull(index, src->IsNull(i));
@@ -582,7 +589,8 @@ public:
 
     void Reserve(int32_t suggestedCapacity, bool copyNulls, bool copyValues) override
     {
-        if(suggestedCapacity <= this->capacity || this->offset != 0) {
+        CheckSharedWrite();
+        if (suggestedCapacity <= this->capacity || this->offset != 0) {
             return;
         }
         // nullptr-pool sentinel: if Vector was constructed via a no-pool bridge ctor
@@ -590,7 +598,8 @@ public:
         // Free until those callers are pool-threaded. Hoisted above the nulls block so
         // the reallocated validity bitmap is pool-accounted too.
         static omniruntime::mem::Allocator nullBridgeReserve{nullptr};
-        omniruntime::mem::Allocator *allocForReserve = (pool_ != nullptr) ? pool_->getBoundAllocator() : &nullBridgeReserve;
+        omniruntime::mem::Allocator* allocForReserve = (pool_ != nullptr) ? pool_->getBoundAllocator() :
+                                                                            &nullBridgeReserve;
         if (copyNulls && this->nullsBuffer != nullptr) {
             auto oldNullsBuffer = std::move(nullsBuffer);
             this->nullsBuffer = std::make_shared<NullsBuffer>(suggestedCapacity, nullptr, 0, allocForReserve);
@@ -600,12 +609,10 @@ public:
         }
         if (copyValues && valuesBuffer != nullptr) {
             auto oldValuesBuffer = std::move(valuesBuffer);
-            this->valuesBuffer = std::make_shared<AlignedBuffer<RAW_DATA_TYPE>>(
-                suggestedCapacity, allocForReserve);
+            this->valuesBuffer = std::make_shared<AlignedBuffer<RAW_DATA_TYPE>>(suggestedCapacity, allocForReserve);
             memcpy(this->valuesBuffer->GetBuffer(), oldValuesBuffer->GetBuffer(), this->size * sizeof(RAW_DATA_TYPE));
         } else {
-            this->valuesBuffer = std::make_shared<AlignedBuffer<RAW_DATA_TYPE>>(
-                suggestedCapacity, allocForReserve);
+            this->valuesBuffer = std::make_shared<AlignedBuffer<RAW_DATA_TYPE>>(suggestedCapacity, allocForReserve);
         }
         values = valuesBuffer->GetBuffer();
         this->capacity = suggestedCapacity;
@@ -617,7 +624,7 @@ public:
      * @param offset
      * @param length
      */
-    BaseVector* CopyPositions(const int *positions, int positionOffset, int length) override
+    BaseVector* CopyPositions(const int* positions, int positionOffset, int length) override
     {
         if (UNLIKELY((positions == nullptr) || (length < 0))) {
             std::string message("positions is null or the input length is incorrect: %d.", length);
@@ -655,20 +662,21 @@ public:
     {
         if (UNLIKELY(positionOffset + length > size)) {
             std::string message("slice vector out of range(needed size:%d, real size:%d).", positionOffset + length,
-                size);
+                                size);
             throw OmniException("OPERATOR_RUNTIME_ERROR", message);
         }
         // Pool-bound only. The legacy TLS-bridge slice ctor was retired; parents now
         // always carry a non-null pool, so the slice inherits it directly for
         // dtor-side accounting symmetry.
-        Vector<RAW_DATA_TYPE> *sliced = new Vector<RAW_DATA_TYPE>(length, encoding, nullsBuffer.get(),
-            valuesBuffer, pool_, dataTypeId, positionOffset);
+        Vector<RAW_DATA_TYPE>* sliced = new Vector<RAW_DATA_TYPE>(length, encoding, nullsBuffer.get(), valuesBuffer,
+                                                                  pool_, dataTypeId, positionOffset);
         sliced->offset = offset + positionOffset; // update offset
         sliced->isSliced = true;
         return sliced;
     }
 
-    RAW_DATA_TYPE * GetValuesBuffer() {
+    RAW_DATA_TYPE* GetValuesBuffer()
+    {
         return values;
     }
 
@@ -676,13 +684,15 @@ public:
     // bridge / shuffle-deserialized vectors). Lets helpers (e.g. VectorHelper::SliceVector
     // container branch) recover the source pool and thread it into derived vectors
     // without a no-pool [[deprecated]] bridge ctor.
-    omniruntime::mem::OmniTaskMemoryPool *GetPool() const override {
+    omniruntime::mem::OmniTaskMemoryPool* GetPool() const override
+    {
         return pool_;
     }
 
     ALWAYS_INLINE void Expand(int32_t needCapacity)
     {
-        if(needCapacity <= size){
+        CheckSharedWrite();
+        if (needCapacity <= size) {
             return;
         }
 
@@ -698,7 +708,8 @@ public:
 
         // nullptr-pool sentinel for no-pool bridge ctor / shuffle compat.
         static omniruntime::mem::Allocator nullBridgeExpand{nullptr};
-        omniruntime::mem::Allocator *allocForExpand = (pool_ != nullptr) ? pool_->getBoundAllocator() : &nullBridgeExpand;
+        omniruntime::mem::Allocator* allocForExpand = (pool_ != nullptr) ? pool_->getBoundAllocator() :
+                                                                           &nullBridgeExpand;
         valuesBuffer = std::make_shared<AlignedBuffer<RAW_DATA_TYPE>>(newCapacity, allocForExpand);
         values = valuesBuffer->GetBuffer();
 
@@ -719,14 +730,21 @@ public:
 
 protected:
     friend class unsafe::UnsafeVector;
+    void ALWAYS_INLINE CheckSharedWrite() const
+    {
+        if (UNLIKELY(valuesBuffer && valuesBuffer->IsBorrowed())) {
+            throw std::logic_error("Shared vector values are read-only");
+        }
+    }
+
     std::shared_ptr<AlignedBuffer<RAW_DATA_TYPE>> valuesBuffer; // manage values memory and it's metadata
-    RAW_DATA_TYPE *values; // valuesBuffer->GetBuffer(), for primitive types without encoding
+    RAW_DATA_TYPE* values; // valuesBuffer->GetBuffer(), for primitive types without encoding
     int32_t capacity = 0;
 
     // Pool-bound memory tracker. Non-owning pointer; set at ctor, never reassigned
     // (Velox const pool_ invariant). Pool lifetime (Spark task) strictly outlives
     // operator-owned Vectors. nullptr for Vectors constructed via the no-pool bridge ctor.
-    omniruntime::mem::OmniTaskMemoryPool *pool_;
+    omniruntime::mem::OmniTaskMemoryPool* pool_;
 };
 
 /**
@@ -743,14 +761,15 @@ public:
 
     // Pool-bound primary ctor.
     Vector(int size, std::shared_ptr<DictionaryContainer<RAW_DATA_TYPE, CONTAINER>> container,
-        NullsBuffer *nullsBufferPtr, omniruntime::mem::OmniTaskMemoryPool *pool,
-        DataTypeId dataTypeId = TYPE_ID<RAW_DATA_TYPE>, int32_t sliceOffset = 0)
-        : Vector<RAW_DATA_TYPE>(size, OMNI_DICTIONARY, pool, nullsBufferPtr, sliceOffset), container(container)
+           NullsBuffer* nullsBufferPtr, omniruntime::mem::OmniTaskMemoryPool* pool,
+           DataTypeId dataTypeId = TYPE_ID<RAW_DATA_TYPE>, int32_t sliceOffset = 0)
+        : Vector<RAW_DATA_TYPE>(size, OMNI_DICTIONARY, pool, nullsBufferPtr, sliceOffset),
+          container(container)
     {
         this->dataTypeId = dataTypeId;
         // vector class capacity, nullsBuffer class capacity and container total capacity.
         int64_t vectorCapacity = sizeof(Vector<DictionaryContainer<RAW_DATA_TYPE, CONTAINER>>) + sizeof(NullsBuffer) +
-            sizeof(AlignedBuffer<uint8_t>) + container->GetContainerCapacity();
+                                 sizeof(AlignedBuffer<uint8_t>) + container->GetContainerCapacity();
         // nullptr-pool sentinel: dict primary ctor is reached via Slice()/CopyPositions()
         // on parents constructed through the no-pool bridge ctor (OmniColReader.cc:914
         // string-dict reader, VectorHelper::CreateStringDictionary, vector_helper.h:70)
@@ -759,7 +778,7 @@ public:
         // an ORC-scanned shuffle/scan input SIGSEGVs at the atomic-add in usedBytes_.
         // e.g. TopNWithExprOperator::AddInput → OperatorUtil::ProjectVectors → Slice → here.
         if (this->GetPool() != nullptr) {
-            this->GetPool()->AddMemory(vectorCapacity);   // direct — no TLS
+            this->GetPool()->AddMemory(vectorCapacity); // direct — no TLS
         }
         // pool_==nullptr: no-pool bridge path — accounting skipped until callers are pool-threaded.
     }
@@ -769,16 +788,14 @@ public:
     // until CreateDictionary callers are pool-threaded.
     [[deprecated("no-pool bridge; vector_helper.h CreateDictionary callers still need pool-threading")]]
     Vector(int size, std::shared_ptr<DictionaryContainer<RAW_DATA_TYPE, CONTAINER>> container,
-        NullsBuffer *nullsBufferPtr, DataTypeId dataTypeId = TYPE_ID<RAW_DATA_TYPE>,
-        int32_t sliceOffset = 0)
-        : Vector<RAW_DATA_TYPE>(size, OMNI_DICTIONARY,
-              static_cast<omniruntime::mem::OmniTaskMemoryPool *>(nullptr),
-              nullsBufferPtr, sliceOffset),
+           NullsBuffer* nullsBufferPtr, DataTypeId dataTypeId = TYPE_ID<RAW_DATA_TYPE>, int32_t sliceOffset = 0)
+        : Vector<RAW_DATA_TYPE>(size, OMNI_DICTIONARY, static_cast<omniruntime::mem::OmniTaskMemoryPool*>(nullptr),
+                                nullsBufferPtr, sliceOffset),
           container(container)
     {
         this->dataTypeId = dataTypeId;
         int64_t vectorCapacity = sizeof(Vector<DictionaryContainer<RAW_DATA_TYPE, CONTAINER>>) + sizeof(NullsBuffer) +
-            sizeof(AlignedBuffer<uint8_t>) + container->GetContainerCapacity();
+                                 sizeof(AlignedBuffer<uint8_t>) + container->GetContainerCapacity();
     }
 
     // Pool-bound slice ctor. Shares the parent's container via shared_ptr and charges only
@@ -788,9 +805,10 @@ public:
     // back — a persistent per-slice over-count in usedBytes_. SliceCtorTag disambiguates this
     // from the primary ctor (identical arg shape).
     Vector(SliceCtorTag, int size, std::shared_ptr<DictionaryContainer<RAW_DATA_TYPE, CONTAINER>> container,
-        NullsBuffer *nullsBufferPtr, omniruntime::mem::OmniTaskMemoryPool *pool,
-        DataTypeId dataTypeId = TYPE_ID<RAW_DATA_TYPE>, int32_t sliceOffset = 0)
-        : Vector<RAW_DATA_TYPE>(size, OMNI_DICTIONARY, pool, nullsBufferPtr, sliceOffset), container(container)
+           NullsBuffer* nullsBufferPtr, omniruntime::mem::OmniTaskMemoryPool* pool,
+           DataTypeId dataTypeId = TYPE_ID<RAW_DATA_TYPE>, int32_t sliceOffset = 0)
+        : Vector<RAW_DATA_TYPE>(size, OMNI_DICTIONARY, pool, nullsBufferPtr, sliceOffset),
+          container(container)
     {
         this->dataTypeId = dataTypeId;
         int64_t vectorCapacity = sizeof(Vector<DictionaryContainer<RAW_DATA_TYPE, CONTAINER>>) + sizeof(NullsBuffer);
@@ -839,8 +857,8 @@ public:
      * @param offset
      * @param length
      */
-    Vector<DictionaryContainer<RAW_DATA_TYPE, CONTAINER>> *CopyPositions(const int *positions, int positionOffset,
-        int length)
+    Vector<DictionaryContainer<RAW_DATA_TYPE, CONTAINER>>* CopyPositions(const int* positions, int positionOffset,
+                                                                         int length)
     {
         if (UNLIKELY((positions == nullptr) || (length < 0))) {
             std::string message("positions is null or the input length is incorrect: %d.", length);
@@ -848,9 +866,9 @@ public:
         }
 
         // new nulls — pool-account the copied dictionary validity bitmap.
-        auto *pool = this->GetPool();
-        std::unique_ptr<NullsBuffer> newNullsBuffer = std::make_unique<NullsBuffer>(length, nullptr, 0,
-            pool != nullptr ? pool->getBoundAllocator() : nullptr);
+        auto* pool = this->GetPool();
+        std::unique_ptr<NullsBuffer> newNullsBuffer =
+            std::make_unique<NullsBuffer>(length, nullptr, 0, pool != nullptr ? pool->getBoundAllocator() : nullptr);
         // new positions
         std::vector<int32_t> newPositions(length);
         auto startPositions = positions + positionOffset;
@@ -866,7 +884,7 @@ public:
             container->CopyPositions(newPositions.data(), length);
         // Pool-bound dictionary ctor only path.
         return new Vector<DictionaryContainer<RAW_DATA_TYPE, CONTAINER>>(length, newContainer, newNullsBuffer.get(),
-            pool, this->dataTypeId);
+                                                                         pool, this->dataTypeId);
     }
 
     /* *
@@ -878,18 +896,19 @@ public:
      * @param length
      * @param isCopy
      */
-    Vector<DictionaryContainer<RAW_DATA_TYPE, CONTAINER>> *Slice(int positionOffset, int length, bool isCopy = false)
+    Vector<DictionaryContainer<RAW_DATA_TYPE, CONTAINER>>* Slice(int positionOffset, int length, bool isCopy = false)
     {
         if (UNLIKELY(positionOffset + length > this->size)) {
             std::string message("slice vector out of range(needed size:%d, real size:%d).", positionOffset + length,
-                this->size);
+                                this->size);
             throw OmniException("OPERATOR_RUNTIME_ERROR", message);
         }
         // Pool-bound dictionary slice ctor: charges only {Vector + NullsBuffer}. The shared
         // container capacity is intentionally not charged here — the dtor's isSliced branch
         // skips re-crediting it. Symmetric accounting, no per-slice over-count.
-        auto sliced = new Vector<DictionaryContainer<RAW_DATA_TYPE, CONTAINER>>(SliceCtorTag{}, length,
-            this->container, this->nullsBuffer.get(), this->GetPool(), this->dataTypeId, positionOffset);
+        auto sliced = new Vector<DictionaryContainer<RAW_DATA_TYPE, CONTAINER>>(
+            SliceCtorTag{}, length, this->container, this->nullsBuffer.get(), this->GetPool(), this->dataTypeId,
+            positionOffset);
         sliced->offset = this->offset + positionOffset; // update offset
         sliced->isSliced = true;
         return sliced;
@@ -908,8 +927,8 @@ template <typename RAW_DATA_TYPE>
 class Vector<LargeStringContainer<RAW_DATA_TYPE>> final : public Vector<RAW_DATA_TYPE> {
 public:
     // Pool-bound primary ctor for LargeString encoding.
-    explicit Vector(int size, omniruntime::mem::OmniTaskMemoryPool *pool,
-        int capacityInBytes = INITIAL_STRING_SIZE, DataTypeId stringDataTypeId = OMNI_VARCHAR)
+    explicit Vector(int size, omniruntime::mem::OmniTaskMemoryPool* pool, int capacityInBytes = INITIAL_STRING_SIZE,
+                    DataTypeId stringDataTypeId = OMNI_VARCHAR)
         : Vector<RAW_DATA_TYPE>(size, OMNI_FLAT, pool)
     {
         this->dataTypeId = stringDataTypeId;
@@ -921,10 +940,10 @@ public:
         this->container = std::make_shared<LargeStringContainer<std::string_view>>(size, capacityInBytes, this->pool_);
         // vector class capacity, nullsBuffer class capacity and values total capacity
         int64_t vectorCapacity = sizeof(Vector<LargeStringContainer<RAW_DATA_TYPE>>) + sizeof(NullsBuffer) +
-            sizeof(AlignedBuffer<uint8_t>) + container->GetContainerCapacity();
+                                 sizeof(AlignedBuffer<uint8_t>) + container->GetContainerCapacity();
         // nullptr-pool sentinel for no-pool bridge compat.
         if (this->pool_ != nullptr) {
-            this->pool_->AddMemory(vectorCapacity);   // direct — no TLS
+            this->pool_->AddMemory(vectorCapacity); // direct — no TLS
         }
     }
 
@@ -932,33 +951,35 @@ public:
     // DecodeVarcharDictionaryVector (helper allocates a result VarcharVector without
     // access to a pool). Do not delete until those callers are pool-threaded.
     [[deprecated("no-pool bridge; vector_helper.h DecodeVarcharDictionaryVector callers still need pool-threading")]]
-    explicit Vector(int size, int capacityInBytes = INITIAL_STRING_SIZE,
-        DataTypeId stringDataTypeId = OMNI_VARCHAR)
-        : Vector<RAW_DATA_TYPE>(size, OMNI_FLAT,
-              static_cast<omniruntime::mem::OmniTaskMemoryPool *>(nullptr))
+    explicit Vector(int size, int capacityInBytes = INITIAL_STRING_SIZE, DataTypeId stringDataTypeId = OMNI_VARCHAR)
+        : Vector<RAW_DATA_TYPE>(size, OMNI_FLAT, static_cast<omniruntime::mem::OmniTaskMemoryPool*>(nullptr))
     {
         this->dataTypeId = stringDataTypeId;
         this->container = std::make_shared<LargeStringContainer<std::string_view>>(size, capacityInBytes);
         int64_t vectorCapacity = sizeof(Vector<LargeStringContainer<RAW_DATA_TYPE>>) + sizeof(NullsBuffer) +
-            sizeof(AlignedBuffer<uint8_t>) + container->GetContainerCapacity();
+                                 sizeof(AlignedBuffer<uint8_t>) + container->GetContainerCapacity();
     }
 
     // Pool-bound slice ctor for LargeString encoding. Slice inherits parent's pool;
     // only charges {Vector + NullsBuffer} (container is shared via shared_ptr, the
     // dtor's isSliced path correctly skips re-credit).
     explicit Vector(int size, std::shared_ptr<LargeStringContainer<std::string_view>> container,
-        NullsBuffer *nullsBufferPtr, omniruntime::mem::OmniTaskMemoryPool *pool,
-        DataTypeId dataTypeId = OMNI_VARCHAR, int32_t sliceOffset = 0)
-        : Vector<RAW_DATA_TYPE>(size, OMNI_FLAT, pool, nullsBufferPtr, sliceOffset), container(container)
+                    NullsBuffer* nullsBufferPtr, omniruntime::mem::OmniTaskMemoryPool* pool,
+                    DataTypeId dataTypeId = OMNI_VARCHAR, int32_t sliceOffset = 0)
+        : Vector<RAW_DATA_TYPE>(size, OMNI_FLAT, pool, nullsBufferPtr, sliceOffset),
+          container(container)
     {
         this->dataTypeId = dataTypeId;
+        if (UNLIKELY(container->IsBorrowed())) {
+            this->nullsBuffer->MakeReadOnly();
+        }
         // vector class capacity only (slice shares container via shared_ptr).
         int64_t vectorCapacity = sizeof(Vector<LargeStringContainer<RAW_DATA_TYPE>>) + sizeof(NullsBuffer);
         // nullptr-pool sentinel: parent may be shuffle-deserialized (no pool), and the
         // dtor already skips SubMemory when pool_ is null. Symmetric guard avoids SIGSEGV
         // in the slice path.
         if (this->pool_ != nullptr) {
-            this->pool_->AddMemory(vectorCapacity);   // direct — no TLS
+            this->pool_->AddMemory(vectorCapacity); // direct — no TLS
         }
     }
 
@@ -982,6 +1003,7 @@ public:
      */
     void ALWAYS_INLINE SetNull(int32_t index)
     {
+        container->CheckWritable();
         BaseVector::SetNull(index);
         container->SetNull(index);
     }
@@ -991,7 +1013,7 @@ public:
      * @param index
      * @param value
      */
-    void ALWAYS_INLINE SetValue(int index, const std::string_view &value)
+    void ALWAYS_INLINE SetValue(int index, const std::string_view& value)
     {
         container->SetValue(index, value);
     }
@@ -1021,16 +1043,16 @@ public:
      * @param positionOffset element position
      * @param length number of elements
      */
-    void Append(BaseVector *other, int positionOffset, int length)
+    void Append(BaseVector* other, int positionOffset, int length)
     {
         if (UNLIKELY(positionOffset + length > this->size)) {
             std::string message("append vector out of range(needed size:%d, real size:%d).", positionOffset + length,
-                this->size);
+                                this->size);
             throw OmniException("OPERATOR_RUNTIME_ERROR", message);
         }
 
         if (other->GetEncoding() == OMNI_FLAT) {
-            auto src = reinterpret_cast<Vector<LargeStringContainer<std::string_view>> *>(other);
+            auto src = reinterpret_cast<Vector<LargeStringContainer<std::string_view>>*>(other);
             for (int32_t i = 0; i < length; i++) {
                 bool isNull = src->IsNull(i);
                 auto index = i + positionOffset;
@@ -1042,7 +1064,7 @@ public:
                 }
             }
         } else { // for dictionary
-            auto src = reinterpret_cast<Vector<DictionaryContainer<std::string_view, LargeStringContainer>> *>(other);
+            auto src = reinterpret_cast<Vector<DictionaryContainer<std::string_view, LargeStringContainer>>*>(other);
             for (int32_t i = 0; i < length; i++) {
                 bool isNull = src->IsNull(i);
                 auto index = i + positionOffset;
@@ -1062,7 +1084,7 @@ public:
      * @param offset
      * @param length
      */
-    BaseVector* CopyPositions(const int *positions, int offset, int length) override
+    BaseVector* CopyPositions(const int* positions, int offset, int length) override
     {
         if (UNLIKELY((positions == nullptr) || (length < 0))) {
             std::string message("positions is null or the input length is incorrect: %d.", length);
@@ -1078,11 +1100,11 @@ public:
                 totalBytes += static_cast<int64_t>(GetValue(startPositions[i]).size());
             }
         }
-        const int capacityInBytes = static_cast<int>(std::min<int64_t>(std::max<int64_t>(totalBytes, 1),
-            std::numeric_limits<int32_t>::max()));
+        const int capacityInBytes =
+            static_cast<int>(std::min<int64_t>(std::max<int64_t>(totalBytes, 1), std::numeric_limits<int32_t>::max()));
         // Pool-bound LargeString ctor only path.
-        auto vector = new Vector<LargeStringContainer<std::string_view>>(length, this->pool_,
-            capacityInBytes, this->dataTypeId);
+        auto vector =
+            new Vector<LargeStringContainer<std::string_view>>(length, this->pool_, capacityInBytes, this->dataTypeId);
         for (int32_t i = 0; i < length; i++) {
             auto position = startPositions[i];
             if (this->IsNull(position)) {
@@ -1107,12 +1129,12 @@ public:
     {
         if (UNLIKELY(positionOffset + length > this->size)) {
             std::string message("slice vector out of range(needed size:%d, real size:%d).", positionOffset + length,
-                this->size);
+                                this->size);
             throw OmniException("OPERATOR_RUNTIME_ERROR", message);
         }
         // Pool-bound LargeString slice ctor only path.
         auto sliced = new Vector<LargeStringContainer<std::string_view>>(length, container, this->nullsBuffer.get(),
-            this->pool_, this->dataTypeId, positionOffset);
+                                                                         this->pool_, this->dataTypeId, positionOffset);
         sliced->SetOffset(this->offset + positionOffset); // update offset
         sliced->SetSliced(true);
         return std::move(sliced);
@@ -1120,7 +1142,8 @@ public:
 
     ALWAYS_INLINE void Expand(int32_t needCapacity)
     {
-        if(needCapacity <= this->size){
+        container->CheckWritable();
+        if (needCapacity <= this->size) {
             return;
         }
 
@@ -1135,8 +1158,8 @@ public:
 
         auto oldNullsBuffer = this->nullsBuffer;
         // Pool-account the reallocated varchar validity bitmap.
-        this->nullsBuffer = std::make_shared<NullsBuffer>(newCapacity, nullptr, 0,
-            this->pool_ != nullptr ? this->pool_->getBoundAllocator() : nullptr);
+        this->nullsBuffer = std::make_shared<NullsBuffer>(
+            newCapacity, nullptr, 0, this->pool_ != nullptr ? this->pool_->getBoundAllocator() : nullptr);
         if (oldNullsBuffer != nullptr) {
             this->nullsBuffer->SetNulls(0, oldNullsBuffer.get(), oldSize);
         }
@@ -1147,12 +1170,13 @@ public:
 
     void Reserve(int32_t suggestedCapacity, bool copyNulls, bool copyValues) override
     {
-        if(suggestedCapacity <= this->capacity || this->offset != 0) {
+        container->CheckWritable();
+        if (suggestedCapacity <= this->capacity || this->offset != 0) {
             return;
         }
         // Pool-account the varchar validity bitmap on Reserve too.
-        omniruntime::mem::Allocator *allocForReserveStr =
-            this->pool_ != nullptr ? this->pool_->getBoundAllocator() : nullptr;
+        omniruntime::mem::Allocator* allocForReserveStr = this->pool_ != nullptr ? this->pool_->getBoundAllocator() :
+                                                                                   nullptr;
         if (copyNulls && this->nullsBuffer != nullptr) {
             auto oldNullsBuffer = std::move(this->nullsBuffer);
             this->nullsBuffer = std::make_shared<NullsBuffer>(suggestedCapacity, nullptr, 0, allocForReserveStr);
@@ -1186,10 +1210,8 @@ private:
 template <>
 class Vector<StringView> : public BaseVector {
 public:
-    Vector(int32_t vSize, omniruntime::mem::OmniTaskMemoryPool *pool,
-        int32_t capacityInBytes = INITIAL_STRING_SIZE)
-        : BaseVector(vSize, OMNI_FLAT, /*nullsBufferPtr*/nullptr, /*sliceOffset*/0,
-              AllocatorFor(pool)),
+    Vector(int32_t vSize, omniruntime::mem::OmniTaskMemoryPool* pool, int32_t capacityInBytes = INITIAL_STRING_SIZE)
+        : BaseVector(vSize, OMNI_FLAT, /*nullsBufferPtr*/ nullptr, /*sliceOffset*/ 0, AllocatorFor(pool)),
           stringBuffer(MakeStringBuffer(static_cast<size_t>(capacityInBytes), pool)),
           pool_(pool)
     {
@@ -1206,30 +1228,32 @@ public:
 
     // No-pool bridge for reader/tests that do not yet carry a task pool.
     explicit Vector(int32_t vSize, int32_t capacityInBytes = INITIAL_STRING_SIZE)
-        : Vector(vSize, static_cast<omniruntime::mem::OmniTaskMemoryPool *>(nullptr), capacityInBytes)
-    {}
+        : Vector(vSize, static_cast<omniruntime::mem::OmniTaskMemoryPool*>(nullptr), capacityInBytes)
+    {
+    }
 
     // Encoding variant used as the base of Vector<DictionaryContainer<StringView>>.
-    Vector(int32_t vSize, Encoding encoding, omniruntime::mem::OmniTaskMemoryPool *pool,
-        NullsBuffer *nullsBufferPtr = nullptr, int32_t sliceOffset = 0)
-        : BaseVector(vSize, encoding, nullsBufferPtr, sliceOffset, AllocatorFor(pool)), pool_(pool)
+    Vector(int32_t vSize, Encoding encoding, omniruntime::mem::OmniTaskMemoryPool* pool,
+           NullsBuffer* nullsBufferPtr = nullptr, int32_t sliceOffset = 0)
+        : BaseVector(vSize, encoding, nullsBufferPtr, sliceOffset, AllocatorFor(pool)),
+          pool_(pool)
     {
         this->dataTypeId = OMNI_STRING_VIEW;
         capacity = vSize;
     }
 
     // Used by Vector<DictionaryContainer<StringView>> — does not allocate values or string buffer.
-    Vector(int32_t vSize, Encoding encoding, NullsBuffer *nullsBufferPtr = nullptr, int32_t sliceOffset = 0)
-        : Vector(vSize, encoding, static_cast<omniruntime::mem::OmniTaskMemoryPool *>(nullptr),
-              nullsBufferPtr, sliceOffset)
-    {}
+    Vector(int32_t vSize, Encoding encoding, NullsBuffer* nullsBufferPtr = nullptr, int32_t sliceOffset = 0)
+        : Vector(vSize, encoding, static_cast<omniruntime::mem::OmniTaskMemoryPool*>(nullptr), nullsBufferPtr,
+                 sliceOffset)
+    {
+    }
 
     // Creates a new vector of `vSize` elements that shares `source`'s string buffer.
     // Allows SetNoCopy to safely reference substrings from source's string buffer
     // without copying; the shared_ptr keeps the buffer alive even after source is destroyed.
     explicit Vector(int32_t vSize, Vector<StringView>& source)
-        : BaseVector(vSize, OMNI_FLAT, /*nullsBufferPtr*/nullptr, /*sliceOffset*/0,
-              AllocatorFor(source.pool_)),
+        : BaseVector(vSize, OMNI_FLAT, /*nullsBufferPtr*/ nullptr, /*sliceOffset*/ 0, AllocatorFor(source.pool_)),
           stringBuffer(source.stringBuffer),
           pool_(source.pool_)
     {
@@ -1259,7 +1283,7 @@ public:
         if (value.isInline()) {
             values[index] = value;
         } else {
-            const char *dest = AppendToStringBuffer(value.data(), value.size());
+            const char* dest = AppendToStringBuffer(value.data(), value.size());
             values[index] = StringView(dest, static_cast<int32_t>(value.size()));
         }
     }
@@ -1271,7 +1295,7 @@ public:
      * batch materialization (e.g. broadcast StringView deserialization) to replace per-row
      * SetValue appends and repeated GrowStringBuffer descriptor relocations with one allocation.
      */
-    char *AllocateStringBytes(uint64_t len);
+    char* AllocateStringBytes(uint64_t len);
 
     /* *
      * Stores the StringView at the given index without copying data into the string buffer.
@@ -1291,8 +1315,14 @@ public:
     // Only a producer that has checked every non-null descriptor and copied all
     // non-inline bytes into this vector's stringBuffer may set this flag.  The
     // broadcast/shuffle batch JNI deserializer does both before publishing it.
-    void MarkVerifiedOwnedPayload() { verifiedOwnedPayload_ = true; }
-    bool HasVerifiedOwnedPayload() const { return verifiedOwnedPayload_; }
+    void MarkVerifiedOwnedPayload()
+    {
+        verifiedOwnedPayload_ = true;
+    }
+    bool HasVerifiedOwnedPayload() const
+    {
+        return verifiedOwnedPayload_;
+    }
 
     /* *
      * Gets the value of the vector at the indicated index.
@@ -1309,7 +1339,7 @@ public:
      * referenced here outlives the access. (StringView::operator std::string_view() const&& is
      * deleted, so converting an rvalue copy is a compile error — use this ref accessor instead.)
      */
-    ALWAYS_INLINE const StringView &GetValueRef(int32_t index) const
+    ALWAYS_INLINE const StringView& GetValueRef(int32_t index) const
     {
         return values[index + offset];
     }
@@ -1319,7 +1349,7 @@ public:
      * Defined out-of-line below because Vector<DictionaryContainer<StringView>> inherits from
      * Vector<StringView> and requires the complete class definition.
      */
-    void Append(BaseVector *other, int positionOffset, int length);
+    void Append(BaseVector* other, int positionOffset, int length);
 
     /* *
      * Copies the values at the indicated positions into a new vector.
@@ -1331,7 +1361,7 @@ public:
      * non-inline payloads.  Compact that case into an independent arena; dense and
      * small selections retain the zero-copy behaviour.
      */
-    BaseVector *CopyPositions(const int *positions, int positionOffset, int length) override
+    BaseVector* CopyPositions(const int* positions, int positionOffset, int length) override
     {
         if (UNLIKELY((positions == nullptr) || (length < 0))) {
             std::string message("positions is null or the input length is incorrect: %d.", length);
@@ -1343,8 +1373,8 @@ public:
 
         uint64_t selectedNonInlineBytes = 0;
         const uint64_t sourceArenaBytes = stringBuffer == nullptr ? 0 : stringBuffer->Size();
-        const bool sparseByRows = length > 0 &&
-            static_cast<uint64_t>(length) <= static_cast<uint64_t>(size) / kCompactMaximumSelectionFraction;
+        const bool sparseByRows = length > 0 && static_cast<uint64_t>(length) <=
+                                                    static_cast<uint64_t>(size) / kCompactMaximumSelectionFraction;
         if (sourceArenaBytes >= kCompactMinimumArenaBytes && sparseByRows) {
             for (int32_t i = 0; i < length; ++i) {
                 const int32_t position = startPositions[i];
@@ -1359,11 +1389,11 @@ public:
         }
 
         const bool compact = sourceArenaBytes >= kCompactMinimumArenaBytes && sparseByRows &&
-            selectedNonInlineBytes <= sourceArenaBytes / kCompactMaximumSelectionFraction &&
-            selectedNonInlineBytes <= static_cast<uint64_t>(std::numeric_limits<int32_t>::max());
-        const int32_t compactCapacity = compact
-            ? static_cast<int32_t>(std::max<uint64_t>(INITIAL_STRING_SIZE, selectedNonInlineBytes))
-            : INITIAL_STRING_SIZE;
+                             selectedNonInlineBytes <= sourceArenaBytes / kCompactMaximumSelectionFraction &&
+                             selectedNonInlineBytes <= static_cast<uint64_t>(std::numeric_limits<int32_t>::max());
+        const int32_t compactCapacity =
+            compact ? static_cast<int32_t>(std::max<uint64_t>(INITIAL_STRING_SIZE, selectedNonInlineBytes)) :
+                      INITIAL_STRING_SIZE;
         auto vector = compact ? new Vector<StringView>(length, compactCapacity) : new Vector<StringView>(length, *this);
         for (int32_t i = 0; i < length; i++) {
             int position = startPositions[i];
@@ -1387,15 +1417,15 @@ public:
     /* *
      * Creates a read-only slice that shares the values and string buffers with the parent.
      */
-    BaseVector *Slice(int positionOffset, int length, bool isCopy = false) override
+    BaseVector* Slice(int positionOffset, int length, bool isCopy = false) override
     {
         if (UNLIKELY(positionOffset + length > size)) {
             std::string message("slice vector out of range(needed size:%d, real size:%d).", positionOffset + length,
-                size);
+                                size);
             throw OmniException("OPERATOR_RUNTIME_ERROR", message);
         }
-        auto sliced = new Vector<StringView>(
-            length, valuesBuffer, stringBuffer, nullsBuffer.get(), pool_, positionOffset);
+        auto sliced =
+            new Vector<StringView>(length, valuesBuffer, stringBuffer, nullsBuffer.get(), pool_, positionOffset);
         sliced->SetOffset(offset + positionOffset);
         sliced->SetSliced(true);
         return sliced;
@@ -1424,8 +1454,7 @@ public:
         valuesBuffer = std::make_shared<AlignedBuffer<StringView>>(newCapacity, AllocatorFor(pool_), true);
         values = valuesBuffer->GetBuffer();
         if (oldValues != nullptr) {
-            error_t res = memcpy_s(values, newCapacity * sizeof(StringView),
-                                   oldValues, oldSize * sizeof(StringView));
+            error_t res = memcpy_s(values, newCapacity * sizeof(StringView), oldValues, oldSize * sizeof(StringView));
             if (res != EOK) {
                 throw OmniException("ERROR: Vector<StringView> Expand memcpy_s failed", std::to_string(res));
             }
@@ -1440,12 +1469,12 @@ public:
         size = needCapacity;
     }
 
-    StringView *GetValuesBuffer()
+    StringView* GetValuesBuffer()
     {
         return values;
     }
 
-    omniruntime::mem::OmniTaskMemoryPool *GetPool() const override
+    omniruntime::mem::OmniTaskMemoryPool* GetPool() const override
     {
         return pool_;
     }
@@ -1460,22 +1489,24 @@ public:
 protected:
     friend class unsafe::UnsafeVector;
     std::shared_ptr<AlignedBuffer<StringView>> valuesBuffer;
-    StringView *values = nullptr;
+    StringView* values = nullptr;
     int32_t capacity = 0;
     std::shared_ptr<LargeStringBuffer> stringBuffer;
     bool sharesStringBuffer_ = false;
     bool verifiedOwnedPayload_ = false;
 
 private:
-    static omniruntime::mem::Allocator *AllocatorFor(omniruntime::mem::OmniTaskMemoryPool *pool)
+    static omniruntime::mem::Allocator* AllocatorFor(omniruntime::mem::OmniTaskMemoryPool* pool)
     {
         static omniruntime::mem::Allocator nullBridge{nullptr};
         return pool == nullptr ? &nullBridge : pool->getBoundAllocator();
     }
 
-    static std::shared_ptr<LargeStringBuffer> MakeStringBuffer(
-        size_t capacityInBytes, omniruntime::mem::OmniTaskMemoryPool *pool)
+    static std::shared_ptr<LargeStringBuffer> MakeStringBuffer(size_t capacityInBytes,
+                                                               omniruntime::mem::OmniTaskMemoryPool* pool)
     {
+        if (mem::UbBorrowAllowed(pool))
+            return LargeStringBuffer::Create(capacityInBytes, pool);
         if (pool != nullptr) {
             return std::make_shared<LargeStringBuffer>(capacityInBytes, pool);
         }
@@ -1500,8 +1531,8 @@ private:
 
     /* Shared constructor used by Slice — shares both buffers with the parent. */
     Vector(int32_t vSize, std::shared_ptr<AlignedBuffer<StringView>> valuesBuffer,
-        std::shared_ptr<LargeStringBuffer> stringBuffer, NullsBuffer *nullsBufferPtr,
-        omniruntime::mem::OmniTaskMemoryPool *pool, int32_t sliceOffset = 0)
+           std::shared_ptr<LargeStringBuffer> stringBuffer, NullsBuffer* nullsBufferPtr,
+           omniruntime::mem::OmniTaskMemoryPool* pool, int32_t sliceOffset = 0)
         : BaseVector(vSize, OMNI_FLAT, nullsBufferPtr, sliceOffset, AllocatorFor(pool)),
           valuesBuffer(valuesBuffer),
           stringBuffer(stringBuffer),
@@ -1516,14 +1547,14 @@ private:
     /* Appends `len` bytes to the string buffer, growing it if necessary, and returns
      * a stable pointer to the copied bytes. Implemented in string_view_vector.cpp so all
      * callers (operator, Gluten plugin) share one copy — header inlines went stale on partial rebuilds. */
-    const char *AppendToStringBuffer(const char *data, size_t len);
+    const char* AppendToStringBuffer(const char* data, size_t len);
 
     /* Reallocates the string buffer to at least `neededBytes`, copies all existing string data,
      * and fixes up all non-inline StringView pointers in the values array. */
     void GrowStringBuffer(uint64_t neededBytes)
     {
         uint64_t newCapacity = std::max(stringBuffer->Capacity() * 2, neededBytes);
-        const char *oldData = stringBuffer->Data();
+        const char* oldData = stringBuffer->Data();
 
         auto newBuffer = MakeStringBuffer(newCapacity, pool_);
         newBuffer->SetSize(stringBuffer->Size());
@@ -1536,7 +1567,7 @@ private:
         // Compare integer addresses, not unrelated pointers: a vector can have unassigned slots
         // and StringView is a raw descriptor type, so pointer subtraction on such a slot is
         // undefined even when the later range check would reject it.
-        const char *newData = newBuffer->Data();
+        const char* newData = newBuffer->Data();
         const uint64_t oldUsedSize = stringBuffer->Size();
         const uintptr_t oldBegin = reinterpret_cast<uintptr_t>(oldData);
         const uintptr_t oldEnd = oldBegin + oldUsedSize;
@@ -1555,31 +1586,30 @@ private:
         stringBuffer = std::move(newBuffer);
     }
 
-    omniruntime::mem::OmniTaskMemoryPool *pool_ = nullptr;
+    omniruntime::mem::OmniTaskMemoryPool* pool_ = nullptr;
 };
 
-inline void Vector<StringView>::Append(BaseVector *other, int positionOffset, int length)
+inline void Vector<StringView>::Append(BaseVector* other, int positionOffset, int length)
 {
     if (UNLIKELY(positionOffset + length > size)) {
-        std::string message("append vector out of range(needed size:%d, real size:%d).", positionOffset + length,
-            size);
+        std::string message("append vector out of range(needed size:%d, real size:%d).", positionOffset + length, size);
         throw OmniException("OPERATOR_RUNTIME_ERROR", message);
     }
     const Encoding otherEncoding = other->GetEncoding();
     if (otherEncoding == OMNI_ENCODING_CONST) {
-        auto *src = static_cast<ConstVector<StringView> *>(other);
+        auto* src = static_cast<ConstVector<StringView>*>(other);
         if (src->IsNull(0)) {
             for (int32_t i = 0; i < length; i++) {
                 SetNull(i + positionOffset);
             }
         } else {
-            const StringView &value = src->GetConstValueRef();
+            const StringView& value = src->GetConstValueRef();
             for (int32_t i = 0; i < length; i++) {
                 SetValue(i + positionOffset, value);
             }
         }
     } else if (otherEncoding == OMNI_DICTIONARY) {
-        auto *src = static_cast<Vector<DictionaryContainer<StringView>> *>(other);
+        auto* src = static_cast<Vector<DictionaryContainer<StringView>>*>(other);
         for (int32_t i = 0; i < length; i++) {
             int32_t dstIdx = i + positionOffset;
             if (src->IsNull(i)) {
@@ -1589,7 +1619,7 @@ inline void Vector<StringView>::Append(BaseVector *other, int positionOffset, in
             }
         }
     } else if (otherEncoding == OMNI_FLAT) {
-        auto *src = static_cast<Vector<StringView> *>(other);
+        auto* src = static_cast<Vector<StringView>*>(other);
         for (int32_t i = 0; i < length; i++) {
             int32_t dstIdx = i + positionOffset;
             if (src->IsNull(i)) {
@@ -1599,11 +1629,12 @@ inline void Vector<StringView>::Append(BaseVector *other, int positionOffset, in
             }
         }
     } else {
-        throw OmniException("OPERATOR_RUNTIME_ERROR",
-            "Unsupported encoding for Vector<StringView>::Append: " +
-                std::to_string(static_cast<int32_t>(otherEncoding)));
+        throw OmniException("OPERATOR_RUNTIME_ERROR", "Unsupported encoding for Vector<StringView>::Append: " +
+                                                          std::to_string(static_cast<int32_t>(otherEncoding)));
     }
 }
-}
 
+class VectorBatch;
+uint64_t EstimateLocalVectorBatchesBytes(const std::vector<VectorBatch*>& batches);
+} // namespace omniruntime::vec
 #endif // OMNI_RUNTIME_VECTOR_H

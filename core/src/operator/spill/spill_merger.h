@@ -6,22 +6,33 @@
 #ifndef OMNI_RUNTIME_SPILL_MERGER_H
 #define OMNI_RUNTIME_SPILL_MERGER_H
 
+#include <algorithm>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <limits>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
-#include "type/data_types.h"
-#include "vector/vector_batch.h"
-#include "loser_tree.h"
-#include "operator/util/operator_util.h"
-#include "spill_tracker.h"
 #include "io/ColumnWriter.hh"
 #include "io/Decompression.hh"
-
+#include "loser_tree.h"
+#include "operator/util/operator_util.h"
+#include "spill_io_timing.h"
+#include "spill_tracker.h"
+#include "type/data_types.h"
+#include "vector/vector_batch.h"
 namespace omniruntime {
 namespace op {
-static constexpr int32_t ERROR_BUFFER_SIZE = 128;
+inline constexpr int32_t ERROR_BUFFER_SIZE = 128;
 
-static void GetErrorMsg(int32_t errorCode, char *buffer, int32_t bufferLen)
+inline void GetErrorMsg(int32_t errorCode, char* buffer, int32_t bufferLen)
 {
-    if (buffer == nullptr || bufferLen <= 0) return;
+    if (buffer == nullptr || bufferLen <= 0) {
+        return;
+    }
 
     const char* msg = strerror(errorCode);
     if (msg == nullptr) {
@@ -56,29 +67,81 @@ private:
 };
 
 // LZ4 block size for compressed spill files; the reader sizes its decompress buffer to it.
-// Kept below jemalloc's 8 MiB oversize threshold: larger buffers go to a dedicated arena that
-// returns pages to the OS on every free, and spill opens many small files (q11 SF1000 wrote
-// ~9k files of ~1 MB each), so a 32 MiB block paid an madvise + page faults per file and per block.
+// Kept below jemalloc's 8 MiB oversize threshold and representable in the 23-bit 3-byte
+// compression frame header, bounding per-writer/reader LZ4 scratch buffers.
 constexpr int32_t SPILL_COMPRESS_BLOCK_SIZE = 1 * 1024 * 1024;
 
 struct SpillFileInfo {
     std::string filePath;
-    uint64_t fileLength;
-    uint64_t totalRowCount;
+    uint64_t fileLength = 0; // Logical bytes across the (possibly compressed) spill file.
+    uint64_t totalRowCount = 0;
+    uint64_t diskBytes = 0; // Physical bytes on disk.
 };
+
+namespace detail {
+template <typename T>
+struct SpillTypeTag {
+    using type = T;
+};
+
+// Unified primitive type dispatch shared by Spiller sizing, SpillWriter, SpillReader, and SpillMerger.
+template <typename Fn, typename OnUnsupported>
+inline auto DispatchSpillPrimitive(int32_t typeId, Fn&& fn, OnUnsupported&& onUnsupported)
+{
+    switch (typeId) {
+        case type::OMNI_BOOLEAN:
+            return fn(SpillTypeTag<bool>{});
+        case type::OMNI_BYTE:
+            return fn(SpillTypeTag<int8_t>{});
+        case type::OMNI_SHORT:
+            return fn(SpillTypeTag<int16_t>{});
+        case type::OMNI_INT:
+        case type::OMNI_DATE32:
+            return fn(SpillTypeTag<int32_t>{});
+        case type::OMNI_LONG:
+        case type::OMNI_DECIMAL64:
+        case type::OMNI_TIMESTAMP:
+        case type::OMNI_DATE64:
+            return fn(SpillTypeTag<int64_t>{});
+        case type::OMNI_FLOAT:
+            return fn(SpillTypeTag<float>{});
+        case type::OMNI_DOUBLE:
+            return fn(SpillTypeTag<double>{});
+        case type::OMNI_DECIMAL128:
+            return fn(SpillTypeTag<type::Decimal128>{});
+        case type::OMNI_VARBINARY:
+        case type::OMNI_VARCHAR:
+        case type::OMNI_CHAR:
+            return fn(SpillTypeTag<std::string_view>{});
+        case type::OMNI_STRING_VIEW:
+            return fn(SpillTypeTag<vec::StringView>{});
+        default:
+            return onUnsupported();
+    }
+}
+} // namespace detail
 
 class SpillReader {
 public:
-    SpillReader(const type::DataTypes &dataTypes, const std::string &filePath, uint64_t fileLength,
-        uint64_t totalRowCount, bool isSpillCompressEnabled, omniruntime::mem::OmniTaskMemoryPool *pool,
-        bool compareWithHashVal = false)
-        : dataTypes(dataTypes), filePath(filePath), fileLength(fileLength), totalRowCount(totalRowCount),
-          isSpillCompressEnabled(isSpillCompressEnabled), compareWithHashVal(compareWithHashVal), pool_(pool)
-    {}
+    SpillReader(const type::DataTypes& dataTypes, const std::string& filePath, uint64_t fileLength,
+                uint64_t totalRowCount, bool isSpillCompressEnabled, omniruntime::mem::OmniTaskMemoryPool* pool,
+                bool compareWithHashVal = false, const std::string& tag = "spill", int64_t taskAttemptId = -1);
 
     ~SpillReader();
+    SpillReader(const SpillReader&) = delete;
+    SpillReader& operator=(const SpillReader&) = delete;
 
-    ErrorCode ReadVecBatch(std::unique_ptr<vec::VectorBatch> &vectorBatch, bool &isEnd);
+    ErrorCode ReadVecBatch(std::unique_ptr<vec::VectorBatch>& vectorBatch, bool& isEnd);
+
+    void SetDeleteFileOnClose(bool deleteFile) noexcept
+    {
+        deleteFileOnClose_ = deleteFile;
+    }
+
+    const SpillIoTiming* GetIoTimingForTest() const noexcept
+    {
+        return ioTiming.get();
+    }
 
     uint64_t GetFileLength() const
     {
@@ -91,30 +154,26 @@ public:
     }
 
 private:
-    template <typename T> ErrorCode ReadVector(vec::BaseVector *vector, int32_t rowCount);
+    template <typename T>
+    ErrorCode ReadVector(vec::BaseVector* vector, int32_t rowCount);
+    ErrorCode ReadNullsAndOffsets(vec::BaseVector* vector, int64_t* offsets, int32_t rowCount, int32_t& entryCount);
+    ErrorCode ReadComplexVector(const DataTypePtr& dataType, vec::BaseVector* vector, int32_t rowCount);
 
-    ErrorCode ReadArrayVector(const DataTypePtr &dataType, vec::BaseVector *vector, int32_t rowCount);
+    ErrorCode Read(void* buf, size_t bufSize);
 
-    ErrorCode ReadMapVector(const DataTypePtr &dataType, vec::BaseVector *vector, int32_t rowCount);
+    size_t ReadDisk(void* buf, size_t bytes);
+    ErrorCode ReadWithCompress(void* buf, size_t bufSize);
 
-    ErrorCode ReadRowVector(const DataTypePtr &dataType, vec::BaseVector *vector, int32_t rowCount);
-
-    ErrorCode ReadComplexVector(const DataTypePtr &dataType, vec::BaseVector *vector, int32_t rowCount);
-
-    ErrorCode Read(void *buf, size_t bufSize);
-
-    ErrorCode ReadWithCompress(void *buf, size_t bufSize);
+    void CloseNoexcept() noexcept;
 
     DataTypes dataTypes;
     std::string filePath;
     uint64_t fileLength = 0;
-    FILE *file = nullptr;
+    FILE* file = nullptr;
     uint64_t totalRowCount = 0;
     uint64_t rowOffset = 0;
-    int32_t maxRowCount = 0; // for reuse vector batch memory
-    // Per-task pool threaded from the spilling operator (HashAggregation/Sort/Window) so the
-    // deserialized spill VectorBatch — the actual data source for downstream — is pool-accounted.
-    omniruntime::mem::OmniTaskMemoryPool *pool_ = nullptr;
+    // Per-task pool threaded from the spilling operator so deserialized batches stay pool-accounted.
+    omniruntime::mem::OmniTaskMemoryPool* pool_ = nullptr;
 
     // Reused across compressed blocks (grow-only) instead of allocating per block.
     std::vector<char> compressedBuffer_;
@@ -122,46 +181,42 @@ private:
     const char* currentBuffer_ = nullptr;
     int32_t remainLength = 0;
     bool isSpillCompressEnabled = false;
-    bool compareWithHashVal = false;
+    std::string tag;
+    int64_t taskAttemptId;
+    std::unique_ptr<SpillIoTiming> ioTiming;
+    bool failed_ = false;
+    bool deleteFileOnClose_ = true;
 };
 
 class SpillMergeStream {
 public:
-    static SpillMergeStream *Create(const type::DataTypes &dataTypes, const SpillFileInfo &fileInfo,
-        const std::vector<int32_t> &sortCols, std::vector<OperatorUtil::CompareFunc> &sortCompareFuncs,
-        SpillTracker *tracker, bool compressEnabled, omniruntime::mem::OmniTaskMemoryPool *pool)
+    static SpillMergeStream* Create(const type::DataTypes& dataTypes, const SpillFileInfo& fileInfo,
+                                    const std::vector<int32_t>& sortCols,
+                                    std::vector<OperatorUtil::CompareFunc>& sortCompareFuncs, SpillTracker* tracker,
+                                    bool compressEnabled, omniruntime::mem::OmniTaskMemoryPool* pool,
+                                    const std::string& tag = "spill", ErrorCode* errorOut = nullptr,
+                                    bool deleteFileOnClose = true);
+
+    static SpillMergeStream* Create(const type::DataTypes& dataTypes, const SpillFileInfo& fileInfo,
+                                    const std::vector<int32_t>& sortCols,
+                                    std::vector<OperatorUtil::CompareFuncWithHashVal>& sortCompareFuncs,
+                                    SpillTracker* tracker, bool spillCompressEnabled,
+                                    omniruntime::mem::OmniTaskMemoryPool* pool, bool isCompareWithHashVal = false,
+                                    const std::string& tag = "spill", ErrorCode* errorOut = nullptr,
+                                    bool deleteFileOnClose = true);
+
+    ~SpillMergeStream() = default;
+
+    void SetDeleteFileOnClose(bool deleteFile) noexcept
     {
-        auto *stream = new SpillMergeStream(dataTypes, fileInfo, sortCols, sortCompareFuncs, tracker, compressEnabled, pool);
-        auto result = stream->GetNextBatch();
-        if (result != ErrorCode::SUCCESS) {
-            delete stream;
-            return nullptr;
+        if (reader != nullptr) {
+            reader->SetDeleteFileOnClose(deleteFile);
         }
-        return stream;
     }
 
-    static SpillMergeStream *Create(const type::DataTypes &dataTypes, const SpillFileInfo &fileInfo,
-        const std::vector<int32_t> &sortCols, std::vector<OperatorUtil::CompareFuncWithHashVal> &sortCompareFuncs,
-        SpillTracker *tracker, bool spillCompressEnabled, omniruntime::mem::OmniTaskMemoryPool *pool,
-        bool isCompareWithHashVal = false)
-    {
-        auto *stream = new SpillMergeStream(dataTypes, fileInfo, sortCols, sortCompareFuncs, tracker, spillCompressEnabled, isCompareWithHashVal, pool);
-        auto result = stream->GetNextBatch();
-        if (result != ErrorCode::SUCCESS) {
-            delete stream;
-            return nullptr;
-        }
-        return stream;
-    }
+    int32_t CompareTo(const SpillMergeStream& other);
 
-    ~SpillMergeStream()
-    {
-        delete reader;
-    }
-
-    int32_t CompareTo(const SpillMergeStream &other);
-
-    bool operator < (const SpillMergeStream &other)
+    bool operator<(const SpillMergeStream& other)
     {
         return CompareTo(other) < 0;
     }
@@ -171,23 +226,9 @@ public:
         return currentRowIdx < currentRowCount;
     }
 
-    ErrorCode GetNextBatch()
-    {
-        bool isEnd = false;
-        auto result = reader->ReadVecBatch(currentBatch, isEnd);
-        currentBatchPtr = currentBatch.get();
-        if (isEnd) {
-            currentRowIdx = 0;
-            currentRowCount = 0;
-            return result;
-        }
+    ErrorCode GetNextBatch();
 
-        currentRowIdx = 0;
-        currentRowCount = currentBatchPtr->GetRowCount();
-        return result;
-    }
-
-    VectorBatch *GetCurrentBatch()
+    VectorBatch* GetCurrentBatch()
     {
         return currentBatchPtr;
     }
@@ -197,114 +238,61 @@ public:
         return currentRowIdx;
     }
 
-    int32_t GetCurrentRowIdx(bool &isLastRow)
+    int32_t GetCurrentRowIdx(bool& isLastRow)
     {
         isLastRow = (currentRowIdx == currentRowCount - 1);
         return currentRowIdx;
     }
 
-    void Pop()
-    {
-        if (++currentRowIdx >= currentRowCount) {
-            auto result = GetNextBatch();
-            if (result != ErrorCode::SUCCESS) {
-                std::string errMsg = "Read from spill file " + reader->GetFilePath() + " failed.";
-                throw omniruntime::exception::OmniException("SPILL_READ_FAILED", errMsg);
-            }
-        }
-    }
+    void Pop();
 
 private:
-    SpillMergeStream(const type::DataTypes &dataTypes, const SpillFileInfo &fileInfo,
-        const std::vector<int32_t> &sortCols, std::vector<OperatorUtil::CompareFunc> &sortCompareFuncs,
-        SpillTracker *spillTracker, bool isSpillCompressEnabled, omniruntime::mem::OmniTaskMemoryPool *pool)
-        : sortCols(sortCols), sortCompareFuncs(sortCompareFuncs), spillTracker(spillTracker)
-    {
-        reader = new SpillReader(dataTypes, fileInfo.filePath, fileInfo.fileLength, fileInfo.totalRowCount, isSpillCompressEnabled, pool);
-    }
+    static SpillMergeStream* FinalizeCreate(std::unique_ptr<SpillMergeStream> stream, ErrorCode* errorOut,
+                                            bool deleteFileOnClose);
 
-    SpillMergeStream(const type::DataTypes &dataTypes, const SpillFileInfo &fileInfo,
-        const std::vector<int32_t> &sortCols, std::vector<OperatorUtil::CompareFuncWithHashVal> &sortCompareFuncs,
-        SpillTracker *spillTracker, bool isSpillCompressEnabled, bool isCompareWithHashVal,
-        omniruntime::mem::OmniTaskMemoryPool *pool)
-        : sortCols(sortCols), sortCompareFuncsWithHashVal(sortCompareFuncs), spillTracker(spillTracker), compareWithHashVal(isCompareWithHashVal)
-    {
-        reader = new SpillReader(dataTypes, fileInfo.filePath, fileInfo.fileLength, fileInfo.totalRowCount, isSpillCompressEnabled, pool, compareWithHashVal);
-    }
+    SpillMergeStream(const type::DataTypes& dataTypes, const SpillFileInfo& fileInfo,
+                     const std::vector<int32_t>& sortCols, std::vector<OperatorUtil::CompareFunc>& sortCompareFuncs,
+                     SpillTracker* spillTracker, bool isSpillCompressEnabled,
+                     omniruntime::mem::OmniTaskMemoryPool* pool, const std::string& tag);
+
+    SpillMergeStream(const type::DataTypes& dataTypes, const SpillFileInfo& fileInfo,
+                     const std::vector<int32_t>& sortCols,
+                     std::vector<OperatorUtil::CompareFuncWithHashVal>& sortCompareFuncs, SpillTracker* spillTracker,
+                     bool isSpillCompressEnabled, bool isCompareWithHashVal, omniruntime::mem::OmniTaskMemoryPool* pool,
+                     const std::string& tag);
 
     std::vector<int32_t> sortCols; // which columns in currentBatch will be used to sort ?
     std::vector<OperatorUtil::CompareFunc> sortCompareFuncs;
     std::vector<OperatorUtil::CompareFuncWithHashVal> sortCompareFuncsWithHashVal;
-    SpillTracker *spillTracker = nullptr;
-    SpillReader *reader = nullptr;
+    bool compareWithHashVal = false;
+    std::unique_ptr<SpillReader> reader;
     std::unique_ptr<vec::VectorBatch> currentBatch = nullptr;
-    vec::VectorBatch *currentBatchPtr = nullptr;
+    vec::VectorBatch* currentBatchPtr = nullptr;
     int32_t currentRowIdx = 0;
     int32_t currentRowCount = 0;
-    bool isSpillCompressEnabled = false;
-    bool compareWithHashVal = false;
 };
 
 class SpillMerger {
 public:
-    static SpillMerger *Create(const type::DataTypes &dataTypes, const std::vector<int32_t> &sortCols,
-        const std::vector<SortOrder> &sortOrders, SpillTracker *spillTracker,
-        const std::vector<SpillFileInfo> &spillFiles, bool isSpillCompressEnabled,
-        omniruntime::mem::OmniTaskMemoryPool *pool, bool compareWithHashVal = false)
-    {
-        std::vector<OperatorUtil::CompareFunc> sortCompareFuncs;
-        std::vector<OperatorUtil::CompareFuncWithHashVal> sortCompareFuncsWithHashVal;
-        if (compareWithHashVal) {
-            SetCompareFunctionsWithHashVal(dataTypes, sortCols, sortOrders, sortCompareFuncsWithHashVal);
-        } else {
-            SetCompareFunctions(dataTypes, sortCols, sortOrders, sortCompareFuncs);
-        }
+    static SpillMerger* Create(const type::DataTypes& dataTypes, const std::vector<int32_t>& sortCols,
+                               const std::vector<SortOrder>& sortOrders, SpillTracker* tracker,
+                               const std::vector<SpillFileInfo>& spillFiles, bool isSpillCompressEnabled,
+                               omniruntime::mem::OmniTaskMemoryPool* pool, bool compareWithHashVal = false,
+                               const std::string& tag = "spill", ErrorCode* errorOut = nullptr,
+                               bool deleteFilesOnClose = true);
 
-        std::vector<SpillMergeStream *> streams;
-        uint64_t totalRowCount = 0;
-        for (auto &fileInfo : spillFiles) {
-            auto stream = compareWithHashVal ? SpillMergeStream::Create(dataTypes, fileInfo, sortCols, sortCompareFuncsWithHashVal, spillTracker, isSpillCompressEnabled, pool, compareWithHashVal)
-                            : SpillMergeStream::Create(dataTypes, fileInfo, sortCols, sortCompareFuncs, spillTracker, isSpillCompressEnabled, pool);
-            if (stream == nullptr) {
-                for (auto createdStream : streams) {
-                    delete createdStream;
-                }
-                return nullptr;
-            }
-            streams.emplace_back(stream);
-            totalRowCount += fileInfo.totalRowCount;
-        }
-        return new SpillMerger(streams, totalRowCount, spillTracker);
-    }
+    ~SpillMerger();
 
-    ~SpillMerger()
-    {
-        delete mergeStreams;
-        delete spillTracker;
-    }
+    vec::VectorBatch* CurrentBatch();
 
-    vec::VectorBatch *CurrentBatch()
-    {
-        currentStream = mergeStreams->Next();
-        return currentStream->GetCurrentBatch();
-    }
-
-    vec::VectorBatch *CurrentBatchWithEqual(bool &isEqual)
-    {
-        auto stream = mergeStreams->NextWithEqual(isEqual);
-        if (stream == nullptr) {
-            return nullptr;
-        }
-        currentStream = stream;
-        return currentStream->GetCurrentBatch();
-    }
+    vec::VectorBatch* CurrentBatchWithEqual(bool& isEqual);
 
     int32_t CurrentRowIndex()
     {
         return currentStream->GetCurrentRowIdx();
     }
 
-    int32_t CurrentRowIndex(bool &isLastRow)
+    int32_t CurrentRowIndex(bool& isLastRow)
     {
         return currentStream->GetCurrentRowIdx(isLastRow);
     }
@@ -320,32 +308,30 @@ public:
     }
 
 private:
-    static void SetCompareFunctionsWithHashVal(const type::DataTypes &dataTypes, const std::vector<int32_t> &sortCols,
-        const std::vector<SortOrder> &sortOrders, std::vector<OperatorUtil::CompareFuncWithHashVal> &sortCompareFuncs);
+    static void SetCompareFunctionsWithHashVal(const type::DataTypes& dataTypes, const std::vector<int32_t>& sortCols,
+                                               const std::vector<SortOrder>& sortOrders,
+                                               std::vector<OperatorUtil::CompareFuncWithHashVal>& sortCompareFuncs);
 
-    static void SetCompareFunctions(const type::DataTypes &dataTypes, const std::vector<int32_t> &sortCols,
-        const std::vector<SortOrder> &sortOrders, std::vector<OperatorUtil::CompareFunc> &sortCompareFuncs);
+    static void SetCompareFunctions(const type::DataTypes& dataTypes, const std::vector<int32_t>& sortCols,
+                                    const std::vector<SortOrder>& sortOrders,
+                                    std::vector<OperatorUtil::CompareFunc>& sortCompareFuncs);
 
     template <typename T>
     static void SetCompareFunctionWithHashVal(bool isAscending, bool isNullsFirst,
-        std::vector<OperatorUtil::CompareFuncWithHashVal> &sortCompareFuncs);
+                                              std::vector<OperatorUtil::CompareFuncWithHashVal>& sortCompareFuncs);
 
     template <typename T>
     static void SetCompareFunction(bool isAscending, bool isNullsFirst,
-        std::vector<OperatorUtil::CompareFunc> &sortCompareFuncs);
+                                   std::vector<OperatorUtil::CompareFunc>& sortCompareFuncs);
 
-    SpillMerger(const std::vector<SpillMergeStream *> &streams, uint64_t totalRowCount, SpillTracker *spillTracker)
-        : mergeStreams(new LoserTree<SpillMergeStream>(streams)),
-          totalRowCount(totalRowCount),
-          spillTracker(spillTracker)
-    {}
+    SpillMerger(const std::vector<SpillMergeStream*>& streams, uint64_t totalRowCount, SpillTracker* spillTracker);
 
-    LoserTree<SpillMergeStream> *mergeStreams;
+    LoserTree<SpillMergeStream>* mergeStreams;
     uint64_t totalRowCount = 0;
-    SpillTracker *spillTracker = nullptr;
-    SpillMergeStream *currentStream = nullptr;
+    SpillTracker* spillTracker = nullptr;
+    SpillMergeStream* currentStream = nullptr;
 };
-}
-}
+} // namespace op
+} // namespace omniruntime
 
 #endif // OMNI_RUNTIME_SPILL_MERGER_H

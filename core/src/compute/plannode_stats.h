@@ -13,7 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
- 
+
 #pragma once
 
 #include <cstddef>
@@ -113,6 +113,9 @@ struct PlanNodeStats {
 
     /// Total bytes written for spilling.
     uint64_t spilledBytes{0};
+    uint64_t diskSpilledBytes{0};
+    uint64_t ubBorrowedBytes{0};
+    uint64_t ubBeforeReclaimBytes{0};
     uint64_t spilledRows{0};
     uint32_t spilledPartitions{0};
     uint32_t spilledFiles{0};
@@ -135,8 +138,7 @@ struct PlanNodeStats {
     /// Add stats for a single operator instance.
     void Add(const OperatorStats& stats);
 
-    std::string ToString(
-        bool includeInputStats = false) const;
+    std::string ToString(bool includeInputStats = false) const;
 
     bool IsMultiOperatorTypeNode() const
     {
@@ -148,9 +150,7 @@ private:
     void AddTotals(const OperatorStats& stats);
 };
 
-std::unordered_map<std::string, PlanNodeStats> ToPlanStats(
-    const TaskStats& taskStats);
+std::unordered_map<std::string, PlanNodeStats> ToPlanStats(const TaskStats& taskStats);
 
-using PlanNodeAnnotation =
-    std::function<std::string(const PlanNodeId& id)>;
-} // namespace omniruntime:exec
+using PlanNodeAnnotation = std::function<std::string(const PlanNodeId& id)>;
+} // namespace omniruntime::compute

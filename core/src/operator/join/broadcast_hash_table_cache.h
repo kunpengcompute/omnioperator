@@ -10,6 +10,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -33,7 +34,10 @@ public:
     public:
         Lease() = default;
         HashTableVariants* get() const;
-        explicit operator bool() const { return payload_ != nullptr; }
+        explicit operator bool() const
+        {
+            return payload_ != nullptr;
+        }
 
     private:
         friend class BroadcastHashTableCache;
@@ -53,8 +57,7 @@ public:
         // publish() then performs only non-allocating ownership transfers.
         Lease prepare();
         mem::OmniTaskMemoryPool* pool();
-        void publish(Lease& prepared, HashTableVariants* variants,
-            HashBuilderOperatorFactory* pinningFactory);
+        void publish(Lease& prepared, HashTableVariants* variants, HashBuilderOperatorFactory* pinningFactory);
         void fail();
         // The entry memory backing pool(); null until pool() first runs.
         std::shared_ptr<BroadcastEntryMemory> memory() const;
@@ -66,10 +69,15 @@ public:
     private:
         friend class BroadcastHashTableCache;
         BuildTicket(BroadcastHashTableCache* cache, std::shared_ptr<Entry> entry)
-            : cache_(cache), entry_(std::move(entry)) {}
+            : cache_(cache),
+              entry_(std::move(entry))
+        {
+        }
         BroadcastHashTableCache* cache_;
         std::shared_ptr<Entry> entry_;
-        bool active_{true};
+        // Arm only after insertion. An allocation failure under mutex_ must
+        // not call fail() recursively from this ticket's destructor.
+        bool active_{false};
     };
 
     // At most one of builder / reader is set. With neither, the caller builds a
@@ -78,8 +86,8 @@ public:
         std::shared_ptr<BuildTicket> builder;
         Lease reader;
         bool retired{false};
-        bool denied{false};     // Spark refused storage for this table earlier
-        bool contended{false};  // another build is running and mayWait was false
+        bool denied{false};    // Spark refused storage for this table earlier
+        bool contended{false}; // another build is running and mayWait was false
     };
 
     static BroadcastHashTableCache& getInstance();
@@ -90,7 +98,9 @@ public:
     // One atomic claim-or-wait operation. There is no raw-pointer handoff.
     // mayWait=false never blocks on a build in progress. A caller that holds a
     // build ticket it redeems only later (a plan being made) must pass false.
-    Acquisition acquire(const std::string& id, bool mayWait = true);
+    // Enable sharedBhj only for shared BHJ planning; a wait cycle returns no
+    // ticket and no reader so the planner falls back to a task-private build.
+    Acquisition acquire(const std::string& id, bool mayWait = true, bool sharedBhj = false);
     using MemoryFactory = BroadcastEntryMemoryFactory;
     void configureMemoryFactory(MemoryFactory factory);
     void invalidate(const std::string& id);
@@ -119,13 +129,29 @@ private:
         std::unique_ptr<HashTableVariants> variants;
     };
 
-    enum class EntryState { BUILDING, READY, FAILED, RETIRED };
+    enum class EntryState {
+        BUILDING,
+        READY,
+        FAILED,
+        RETIRED
+    };
     struct Entry {
-        Entry(std::string id, MemoryFactory factory)
-            : id(std::move(id)), memoryFactory(std::move(factory)) {}
+        Entry(std::string id, MemoryFactory factory, std::thread::id builder)
+            : id(std::move(id)),
+              memoryFactory(std::move(factory)),
+              builderThread(builder)
+        {
+        }
         std::string id;
         EntryState state{EntryState::BUILDING};
         MemoryFactory memoryFactory;
+        // Empty for an ordinary V2 cache entry. Planning and initial build
+        // claims for one OmniTask run on its calling thread.
+        const std::thread::id builderThread;
+        bool sharedBhj() const noexcept
+        {
+            return builderThread != std::thread::id{};
+        }
         std::shared_ptr<BroadcastEntryMemory> memory;
         std::shared_ptr<Payload> payload;
     };
@@ -133,10 +159,14 @@ private:
     void publish(const std::shared_ptr<Entry>& entry, const Lease& prepared);
     void fail(const std::shared_ptr<Entry>& entry);
     void abandonDenied(const std::shared_ptr<Entry>& entry);
+    bool wouldCycleLocked(std::thread::id caller, const Entry& target) const;
 
     mutable std::mutex mutex_;
     std::condition_variable cv_;
     std::unordered_map<std::string, std::shared_ptr<Entry>> entries_;
+    // Guarded by mutex_. A waiter pins its exact entry generation until
+    // after it removes the edge, even if invalidation removes the index.
+    std::unordered_map<std::thread::id, const Entry*> waitingOn_;
     std::unordered_set<std::string> retiredExchangeKeys_;
     std::unordered_set<std::string> deniedIds_;
     MemoryFactory memoryFactory_;

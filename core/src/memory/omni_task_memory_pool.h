@@ -20,24 +20,32 @@
 #ifndef OMNI_RUNTIME_OMNI_TASK_MEMORY_POOL_H
 #define OMNI_RUNTIME_OMNI_TASK_MEMORY_POOL_H
 
-#include <functional>
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <vector>
 
 #include "reservation_denied.h"
 #include "util/compiler_util.h"
-#include "util/omni_exception.h"   // brings `omniruntime::exception::OmniException` into scope
-                                   // so the `using namespace exception;` alias below resolves
-                                   // and unqualified `OmniException(...)` call sites in
-                                   // vector.h/chunk.h still compile.
+#include "util/omni_exception.h" // brings `omniruntime::exception::OmniException` into scope
+                                 // so the `using namespace exception;` alias below resolves
+                                 // and unqualified `OmniException(...)` call sites in
+                                 // vector.h/chunk.h still compile.
 
-namespace omniruntime { namespace mem { class PoolListener; } }
+namespace omniruntime {
+namespace mem {
+class PoolListener;
+}
+} // namespace omniruntime
 
-namespace omniruntime { namespace op { class SpillableOperator; } }
+namespace omniruntime {
+namespace op {
+class SpillableOperator;
+}
+} // namespace omniruntime
 
 namespace omniruntime {
 namespace mem {
@@ -48,9 +56,9 @@ namespace mem {
 // sites keep compiling unchanged.
 using namespace exception;
 
-class Allocator;   // forward — allocator.h includes omni_task_memory_pool.h;
-                   // avoid the circular include. getBoundAllocator() is implemented
-                   // in omni_task_memory_pool.cpp where the full type is available.
+class Allocator; // forward — allocator.h includes omni_task_memory_pool.h;
+                 // avoid the circular include. getBoundAllocator() is implemented
+                 // in omni_task_memory_pool.cpp where the full type is available.
 
 class OmniTaskMemoryPool {
 public:
@@ -68,13 +76,13 @@ public:
     };
     // Non-owning listener (OmniMemoryManager owns the unique_ptr).
     // listener may be nullptr for Allocator-only flows.
-    explicit OmniTaskMemoryPool(omniruntime::mem::PoolListener *listener);
+    explicit OmniTaskMemoryPool(omniruntime::mem::PoolListener* listener);
     ~OmniTaskMemoryPool();
 
-    OmniTaskMemoryPool(const OmniTaskMemoryPool &) = delete;
-    OmniTaskMemoryPool &operator=(const OmniTaskMemoryPool &) = delete;
-    OmniTaskMemoryPool(OmniTaskMemoryPool &&) = delete;
-    OmniTaskMemoryPool &operator=(OmniTaskMemoryPool &&) = delete;
+    OmniTaskMemoryPool(const OmniTaskMemoryPool&) = delete;
+    OmniTaskMemoryPool& operator=(const OmniTaskMemoryPool&) = delete;
+    OmniTaskMemoryPool(OmniTaskMemoryPool&&) = delete;
+    OmniTaskMemoryPool& operator=(OmniTaskMemoryPool&&) = delete;
 
     /**
      * AddMemory — two-phase commit:
@@ -100,16 +108,24 @@ public:
     // persistent allocator; this scope never becomes allocation ownership.
     class AllocationAccountingScope {
     public:
-        AllocationAccountingScope(const AllocationAccountingScope &) = delete;
-        AllocationAccountingScope &operator=(const AllocationAccountingScope &) = delete;
-        AllocationAccountingScope(AllocationAccountingScope &&) = delete;
-        AllocationAccountingScope &operator=(AllocationAccountingScope &&) = delete;
-        OmniTaskMemoryPool *pool() const { return pool_; }
+        AllocationAccountingScope(const AllocationAccountingScope&) = delete;
+        AllocationAccountingScope& operator=(const AllocationAccountingScope&) = delete;
+        AllocationAccountingScope(AllocationAccountingScope&&) = delete;
+        AllocationAccountingScope& operator=(AllocationAccountingScope&&) = delete;
+        OmniTaskMemoryPool* pool() const
+        {
+            return pool_;
+        }
+
     private:
         friend class OmniTaskMemoryPool;
-        explicit AllocationAccountingScope(OmniTaskMemoryPool &pool)
-            : pool_(&pool), lock_(pool.accountingMutex_), thread_(CurrentAccountingThread()) {}
-        OmniTaskMemoryPool *pool_;
+        explicit AllocationAccountingScope(OmniTaskMemoryPool& pool)
+            : pool_(&pool),
+              lock_(pool.accountingMutex_),
+              thread_(CurrentAccountingThread())
+        {
+        }
+        OmniTaskMemoryPool* pool_;
         std::unique_lock<std::recursive_mutex> lock_;
         uintptr_t thread_;
     };
@@ -119,8 +135,35 @@ public:
         return AllocationAccountingScope(*this);
     }
 
-    void AddMemoryWithScope(int64_t bytes, const AllocationAccountingScope &scope);
+    void AddMemoryWithScope(int64_t bytes, const AllocationAccountingScope& scope);
 
+    // For buffers that can be placed on either tier. A non-null result owns
+    // real UB storage; nullptr means the local accounting charge succeeded.
+    void* chargeOrBorrow(int64_t bytes, bool zeroFill, const AllocationAccountingScope* scope = nullptr);
+    // Temporary local credit for replacing payload with the initial join index.
+    // A scope owns neither the task's existing reservation nor an operator UB grant.
+    class ReplacementReservation {
+    public:
+        explicit ReplacementReservation(OmniTaskMemoryPool& pool) : pool_(pool) {}
+        ReplacementReservation(const ReplacementReservation&) = delete;
+        ReplacementReservation& operator=(const ReplacementReservation&) = delete;
+        ~ReplacementReservation() noexcept;
+        bool reserve(int64_t bytes);
+        void release();
+
+    private:
+        OmniTaskMemoryPool& pool_;
+        int64_t baseline_{0};
+        int64_t installed_{0};
+    };
+
+    void* tryBorrowPayload(int64_t bytes);
+    bool maybeReserveForOperator(int64_t bytes);
+    int64_t availableForOperator() const;
+    uint64_t ubBorrowedBytes() const
+    {
+        return ubBorrowedBytes_.load(std::memory_order_relaxed);
+    }
 
     // Ensure at least `bytes` of unused listener-billed headroom is available.
     // Like Velox MemoryPool::maybeReserve(), the requested minimum headroom is
@@ -137,7 +180,10 @@ public:
     // reservation equal to currentBytes().  release() is a compatibility
     // spelling.
     void releaseUnusedReservation();
-    void release() { releaseUnusedReservation(); }
+    void release()
+    {
+        releaseUnusedReservation();
+    }
 
     // Drop the reservation marker completely.  Committed bytes remain billed
     // until they are freed.
@@ -150,22 +196,37 @@ public:
     // Ledger-only transaction: validate restoration under the accounting lock,
     // run reconcile, then commit. reconcile must not reenter/mutate this pool.
     // A throwing reconcile must leave its own ledgers unchanged.
-    void restoreUnrepaidReservation(int64_t bytes, const std::function<void()> &reconcile);
+    void restoreUnrepaidReservation(int64_t bytes, const std::function<void()>& reconcile);
 
-    int64_t currentBytes() const { return usedBytes_.load(std::memory_order_acquire); }
-    int64_t committedBytes() const { return currentBytes(); }
-    int64_t reservedBytes() const { return reservedBytes_.load(std::memory_order_acquire); }
+    int64_t currentBytes() const
+    {
+        return usedBytes_.load(std::memory_order_acquire);
+    }
+    int64_t committedBytes() const
+    {
+        return currentBytes();
+    }
+    int64_t reservedBytes() const
+    {
+        return reservedBytes_.load(std::memory_order_acquire);
+    }
     // Unused, already listener-billed headroom. Mirrors Velox
     // MemoryPool::availableReservation() and lets ensure-input-fits callers
     // avoid entering the reclaimable reservation slow path when the previous
     // explicit reservation already covers the next mutation.
     int64_t availableReservation() const;
-    int64_t peakBytes() const { return peakBytes_.load(std::memory_order_acquire); }
-    omniruntime::mem::PoolListener *getListener() const { return listener_; }
+    int64_t peakBytes() const
+    {
+        return peakBytes_.load(std::memory_order_acquire);
+    }
+    omniruntime::mem::PoolListener* getListener() const
+    {
+        return listener_;
+    }
 
-    void registerSpillable(omniruntime::op::SpillableOperator *op);
-    void unregisterSpillable(omniruntime::op::SpillableOperator *op);
-    std::vector<omniruntime::op::SpillableOperator *> snapshotSpillables();
+    void registerSpillable(omniruntime::op::SpillableOperator* op);
+    void unregisterSpillable(omniruntime::op::SpillableOperator* op);
+    std::vector<omniruntime::op::SpillableOperator*> snapshotSpillables();
     virtual int64_t reclaim(int64_t targetBytes);
     ReclaimDiagnostics reclaimDiagnostics() const noexcept;
 
@@ -176,7 +237,7 @@ public:
     //
     // Velox invariant mirror: every buffer created via this pool's allocator carries
     // the same pool pointer — pool_ set at construction, never reassigned.
-    Allocator *getBoundAllocator();
+    Allocator* getBoundAllocator();
 
     // Test-only hook — when set false, ListenerIsCallable() returns false even if
     // listener_ != nullptr, simulating a detached JNIEnv (the JVM-shutdown /
@@ -184,13 +245,19 @@ public:
     // check will eventually replace the ListenerIsCallable() body; default `true` keeps
     // production behaviour intact. The `_OverrideForTests` suffix makes the test-only
     // intent clear at the call site.
-    static std::atomic<bool> &ListenerIsCallable_OverrideForTests();
+    static std::atomic<bool>& ListenerIsCallable_OverrideForTests();
     // Reservation headroom SubMemory may keep instead of repaying it to the listener at once
     // (0, the default, keeps the exact repay-on-free accounting). A Spark task pool sets
     // kTaskFreeRetainBytes so alloc/free churn does not take Spark's global memory lock per call.
     static constexpr int64_t kTaskFreeRetainBytes = int64_t{8} << 20;
-    void setFreeRetainBytes(int64_t bytes) { freeRetainBytes_.store(std::max<int64_t>(0, bytes), std::memory_order_relaxed); }
-    int64_t freeRetainBytes() const { return freeRetainBytes_.load(std::memory_order_relaxed); }
+    void setFreeRetainBytes(int64_t bytes)
+    {
+        freeRetainBytes_.store(std::max<int64_t>(0, bytes), std::memory_order_relaxed);
+    }
+    int64_t freeRetainBytes() const
+    {
+        return freeRetainBytes_.load(std::memory_order_relaxed);
+    }
 
 private:
     std::atomic<int64_t> freeRetainBytes_{0};
@@ -205,7 +272,7 @@ private:
 #endif
     }
     static thread_local char accountingThreadToken_;
-
+    bool reserveLocal(int64_t bytes, int64_t desiredHeadroom, bool* cleanDenial = nullptr);
 
     // Returns `listener_ != nullptr` (gated by the test override flag above);
     // intended to be replaced with the real GetEnv()!=JNI_OK check inside
@@ -214,6 +281,7 @@ private:
     bool ListenerIsCallable() const;
 
     std::atomic<int64_t> usedBytes_{0};
+    std::atomic<uint64_t> ubBorrowedBytes_{0};
     std::atomic<int64_t> peakBytes_{0};
     std::atomic<int64_t> reservedBytes_{0};
     // Portion of reservedBytes_ published provisionally while a positive
@@ -225,10 +293,10 @@ private:
     // Rollback removes an ungranted delta only when that marker contains it.
     uint64_t allocationRequestId_{0};
     uint64_t reservationAllocationId_{0};
-    std::atomic<bool> isBlocked_{false};        // CAS rollback gate; also used as cap-bypass
-                                                 // flag under arbitration
-    omniruntime::mem::PoolListener *listener_;       // non-owning; OmniMemoryManager owns the unique_ptr
-    void *driver_{nullptr};                      // reserved back-pointer for self-suspension
+    std::atomic<bool> isBlocked_{false};       // CAS rollback gate; also used as cap-bypass
+                                               // flag under arbitration
+    omniruntime::mem::PoolListener* listener_; // non-owning; OmniMemoryManager owns the unique_ptr
+    void* driver_{nullptr};                    // reserved back-pointer for self-suspension
 
     // Pool-bound Allocator owned by this pool. Lazily constructed on first call
     // to getBoundAllocator(). unique_ptr with incomplete type: destructor is
@@ -246,7 +314,7 @@ private:
     // pool on the same thread.
     mutable std::recursive_mutex accountingMutex_;
 
-    std::vector<omniruntime::op::SpillableOperator *> spillables_;
+    std::vector<omniruntime::op::SpillableOperator*> spillables_;
     std::mutex spillablesMutex_;
     std::atomic_flag reclaiming_ = ATOMIC_FLAG_INIT;
     std::atomic<uint64_t> reclaimCalls_{0};

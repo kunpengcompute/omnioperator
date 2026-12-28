@@ -13,24 +13,23 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
- 
+
 #include "driver.h"
-#include "codegen/time_util.h"
-#include "operator/join/hash_builder.h"
-#include "operator/reclaim_context.h"
-#include "util/debug.h"
-#include "vector/vector_helper.h"
 #include <memory>
 #include <optional>
-
+#include <string_view>
+#include "codegen/time_util.h"
+#include "memory/omni_task_telemetry.h"
+#include "operator/join/hash_builder.h"
+#include "operator/reclaim_context.h"
+#include "operator/spill/spill_io_timing.h"
+#include "util/debug.h"
+#include "vector/vector_helper.h"
 namespace omniruntime::compute {
 std::atomic_uint64_t BlockingState::numBlockdDrivers_{0};
 
-BlockingState::BlockingState(
-    std::shared_ptr<OmniDriver> driver,
-    ContinueFuture &&future,
-    omniruntime::op::Operator *op,
-    BlockingReason reason)
+BlockingState::BlockingState(std::shared_ptr<OmniDriver> driver, ContinueFuture&& future, omniruntime::op::Operator* op,
+                             BlockingReason reason)
     : driver_(std::move(driver)),
       future_(std::move(future)),
       operator_(op),
@@ -39,11 +38,11 @@ BlockingState::BlockingState(
     numBlockdDrivers_++;
 }
 
-vec::VectorBatch *OmniDriver::Next(ContinueFuture *future, StopReason *stopReason)
+vec::VectorBatch* OmniDriver::Next(ContinueFuture* future, StopReason* stopReason)
 {
     auto self = shared_from_this();
     std::shared_ptr<BlockingState> blockingState;
-    vec::VectorBatch *result = nullptr;
+    vec::VectorBatch* result = nullptr;
     *stopReason = RunInternal(self, blockingState, &result);
 
     if (blockingState != nullptr) {
@@ -58,20 +57,52 @@ vec::VectorBatch *OmniDriver::Next(ContinueFuture *future, StopReason *stopReaso
     return result;
 }
 
+struct BatchMetrics {
+    uint64_t bytes = 0;
+    int32_t rows = 0;
+};
+
+static BatchMetrics RecordOutputBatch(op::Operator* op, vec::VectorBatch* batch, bool /*isSource*/)
+{
+    const BatchMetrics m{batch->EstimateFlatSize(), batch->GetRowCount()};
+    op->stats().AddOutputVector(m.bytes, batch->GetVectorCount(), m.rows);
+    return m;
+}
+
+static void LogUbBorrow(op::Operator& node) noexcept
+{
+    if (!node.ubBorrowEnabled() || !op::SpillIoTiming::SummaryEnabled())
+        return;
+    try {
+        const auto& stats = node.stats();
+        const auto task = mem::GetOmniTaskPoolTelemetry(node.pool());
+        std::fprintf(stderr,
+                     "ub-borrow: task_attempt=%" PRId64 " pipeline=%d op=%d type=%s plan_node=%s"
+                     " borrowed_bytes=%" PRIu64 " before_reclaim_bytes=%" PRIu64 " spill_bytes=%" PRIu64
+                     " disk_spill_bytes=%" PRIu64 "\n",
+                     task.taskAttemptId, stats.pipelineId, stats.operatorId, stats.operatorType.c_str(),
+                     stats.planNodeId.c_str(), stats.ubBorrowedBytes, stats.ubBeforeReclaimBytes, stats.spilledBytes,
+                     stats.diskSpilledBytes);
+    } catch (...) {
+        // Optional telemetry must not prevent closing the operator under pressure.
+    }
+}
+
 void OmniDriver::close()
 {
     if (closed_) {
         return;
     }
     updatePipelineStats();
-    for (auto &op : operators_) {
+    for (auto& op : operators_) {
         // Cascade release may have set some entries to nullptr.
         if (op != nullptr) {
+            LogUbBorrow(*op);
             op->Close();
         }
         op = nullptr;
     }
-    for (auto &factory : operatorFactories_) {
+    for (auto& factory : operatorFactories_) {
         auto* hashBuilderFactory = dynamic_cast<op::HashBuilderOperatorFactory*>(factory);
         if (hashBuilderFactory != nullptr && hashBuilderFactory->IsCachePinned()) {
             continue;
@@ -82,14 +113,14 @@ void OmniDriver::close()
     closed_ = true;
 }
 
-void OmniDriver::AuditOutput(const op::Operator &op, vec::VectorBatch *&batch)
+void OmniDriver::AuditOutput(const op::Operator& op, vec::VectorBatch*& batch)
 {
     if (!stringViewAudit_) {
         return;
     }
     const auto stats = op.StringViewFilterStats();
     stringViewAudit_->ObserveFilter(op.planNodeId() + "/output", stats[0], stats[1], stats[2],
-        reinterpret_cast<uintptr_t>(&op));
+                                    reinterpret_cast<uintptr_t>(&op));
     try {
         stringViewAudit_->Check(op.planNodeId() + "/output", batch);
     } catch (...) {
@@ -101,24 +132,23 @@ void OmniDriver::AuditOutput(const op::Operator &op, vec::VectorBatch *&batch)
 
 // Call an Operator method. record silenced throws, but not a query
 // terminating throw. Annotate exceptions with Operator info.
-#define CALL_OPERATOR(call, operatorPtr, operatorId, operatorMethod)                                    \
-        opCallStatus_.Start(operatorId, operatorMethod);                                                \
-        {                                                                                               \
-            const bool _reclaimContextEnabled = (operatorPtr)->reclaimGuardEnabled();                  \
-            ::omniruntime::op::ActiveOperatorCallSection _activeCall(                                  \
-                operatorPtr, operatorMethod, (operatorPtr)->operatorType().c_str(),                     \
-                _reclaimContextEnabled);                                                                \
-            ::omniruntime::op::Operator::NonReclaimableSection _nonReclaimable(                         \
-                operatorPtr, _reclaimContextEnabled);                                                   \
-            try {                                                                                        \
-                call;                                                                                    \
-            } catch (...) {                                                                              \
-                opCallStatus_.Stop();                                                                    \
-                throw;                                                                                   \
-            }                                                                                            \
-        }                                                                                                \
-        opCallStatus_.TimeSegmentStatistic(operatorPtr, operatorMethod);                                \
-        opCallStatus_.Stop();
+#define CALL_OPERATOR(call, operatorPtr, operatorId, operatorMethod)                                             \
+    opCallStatus_.Start(operatorId, operatorMethod);                                                             \
+    {                                                                                                            \
+        const bool _reclaimContextEnabled = (operatorPtr)->reclaimGuardEnabled();                                \
+        ::omniruntime::op::ActiveOperatorCallSection _activeCall(                                                \
+            operatorPtr, operatorMethod, (operatorPtr)->operatorType().c_str(),                                  \
+            _reclaimContextEnabled || (operatorPtr)->ubBorrowEnabled());                                         \
+        ::omniruntime::op::Operator::NonReclaimableSection _nonReclaimable(operatorPtr, _reclaimContextEnabled); \
+        try {                                                                                                    \
+            call;                                                                                                \
+        } catch (...) {                                                                                          \
+            opCallStatus_.Stop();                                                                                \
+            throw;                                                                                               \
+        }                                                                                                        \
+    }                                                                                                            \
+    opCallStatus_.TimeSegmentStatistic(operatorPtr, operatorMethod);                                             \
+    opCallStatus_.Stop();
 
 void OpCallStatus::Start(int32_t operatorId, const char* operatorMethod)
 {
@@ -145,9 +175,7 @@ CpuWallTiming OmniDriver::processLazyIoStats(op::Operator& op, const CpuWallTimi
     uint64_t inputBytesDelta = 0;
     wallDelta = std::min<int64_t>(wallDelta, timing.wallNanos);
     lockStats = operators_[0]->stats();
-    lockStats.getOutputTime.Add(CpuWallTiming{
-        1, wallDelta, 0
-    });
+    lockStats.getOutputTime.Add(CpuWallTiming{1, wallDelta, 0});
     lockStats.inputBytes += inputBytesDelta;
     lockStats.outputBytes += inputBytesDelta;
     return CpuWallTiming{
@@ -165,7 +193,7 @@ void OpCallStatus::TimeSegmentStatistic(op::Operator* op, const char* operatorMe
         LogDebug("not input or output for operator");
         return;
     }
-    auto &lockedStats = op->stats();
+    auto& lockedStats = op->stats();
     if (opMethod == kOpMethodAddInput) {
         lockedStats.addInputTime.cpuNanos = cpuTimeSegment / static_cast<int64_t>(1e6);
         lockedStats.addInputTime.count = 1;
@@ -175,15 +203,13 @@ void OpCallStatus::TimeSegmentStatistic(op::Operator* op, const char* operatorMe
     }
 }
 
-StopReason OmniDriver::RunInternal(
-    std::shared_ptr<OmniDriver> &self,
-    std::shared_ptr<BlockingState> &blockingState,
-    vec::VectorBatch **result)
+StopReason OmniDriver::RunInternal(std::shared_ptr<OmniDriver>& self, std::shared_ptr<BlockingState>& blockingState,
+                                   vec::VectorBatch** result)
 {
     try {
         const uint32_t numOperators = operators_.size();
         ContinueFuture future = OmniFuture::makeEmpty();
-        for (;;) {
+        while (!shouldStop) {
             for (int32_t i = numOperators - 1; i >= 0; --i) {
                 if (shouldStop) {
                     return StopReason::kAtEnd;
@@ -194,7 +220,7 @@ StopReason OmniDriver::RunInternal(
                     continue;
                 }
 
-                auto *op = operators_[i].get();
+                auto* op = operators_[i].get();
                 curOperatorId_ = i;
 
                 blockingReason_ = op->IsBlocked(&future);
@@ -206,7 +232,7 @@ StopReason OmniDriver::RunInternal(
                 }
 
                 if (i < numOperators - 1) {
-                    auto *nextOp = operators_[i + 1].get();
+                    auto* nextOp = operators_[i + 1].get();
 
                     // The downstream operator has been released (e.g. an early-finish
                     // Limit that reached its row quota). The current operator may still
@@ -214,7 +240,7 @@ StopReason OmniDriver::RunInternal(
                     // and discard this output to advance the operator to isFinished(),
                     // otherwise it would never be released.
                     if (nextOp == nullptr) {
-                        vec::VectorBatch *orphan = nullptr;
+                        vec::VectorBatch* orphan = nullptr;
                         withDeltaCpuWallTimer(op, &OperatorStats::getOutputTime, [&]() {
                             CALL_OPERATOR(op->GetOutput(&orphan), op, curOperatorId_, kOpMethodGetOutput);
                         });
@@ -239,25 +265,19 @@ StopReason OmniDriver::RunInternal(
                     bool needsInput;
                     CALL_OPERATOR(needsInput = nextOp->needsInput(), nextOp, curOperatorId_ + 1, kOpMethodNeedsInput);
                     if (needsInput) {
-                        uint64_t resultBytes = 0;
-                        vec::VectorBatch *intermediateResult = nullptr;
+                        BatchMetrics out{};
+                        vec::VectorBatch* intermediateResult = nullptr;
                         withDeltaCpuWallTimer(op, &OperatorStats::getOutputTime, [&]() {
                             CALL_OPERATOR(op->GetOutput(&intermediateResult), op, curOperatorId_, kOpMethodGetOutput);
                             if (intermediateResult) {
-                                resultBytes = intermediateResult->EstimateFlatSize();
-                                {
-                                    auto &lockedStats = op->stats();
-                                    lockedStats.AddOutputVector(resultBytes, intermediateResult->GetVectorCount(), intermediateResult->GetRowCount());
-                                }
+                                out = RecordOutputBatch(op, intermediateResult, inputDriver && i == 0);
                             }
                         });
                         AuditOutput(*op, intermediateResult);
                         if (intermediateResult != nullptr) {
                             withDeltaCpuWallTimer(nextOp, &OperatorStats::addInputTime, [&]() {
-                                {
-                                    auto &lockedStats = nextOp->stats();
-                                    lockedStats.AddInputVector(resultBytes, intermediateResult->GetVectorCount(), intermediateResult->GetRowCount());
-                                }
+                                nextOp->stats().AddInputVector(out.bytes, intermediateResult->GetVectorCount(),
+                                                               out.rows);
                                 CALL_OPERATOR(nextOp->AddInput(intermediateResult), nextOp, curOperatorId_ + 1,
                                               kOpMethodAddInput);
                             });
@@ -283,14 +303,10 @@ StopReason OmniDriver::RunInternal(
                     withDeltaCpuWallTimer(op, &OperatorStats::getOutputTime, [&]() {
                         CALL_OPERATOR(op->GetOutput(result), op, curOperatorId_, kOpMethodGetOutput);
                         AuditOutput(*op, *result);
-                        if (*result != nullptr) {
-                            {
-                                auto &lockedStats = op->stats();
-                                lockedStats.AddOutputVector((*result)->EstimateFlatSize(), (*result)->GetVectorCount(), (*result)->GetRowCount());
-                            }
-                        }
+                        if (*result != nullptr)
+                            RecordOutputBatch(op, *result, inputDriver && i == 0);
                     });
-                    if (*result != nullptr  && !op->isFinished()) {
+                    if (*result != nullptr && !op->isFinished()) {
                         blockingReason_ = BlockingReason::kWaitForConsumer;
                         return StopReason::kBlock;
                     }
@@ -307,17 +323,18 @@ StopReason OmniDriver::RunInternal(
                 }
             }
         }
-    } catch (const std::exception &e) {
+        return StopReason::kAtEnd;
+    } catch (const std::exception& e) {
         throw std::runtime_error(e.what());
     }
 }
 #undef CALL_OPERATOR
 
 namespace {
-std::optional<uint32_t> GetIdentityInputChannel(
-    const std::vector<omniruntime::op::IdentityProjection> &projections, uint32_t outputChannel)
+std::optional<uint32_t> GetIdentityInputChannel(const std::vector<omniruntime::op::IdentityProjection>& projections,
+                                                uint32_t outputChannel)
 {
-    for (const auto &p : projections) {
+    for (const auto& p : projections) {
         if (p.outputChannel == outputChannel) {
             return p.inputChannel;
         }
@@ -331,7 +348,7 @@ void OmniDriver::pushdownFilters(size_t operatorIndex)
     if (!dynamicFilterPushdownEnabled_ || operatorIndex == 0) {
         return;
     }
-    auto *source = operators_[operatorIndex].get();
+    auto* source = operators_[operatorIndex].get();
     if (source == nullptr || !source->hasPendingDynamicFilters()) {
         return;
     }
@@ -341,12 +358,12 @@ void OmniDriver::pushdownFilters(size_t operatorIndex)
     }
     source->clearPendingDynamicFilters();
     size_t appliedCount = 0;
-    LogDebug("DFP: pushdownFilters from op[%zu] %s filterCount=%zu", operatorIndex,
-        source->operatorType().c_str(), filters.size());
-    for (auto &[channel, filter] : filters) {
+    LogDebug("DFP: pushdownFilters from op[%zu] %s filterCount=%zu", operatorIndex, source->operatorType().c_str(),
+             filters.size());
+    for (auto& [channel, filter] : filters) {
         std::optional<uint32_t> mapped = channel;
         for (int32_t j = static_cast<int32_t>(operatorIndex) - 1; j >= 0 && mapped.has_value(); --j) {
-            auto *prev = operators_[static_cast<size_t>(j)].get();
+            auto* prev = operators_[static_cast<size_t>(j)].get();
             if (prev == nullptr) {
                 continue;
             }
@@ -354,14 +371,14 @@ void OmniDriver::pushdownFilters(size_t operatorIndex)
                 prev->addDynamicFilter(*mapped, filter);
                 ++appliedCount;
                 LogDebug("DFP: applied filter origCh=%u finalCh=%u to op[%d] %s", channel, *mapped, j,
-                    prev->operatorType().c_str());
+                         prev->operatorType().c_str());
                 mapped.reset();
                 break;
             }
             const auto nextMapped = GetIdentityInputChannel(prev->identityProjections(), *mapped);
             if (!nextMapped.has_value()) {
-                LogDebug("DFP: blocked at op[%d] %s (no identity mapping for ch=%u)", j,
-                    prev->operatorType().c_str(), *mapped);
+                LogDebug("DFP: blocked at op[%d] %s (no identity mapping for ch=%u)", j, prev->operatorType().c_str(),
+                         *mapped);
                 break;
             }
             mapped = nextMapped;
@@ -374,16 +391,12 @@ void OmniDriver::pushdownFilters(size_t operatorIndex)
     LogDebug("DFP: pushdownFilters done op[%zu] appliedCount=%zu", operatorIndex, appliedCount);
 }
 
-StopReason OmniDriver::BlockDriver(
-    const std::shared_ptr<OmniDriver> &self,
-    size_t blockedOperatorId,
-    ContinueFuture &&future,
-    std::shared_ptr<BlockingState> &blockingState)
+StopReason OmniDriver::BlockDriver(const std::shared_ptr<OmniDriver>& self, size_t blockedOperatorId,
+                                   ContinueFuture&& future, std::shared_ptr<BlockingState>& blockingState)
 {
-    auto *op = operators_[blockedOperatorId].get();
+    auto* op = operators_[blockedOperatorId].get();
     blockedOperatorId_ = blockedOperatorId;
-    blockingState = std::make_shared<BlockingState>(
-        self, std::move(future), op, blockingReason_);
+    blockingState = std::make_shared<BlockingState>(self, std::move(future), op, blockingReason_);
     return StopReason::kBlock;
 }
 
@@ -409,42 +422,40 @@ void OmniDriver::withDeltaCpuWallTimer(op::Operator* op, TimingMemberPtr opTimin
     opFunction();
 }
 
+static void CaptureOperatorStats(PipelineStats& pipeline, const OperatorStats& snapshot)
+{
+    auto& slots = pipeline.operatorStats;
+    const auto id = static_cast<size_t>(snapshot.operatorId);
+    if (slots.size() <= id)
+        slots.resize(id + 1);
+    slots[id].Add(snapshot);
+    // A running driver can be sampled several times. This slot belongs to
+    // one operator, so only its latest cumulative UB counters are current.
+    slots[id].ubBorrowedBytes = snapshot.ubBorrowedBytes;
+    slots[id].ubBeforeReclaimBytes = snapshot.ubBeforeReclaimBytes;
+    pipeline.pipelineId = snapshot.pipelineId;
+}
+
 void OmniDriver::updatePipelineStats()
 {
     for (auto& op : operators_) {
-        // Cascade release may have set some entries to nullptr.
-        if (op == nullptr) {
-            continue;
-        }
-        auto opStatsCopy = op->stats(false);
-        int32_t pipelineId = opStatsCopy.pipelineId;
-        int32_t operatorId = opStatsCopy.operatorId;
-        if (pipelineStats_.operatorStats.size() <= static_cast<size_t>(operatorId)) {
-            pipelineStats_.operatorStats.resize(operatorId + 1);
-        }
-        pipelineStats_.operatorStats[operatorId].Add(opStatsCopy);
-        pipelineStats_.pipelineId = pipelineId;
+        if (op)
+            CaptureOperatorStats(pipelineStats_, op->stats(false));
     }
 }
+
 void OmniDriver::CollectStatsBeforeClose(int32_t operatorIdx)
 {
-    auto &op = operators_[operatorIdx];
-    if (op == nullptr) {
+    auto& op = operators_[operatorIdx];
+    if (!op)
         return;
-    }
-    auto opStatsCopy = op->stats(false);
-    int32_t pipelineId = opStatsCopy.pipelineId;
-    int32_t operatorId = opStatsCopy.operatorId;
-    if (pipelineStats_.operatorStats.size() <= static_cast<size_t>(operatorId)) {
-        pipelineStats_.operatorStats.resize(operatorId + 1);
-    }
-    pipelineStats_.operatorStats[operatorId].Add(opStatsCopy);
-    pipelineStats_.pipelineId = pipelineId;
+    CaptureOperatorStats(pipelineStats_, op->stats(false));
+    LogUbBorrow(*op);
 }
 
 void OmniDriver::ReleaseFinishedOperators(int32_t finishedIndex)
 {
-    auto *finishedOp = operators_[finishedIndex].get();
+    auto* finishedOp = operators_[finishedIndex].get();
     if (finishedOp == nullptr) {
         return;
     }
@@ -491,4 +502,4 @@ void OmniDriver::ReleaseFinishedOperators(int32_t finishedIndex)
         LogDebug("Operator %d released early (cascade from finished operator %d).", j, finishedIndex);
     }
 }
-} // end of omniruntime
+} // namespace omniruntime::compute

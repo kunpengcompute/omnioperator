@@ -160,6 +160,6 @@ public class OmniBufferUnsafeV8 implements OmniBuffer {
     }
 
     private long addr(long offsetInBytes) {
-        return address + offsetInBytes;
+        return getAddress() + offsetInBytes;
     }
 }

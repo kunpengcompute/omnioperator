@@ -2,11 +2,11 @@
  * Copyright (c) Huawei Technologies Co., Ltd. 2023-2024. All rights reserved.
  */
 
-#include "unsafe_vector.h"
 #include "vector_batch.h"
 #include "array_vector.h"
 #include "map_vector.h"
 #include "row_vector.h"
+#include "unsafe_vector.h"
 
 #include <algorithm>
 #include <limits>
@@ -64,26 +64,31 @@ bool IsStringType(DataTypeId type)
     return type == OMNI_VARCHAR || type == OMNI_CHAR || type == OMNI_VARBINARY;
 }
 
-uint64_t EstimateStringPayload(BaseVector *vector)
+uint64_t EstimateStringPayload(BaseVector* vector)
 {
     const int32_t size = std::max(vector->GetSize(), 0);
     if (vector->GetEncoding() == OMNI_FLAT) {
-        auto *strings = static_cast<Vector<LargeStringContainer<std::string_view>> *>(vector);
-        return unsafe::UnsafeStringVector::GetContainer(strings)->GetCapacityInBytes();
+        auto* strings = static_cast<Vector<LargeStringContainer<std::string_view>>*>(vector);
+        const auto storage = unsafe::UnsafeStringVector::GetContainer(strings);
+        return storage ? storage->GetCapacityInBytes() : 0;
     }
     if (vector->GetEncoding() == OMNI_DICTIONARY) {
-        auto *strings = static_cast<Vector<DictionaryContainer<std::string_view, LargeStringContainer>> *>(vector);
-        const auto dictionary = unsafe::UnsafeDictionaryContainer::GetStringDictionaryOriginal(
-            unsafe::UnsafeDictionaryVector::GetDictionaryOriginal(strings).get());
+        auto* strings = static_cast<Vector<DictionaryContainer<std::string_view, LargeStringContainer>>*>(vector);
+        const auto ids = unsafe::UnsafeDictionaryVector::GetDictionaryOriginal(strings);
+        if (!ids)
+            return 0;
+        const auto& dictionary = unsafe::UnsafeDictionaryContainer::Storage(*ids);
+        if (!dictionary)
+            return 0;
         // Flattening a dictionary can repeat values. Keep this O(1) by using
         // the larger of its retained payload and Omni's standard variable-width
         // row estimate instead of scanning every input row.
         constexpr uint64_t kDefaultVariableWidth = 200;
         return std::max<uint64_t>(dictionary->GetCapacityInBytes(),
-            SaturatingMultiply(static_cast<uint64_t>(size), kDefaultVariableWidth));
+                                  SaturatingMultiply(static_cast<uint64_t>(size), kDefaultVariableWidth));
     }
     if (vector->GetEncoding() == OMNI_ENCODING_CONST) {
-        auto *constant = static_cast<ConstVector<std::string_view> *>(vector);
+        auto* constant = static_cast<ConstVector<std::string_view>*>(vector);
         const uint64_t nonNullRows = static_cast<uint64_t>(size - vector->GetNullCount());
         return SaturatingMultiply(nonNullRows, constant->GetConstValueRef().size());
     }
@@ -91,7 +96,7 @@ uint64_t EstimateStringPayload(BaseVector *vector)
     return SaturatingMultiply(static_cast<uint64_t>(size), sizeof(std::string_view));
 }
 
-uint64_t EstimateFlatVectorSize(BaseVector *vector)
+uint64_t EstimateFlatVectorSize(BaseVector* vector)
 {
     if (vector == nullptr) {
         return 0;
@@ -109,24 +114,24 @@ uint64_t EstimateFlatVectorSize(BaseVector *vector)
         return SaturatingAdd(bytes, EstimateStringPayload(vector));
     }
     if (type == OMNI_ARRAY && vector->GetEncoding() == OMNI_ENCODING_ARRAY) {
-        auto *array = static_cast<ArrayVector *>(vector);
+        auto* array = static_cast<ArrayVector*>(vector);
         bytes = SaturatingAdd(bytes, SaturatingMultiply(size + 1, sizeof(int64_t)));
         return SaturatingAdd(bytes, EstimateFlatVectorSize(array->GetElementVector().get()));
     }
     if (type == OMNI_MAP && vector->GetEncoding() == OMNI_ENCODING_MAP) {
-        auto *map = static_cast<MapVector *>(vector);
+        auto* map = static_cast<MapVector*>(vector);
         bytes = SaturatingAdd(bytes, SaturatingMultiply(size + 1, sizeof(int64_t)));
         bytes = SaturatingAdd(bytes, EstimateFlatVectorSize(map->GetKeyVector().get()));
         return SaturatingAdd(bytes, EstimateFlatVectorSize(map->GetValueVector().get()));
     }
     if (type == OMNI_ROW && vector->GetEncoding() == OMNI_ENCODING_STRUCT) {
-        auto *row = static_cast<RowVector *>(vector);
+        auto* row = static_cast<RowVector*>(vector);
         if (!row->Children().empty()) {
-            for (auto &child : row->Children()) {
+            for (auto& child : row->Children()) {
                 bytes = SaturatingAdd(bytes, EstimateFlatVectorSize(child.get()));
             }
         } else {
-            for (auto *child : row->GetRawChildren()) {
+            for (auto* child : row->GetRawChildren()) {
                 bytes = SaturatingAdd(bytes, EstimateFlatVectorSize(child));
             }
         }
@@ -152,7 +157,7 @@ VectorBatch::~VectorBatch()
  * Set the vector at the indicated index, need ResizeVectorCount before SetVector
  * @param vector
  */
-void VectorBatch::SetVector(int32_t index, BaseVector *vector)
+void VectorBatch::SetVector(int32_t index, BaseVector* vector)
 {
     vectors[index] = vector;
 }
@@ -160,18 +165,18 @@ void VectorBatch::SetVector(int32_t index, BaseVector *vector)
 /**
  * @param vector
  */
-void VectorBatch::Append(BaseVector *vector)
+void VectorBatch::Append(BaseVector* vector)
 {
     vectors.emplace_back(vector);
 }
 
-void VectorBatch::AppendFlat(BaseVector *vector)
+void VectorBatch::AppendFlat(BaseVector* vector)
 {
     vectors.emplace_back(vector);
     ++flatSize;
 }
 
-BaseVector **VectorBatch::GetVectors()
+BaseVector** VectorBatch::GetVectors()
 {
     return vectors.data();
 }
@@ -196,19 +201,19 @@ void VectorBatch::ResizeVectorCount(size_t vectorCnt)
 
 void VectorBatch::FreeAllVectors()
 {
-    auto vectorSize = vectors.size();
-    std::unordered_set<BaseVector *> deleted;
+    const size_t vectorSize = vectors.size();
     for (size_t vecIndex = 0; vecIndex < vectorSize; ++vecIndex) {
-        if (deleted.count(vectors[vecIndex])) {
+        BaseVector* vec = vectors[vecIndex];
+        if (vec == nullptr) {
             continue;
         }
-        delete vectors[vecIndex];
-        try {
-            deleted.insert(vectors[vecIndex]);
-        } catch (const std::exception &e) {
-            throw std::runtime_error("fail to insert");
+        for (size_t dupIndex = vecIndex + 1; dupIndex < vectorSize; ++dupIndex) {
+            if (vectors[dupIndex] == vec) {
+                vectors[dupIndex] = nullptr;
+            }
         }
         vectors[vecIndex] = nullptr;
+        delete vec;
     }
     vectors.clear();
 }
@@ -221,7 +226,7 @@ void VectorBatch::Resize(size_t rowCount)
         throw OmniException("UNSUPPORTED_ERROR", "Can only resize vector batch to a smaller value.");
     }
 
-    for (auto *vector : vectors) {
+    for (auto* vector : vectors) {
         vector->SetNulls(0, false, static_cast<int32_t>(rowCount));
         unsafe::UnsafeBaseVector::SetSize(vector, static_cast<int32_t>(rowCount));
     }
@@ -253,12 +258,21 @@ uint64_t VectorBatch::CalculateTotalSize() const
     return totalSize;
 }
 
+uint64_t VectorBatch::EstimateFlatValueBytes(BaseVector* vector)
+{
+    if (!vector)
+        return 0;
+    if (IsStringType(vector->GetTypeId()))
+        return EstimateStringPayload(vector);
+    return SaturatingMultiply(static_cast<uint64_t>(std::max(vector->GetSize(), 0)), FixedWidth(vector->GetTypeId()));
+}
+
 uint64_t VectorBatch::EstimateFlatSize() const
 {
     uint64_t totalBytes = 0;
-    for (auto *vector : vectors) {
+    for (auto* vector : vectors) {
         totalBytes = SaturatingAdd(totalBytes, EstimateFlatVectorSize(vector));
     }
     return totalBytes;
 }
-}
+} // namespace omniruntime::vec

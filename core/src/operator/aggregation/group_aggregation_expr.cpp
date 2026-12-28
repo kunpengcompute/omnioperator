@@ -4,11 +4,11 @@
  */
 
 #include "group_aggregation_expr.h"
+#include <cstdio>
 #include "agg_util.h"
 #include "operator/util/operator_util.h"
-#include "vector/vector_helper.h"
 #include "util/telemetry.h"
-#include <cstdio>
+#include "vector/vector_helper.h"
 
 using namespace std;
 namespace omniruntime {
@@ -16,29 +16,29 @@ namespace op {
 using namespace omniruntime::type;
 
 HashAggregationWithExprOperatorFactory::HashAggregationWithExprOperatorFactory(
-    std::vector<omniruntime::expressions::Expr *> &groupByKeys, uint32_t groupByNum,
-    std::vector<std::vector<omniruntime::expressions::Expr *>> &aggsKeys,
-    std::vector<omniruntime::expressions::Expr *> &aggFilters, DataTypes &sourceDataTypes,
-    std::vector<DataTypes> &aggOutputTypes, std::vector<uint32_t> &aggFuncTypes, std::vector<uint32_t> &maskColumns,
-    std::vector<bool> &inputRaws, std::vector<bool> &outputPartial, const OperatorConfig &operatorConfig,
-    config::QueryConfig queryConfig, AggregationNode::Step step, const std::vector<std::string> &aggUdafNames)
+    std::vector<omniruntime::expressions::Expr*>& groupByKeys, uint32_t groupByNum,
+    std::vector<std::vector<omniruntime::expressions::Expr*>>& aggsKeys,
+    std::vector<omniruntime::expressions::Expr*>& aggFilters, DataTypes& sourceDataTypes,
+    std::vector<DataTypes>& aggOutputTypes, std::vector<uint32_t>& aggFuncTypes, std::vector<uint32_t>& maskColumns,
+    std::vector<bool>& inputRaws, std::vector<bool>& outputPartial, const OperatorConfig& operatorConfig,
+    config::QueryConfig queryConfig, AggregationNode::Step step, const std::vector<std::string>& aggUdafNames)
 {
     this->queryConfig_ = queryConfig;
     uint32_t aggColNum = 0;
-    for (auto &aggKeys : aggsKeys) {
+    for (auto& aggKeys : aggsKeys) {
         aggColNum += aggKeys.size();
     }
 
     // do groupByKeys and aggsKeys expression handle, and get new sourceTypes, groupby and agg columnar index
     uint32_t projectColNum = groupByNum + aggColNum;
-    std::vector<omniruntime::expressions::Expr *> projectKeys(projectColNum);
+    std::vector<omniruntime::expressions::Expr*> projectKeys(projectColNum);
     for (uint32_t i = 0; i < groupByNum; i++) {
         projectKeys[i] = groupByKeys[i];
     }
 
     uint32_t projectColIdx = groupByNum;
-    for (auto &aggKeys : aggsKeys) {
-        for (auto &aggKey : aggKeys) {
+    for (auto& aggKeys : aggsKeys) {
+        for (auto& aggKey : aggKeys) {
             projectKeys[projectColIdx] = aggKey;
             projectColIdx++;
         }
@@ -59,7 +59,7 @@ HashAggregationWithExprOperatorFactory::HashAggregationWithExprOperatorFactory(
             } else {
                 delete simpleFilter;
                 throw omniruntime::exception::OmniException("EXPRESSION_NOT_SUPPORT",
-                    "The expression is not supported yet.");
+                                                            "The expression is not supported yet.");
             }
         }
     }
@@ -67,7 +67,8 @@ HashAggregationWithExprOperatorFactory::HashAggregationWithExprOperatorFactory(
     std::vector<int32_t> groupByAndAggColumnarIdx;
     std::vector<DataTypePtr> newSourceTypes;
     OperatorUtil::CreateRequiredProjections(sourceDataTypes, projectKeys, newSourceTypes, this->projections,
-        groupByAndAggColumnarIdx, *overflowConfig, queryConfig.PreferVectorizationExpression());
+                                            groupByAndAggColumnarIdx, *overflowConfig,
+                                            queryConfig.PreferVectorizationExpression());
     uint32_t groupByCols[groupByNum];
     for (uint32_t i = 0; i < groupByNum; i++) {
         groupByCols[i] = static_cast<uint32_t>(groupByAndAggColumnarIdx[i]);
@@ -85,14 +86,14 @@ HashAggregationWithExprOperatorFactory::HashAggregationWithExprOperatorFactory(
     }
     this->groupByTypes = std::make_unique<DataTypes>(groupByTypeVec);
     std::vector<uint32_t> groupByCol =
-        std::vector<uint32_t>(static_cast<uint32_t *>(groupByCols), static_cast<uint32_t *>(groupByCols) + groupByNum);
+        std::vector<uint32_t>(static_cast<uint32_t*>(groupByCols), static_cast<uint32_t*>(groupByCols) + groupByNum);
 
     // get agg columnar data types and index
     std::vector<std::vector<uint32_t>> aggColIdx;
     std::vector<DataTypes> aggInputDataTypes;
     std::vector<DataTypes> aggOutputDataTypes;
     uint32_t startIdx = 0;
-    for (auto &aggKeys : aggsKeys) {
+    for (auto& aggKeys : aggsKeys) {
         // agg columnar index and data types
         std::vector<uint32_t> aggFuncColIdx;
         std::vector<DataTypePtr> aggInputTypeVec;
@@ -108,9 +109,9 @@ HashAggregationWithExprOperatorFactory::HashAggregationWithExprOperatorFactory(
 
     this->originSourceTypes = std::make_unique<DataTypes>(sourceDataTypes);
     this->sourceTypes = std::make_unique<DataTypes>(newSourceTypes);
-    this->hashAggOperatorFactory =
-        new HashAggregationOperatorFactory(groupByCol, *groupByTypes, aggColIdx, aggInputDataTypes, aggOutputTypes,
-        aggFuncTypes, maskColumns, inputRaws, outputPartial, hasAggFilters, operatorConfig, step, aggUdafNames);
+    this->hashAggOperatorFactory = new HashAggregationOperatorFactory(
+        groupByCol, *groupByTypes, aggColIdx, aggInputDataTypes, aggOutputTypes, aggFuncTypes, maskColumns, inputRaws,
+        outputPartial, hasAggFilters, operatorConfig, step, aggUdafNames);
     this->hashAggOperatorFactory->Init();
 }
 
@@ -123,8 +124,9 @@ HashAggregationWithExprOperatorFactory::~HashAggregationWithExprOperatorFactory(
     aggSimpleFilters.clear();
 }
 
-HashAggregationWithExprOperatorFactory *HashAggregationWithExprOperatorFactory::CreateAggregationWithExprOperatorFactory(
-    const std::shared_ptr<const AggregationNode> &planNode, const config::QueryConfig &queryConfig)
+HashAggregationWithExprOperatorFactory*
+HashAggregationWithExprOperatorFactory::CreateAggregationWithExprOperatorFactory(
+    const std::shared_ptr<const AggregationNode>& planNode, const config::QueryConfig& queryConfig)
 {
     auto groupByKeys = planNode->GetGroupByKeys();
     auto groupByNum = planNode->GetGroupByNum();
@@ -136,34 +138,34 @@ HashAggregationWithExprOperatorFactory *HashAggregationWithExprOperatorFactory::
     auto maskColsVector = planNode->GetMaskColumns();
     auto inputRaws = planNode->GetInputRaws();
     auto outputPartial = planNode->GetOutputPartials();
-    auto overflowConfig = queryConfig.IsOverFlowASNull() == true
-                              ? new OverflowConfig(OVERFLOW_CONFIG_NULL)
-                              : new OverflowConfig(OVERFLOW_CONFIG_EXCEPTION);
+    auto overflowConfig = queryConfig.IsOverFlowASNull() == true ? new OverflowConfig(OVERFLOW_CONFIG_NULL) :
+                                                                   new OverflowConfig(OVERFLOW_CONFIG_EXCEPTION);
     auto spillConfig = new SparkSpillConfig(queryConfig.aggregationSpillEnabled(), queryConfig.SpillDir(),
-        queryConfig.SpillDirDiskReserveSize(), queryConfig.SpillHashAggRowThreshold(),
-        queryConfig.memFraction(), queryConfig.SpillWriteBufferSize(), queryConfig.SpillEnableCompress());
+                                            queryConfig.SpillDirDiskReserveSize(),
+                                            queryConfig.SpillHashAggRowThreshold(), queryConfig.memFraction(),
+                                            queryConfig.SpillWriteBufferSize(), queryConfig.SpillEnableCompress());
     auto operatorConfig = std::make_shared<OperatorConfig>(spillConfig, overflowConfig);
 
-    return new HashAggregationWithExprOperatorFactory(groupByKeys, groupByNum, aggsKeys, aggFilters, *sourceDataTypes,
-                                                      aggsOutputTypes,
-                                                      aggFuncTypes, maskColsVector, inputRaws, outputPartial,
-                                                      *operatorConfig, queryConfig, planNode->GetStep(),
-                                                      planNode->GetAggUdafNames());
+    return new HashAggregationWithExprOperatorFactory(
+        groupByKeys, groupByNum, aggsKeys, aggFilters, *sourceDataTypes, aggsOutputTypes, aggFuncTypes, maskColsVector,
+        inputRaws, outputPartial, *operatorConfig, queryConfig, planNode->GetStep(), planNode->GetAggUdafNames());
 }
 
-Operator *HashAggregationWithExprOperatorFactory::CreateOperator(omniruntime::mem::OmniTaskMemoryPool *pool)
+Operator* HashAggregationWithExprOperatorFactory::CreateOperator(omniruntime::mem::OmniTaskMemoryPool* pool)
 {
-    auto hashAggOperator = static_cast<HashAggregationOperator *>(hashAggOperatorFactory->CreateOperator(pool));
-    auto *op = new HashAggregationWithExprOperator(pool, *originSourceTypes, *sourceTypes, projections,
-        aggSimpleFilters, hashAggOperator, queryConfig_);
+    std::unique_ptr<HashAggregationOperator, decltype(&Operator::DeleteOperator)> hashAggOperator(
+        static_cast<HashAggregationOperator*>(hashAggOperatorFactory->CreateOperator(pool)), Operator::DeleteOperator);
+    auto* op = new HashAggregationWithExprOperator(pool, *originSourceTypes, *sourceTypes, projections,
+                                                   aggSimpleFilters, hashAggOperator.get(), queryConfig_);
+    hashAggOperator.release();
     op->Init();
     return op;
 }
 
-HashAggregationWithExprOperator::HashAggregationWithExprOperator(omniruntime::mem::OmniTaskMemoryPool *pool,
-    const DataTypes &originSourceTypes, const DataTypes &sourceTypes,
-    std::vector<std::unique_ptr<Projection>> &projections, std::vector<SimpleFilter *> &aggSimpleFilters,
-    HashAggregationOperator *hashAggOperator, config::QueryConfig queryConfig)
+HashAggregationWithExprOperator::HashAggregationWithExprOperator(
+    omniruntime::mem::OmniTaskMemoryPool* pool, const DataTypes& originSourceTypes, const DataTypes& sourceTypes,
+    std::vector<std::unique_ptr<Projection>>& projections, std::vector<SimpleFilter*>& aggSimpleFilters,
+    HashAggregationOperator* hashAggOperator, config::QueryConfig queryConfig)
     : Operator(pool),
       originTypes(originSourceTypes),
       sourceTypes(sourceTypes),
@@ -171,17 +173,22 @@ HashAggregationWithExprOperator::HashAggregationWithExprOperator(omniruntime::me
       hashAggOperator(hashAggOperator)
 {
     executionContext->SetConfig(queryConfig);
+    BindSortedUbPolicy(hashAggOperator->operatorConfig, queryConfig, mem::UbOperator::HashAgg);
+    hashAggOperator->setUbBorrowEnabled(GetUbPolicy().borrow);
+    setUbBorrowEnabled(GetUbPolicy().borrow);
     adaptivePartialAgg = queryConfig.EnableAdaptivePartialAggregation();
     adaptivePartialAggMinRows = queryConfig.AdaptivePartialAggregationMinRows();
     adaptivePartialAggRatio = queryConfig.AdaptivePartialAggregationRatio();
     hashAggOperator->SetPartialFlushMemory(queryConfig.MaxPartialAggregationMemory(),
-        queryConfig.MaxExtendedPartialAggregationMemory());
+                                           queryConfig.MaxExtendedPartialAggregationMemory());
     if (omniruntime::telemetry::IsReclaimVerboseEnabled()) {
         std::fprintf(stderr,
-            "[OMNI-HASHAGG] event=partial_flush_operator operator=%p step_partials=%d adaptive=%d cap=%lu extended_cap=%lu\n",
-            static_cast<void *>(hashAggOperator), static_cast<int>(hashAggOperator->IsStepPartials()),
-            static_cast<int>(adaptivePartialAgg), static_cast<unsigned long>(queryConfig.MaxPartialAggregationMemory()),
-            static_cast<unsigned long>(queryConfig.MaxExtendedPartialAggregationMemory()));
+                     "[OMNI-HASHAGG] event=partial_flush_operator operator=%p step_partials=%d adaptive=%d cap=%lu "
+                     "extended_cap=%lu\n",
+                     static_cast<void*>(hashAggOperator), static_cast<int>(hashAggOperator->IsStepPartials()),
+                     static_cast<int>(adaptivePartialAgg),
+                     static_cast<unsigned long>(queryConfig.MaxPartialAggregationMemory()),
+                     static_cast<unsigned long>(queryConfig.MaxExtendedPartialAggregationMemory()));
     }
     auto aggFilterNum = aggSimpleFilters.size();
     this->aggSimpleFilters.resize(aggFilterNum, nullptr);
@@ -195,14 +202,14 @@ HashAggregationWithExprOperator::HashAggregationWithExprOperator(omniruntime::me
 
 HashAggregationWithExprOperator::~HashAggregationWithExprOperator()
 {
-    for (auto it: aggSimpleFilters) {
+    for (auto it : aggSimpleFilters) {
         delete it;
     }
     aggSimpleFilters.clear();
     delete hashAggOperator;
 }
 
-int32_t HashAggregationWithExprOperator::AddInput(VectorBatch *inputVecBatch)
+int32_t HashAggregationWithExprOperator::AddInput(VectorBatch* inputVecBatch)
 {
     if (inputVecBatch->GetRowCount() <= 0) {
         VectorHelper::FreeVecBatch(inputVecBatch);
@@ -219,16 +226,16 @@ int32_t HashAggregationWithExprOperator::AddInput(VectorBatch *inputVecBatch)
         abandonedInputVecBatch = inputVecBatch;
         return 0;
     }
-    VectorBatch *newInputVecBatch = AggUtil::AggFilterRequiredVectors(inputVecBatch, originTypes, sourceTypes,
-        projections, executionContext.get());
+    VectorBatch* newInputVecBatch =
+        AggUtil::AggFilterRequiredVectors(inputVecBatch, originTypes, sourceTypes, projections, executionContext.get());
 
     // if hasAggFilter is false, then skip AddFilterColumn
     if (hasAggFilter) {
         try {
             // do filter and update newInputVecBatch
             AggUtil::AddFilterColumn(inputVecBatch, newInputVecBatch, aggSimpleFilters, executionContext.get(),
-                originTypes);
-        } catch (const std::exception &e) {
+                                     originTypes);
+        } catch (const std::exception& e) {
             VectorHelper::FreeVecBatch(inputVecBatch);
             ResetInputVecBatch();
             VectorHelper::FreeVecBatch(newInputVecBatch);
@@ -266,14 +273,14 @@ bool HashAggregationWithExprOperator::needsInput()
 void HashAggregationWithExprOperator::ProcessRow(uintptr_t rowValues[], int32_t lens[])
 {
     auto inputVecBatch = oneRowAdaptor.Trans2VectorBatch(rowValues, lens);
-    VectorBatch *newInputVecBatch =
+    VectorBatch* newInputVecBatch =
         AggUtil::AggFilterRequiredVectors(inputVecBatch, originTypes, sourceTypes, projections, executionContext.get());
     Operator::NonReclaimableSection innerSection(hashAggOperator);
     hashAggOperator->AddInput(newInputVecBatch);
     // no need to delete inputVecBatch, it will be reused when this interface call again
 }
 
-int32_t HashAggregationWithExprOperator::GetOutput(VectorBatch **outputVecBatch)
+int32_t HashAggregationWithExprOperator::GetOutput(VectorBatch** outputVecBatch)
 {
     Operator::NonReclaimableSection innerSection(hashAggOperator);
     if (hashAggOperator->isFinished() && isActivateAdaptivePartial) {
@@ -363,9 +370,9 @@ uint64_t HashAggregationWithExprOperator::GetHashMapUniqueKeys()
     return hashAggOperator->GetHashMapUniqueKeys();
 }
 
-VectorBatch *HashAggregationWithExprOperator::AlignSchema(VectorBatch *inputVecBatch)
+VectorBatch* HashAggregationWithExprOperator::AlignSchema(VectorBatch* inputVecBatch)
 {
-    VectorBatch *newInputVecBatch =
+    VectorBatch* newInputVecBatch =
         AggUtil::AggFilterRequiredVectors(inputVecBatch, originTypes, sourceTypes, projections, executionContext.get());
 
     // if hasAggFilter is false, then skip AddFilterColumn
@@ -374,7 +381,7 @@ VectorBatch *HashAggregationWithExprOperator::AlignSchema(VectorBatch *inputVecB
             // do filter and update newInputVecBatch
             AggUtil::AddFilterColumn(inputVecBatch, newInputVecBatch, aggSimpleFilters, executionContext.get(),
                                      originTypes);
-        } catch (const std::exception &e) {
+        } catch (const std::exception& e) {
             VectorHelper::FreeVecBatch(inputVecBatch);
             ResetInputVecBatch();
             VectorHelper::FreeVecBatch(newInputVecBatch);
@@ -384,7 +391,7 @@ VectorBatch *HashAggregationWithExprOperator::AlignSchema(VectorBatch *inputVecB
     VectorHelper::FreeVecBatch(inputVecBatch);
     ResetInputVecBatch();
 
-    VectorBatch *result = hashAggOperator->AlignSchema(newInputVecBatch);
+    VectorBatch* result = hashAggOperator->AlignSchema(newInputVecBatch);
     return result;
 }
 
@@ -393,5 +400,5 @@ OmniStatus HashAggregationWithExprOperator::Init()
     oneRowAdaptor.Init(sourceTypes, this->pool());
     return OMNI_STATUS_NORMAL;
 }
-}
-}
+} // namespace op
+} // namespace omniruntime

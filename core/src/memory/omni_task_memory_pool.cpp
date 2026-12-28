@@ -10,25 +10,28 @@
  */
 
 #include "omni_task_memory_pool.h"
+#include "allocator.h"          // full definition needed for getBoundAllocator() + ~unique_ptr<Allocator>
+#include "global_mem_tracker.h" // observe-only process-global accounting
 #include "omni_task_telemetry.h"
-#include "allocator.h"                 // full definition needed for getBoundAllocator() + ~unique_ptr<Allocator>
-#include "pool_listener.h"   // Omni-owned listener contract
-#include "global_mem_tracker.h"        // observe-only process-global accounting
 #include "operator/operator.h"
 #include "operator/reclaim_context.h"
 #include "operator/spillable_operator.h"
+#include "pool_listener.h" // Omni-owned listener contract
+#include "ub_policy.h"
 #include "util/telemetry.h"
 #ifdef OMNI_MEM_DEBUG
-#include "mem_probe.h"                 // OMNI_MEM_DEBUG-only pool dtor-residual probe
+#include "mem_probe.h" // OMNI_MEM_DEBUG-only pool dtor-residual probe
 #endif
 
-#include <cassert>
 #include <algorithm>
+#include <cassert>
 #include <cstdio>
 #include <exception>
 #include <limits>
 #include <mutex>
+#include <optional>
 #include <stdexcept>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -36,43 +39,132 @@ namespace omniruntime {
 namespace mem {
 thread_local char OmniTaskMemoryPool::accountingThreadToken_ = 0;
 
+bool UbBorrowAllowed(const OmniTaskMemoryPool* pool) noexcept
+{
+    const auto active = op::CurrentActiveOperatorCall();
+    return pool && active.op && active.ub && active.op->pool() == pool && active.op->ubBorrowEnabled();
+}
+
+namespace {
+// Leave room for the next local-only input batch. Scale from committed local
+// billing, not the executor's shared UB limit. Never enlarge an actual grant.
+int64_t InputMargin(int64_t used, int64_t reserved, int64_t pending)
+{
+    if (pending != 0 || !op::ResidentGrowthSection::Active())
+        return 0;
+    constexpr int64_t step = int64_t{64} << 20;
+    constexpr int64_t quantum = int64_t{8} << 20;
+    return std::min<int64_t>(4, std::max(used, reserved) / step) * quantum;
+}
+
+bool PreferBorrow(PoolListener& listener, int64_t bytes, int64_t local, int64_t margin)
+{
+    const auto delta = bytes - local;
+    // Once resident growth has switched to UB, a single probe normally suffices.
+    if (margin && delta > -margin && (delta > INT64_MAX - margin || listener.wouldSpill(delta + margin)))
+        return true;
+    // Dynamic sizing can suppress an over-acquire on the larger probe only.
+    return delta > 0 && listener.wouldSpill(delta);
+}
+} // namespace
+
+// The native reservation ledger is always local. A placement hint can divert
+// a request, but only a successful allocation supplies memory to the operator.
+void* OmniTaskMemoryPool::chargeOrBorrow(int64_t bytes, bool zeroFill, const AllocationAccountingScope* scope)
+{
+    if (scope && (scope->pool_ != this || !scope->lock_.owns_lock() || scope->lock_.mutex() != &accountingMutex_ ||
+                  scope->thread_ != CurrentAccountingThread())) {
+        throw std::logic_error("OmniTaskMemoryPool: invalid accounting scope");
+    }
+    if (bytes <= 0)
+        return nullptr;
+    std::unique_lock<std::recursive_mutex> lock(accountingMutex_, std::defer_lock);
+    if (!scope)
+        lock.lock();
+    const auto used = usedBytes_.load(std::memory_order_relaxed);
+    const auto reserved = reservedBytes_.load(std::memory_order_relaxed);
+    const auto local = std::max<int64_t>(0, reserved - used);
+    const auto margin = InputMargin(used, reserved, pendingReservationDelta_.load(std::memory_order_relaxed));
+    if (!listener_ || local - margin >= bytes || !UbBorrowAllowed(this)) {
+        AddMemoryWhileLocked(bytes);
+        return nullptr;
+    }
+    const auto call = op::CurrentActiveOperatorCall();
+    auto place = [&](bool beforeReclaim) -> void* {
+        // A caller-supplied scope owns its accounting lock through construction.
+        // No UB callback may acquire a Task lock or call the Spark listener.
+        if (lock.owns_lock())
+            lock.unlock();
+        auto* ptr = call.ub->allocate(static_cast<size_t>(bytes), zeroFill);
+        if (ptr) {
+            ubBorrowedBytes_.fetch_add(bytes, std::memory_order_relaxed);
+            auto& stats = call.op->stats();
+            stats.ubBorrowedBytes += bytes;
+            if (beforeReclaim)
+                stats.ubBeforeReclaimBytes += bytes;
+        }
+        return ptr;
+    };
+    if (PreferBorrow(*listener_, bytes, local, margin)) {
+        if (auto* ptr = place(true))
+            return ptr;
+        if (!scope)
+            lock.lock();
+    }
+    try {
+        AddMemoryWhileLocked(bytes);
+    } catch (const ReservationDenied&) {
+        // A stale pressure observation or an older listener can still deny.
+        // Retry only after rollback. Never hide a failed donor, JNI or I/O error.
+        if (auto* ptr = place(false))
+            return ptr;
+        throw;
+    }
+    return nullptr;
+}
+
 // ── Observe-only process-global compatibility state (see global_mem_tracker.h).
 namespace {
 std::atomic<int64_t> g_globalMemoryLimit{GLOBAL_MEM_UNLIMITED};
 
-std::mutex &GlobalPoolsMutex()
+std::mutex& GlobalPoolsMutex()
 {
-    static auto *mutex = new std::mutex();
+    static auto* mutex = new std::mutex();
     return *mutex;
 }
 
-std::unordered_set<const OmniTaskMemoryPool *> &GlobalPools()
+std::unordered_set<const OmniTaskMemoryPool*>& GlobalPools()
 {
-    static auto *pools = new std::unordered_set<const OmniTaskMemoryPool *>();
+    static auto* pools = new std::unordered_set<const OmniTaskMemoryPool*>();
     return *pools;
 }
 
-std::mutex &TelemetryMutex()
+std::mutex& TelemetryMutex()
 {
-    static auto *mutex = new std::mutex();
+    static auto* mutex = new std::mutex();
     return *mutex;
 }
 
-std::unordered_map<const OmniTaskMemoryPool *, OmniTaskTelemetryContext> &TelemetryByPool()
+std::unordered_map<const OmniTaskMemoryPool*, OmniTaskTelemetryContext>& TelemetryByPool()
 {
     // Native pools may be torn down during JVM shutdown, after ordinary
     // static destruction has begun, so this registry is process-lifetime.
-    static auto *contexts =
-        new std::unordered_map<const OmniTaskMemoryPool *, OmniTaskTelemetryContext>();
+    static auto* contexts = new std::unordered_map<const OmniTaskMemoryPool*, OmniTaskTelemetryContext>();
     return *contexts;
 }
 } // namespace
+
+uint64_t GetActiveTaskPoolCount()
+{
+    std::lock_guard<std::mutex> guard(GlobalPoolsMutex());
+    return GlobalPools().size();
+}
 
 int64_t GetGlobalAccountedMemory()
 {
     std::lock_guard<std::mutex> guard(GlobalPoolsMutex());
     int64_t total = 0;
-    for (const auto *pool : GlobalPools()) {
+    for (const auto* pool : GlobalPools()) {
         const int64_t bytes = pool->currentBytes();
         if (bytes > 0 && total > std::numeric_limits<int64_t>::max() - bytes) {
             return std::numeric_limits<int64_t>::max();
@@ -81,8 +173,14 @@ int64_t GetGlobalAccountedMemory()
     }
     return total;
 }
-void SetGlobalMemoryLimit(int64_t limit) { g_globalMemoryLimit.store(limit, std::memory_order_relaxed); }
-int64_t GetGlobalMemoryLimit() { return g_globalMemoryLimit.load(std::memory_order_relaxed); }
+void SetGlobalMemoryLimit(int64_t limit)
+{
+    g_globalMemoryLimit.store(limit, std::memory_order_relaxed);
+}
+int64_t GetGlobalMemoryLimit()
+{
+    return g_globalMemoryLimit.load(std::memory_order_relaxed);
+}
 
 // Test-only hook — defaults to `true` so production behaviour is unchanged.
 // Tests flip to `false` to simulate a detached JNIEnv, then flip back.
@@ -90,44 +188,37 @@ int64_t GetGlobalMemoryLimit() { return g_globalMemoryLimit.load(std::memory_ord
 // the flip → drain is skipped — no torn read possible on a primitive bool).
 // Function-local so each module linking libmemory does not export its own copy
 // of a namespace-scope global (an ODR violation under ASan).
-std::atomic<bool> &OmniTaskMemoryPool::ListenerIsCallable_OverrideForTests()
+std::atomic<bool>& OmniTaskMemoryPool::ListenerIsCallable_OverrideForTests()
 {
     static std::atomic<bool> callable{true};
     return callable;
 }
 
-OmniTaskMemoryPool::OmniTaskMemoryPool(omniruntime::mem::PoolListener *listener) : listener_(listener)
+OmniTaskMemoryPool::OmniTaskMemoryPool(omniruntime::mem::PoolListener* listener) : listener_(listener)
 {
     std::lock_guard<std::mutex> guard(GlobalPoolsMutex());
     GlobalPools().insert(this);
 }
 
-void SetOmniTaskPoolTelemetry(
-    OmniTaskMemoryPool *pool,
-    const std::string &runId,
-    const std::string &queryId,
-    const std::string &round,
-    int64_t taskAttemptId)
+void SetOmniTaskPoolTelemetry(OmniTaskMemoryPool* pool, const std::string& runId, const std::string& queryId,
+                              const std::string& round, int64_t taskAttemptId)
 {
     if (pool == nullptr) {
         return;
     }
     std::lock_guard<std::mutex> guard(TelemetryMutex());
-    TelemetryByPool()[pool] = {
-        runId.empty() ? "unknown" : runId,
-        queryId.empty() ? "unknown" : queryId,
-        round.empty() ? "unknown" : round,
-        taskAttemptId};
+    TelemetryByPool()[pool] = {runId.empty() ? "unknown" : runId, queryId.empty() ? "unknown" : queryId,
+                               round.empty() ? "unknown" : round, taskAttemptId};
 }
 
-OmniTaskTelemetryContext GetOmniTaskPoolTelemetry(const OmniTaskMemoryPool *pool)
+OmniTaskTelemetryContext GetOmniTaskPoolTelemetry(const OmniTaskMemoryPool* pool)
 {
     std::lock_guard<std::mutex> guard(TelemetryMutex());
     const auto found = TelemetryByPool().find(pool);
     return found == TelemetryByPool().end() ? OmniTaskTelemetryContext() : found->second;
 }
 
-void ClearOmniTaskPoolTelemetry(const OmniTaskMemoryPool *pool)
+void ClearOmniTaskPoolTelemetry(const OmniTaskMemoryPool* pool)
 {
     std::lock_guard<std::mutex> guard(TelemetryMutex());
     TelemetryByPool().erase(pool);
@@ -186,7 +277,7 @@ OmniTaskMemoryPool::~OmniTaskMemoryPool()
     }
 }
 
-Allocator *OmniTaskMemoryPool::getBoundAllocator()
+Allocator* OmniTaskMemoryPool::getBoundAllocator()
 {
     // Lazy construction: one pool-bound Allocator per pool. getBoundAllocator() is public
     // and reached not only from single-threaded operator ctors but also from the Vector
@@ -194,9 +285,7 @@ Allocator *OmniTaskMemoryPool::getBoundAllocator()
     // race the check-then-create (two threads both see !boundAllocator_, both make_unique;
     // one overwrite leaks an Allocator and hands the loser a dangling pointer). std::call_once
     // makes first-construction safe with zero cost on the steady-state path.
-    std::call_once(boundAllocatorOnce_, [this] {
-        boundAllocator_ = std::make_unique<Allocator>(this);
-    });
+    std::call_once(boundAllocatorOnce_, [this] { boundAllocator_ = std::make_unique<Allocator>(this); });
     return boundAllocator_.get();
 }
 
@@ -232,17 +321,14 @@ ALWAYS_INLINE void OmniTaskMemoryPool::AddMemoryWhileLocked(int64_t bytes)
     } catch (...) {
         // Step 1 — CAS sets isBlocked_ false→true exactly once.
         bool expected = false;
-        isBlocked_.compare_exchange_strong(expected, true,
-                                           std::memory_order_acq_rel,
-                                           std::memory_order_acquire);
+        isBlocked_.compare_exchange_strong(expected, true, std::memory_order_acq_rel, std::memory_order_acquire);
         // Step 2 — preserve any synchronous reclaim performed by the listener,
         // then roll back only this allocation.
         const int64_t current = usedBytes_.load(std::memory_order_relaxed);
         usedBytes_.store(std::max<int64_t>(0, current - bytes), std::memory_order_release);
         if (requestId != 0 && requestId <= reservationAllocationId_) {
             const int64_t currentReservation = reservedBytes_.load(std::memory_order_relaxed);
-            reservedBytes_.store(std::max<int64_t>(0, currentReservation - listenerDelta),
-                                 std::memory_order_release);
+            reservedBytes_.store(std::max<int64_t>(0, currentReservation - listenerDelta), std::memory_order_release);
         }
         // Step 3 — propagate the listener's exception. Caller decides reaction.
         std::rethrow_exception(std::current_exception());
@@ -260,20 +346,20 @@ ALWAYS_INLINE void OmniTaskMemoryPool::AddMemoryWhileLocked(int64_t bytes)
 
 void OmniTaskMemoryPool::AddMemory(int64_t bytes, int64_t /*curAllocSize*/)
 {
-    if (bytes <= 0) return;
+    if (bytes <= 0)
+        return;
     std::lock_guard<std::recursive_mutex> accountingGuard(accountingMutex_);
     AddMemoryWhileLocked(bytes);
 }
 
-void OmniTaskMemoryPool::AddMemoryWithScope(
-    int64_t bytes, const AllocationAccountingScope &scope)
+void OmniTaskMemoryPool::AddMemoryWithScope(int64_t bytes, const AllocationAccountingScope& scope)
 {
-    if (scope.pool_ != this || !scope.lock_.owns_lock() ||
-        scope.lock_.mutex() != &accountingMutex_ ||
+    if (scope.pool_ != this || !scope.lock_.owns_lock() || scope.lock_.mutex() != &accountingMutex_ ||
         scope.thread_ != CurrentAccountingThread()) {
         throw std::logic_error("OmniTaskMemoryPool: invalid accounting scope");
     }
-    if (bytes <= 0) return;
+    if (bytes <= 0)
+        return;
     AddMemoryWhileLocked(bytes);
 }
 
@@ -283,8 +369,7 @@ bool OmniTaskMemoryPool::ListenerIsCallable() const
     // `vm_->GetEnv() != JNI_OK` check (see gluten/cpp/core/jni/JniCommon.h:386-388).
     // The test override flag lets DtorWithoutJNIEnv simulate the detach without
     // needing real JNI plumbing.
-    return listener_ != nullptr
-           && ListenerIsCallable_OverrideForTests().load(std::memory_order_acquire);
+    return listener_ != nullptr && ListenerIsCallable_OverrideForTests().load(std::memory_order_acquire);
 }
 
 void OmniTaskMemoryPool::SubMemory(int64_t bytes)
@@ -300,10 +385,9 @@ void OmniTaskMemoryPool::SubMemory(int64_t bytes)
     const int64_t accountedDrop = std::min(prev, bytes);
     usedBytes_.store(prev - accountedDrop, std::memory_order_release);
     if (accountedDrop != bytes) {
-        std::fprintf(stderr,
-            "[OMNI-ACCOUNTING] event=sub_underflow requested=%ld accounted=%ld missing=%ld\n",
-            static_cast<long>(bytes), static_cast<long>(accountedDrop),
-            static_cast<long>(bytes - accountedDrop));
+        std::fprintf(stderr, "[OMNI-ACCOUNTING] event=sub_underflow requested=%ld accounted=%ld missing=%ld\n",
+                     static_cast<long>(bytes), static_cast<long>(accountedDrop),
+                     static_cast<long>(bytes - accountedDrop));
     }
 
     // Symmetric listener call. Every accounting drop must be paired with a
@@ -362,19 +446,153 @@ int64_t OmniTaskMemoryPool::availableReservation() const
     return std::max<int64_t>(0, reserved - used);
 }
 
-bool OmniTaskMemoryPool::maybeReserve(int64_t bytes)
+int64_t OmniTaskMemoryPool::availableForOperator() const
 {
-    const int64_t rawEstimate = bytes;
-    if (bytes <= 0) {
+    const auto local = availableReservation();
+    if (!UbBorrowAllowed(this))
+        return local;
+    // A single buffer cannot straddle local and UB storage.
+    return std::max(local, static_cast<int64_t>(op::CurrentActiveOperatorCall().ub->available()));
+}
+
+bool OmniTaskMemoryPool::ReplacementReservation::reserve(int64_t bytes)
+{
+    if (bytes < 0 || !UbBorrowAllowed(&pool_))
+        return false;
+    std::lock_guard<std::recursive_mutex> guard(pool_.accountingMutex_);
+    if (pool_.pendingReservationDelta_.load(std::memory_order_relaxed) != 0)
+        return false;
+    const auto before = pool_.reservedBytes();
+    const auto baseline = installed_ == before ? baseline_ : before;
+    // Only ask Spark for the residual. A grant can be partially consumed by
+    // synchronous reclaim, even when reserveLocal reports a shortfall.
+    const bool granted = !bytes || pool_.reserveLocal(bytes, bytes);
+    if (granted && pool_.reservedBytes() < pool_.currentBytes()) {
+        // This capacity was already billed. Retain it while old arrays are freed.
+        pool_.reservedBytes_.store(pool_.currentBytes(), std::memory_order_release);
+        pool_.reservationAllocationId_ = pool_.allocationRequestId_;
+    }
+    baseline_ = baseline;
+    installed_ = pool_.reservedBytes();
+    return granted;
+}
+
+void OmniTaskMemoryPool::ReplacementReservation::release()
+{
+    if (installed_ <= baseline_) {
+        installed_ = 0;
+        baseline_ = 0;
+        return;
+    }
+    std::lock_guard<std::recursive_mutex> guard(pool_.accountingMutex_);
+    const auto marker = installed_;
+    const auto baseline = baseline_;
+    installed_ = 0;
+    baseline_ = 0;
+    // A later reservation or reclaim supersedes our marker. Never undo it.
+    if (pool_.reservedBytes() != marker || pool_.pendingReservationDelta_.load() != 0)
+        return;
+    const auto refund = marker - std::max(baseline, pool_.currentBytes());
+    pool_.reservedBytes_.store(baseline, std::memory_order_release);
+    try {
+        if (refund > 0 && pool_.listener_)
+            pool_.listener_->allocationChanged(-refund);
+    } catch (...) {
+        pool_.reservedBytes_.store(marker, std::memory_order_release);
+        throw;
+    }
+}
+
+OmniTaskMemoryPool::ReplacementReservation::~ReplacementReservation() noexcept
+{
+    try {
+        release();
+    } catch (...) {
+        // Unwinding another failure. The restored marker is billed until teardown.
+    }
+}
+
+void* OmniTaskMemoryPool::tryBorrowPayload(int64_t bytes)
+{
+    if (bytes <= 0 || !UbBorrowAllowed(this))
+        return nullptr;
+    const auto call = op::CurrentActiveOperatorCall();
+    auto* ptr = call.ub->allocate(static_cast<size_t>(bytes), false);
+    if (ptr) {
+        ubBorrowedBytes_.fetch_add(bytes, std::memory_order_relaxed);
+        call.op->stats().ubBorrowedBytes += bytes;
+        // Deliberate relocation is reported separately from pressure-triggered borrowing.
+    }
+    return ptr;
+}
+
+bool OmniTaskMemoryPool::maybeReserveForOperator(int64_t bytes)
+{
+    if (bytes <= 0 || !listener_ || !UbBorrowAllowed(this))
+        return maybeReserve(bytes);
+    const auto rounded = quantizedReservationSize(bytes);
+    if (rounded < 0)
+        return false;
+    auto& backing = *op::CurrentActiveOperatorCall().ub;
+    bool denied = false;
+    bool usedMargin = false;
+    // nullopt means try UB outside the accounting lock. A clean denial
+    // already rolled back the request and must not invoke the listener twice.
+    auto tryLocal = [&](bool protectInput) -> std::optional<bool> {
+        std::lock_guard<std::recursive_mutex> guard(accountingMutex_);
+        const auto used = currentBytes();
+        const auto reserved = reservedBytes();
+        const auto local = std::max<int64_t>(0, reserved - used);
+        const auto margin =
+            protectInput ? InputMargin(used, reserved, pendingReservationDelta_.load(std::memory_order_relaxed)) : 0;
+        usedMargin = margin != 0;
+        if (local - margin >= bytes || backing.available() >= static_cast<size_t>(bytes))
+            return true;
+        // Rounding a speculative request must not force the real working set
+        // through Spark arbitration if its exact size still fits locally.
+        const bool pressure = PreferBorrow(*listener_, rounded, local, margin);
+        if (!pressure || (rounded != bytes && !PreferBorrow(*listener_, bytes, local, margin))) {
+            if (local >= bytes)
+                return true;
+            // Prediction can be stale. Retry on UB only after a clean rollback.
+            const bool ok = reserveLocal(bytes, pressure ? bytes : rounded, &denied);
+            if (!denied)
+                return ok;
+        }
+        return std::nullopt;
+    };
+    if (auto result = tryLocal(true))
+        return *result;
+    // Only this synchronous operator call may consume this range. It is not
+    // reusable by another operator, advertised to Spark or counted as local.
+    if (backing.reserve(static_cast<size_t>(bytes))) {
         return true;
     }
+    if (usedMargin && !denied) {
+        // A soft miss must not force an otherwise avoidable rounded request.
+        if (auto result = tryLocal(false))
+            return *result;
+    }
+    return !denied && maybeReserve(bytes);
+}
+
+bool OmniTaskMemoryPool::maybeReserve(int64_t bytes)
+{
+    if (bytes <= 0)
+        return true;
+    std::lock_guard<std::recursive_mutex> guard(accountingMutex_);
+    return reserveLocal(bytes, quantizedReservationSize(bytes));
+}
+
+// Both callers hold accountingMutex_ through the provisional charge and rollback.
+bool OmniTaskMemoryPool::reserveLocal(int64_t bytes, int64_t desiredHeadroom, bool* cleanDenial)
+{
+    const int64_t rawEstimate = bytes;
     // Velox rounds the requested minimum headroom first, then subtracts the
     // headroom already available in the leaf pool.
-    const int64_t desiredHeadroom = quantizedReservationSize(bytes);
     if (desiredHeadroom < 0) {
         return false;
     }
-    std::lock_guard<std::recursive_mutex> accountingGuard(accountingMutex_);
     const int64_t used = usedBytes_.load(std::memory_order_acquire);
     const int64_t reserved = reservedBytes_.load(std::memory_order_acquire);
     const int64_t available = std::max<int64_t>(0, reserved - used);
@@ -402,29 +620,33 @@ bool OmniTaskMemoryPool::maybeReserve(int64_t bytes)
         // reservation; restoring the old absolute value would resurrect bytes
         // already offered to Spark through the spill return value.
         const int64_t currentReservation = reservedBytes_.load(std::memory_order_acquire);
-        reservedBytes_.store(std::max<int64_t>(0, currentReservation - delta),
-                             std::memory_order_release);
+        reservedBytes_.store(std::max<int64_t>(0, currentReservation - delta), std::memory_order_release);
         pendingReservationDelta_.fetch_sub(delta, std::memory_order_release);
+    };
+    const auto logResult = [&](const char* outcome, int64_t granted) {
+        if (!omniruntime::telemetry::IsReclaimVerboseEnabled())
+            return;
+        std::fprintf(stderr,
+                     "[OMNI-RESERVE] event=result request_id=%lu outcome=%s requestor_type=%s requestor=%p site=%s "
+                     "estimate=%ld raw_estimate=%ld requested=%ld granted=%ld used=%ld reserved=%ld\n",
+                     static_cast<unsigned long>(request.id), outcome,
+                     request.requestorType == nullptr ? "unknown" : request.requestorType,
+                     static_cast<void*>(request.requestor), request.site == nullptr ? "unknown" : request.site,
+                     static_cast<long>(reservationToAdd), static_cast<long>(rawEstimate),
+                     static_cast<long>(reservationToAdd), static_cast<long>(granted), static_cast<long>(currentBytes()),
+                     static_cast<long>(reservedBytes()));
     };
     try {
         if (listener_ != nullptr && delta > 0) {
             listener_->allocationChanged(delta);
         }
-    } catch (const ReservationDenied &) {
+    } catch (const ReservationDenied&) {
         rollback();
+        if (cleanDenial)
+            *cleanDenial = true;
         bool expected = false;
-        isBlocked_.compare_exchange_strong(expected, true, std::memory_order_acq_rel,
-                                           std::memory_order_acquire);
-        if (omniruntime::telemetry::IsReclaimVerboseEnabled()) {
-            std::fprintf(stderr,
-                "[OMNI-RESERVE] event=result request_id=%lu outcome=denied requestor_type=%s requestor=%p site=%s estimate=%ld raw_estimate=%ld requested=%ld granted=0 used=%ld reserved=%ld\n",
-                static_cast<unsigned long>(request.id),
-                request.requestorType == nullptr ? "unknown" : request.requestorType,
-                static_cast<void *>(request.requestor), request.site == nullptr ? "unknown" : request.site,
-                static_cast<long>(reservationToAdd), static_cast<long>(rawEstimate),
-                static_cast<long>(reservationToAdd),
-                static_cast<long>(currentBytes()), static_cast<long>(reservedBytes()));
-        }
+        isBlocked_.compare_exchange_strong(expected, true, std::memory_order_acq_rel, std::memory_order_acquire);
+        logResult("denied", 0);
         return false;
     } catch (...) {
         // A failed reclaim may have mutated a donor. Roll back this request's
@@ -433,21 +655,12 @@ bool OmniTaskMemoryPool::maybeReserve(int64_t bytes)
         throw;
     }
     pendingReservationDelta_.fetch_sub(delta, std::memory_order_release);
-    if (omniruntime::telemetry::IsReclaimVerboseEnabled()) {
-        std::fprintf(stderr,
-            "[OMNI-RESERVE] event=result request_id=%lu outcome=granted requestor_type=%s requestor=%p site=%s estimate=%ld raw_estimate=%ld requested=%ld granted=%ld used=%ld reserved=%ld\n",
-            static_cast<unsigned long>(request.id),
-            request.requestorType == nullptr ? "unknown" : request.requestorType,
-            static_cast<void *>(request.requestor), request.site == nullptr ? "unknown" : request.site,
-            static_cast<long>(reservationToAdd), static_cast<long>(rawEstimate),
-            static_cast<long>(reservationToAdd), static_cast<long>(reservationToAdd),
-            static_cast<long>(currentBytes()), static_cast<long>(reservedBytes()));
-    }
+    logResult("granted", reservationToAdd);
     // Synchronous listener callbacks can consume or reclaim previously
     // available capacity. A grant alone does not guarantee the caller's bytes
     // are still available. Keep granted credit, but report a shortfall honestly.
-    return std::max<int64_t>(0, reservedBytes_.load(std::memory_order_acquire) -
-        usedBytes_.load(std::memory_order_acquire)) >= bytes;
+    return std::max<int64_t>(
+               0, reservedBytes_.load(std::memory_order_acquire) - usedBytes_.load(std::memory_order_acquire)) >= bytes;
 }
 
 bool OmniTaskMemoryPool::reserve(int64_t bytes)
@@ -457,6 +670,8 @@ bool OmniTaskMemoryPool::reserve(int64_t bytes)
 
 void OmniTaskMemoryPool::releaseUnusedReservation()
 {
+    if (UbBorrowAllowed(this))
+        op::CurrentActiveOperatorCall().ub->release();
     std::lock_guard<std::recursive_mutex> accountingGuard(accountingMutex_);
     const int64_t used = usedBytes_.load(std::memory_order_acquire);
     const int64_t reserved = reservedBytes_.load(std::memory_order_acquire);
@@ -477,6 +692,8 @@ void OmniTaskMemoryPool::releaseUnusedReservation()
 
 void OmniTaskMemoryPool::releaseAllReservation()
 {
+    if (UbBorrowAllowed(this))
+        op::CurrentActiveOperatorCall().ub->release();
     std::lock_guard<std::recursive_mutex> accountingGuard(accountingMutex_);
     const int64_t used = usedBytes_.load(std::memory_order_acquire);
     const int64_t reserved = reservedBytes_.load(std::memory_order_acquire);
@@ -497,12 +714,12 @@ void OmniTaskMemoryPool::releaseAllReservation()
 
 void OmniTaskMemoryPool::restoreUnrepaidReservation(int64_t bytes)
 {
-    if (bytes <= 0) return;
+    if (bytes <= 0)
+        return;
     restoreUnrepaidReservation(bytes, [] {});
 }
 
-void OmniTaskMemoryPool::restoreUnrepaidReservation(
-    int64_t bytes, const std::function<void()> &reconcile)
+void OmniTaskMemoryPool::restoreUnrepaidReservation(int64_t bytes, const std::function<void()>& reconcile)
 {
     if (bytes < 0) {
         throw std::invalid_argument("OmniTaskMemoryPool: negative unrepaid reservation");
@@ -516,7 +733,7 @@ void OmniTaskMemoryPool::restoreUnrepaidReservation(
     reservedBytes_.store(reserved + bytes, std::memory_order_release);
 }
 
-void OmniTaskMemoryPool::registerSpillable(omniruntime::op::SpillableOperator *op)
+void OmniTaskMemoryPool::registerSpillable(omniruntime::op::SpillableOperator* op)
 {
     if (op == nullptr) {
         return;
@@ -524,24 +741,24 @@ void OmniTaskMemoryPool::registerSpillable(omniruntime::op::SpillableOperator *o
     std::lock_guard<std::mutex> guard(spillablesMutex_);
     if (std::find(spillables_.begin(), spillables_.end(), op) == spillables_.end()) {
         spillables_.push_back(op);
-        if (auto *operatorBase = op->operatorBase(); operatorBase != nullptr) {
+        if (auto* operatorBase = op->operatorBase(); operatorBase != nullptr) {
             operatorBase->setReclaimGuardEnabled(true);
         }
     }
 }
 
-void OmniTaskMemoryPool::unregisterSpillable(omniruntime::op::SpillableOperator *op)
+void OmniTaskMemoryPool::unregisterSpillable(omniruntime::op::SpillableOperator* op)
 {
     std::lock_guard<std::mutex> guard(spillablesMutex_);
     spillables_.erase(std::remove(spillables_.begin(), spillables_.end(), op), spillables_.end());
     if (op != nullptr) {
-        if (auto *operatorBase = op->operatorBase(); operatorBase != nullptr) {
+        if (auto* operatorBase = op->operatorBase(); operatorBase != nullptr) {
             operatorBase->setReclaimGuardEnabled(false);
         }
     }
 }
 
-std::vector<omniruntime::op::SpillableOperator *> OmniTaskMemoryPool::snapshotSpillables()
+std::vector<omniruntime::op::SpillableOperator*> OmniTaskMemoryPool::snapshotSpillables()
 {
     std::lock_guard<std::mutex> guard(spillablesMutex_);
     return spillables_;
@@ -553,99 +770,94 @@ int64_t OmniTaskMemoryPool::reclaim(int64_t targetBytes)
     const bool verboseTelemetry = omniruntime::telemetry::IsReclaimVerboseEnabled();
     const auto active = omniruntime::op::CurrentActiveOperatorCall();
     const auto reservation = omniruntime::op::CurrentReservationRequest();
-    const uint64_t requestId = reservation.id != 0
-        ? reservation.id
-        : omniruntime::op::nextMemoryRequestId.fetch_add(1, std::memory_order_relaxed);
-    const char *trigger = reservation.id != 0 ? "pre_reservation" : "allocation";
-    const char *requestorType = reservation.requestorType != nullptr
-        ? reservation.requestorType
-        : (active.type == nullptr || active.type[0] == '\0' ? "unknown" : active.type);
-    const void *requestor = reservation.requestor != nullptr
-        ? static_cast<void *>(reservation.requestor)
-        : static_cast<void *>(active.op);
-    const char *site = reservation.site != nullptr
-        ? reservation.site
-        : (active.method == nullptr ? "outside_operator_dispatch" : active.method);
+    const uint64_t requestId = reservation.id != 0 ?
+                                   reservation.id :
+                                   omniruntime::op::nextMemoryRequestId.fetch_add(1, std::memory_order_relaxed);
+    const char* trigger = reservation.id != 0 ? "pre_reservation" : "allocation";
+    const char* requestorType = reservation.requestorType != nullptr ?
+                                    reservation.requestorType :
+                                    (active.type == nullptr || active.type[0] == '\0' ? "unknown" : active.type);
+    const void* requestor = reservation.requestor != nullptr ? static_cast<void*>(reservation.requestor) :
+                                                               static_cast<void*>(active.op);
+    const char* site = reservation.site != nullptr ?
+                           reservation.site :
+                           (active.method == nullptr ? "outside_operator_dispatch" : active.method);
     OmniTaskTelemetryContext telemetry;
     if (verboseTelemetry) {
         telemetry = GetOmniTaskPoolTelemetry(this);
     }
-    const char *telemetryRunId = telemetry.runId.c_str();
-    const char *telemetryQueryId = telemetry.queryId.c_str();
-    const char *telemetryRound = telemetry.round.c_str();
+    const char* telemetryRunId = telemetry.runId.c_str();
+    const char* telemetryQueryId = telemetry.queryId.c_str();
+    const char* telemetryRound = telemetry.round.c_str();
     const long long telemetryTaskAttemptId = static_cast<long long>(telemetry.taskAttemptId);
-    auto &trace = omniruntime::op::reclaimTraceSummary;
+    auto& trace = omniruntime::op::reclaimTraceSummary;
     trace = {requestId, trigger, requestorType, requestor, site, nullptr, nullptr, 0, 0, 0, 0};
+    const char* activeMethod = active.method == nullptr ? "none" : active.method;
+    auto logEarlyZero = [&](const char* reason) {
+        if (!verboseTelemetry)
+            return;
+        std::fprintf(
+            stderr,
+            "[OMNI-RECLAIM] event=complete request_id=%lu trigger=%s outcome=zero reason=%s requested=%ld freed=0 "
+            "requestor_type=%s requestor=%p site=%s active_method=%s run_id=%s qid=%s round=%s task_attempt_id=%lld\n",
+            static_cast<unsigned long>(requestId), trigger, reason, static_cast<long>(targetBytes), requestorType,
+            requestor, site, activeMethod, telemetryRunId, telemetryQueryId, telemetryRound, telemetryTaskAttemptId);
+    };
     if (targetBytes <= 0) {
         reclaimZeroTarget_.fetch_add(1, std::memory_order_relaxed);
-        if (verboseTelemetry) std::fprintf(stderr,
-            "[OMNI-RECLAIM] event=complete request_id=%lu trigger=%s outcome=zero reason=non_positive_request requested=%ld freed=0 requestor_type=%s requestor=%p site=%s active_method=%s run_id=%s qid=%s round=%s task_attempt_id=%lld\n",
-            static_cast<unsigned long>(requestId), trigger, static_cast<long>(targetBytes), requestorType, requestor,
-            site, active.method == nullptr ? "none" : active.method,
-            telemetryRunId, telemetryQueryId, telemetryRound, telemetryTaskAttemptId);
+        logEarlyZero("non_positive_request");
         return 0;
     }
     if (reclaiming_.test_and_set(std::memory_order_acquire)) {
         reclaimRecursiveOrConcurrent_.fetch_add(1, std::memory_order_relaxed);
-        if (verboseTelemetry) std::fprintf(stderr,
-            "[OMNI-RECLAIM] event=complete request_id=%lu trigger=%s outcome=zero reason=recursive_or_concurrent requested=%ld freed=0 requestor_type=%s requestor=%p site=%s active_method=%s run_id=%s qid=%s round=%s task_attempt_id=%lld\n",
-            static_cast<unsigned long>(requestId), trigger, static_cast<long>(targetBytes), requestorType, requestor,
-            site, active.method == nullptr ? "none" : active.method,
-            telemetryRunId, telemetryQueryId, telemetryRound, telemetryTaskAttemptId);
+        logEarlyZero("recursive_or_concurrent");
         return 0;
     }
     struct ReclaimFlagReset {
-        std::atomic_flag &flag;
-        ~ReclaimFlagReset() { flag.clear(std::memory_order_release); }
+        std::atomic_flag& flag;
+        ~ReclaimFlagReset()
+        {
+            flag.clear(std::memory_order_release);
+        }
     } reset{reclaiming_};
 
     auto candidates = snapshotSpillables();
-    omniruntime::op::Operator *requestorOp = reservation.requestor != nullptr
-        ? reservation.requestor
-        : active.op;
-    void *requestorPool = requestorOp != nullptr
-        ? static_cast<void *>(requestorOp->pool())
-        : nullptr;
+    omniruntime::op::Operator* requestorOp = reservation.requestor != nullptr ? reservation.requestor : active.op;
+    void* requestorPool = requestorOp != nullptr ? static_cast<void*>(requestorOp->pool()) : nullptr;
     if (verboseTelemetry) {
         std::fprintf(stderr,
-        "[OMNI-RECLAIM] event=trigger request_id=%lu trigger=%s requestor_type=%s requestor=%p site=%s requested=%ld estimate=%ld pool=%p requestor_pool=%p used=%ld reserved=%ld pending=%ld candidates=%ld run_id=%s qid=%s round=%s task_attempt_id=%lld\n",
-        static_cast<unsigned long>(requestId), trigger, requestorType, requestor, site,
-        static_cast<long>(targetBytes), static_cast<long>(reservation.estimate), static_cast<void *>(this),
-        requestorPool,
-        static_cast<long>(currentBytes()), static_cast<long>(reservedBytes()),
-        static_cast<long>(pendingReservationDelta_.load(std::memory_order_acquire)),
-        static_cast<long>(candidates.size()),
-        telemetryRunId, telemetryQueryId, telemetryRound, telemetryTaskAttemptId);
+                     "[OMNI-RECLAIM] event=trigger request_id=%lu trigger=%s requestor_type=%s requestor=%p site=%s "
+                     "requested=%ld estimate=%ld pool=%p requestor_pool=%p used=%ld reserved=%ld pending=%ld "
+                     "candidates=%ld run_id=%s qid=%s round=%s task_attempt_id=%lld\n",
+                     static_cast<unsigned long>(requestId), trigger, requestorType, requestor, site,
+                     static_cast<long>(targetBytes), static_cast<long>(reservation.estimate), static_cast<void*>(this),
+                     requestorPool, static_cast<long>(currentBytes()), static_cast<long>(reservedBytes()),
+                     static_cast<long>(pendingReservationDelta_.load(std::memory_order_acquire)),
+                     static_cast<long>(candidates.size()), telemetryRunId, telemetryQueryId, telemetryRound,
+                     telemetryTaskAttemptId);
     }
     if (candidates.empty()) {
         reclaimEmptyRegistry_.fetch_add(1, std::memory_order_relaxed);
         // An empty registry can still hold billed, unused reservation. Run
         // accounting finalization so Spark can reclaim that headroom too.
     }
-    const uint64_t requestedBytes = static_cast<uint64_t>(targetBytes);
-    // Prefer the smallest candidate which can satisfy the request by itself.
-    // Most operator reclaim implementations spill their complete accumulated
-    // state, so largest-first can turn a small request into disproportionate
-    // disk I/O. If no single candidate is large enough, retain largest-first
-    // ordering to reach the target with as few spill calls as possible.
     struct EstimatedCandidate {
-        omniruntime::op::SpillableOperator *donor;
+        omniruntime::op::SpillableOperator* donor;
         uint64_t bytes;
         bool protectedAtSnapshot;
     };
     std::vector<EstimatedCandidate> estimatedCandidates;
     estimatedCandidates.reserve(candidates.size());
-    for (auto *candidate : candidates) {
+    bool hasBorrowingHashAgg = false;
+    for (auto* candidate : candidates) {
         const bool protectedNow = candidate->isInNonReclaimableSection();
+        auto* opBase = candidate->operatorBase();
+        if (opBase && opBase->ubBorrowEnabled() &&
+            std::string_view(op::kHashAggDonorName) == candidate->reclaimableName()) {
+            hasBorrowingHashAgg = true;
+        }
         estimatedCandidates.push_back({candidate, protectedNow ? 0 : candidate->reclaimableBytes(), protectedNow});
     }
-    std::stable_sort(estimatedCandidates.begin(), estimatedCandidates.end(),
-        [requestedBytes](const auto &left, const auto &right) {
-            const bool leftSufficient = left.bytes >= requestedBytes;
-            const bool rightSufficient = right.bytes >= requestedBytes;
-            if (leftSufficient != rightSufficient) return leftSufficient;
-            return leftSufficient ? left.bytes < right.bytes : left.bytes > right.bytes;
-        });
 
     int64_t poolBefore = 0;
     int64_t reservationBefore = 0;
@@ -659,8 +871,7 @@ int64_t OmniTaskMemoryPool::reclaim(int64_t targetBytes)
         reservationBefore = reservedBytes_.load(std::memory_order_acquire);
         reservationAllocationBefore = reservationAllocationId_;
         pendingReservation = pendingReservationDelta_.load(std::memory_order_acquire);
-        const int64_t committedReservationBefore = std::max<int64_t>(
-            0, reservationBefore - pendingReservation);
+        const int64_t committedReservationBefore = std::max<int64_t>(0, reservationBefore - pendingReservation);
         billableBefore = std::max(poolBefore, committedReservationBefore);
         if (pendingReservation > INT64_MAX - billableBefore) {
             throw std::overflow_error("OmniTaskMemoryPool: reclaim billing shield overflow");
@@ -677,12 +888,13 @@ int64_t OmniTaskMemoryPool::reclaim(int64_t targetBytes)
         reservationAllocationId_ = allocationRequestId_;
     }
     struct ReclaimBillingShieldGuard {
-        ReclaimBillingShieldGuard(std::atomic<int64_t> &reservedRef, int64_t exceptionReservation)
-            : reserved(reservedRef), exceptionValue(exceptionReservation)
+        ReclaimBillingShieldGuard(std::atomic<int64_t>& reservedRef, int64_t exceptionReservation)
+            : reserved(reservedRef),
+              exceptionValue(exceptionReservation)
         {
         }
 
-        std::atomic<int64_t> &reserved;
+        std::atomic<int64_t>& reserved;
         int64_t exceptionValue;
         bool finalized{false};
 
@@ -702,21 +914,48 @@ int64_t OmniTaskMemoryPool::reclaim(int64_t targetBytes)
             finalized = true;
         }
     } billingShieldGuard{reservedBytes_, reclaimBillingShield};
+    // Credit unused committed reservation before spilling a whole table, but
+    // only on external reclaim (pendingReservation == 0). During this pool's
+    // own reserveLocal() callback (pendingReservation > 0), crediting unused
+    // headroom skips spilling the donor while dropping the very headroom that
+    // reserveLocal() is trying to top up, causing reserveLocal() to return
+    // false with reserve_denied=0 and push HashAgg into NRS allocation failure.
+    const int64_t unused = (hasBorrowingHashAgg && pendingReservation == 0) ? (billableBefore - poolBefore) : 0;
+    const int64_t donorTarget = std::max<int64_t>(0, targetBytes - unused);
+    // Prefer the smallest sufficient local donor, otherwise largest first.
+    std::stable_sort(estimatedCandidates.begin(), estimatedCandidates.end(),
+                     [required = static_cast<uint64_t>(donorTarget)](const auto& left, const auto& right) {
+                         const bool leftSufficient = left.bytes >= required;
+                         const bool rightSufficient = right.bytes >= required;
+                         if (leftSufficient != rightSufficient)
+                             return leftSufficient;
+                         return leftSufficient ? left.bytes < right.bytes : left.bytes > right.bytes;
+                     });
     int64_t measuredFreed = 0;
     int64_t nrsSkips = 0;
     int64_t emptySkips = 0;
     bool reclaimedAny = false;
     int64_t rank = 0;
     int64_t donors = 0;
-    for (const auto &entry : estimatedCandidates) {
-        auto *candidate = entry.donor;
+    for (const auto& entry : estimatedCandidates) {
+        auto* candidate = entry.donor;
         ++rank;
-        auto *candidateOperator = candidate->operatorBase();
-        auto *requestorOperator = reservation.requestor != nullptr ? reservation.requestor : active.op;
+        auto* candidateOperator = candidate->operatorBase();
+        auto* requestorOperator = reservation.requestor != nullptr ? reservation.requestor : active.op;
         const bool isSelf = candidateOperator != nullptr && candidateOperator == requestorOperator;
         const bool isActive = candidateOperator != nullptr && candidateOperator == active.op;
-        const char *relation = isSelf ? "self" : (isActive ? "active" : "inactive");
+        const char* relation = isSelf ? "self" : (isActive ? "active" : "inactive");
         const uint64_t estimated = entry.bytes;
+        auto logSkip = [&](uint64_t est, int nrs, const char* decision) {
+            if (!verboseTelemetry)
+                return;
+            std::fprintf(stderr,
+                         "[OMNI-RECLAIM] event=candidate request_id=%lu rank=%ld donor_type=%s donor=%p relation=%s "
+                         "estimated=%lu nrs=%d decision=%s run_id=%s qid=%s round=%s task_attempt_id=%lld\n",
+                         static_cast<unsigned long>(requestId), static_cast<long>(rank), candidate->reclaimableName(),
+                         static_cast<void*>(candidateOperator), relation, static_cast<unsigned long>(est), nrs,
+                         decision, telemetryRunId, telemetryQueryId, telemetryRound, telemetryTaskAttemptId);
+        };
         // CALL_OPERATOR marks the active operator NRS=true.  Its reviewed
         // pre-reservation window temporarily clears NRS, so this one predicate
         // admits both inactive donors and a safe active donor. `isActive` is
@@ -724,71 +963,63 @@ int64_t OmniTaskMemoryPool::reclaim(int64_t targetBytes)
         if (entry.protectedAtSnapshot || candidate->isInNonReclaimableSection()) {
             reclaimNonReclaimableSkips_.fetch_add(1, std::memory_order_relaxed);
             ++nrsSkips;
-            if (verboseTelemetry) std::fprintf(stderr,
-                "[OMNI-RECLAIM] event=candidate request_id=%lu rank=%ld donor_type=%s donor=%p relation=%s estimated=%lu nrs=1 decision=skip_non_reclaimable run_id=%s qid=%s round=%s task_attempt_id=%lld\n",
-                static_cast<unsigned long>(requestId), static_cast<long>(rank), candidate->reclaimableName(),
-                static_cast<void *>(candidateOperator), relation,
-                static_cast<unsigned long>(estimated),
-                telemetryRunId, telemetryQueryId, telemetryRound, telemetryTaskAttemptId);
+            logSkip(estimated, 1, "skip_non_reclaimable");
             continue;
         }
-        if (measuredFreed >= targetBytes) {
-            if (verboseTelemetry) std::fprintf(stderr,
-                "[OMNI-RECLAIM] event=candidate request_id=%lu rank=%ld donor_type=%s donor=%p relation=%s estimated=%lu nrs=%d decision=skip_target_met run_id=%s qid=%s round=%s task_attempt_id=%lld\n",
-                static_cast<unsigned long>(requestId), static_cast<long>(rank), candidate->reclaimableName(),
-                static_cast<void *>(candidateOperator), relation,
-                static_cast<unsigned long>(entry.bytes),
-                candidate->isInNonReclaimableSection() ? 1 : 0,
-                telemetryRunId, telemetryQueryId, telemetryRound, telemetryTaskAttemptId);
+        if (measuredFreed >= donorTarget) {
+            logSkip(entry.bytes, candidate->isInNonReclaimableSection() ? 1 : 0, "skip_target_met");
             break;
         }
         if (estimated == 0) {
             reclaimZeroCandidateSkips_.fetch_add(1, std::memory_order_relaxed);
             ++emptySkips;
-            if (verboseTelemetry) std::fprintf(stderr,
-                "[OMNI-RECLAIM] event=candidate request_id=%lu rank=%ld donor_type=%s donor=%p relation=%s estimated=0 nrs=0 decision=skip_empty run_id=%s qid=%s round=%s task_attempt_id=%lld\n",
-                static_cast<unsigned long>(requestId), static_cast<long>(rank), candidate->reclaimableName(),
-                static_cast<void *>(candidateOperator), relation,
-                telemetryRunId, telemetryQueryId, telemetryRound, telemetryTaskAttemptId);
+            logSkip(0, 0, "skip_empty");
             continue;
         }
         const int64_t before = currentBytes();
-        if (verboseTelemetry) std::fprintf(stderr,
-            "[OMNI-RECLAIM] event=candidate request_id=%lu rank=%ld donor_type=%s donor=%p relation=%s estimated=%lu nrs=0 decision=selected target_remaining=%ld pool_before=%ld run_id=%s qid=%s round=%s task_attempt_id=%lld\n",
-            static_cast<unsigned long>(requestId), static_cast<long>(rank), candidate->reclaimableName(),
-            static_cast<void *>(candidateOperator), relation,
-            static_cast<unsigned long>(estimated), static_cast<long>(targetBytes - measuredFreed),
-            static_cast<long>(before),
-            telemetryRunId, telemetryQueryId, telemetryRound, telemetryTaskAttemptId);
+        if (verboseTelemetry)
+            std::fprintf(stderr,
+                         "[OMNI-RECLAIM] event=candidate request_id=%lu rank=%ld donor_type=%s donor=%p relation=%s "
+                         "estimated=%lu nrs=0 decision=selected target_remaining=%ld pool_before=%ld run_id=%s qid=%s "
+                         "round=%s task_attempt_id=%lld\n",
+                         static_cast<unsigned long>(requestId), static_cast<long>(rank), candidate->reclaimableName(),
+                         static_cast<void*>(candidateOperator), relation, static_cast<unsigned long>(estimated),
+                         static_cast<long>(donorTarget - measuredFreed), static_cast<long>(before), telemetryRunId,
+                         telemetryQueryId, telemetryRound, telemetryTaskAttemptId);
         reclaimCandidateSelections_.fetch_add(1, std::memory_order_relaxed);
         if (isSelf) {
             reclaimSelfSelections_.fetch_add(1, std::memory_order_relaxed);
         }
         int64_t operatorFreed;
         try {
-            operatorFreed = candidate->reclaim(targetBytes - measuredFreed);
+            // A synchronous donor must not borrow using the requestor's policy.
+            // The requestor snapshot above is still used for repayment and metrics.
+            op::ActiveOperatorCallSection noBorrow(nullptr, nullptr, nullptr,
+                                                   active.op != nullptr && active.op->ubBorrowEnabled());
+            operatorFreed = candidate->reclaim(donorTarget - measuredFreed);
         } catch (const std::exception& error) {
             // Even ReservationDenied is fatal once a donor has started a
             // destructive spill. Keep its cause across the JNI round trip.
-            std::throw_with_nested(std::runtime_error(
-                std::string("Native reclaim failed: ") + error.what()));
+            std::throw_with_nested(std::runtime_error(std::string("Native reclaim failed: ") + error.what()));
         }
         const int64_t after = currentBytes();
         const int64_t poolDelta = std::max<int64_t>(0, before - after);
         if (verboseTelemetry) {
-            const long double rawPoolToEstimatePpm = estimated == 0 ? 0.0L :
-                (static_cast<long double>(poolDelta) * 1000000.0L) / estimated;
+            const long double rawPoolToEstimatePpm =
+                estimated == 0 ? 0.0L : (static_cast<long double>(poolDelta) * 1000000.0L) / estimated;
             const int64_t poolToEstimatePpm = rawPoolToEstimatePpm >=
-                static_cast<long double>(std::numeric_limits<int64_t>::max())
-                ? std::numeric_limits<int64_t>::max()
-                : static_cast<int64_t>(rawPoolToEstimatePpm);
+                                                      static_cast<long double>(std::numeric_limits<int64_t>::max()) ?
+                                                  std::numeric_limits<int64_t>::max() :
+                                                  static_cast<int64_t>(rawPoolToEstimatePpm);
             std::fprintf(stderr,
-                "[OMNI-RECLAIM] event=donor_result request_id=%lu donor_type=%s donor=%p relation=%s estimated=%lu operator_reported=%ld pool_measured_freed=%ld pool_to_estimate_ppm=%ld pool_after=%ld run_id=%s qid=%s round=%s task_attempt_id=%lld\n",
-                static_cast<unsigned long>(requestId), candidate->reclaimableName(),
-                static_cast<void *>(candidateOperator), relation, static_cast<unsigned long>(estimated),
-                static_cast<long>(operatorFreed), static_cast<long>(poolDelta),
-                static_cast<long>(poolToEstimatePpm), static_cast<long>(after),
-                telemetryRunId, telemetryQueryId, telemetryRound, telemetryTaskAttemptId);
+                         "[OMNI-RECLAIM] event=donor_result request_id=%lu donor_type=%s donor=%p relation=%s "
+                         "estimated=%lu operator_reported=%ld pool_measured_freed=%ld pool_to_estimate_ppm=%ld "
+                         "pool_after=%ld run_id=%s qid=%s round=%s task_attempt_id=%lld\n",
+                         static_cast<unsigned long>(requestId), candidate->reclaimableName(),
+                         static_cast<void*>(candidateOperator), relation, static_cast<unsigned long>(estimated),
+                         static_cast<long>(operatorFreed), static_cast<long>(poolDelta),
+                         static_cast<long>(poolToEstimatePpm), static_cast<long>(after), telemetryRunId,
+                         telemetryQueryId, telemetryRound, telemetryTaskAttemptId);
         }
         if (after < before) {
             measuredFreed += before - after;
@@ -845,18 +1076,19 @@ int64_t OmniTaskMemoryPool::reclaim(int64_t targetBytes)
     }
     trace.donors = donors;
     trace.freed = freed;
-    if (verboseTelemetry) std::fprintf(stderr,
-        "[OMNI-RECLAIM] event=complete request_id=%lu outcome=%s reason=%s requested=%ld freed=%ld donors=%ld primary_donor_type=%s primary_donor=%p candidates=%ld nrs_skips=%ld zero_skips=%ld requestor_type=%s requestor=%p site=%s active_method=%s run_id=%s qid=%s round=%s task_attempt_id=%lld\n",
-        static_cast<unsigned long>(requestId),
-        freed > 0 ? "success" : "zero",
-        freed > 0 ? "reclaimed" : (nrsSkips > 0 ? "non_reclaimable" : "no_reclaimable_bytes"),
-        static_cast<long>(targetBytes), static_cast<long>(freed), static_cast<long>(donors),
-        trace.primaryDonorType == nullptr ? "none" : trace.primaryDonorType, trace.primaryDonor,
-        static_cast<long>(candidates.size()),
-        static_cast<long>(nrsSkips), static_cast<long>(emptySkips),
-        requestorType, requestor, site,
-        active.method == nullptr ? "none" : active.method,
-        telemetryRunId, telemetryQueryId, telemetryRound, telemetryTaskAttemptId);
+    if (verboseTelemetry)
+        std::fprintf(
+            stderr,
+            "[OMNI-RECLAIM] event=complete request_id=%lu outcome=%s reason=%s requested=%ld freed=%ld donors=%ld "
+            "primary_donor_type=%s primary_donor=%p candidates=%ld nrs_skips=%ld zero_skips=%ld requestor_type=%s "
+            "requestor=%p site=%s active_method=%s run_id=%s qid=%s round=%s task_attempt_id=%lld\n",
+            static_cast<unsigned long>(requestId), freed > 0 ? "success" : "zero",
+            freed > 0 ? "reclaimed" : (nrsSkips > 0 ? "non_reclaimable" : "no_reclaimable_bytes"),
+            static_cast<long>(targetBytes), static_cast<long>(freed), static_cast<long>(donors),
+            trace.primaryDonorType == nullptr ? "none" : trace.primaryDonorType, trace.primaryDonor,
+            static_cast<long>(candidates.size()), static_cast<long>(nrsSkips), static_cast<long>(emptySkips),
+            requestorType, requestor, site, activeMethod, telemetryRunId, telemetryQueryId, telemetryRound,
+            telemetryTaskAttemptId);
     return freed;
 }
 

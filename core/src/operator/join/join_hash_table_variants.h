@@ -5,26 +5,27 @@
 
 #ifndef OMNI_RUNTIME_JOIN_HASH_TABLE_VARIANTS_H
 #define OMNI_RUNTIME_JOIN_HASH_TABLE_VARIANTS_H
-
+#include <atomic>
 #include <cstdint>
+#include <exception>
+#include <limits>
+#include <mutex>
+#include <thread>
+#include <unordered_map>
 #include <variant>
 #include <vector>
-#include <thread>
-#include <atomic>
-#include <exception>
-#include <mutex>
-#include <unordered_map>
 
-#include "memory/omni_task_memory_pool.h"
-#include "operator/status.h"
-#include "operator/hashmap/crc_hasher.h"
-#include "operator/hashmap/base_hash_map.h"
-#include "operator/hashmap/array_map.h"
-#include "operator/hashmap/column_marshaller.h"
-#include "type/data_types.h"
 #include "common_join.h"
-#include "row_ref.h"
+#include "memory/omni_task_memory_pool.h"
+#include "operator/hashmap/array_map.h"
+#include "operator/hashmap/base_hash_map.h"
+#include "operator/hashmap/column_marshaller.h"
+#include "operator/hashmap/crc_hasher.h"
+#include "operator/reclaim_context.h"
+#include "operator/status.h"
 #include "reader/common/Filter.h"
+#include "row_ref.h"
+#include "type/data_types.h"
 
 namespace omniruntime {
 namespace op {
@@ -42,25 +43,30 @@ constexpr int32_t NOT_EXPECTED_TYPE = 0;
 // Build / ReclaimBuildPartition GetAllocatedBytes and pool currentBytes stay aligned.
 template <typename KeyType, typename ValueType>
 using JoinHashMap = BaseHashMap<KeyType, ValueType, omniruntime::simdutil::HashCRC32<KeyType>, Grower,
-    OmniHashmapAllocator, nullptr, false>;
+                                OmniHashmapAllocator, nullptr, false>;
 
 template <typename KeyType, typename RowRefListType>
-using JoinHashTableVariant = ColumnSerializeHandler<JoinHashMap<KeyType, RowRefListType *>>;
+using JoinHashTableVariant = ColumnSerializeHandler<JoinHashMap<KeyType, RowRefListType*>>;
+
+uint64_t EstimateLocalJoinBatchBytes(omniruntime::vec::VectorBatch* batch);
+uint64_t EstimateLocalJoinBatchesBytes(const std::vector<omniruntime::vec::VectorBatch*>& batches);
 
 enum class HashTableImplementationType {
     NORMAL_HASH_TABLE,
     ARRAY_HASH_TABLE
 };
 
-template <typename KeyType, typename RowRefListType> class JoinHashTableVariants {
+template <typename KeyType, typename RowRefListType>
+class JoinHashTableVariants {
 public:
     using Key = KeyType;
     using Mapped = RowRefListType;
     static constexpr bool IS_SIMPLE_KEY = (std::is_same_v<KeyType, int8_t> || std::is_same_v<KeyType, int16_t> ||
                                            std::is_same_v<KeyType, int32_t> || std::is_same_v<KeyType, int64_t>);
 
-    explicit JoinHashTableVariants(uint32_t hashTableCount, DataTypes *buildDataTypes,
-        std::vector<int32_t> &buildHashCols, JoinType joinType, BuildSide buildSide, bool isMultiCols = false);
+    explicit JoinHashTableVariants(uint32_t hashTableCount, DataTypes* buildDataTypes,
+                                   std::vector<int32_t>& buildHashCols, JoinType joinType, BuildSide buildSide,
+                                   bool isMultiCols = false);
 
     ~JoinHashTableVariants();
 
@@ -83,12 +89,12 @@ public:
     // on the same thread/task, with the pool outliving the Factory. Therefore the implicit destruction of
     // pool-bound ExecutionContexts inside ~JHTV always sees a live pool — no
     // Detach hook needed.
-    void SetPool(omniruntime::mem::OmniTaskMemoryPool *pool);
+    void SetPool(omniruntime::mem::OmniTaskMemoryPool* pool);
 
     // Broadcast cache fallback only: move a build that holds nothing (no input,
     // table or columns; ReclaimBuildPartition every slot first) from the cache
     // entry pool to the task pool. The old pool must outlive this table.
-    void RebindEmptyBuildToPool(omniruntime::mem::OmniTaskMemoryPool *pool);
+    void RebindEmptyBuildToPool(omniruntime::mem::OmniTaskMemoryPool* pool);
 
     ALWAYS_INLINE uint32_t GetHashTableCount() const
     {
@@ -112,7 +118,7 @@ public:
     }
 
     /// Resident input batches still held for one sub-partition (for group spill).
-    ALWAYS_INLINE const std::vector<omniruntime::vec::VectorBatch *> &GetResidentInputVecBatches(
+    ALWAYS_INLINE const std::vector<omniruntime::vec::VectorBatch*>& GetResidentInputVecBatches(
         int32_t partitionIndex) const
     {
         return inputVecBatches[static_cast<size_t>(partitionIndex)];
@@ -121,54 +127,48 @@ public:
     /// Transfer ownership of resident batches out of \p partitionIndex and zero its row count.
     /// Caller must FreeVecBatch each returned pointer; do not call ReclaimBuildPartition on the
     /// same batches afterward (that would double-free). HT/arena/columns still need reclaim.
-    ALWAYS_INLINE std::vector<omniruntime::vec::VectorBatch *> TakeOwnershipOfResidentBatches(
-        int32_t partitionIndex)
+    ALWAYS_INLINE std::vector<omniruntime::vec::VectorBatch*> TakeOwnershipOfResidentBatches(int32_t partitionIndex)
     {
-        auto &batches = inputVecBatches[static_cast<size_t>(partitionIndex)];
-        std::vector<omniruntime::vec::VectorBatch *> out;
+        auto& batches = inputVecBatches[static_cast<size_t>(partitionIndex)];
+        std::vector<omniruntime::vec::VectorBatch*> out;
         out.swap(batches);
         totalRowCount[static_cast<size_t>(partitionIndex)] = 0;
         return out;
     }
 
-    /// Read-only estimate of B+C+D incremental bytes for Prepare+BuildHashTable on one partition.
+    /// Incremental bytes for Prepare+BuildHashTable. Ordinary borrowing only
+    /// covers the pool-backed table and arena, not the new[] column directory.
     /// Does not include resident input batches (A). Used by EOB EnsureTableFits (R2).
     uint64_t EstimateBuildReservation(int32_t partitionIndex) const;
 
     /// Task-pool bytes that adding `vecBatch` to a distinct build can allocate: a rehash's new
     /// table, the serialized keys of every input row, and the compact copy of the kept rows.
     /// 0 for a build that only appends its input.
-    uint64_t EstimateDistinctInputGrowth(int32_t partitionIndex, const omniruntime::vec::VectorBatch *vecBatch) const;
+    uint64_t EstimateDistinctInputGrowth(int32_t partitionIndex, const omniruntime::vec::VectorBatch* vecBatch) const;
 
     /// Bytes of a distinct build's growing table and its arena, which ReclaimBuildPartition frees
     /// with the resident batches. 0 otherwise.
     uint64_t IncrementalTableBytes(int32_t partitionIndex) const;
+    uint64_t LocalIncrementalTableBytes(int32_t partitionIndex) const;
 
     /// Approximate bytes of hash-table / array-map buffers (reclaim estimate block B).
     ALWAYS_INLINE uint64_t EstimateHashTableBytes() const
     {
-        uint64_t bytes = 0;
-        for (uint32_t partition = 0; partition < hashTableCount; ++partition) {
-            if (hashTables[partition] != nullptr) {
-                bytes += hashTables[partition]->GetAllocatedBytes();
-            }
-            if (arrayTables[partition] != nullptr) {
-                bytes += arrayTables[partition]->GetAllocatedBytes();
-            }
-        }
-        return bytes;
+        return EstimateHashTableBytesImpl(false);
+    }
+    ALWAYS_INLINE uint64_t EstimateLocalHashTableBytes() const
+    {
+        return EstimateHashTableBytesImpl(true);
     }
 
     /// Approximate bytes used by per-partition RowRefList arenas (reclaim estimate block C).
     ALWAYS_INLINE uint64_t EstimateArenaBytes() const
     {
-        uint64_t bytes = 0;
-        for (uint32_t partition = 0; partition < hashTableCount; ++partition) {
-            if (executionContexts[partition] != nullptr) {
-                bytes += executionContexts[partition]->GetArena()->UsedBytes();
-            }
-        }
-        return bytes;
+        return EstimateArenaBytesImpl(false);
+    }
+    ALWAYS_INLINE uint64_t EstimateLocalArenaBytes() const
+    {
+        return EstimateArenaBytesImpl(true);
     }
 
     ALWAYS_INLINE uint32_t GetHashTableSize() const
@@ -176,27 +176,27 @@ public:
         return hashTableSize;
     }
 
-    ALWAYS_INLINE DataTypes *GetBuildDataTypes()
+    ALWAYS_INLINE DataTypes* GetBuildDataTypes()
     {
         return this->buildTypes;
     }
 
-    ALWAYS_INLINE void SetProbeTypes(DataTypes *probeDataTypes)
+    ALWAYS_INLINE void SetProbeTypes(DataTypes* probeDataTypes)
     {
         this->probeTypes = probeDataTypes;
     }
 
-    ALWAYS_INLINE std::unique_ptr<JoinHashTableVariant<KeyType, RowRefListType>> &GetHashTable(int32_t partitionIndex)
+    ALWAYS_INLINE std::unique_ptr<JoinHashTableVariant<KeyType, RowRefListType>>& GetHashTable(int32_t partitionIndex)
     {
         return hashTables[partitionIndex];
     }
 
-    ALWAYS_INLINE std::unique_ptr<DefaultArrayMap<RowRefListType>> &GetArrayTable(int32_t partitionIndex)
+    ALWAYS_INLINE std::unique_ptr<DefaultArrayMap<RowRefListType>>& GetArrayTable(int32_t partitionIndex)
     {
         return arrayTables[partitionIndex];
     }
 
-    ALWAYS_INLINE std::pair<int64_t, int64_t> &GetmaxMinValue(int32_t partitionIndex)
+    ALWAYS_INLINE std::pair<int64_t, int64_t>& GetmaxMinValue(int32_t partitionIndex)
     {
         return maxMins[partitionIndex];
     }
@@ -209,11 +209,11 @@ public:
     // POOL-BOUND (A): takes ownership of resident build VectorBatch*; payload must already be
     // (or become) charged to the task pool. Pair with FreeVecBatches in ReclaimBuildPartition.
     // StringView columns are materialized first so the build side owns its string bytes.
-    ALWAYS_INLINE void AddVecBatch(int32_t partitionIndex, omniruntime::vec::VectorBatch *vecBatch)
+    ALWAYS_INLINE void AddVecBatch(int32_t partitionIndex, omniruntime::vec::VectorBatch* vecBatch)
     {
         if (buildStateReleased) {
             throw omniruntime::exception::OmniException("OPERATOR_RUNTIME_ERROR",
-                "Cannot add build input after releasing join build state");
+                                                        "Cannot add build input after releasing join build state");
         }
         MaterializeStringViewColumns(vecBatch);
         if (distinctBuild_ && !distinctAbandoned_) {
@@ -227,9 +227,10 @@ public:
     /// Existence-only joins (semi/anti/existence without a join filter) need one build row per key.
     /// In this mode each added batch is inserted into a growing table immediately and only the rows
     /// that introduced a new key are retained; duplicate and null-key rows are freed on arrival.
-    void SetDistinctBuild(bool enabled)
+    void SetDistinctBuild(bool enabled, bool keepSharedViews = false)
     {
         distinctBuild_ = enabled;
+        keepSharedViews_ = enabled && keepSharedViews;
     }
 
     ALWAYS_INLINE bool IsDistinctBuild() const
@@ -242,9 +243,9 @@ public:
         return totalRowCount[static_cast<size_t>(partitionIndex)];
     }
 
-    InsertResult<RowRefListType *> Find(std::vector<VectorSerializerIgnoreNull> &probeSerializers,
-                                        ExecutionContext *probeArena, BaseVector **probeHashColumns,
-                                        int32_t probeHashColCount, int32_t probePosition, uint32_t partition);
+    InsertResult<RowRefListType*> Find(std::vector<VectorSerializerIgnoreNull>& probeSerializers,
+                                       ExecutionContext* probeArena, BaseVector** probeHashColumns,
+                                       int32_t probeHashColCount, int32_t probePosition, uint32_t partition);
 
     ALWAYS_INLINE bool CanProbeSIMD(BaseVector** probeHashColumns, int32_t probeHashColCount, uint32_t partition)
     {
@@ -256,7 +257,7 @@ public:
         return false;
     }
 
-    ALWAYS_INLINE KeyType* GetSingleProbeHashKeyBase(BaseVector **probeHashColumns)
+    ALWAYS_INLINE KeyType* GetSingleProbeHashKeyBase(BaseVector** probeHashColumns)
     {
         return reinterpret_cast<KeyType*>(VectorHelper::UnsafeGetValues(probeHashColumns[0]));
     }
@@ -266,9 +267,9 @@ public:
         return maxMins[partition].second;
     }
 
-    void ComputeMultiColKey(BaseVector **hashColumns, int32_t hashColCount, int32_t index, KeyType& key);
+    void ComputeMultiColKey(BaseVector** hashColumns, int32_t hashColCount, int32_t index, KeyType& key);
 
-    KeyType GetKeyValue(BaseVector **probeHashColumns, int32_t probePosition);
+    KeyType GetKeyValue(BaseVector** probeHashColumns, int32_t probePosition);
 
     void PositionVisited(ForwardIterator<RowRefListType> it)
     {
@@ -300,19 +301,19 @@ public:
         totalVisitedCounts += cnt;
     }
 
-    ALWAYS_INLINE BaseVector ***GetColumns(int32_t partitionIndex) const
+    ALWAYS_INLINE BaseVector*** GetColumns(int32_t partitionIndex) const
     {
         return columns[partitionIndex];
     }
 
-    ALWAYS_INLINE const std::vector<int32_t> &GetBuildHashCols() const
+    ALWAYS_INLINE const std::vector<int32_t>& GetBuildHashCols() const
     {
         return buildHashCols;
     }
 
     void BuildDynamicFilters();
 
-    const std::unordered_map<int32_t, ::common::FilterPtr> &GetDynamicFilters() const
+    const std::unordered_map<int32_t, ::common::FilterPtr>& GetDynamicFilters() const
     {
         return dynamicFilters_;
     }
@@ -324,31 +325,32 @@ public:
 
     // Persist visited bits when Probe reclaims a held FULL/same-side outer table.
     // The trailing column is peeled before the restored table is built again.
+    // Built outside the task pool because this runs inside reclaim() with no
+    // local headroom and borrowing suspended; batches are freed right after spill.
     void AppendVisitedFlagsToResident(int32_t partitionIndex)
     {
         if constexpr (std::is_same_v<RowRefListType, RowRefListWithFlags>) {
             if (partitionIndex < 0 || static_cast<uint32_t>(partitionIndex) >= hashTableCount) {
                 return;
             }
-            auto &batches = inputVecBatches[partitionIndex];
+            auto& batches = inputVecBatches[partitionIndex];
             std::vector<std::unique_ptr<omniruntime::vec::Vector<bool>>> flags(batches.size());
             for (size_t i = 0; i < batches.size(); ++i) {
                 if (batches[i] == nullptr) {
                     continue;
                 }
-                flags[i] = std::make_unique<omniruntime::vec::Vector<bool>>(
-                    batches[i]->GetRowCount(), pool_);
+                flags[i] = std::make_unique<omniruntime::vec::Vector<bool>>(batches[i]->GetRowCount(), nullptr);
                 for (int32_t row = 0; row < flags[i]->GetSize(); ++row) {
                     flags[i]->SetValue(row, false);
                 }
             }
             // Traverse row references once for all batches. Scanning the entire
             // table separately for each batch makes pressure-driven spill quadratic.
-            auto writeFlags = [&](const auto &value) {
+            auto writeFlags = [&](const auto& value) {
                 auto it = value->Begin();
                 while (it.IsOk()) {
                     if (it->visited && it->vecBatchIdx < flags.size()) {
-                        auto *flag = flags[it->vecBatchIdx].get();
+                        auto* flag = flags[it->vecBatchIdx].get();
                         if (flag != nullptr && it->rowIdx < static_cast<uint32_t>(flag->GetSize())) {
                             flag->SetValue(it->rowIdx, true);
                         }
@@ -357,14 +359,14 @@ public:
                 }
             };
             if (GetHashTableTypes(partitionIndex) == HashTableImplementationType::ARRAY_HASH_TABLE) {
-                auto &table = GetArrayTable(partitionIndex);
+                auto& table = GetArrayTable(partitionIndex);
                 if (table) {
-                    table->ForEachValue([&](const auto &value, const auto &) { writeFlags(value); });
+                    table->ForEachValue([&](const auto& value, const auto&) { writeFlags(value); });
                 }
             } else {
-                auto &table = GetHashTable(partitionIndex);
+                auto& table = GetHashTable(partitionIndex);
                 if (table) {
-                    table->hashmap.ForEachValue([&](const auto &value, const auto &) { writeFlags(value); });
+                    table->hashmap.ForEachValue([&](const auto& value, const auto&) { writeFlags(value); });
                 }
             }
             size_t appendedThrough = 0;
@@ -384,66 +386,61 @@ public:
                 }
                 throw;
             }
-            for (auto &flag : flags) {
+            for (auto& flag : flags) {
                 flag.release();
             }
         }
     }
 
-    void FillVisitedFlagColumn(int32_t partitionIndex, uint32_t vecBatchIdx,
-        omniruntime::vec::BaseVector *flagCol)
+    void FillVisitedFlagColumn(int32_t partitionIndex, uint32_t vecBatchIdx, omniruntime::vec::BaseVector* flagCol)
     {
         if constexpr (std::is_same_v<RowRefListType, RowRefListWithFlags>) {
-            if (flagCol == nullptr || partitionIndex < 0 ||
-                static_cast<uint32_t>(partitionIndex) >= hashTableCount) {
+            if (flagCol == nullptr || partitionIndex < 0 || static_cast<uint32_t>(partitionIndex) >= hashTableCount) {
                 return;
             }
-            auto *boolVec = reinterpret_cast<omniruntime::vec::Vector<bool> *>(flagCol);
+            auto* boolVec = reinterpret_cast<omniruntime::vec::Vector<bool>*>(flagCol);
             const int32_t flagSize = boolVec->GetSize();
             // The flag vector is newly allocated and its value buffer is not initialized.
             // Every unvisited build row must be written as false before setting matches.
             for (int32_t row = 0; row < flagSize; ++row) {
                 boolVec->SetValue(row, false);
             }
-            auto writeFlags = [&](auto &value) {
+            auto writeFlags = [&](auto& value) {
                 auto it = value->Begin();
                 while (it.IsOk()) {
-                    if (it->vecBatchIdx == vecBatchIdx &&
-                        static_cast<int32_t>(it->rowIdx) < flagSize && it->visited) {
+                    if (it->vecBatchIdx == vecBatchIdx && static_cast<int32_t>(it->rowIdx) < flagSize && it->visited) {
                         boolVec->SetValue(static_cast<int32_t>(it->rowIdx), true);
                     }
                     ++it;
                 }
             };
             if (GetHashTableTypes(partitionIndex) == HashTableImplementationType::ARRAY_HASH_TABLE) {
-                auto &arr = GetArrayTable(partitionIndex);
+                auto& arr = GetArrayTable(partitionIndex);
                 if (arr) {
-                    arr->ForEachValue([&](const auto &value, const auto &) { writeFlags(value); });
+                    arr->ForEachValue([&](const auto& value, const auto&) { writeFlags(value); });
                 }
             } else {
-                auto &ht = GetHashTable(partitionIndex);
+                auto& ht = GetHashTable(partitionIndex);
                 if (ht) {
-                    ht->hashmap.ForEachValue([&](const auto &value, const auto &) { writeFlags(value); });
+                    ht->hashmap.ForEachValue([&](const auto& value, const auto&) { writeFlags(value); });
                 }
             }
         }
     }
 
-    void ApplyVisitedFlagsFromColumns(int32_t partitionIndex,
-        const std::vector<omniruntime::vec::BaseVector *> &flags)
+    void ApplyVisitedFlagsFromColumns(int32_t partitionIndex, const std::vector<omniruntime::vec::BaseVector*>& flags)
     {
         if constexpr (std::is_same_v<RowRefListType, RowRefListWithFlags>) {
-            if (flags.empty() || partitionIndex < 0 ||
-                static_cast<uint32_t>(partitionIndex) >= hashTableCount) {
+            if (flags.empty() || partitionIndex < 0 || static_cast<uint32_t>(partitionIndex) >= hashTableCount) {
                 return;
             }
-            auto applyFlags = [&](auto &value) {
+            auto applyFlags = [&](auto& value) {
                 auto it = value->Begin();
                 while (it.IsOk()) {
                     if (it->vecBatchIdx < flags.size()) {
-                        auto *flagCol = flags[it->vecBatchIdx];
+                        auto* flagCol = flags[it->vecBatchIdx];
                         if (flagCol != nullptr) {
-                            auto *boolVec = reinterpret_cast<omniruntime::vec::Vector<bool> *>(flagCol);
+                            auto* boolVec = reinterpret_cast<omniruntime::vec::Vector<bool>*>(flagCol);
                             if (static_cast<int32_t>(it->rowIdx) < boolVec->GetSize()) {
                                 const bool visited = boolVec->GetValue(static_cast<int32_t>(it->rowIdx));
                                 if (visited && !it->visited) {
@@ -459,14 +456,14 @@ public:
                 }
             };
             if (GetHashTableTypes(partitionIndex) == HashTableImplementationType::ARRAY_HASH_TABLE) {
-                auto &arr = GetArrayTable(partitionIndex);
+                auto& arr = GetArrayTable(partitionIndex);
                 if (arr) {
-                    arr->ForEachValue([&](const auto &value, const auto &) { applyFlags(value); });
+                    arr->ForEachValue([&](const auto& value, const auto&) { applyFlags(value); });
                 }
             } else {
-                auto &ht = GetHashTable(partitionIndex);
+                auto& ht = GetHashTable(partitionIndex);
                 if (ht) {
-                    ht->hashmap.ForEachValue([&](const auto &value, const auto &) { applyFlags(value); });
+                    ht->hashmap.ForEachValue([&](const auto& value, const auto&) { applyFlags(value); });
                 }
             }
         }
@@ -506,6 +503,15 @@ public:
      */
     void EnsureHashTablesBuilt();
 
+    bool CanBuildLocalIndex() const
+    {
+        return hashTableCount == 1 && !buildStateReleased && !distinctBuild_ && !hashTables[0] && !arrayTables[0] &&
+               totalRowCount[0] != 0;
+    }
+
+    // Only the first resident build, before the handoff. Restore uses BuildHashTable.
+    bool TryBuildLocalIndex();
+
     /// Velox-style parallel build: single hash table, bucket-range partitioning, no probe-side changes.
     /// Returns true if parallel build was applied; false to fall back to serial BuildHashTable().
     bool TryBuildHashTableParallel(int32_t partitionIndex, uint32_t numThreads, uint32_t minRowsPerPartition);
@@ -515,16 +521,18 @@ public:
         return totalRowCount[partitionIndex];
     }
 
-    /// Build a normal hash table from the minimum capacity and grow with observed distinct keys.
-    /// Used only as the restore fallback when the row-count-sized table reservation is denied.
+    /// Grow on insert when a sized restore cannot be reserved. Only opted-in SHJ
+    /// sessions may adjust the seed to avoid an extra doubling on the last rehash.
     void BuildHashTableAdaptive(int32_t partitionIndex);
+    void BuildHashTableAdaptive(int32_t partitionIndex, bool chooseSeed);
 
     void Prepare(int32_t partitionIndex);
 
-    void InitBuildFilterCols(std::vector<int32_t> &buildFilterCols, int32_t originalProbeColsCount,
-        std::vector<std::vector<BaseVector **>> &tableBuildFilterColPtrs);
+    void InitBuildFilterCols(std::vector<int32_t>& buildFilterCols, int32_t originalProbeColsCount,
+                             std::vector<std::vector<BaseVector**>>& tableBuildFilterColPtrs);
     KeyType keyType;
     RowRefListType valueType;
+
 private:
     /// Record a finished table and count it in hashTableSize exactly once per build generation.
     void MarkTableBuilt(int32_t partitionIndex);
@@ -535,26 +543,66 @@ private:
     // A broadcast hash table outlives the input batch that created it.  StringView
     // values can point at an Arrow/ORC buffer outside the vector's own arena, so
     // retain them only after copying their bytes into an owned StringView vector.
-    void MaterializeStringViewColumns(omniruntime::vec::VectorBatch *vecBatch);
+    void MaterializeStringViewColumns(omniruntime::vec::VectorBatch* vecBatch);
+
+    ALWAYS_INLINE uint64_t EstimateHashTableBytesImpl(bool localOnly) const
+    {
+        uint64_t bytes = 0;
+        auto addTable = [&](const auto& tbl) {
+            if (tbl != nullptr) {
+                bytes = SaturatingAdd(bytes,
+                                      localOnly ? tbl->AllocatedBytesIf(IsLocalAllocation) : tbl->GetAllocatedBytes());
+            }
+        };
+        for (uint32_t partition = 0; partition < hashTableCount; ++partition) {
+            addTable(hashTables[partition]);
+            addTable(arrayTables[partition]);
+        }
+        return bytes;
+    }
+
+    ALWAYS_INLINE uint64_t EstimateArenaBytesImpl(bool localOnly) const
+    {
+        uint64_t bytes = 0;
+        for (uint32_t partition = 0; partition < hashTableCount; ++partition) {
+            if (executionContexts[partition] != nullptr) {
+                auto* arena = executionContexts[partition]->GetArena();
+                bytes = SaturatingAdd(bytes, localOnly ?
+                                                 static_cast<uint64_t>(arena->AllocatedBytesIf(IsLocalAllocation, 0)) :
+                                                 static_cast<uint64_t>(arena->UsedBytes()));
+            }
+        }
+        return bytes;
+    }
+
+    uint64_t IncrementalTableBytesImpl(int32_t partitionIndex, bool localOnly) const;
+    void BuildHashTableImpl(int32_t partitionIndex, bool localIndex);
 
     template <typename T>
-    bool TryToBuildArrayTable(uint32_t colIndex, T &min, T &max, int64_t rangeUpperBound, int32_t partitionIndex);
+    bool TryToBuildArrayTable(uint32_t colIndex, T& min, T& max, int64_t rangeUpperBound, int32_t partitionIndex,
+                              bool localIndex);
 
     template <typename T>
     bool IsArrayTableEligible(uint32_t colIndex, int64_t rangeUpperBound, int32_t partitionIndex);
 
     template <typename T>
-    void EmplaceNotNullKeyToArrayTable(T &min, T &max, int64_t rangeUpperBound, int32_t partitionIndex);
+    void EmplaceNotNullKeyToArrayTable(std::unique_ptr<DefaultArrayMap<RowRefListType>> hashTable, T& min, T& max,
+                                       int32_t partitionIndex);
 
-    template <typename T> void EmplaceKeyToArrayTable(T &min, T &max, int64_t rangeUpperBound, int32_t partitionIndex);
+    template <typename T>
+    void EmplaceKeyToArrayTable(std::unique_ptr<DefaultArrayMap<RowRefListType>> hashTable, T& min, T& max,
+                                int32_t partitionIndex);
 
-    void AddVecBatchDistinct(int32_t partitionIndex, omniruntime::vec::VectorBatch *vecBatch);
+    void AddVecBatchDistinct(int32_t partitionIndex, omniruntime::vec::VectorBatch* vecBatch);
 
     /// Emplace one batch into an existing table; shared by full builds and the distinct build.
     template <bool kGrowing>
-    void EmplaceBatch(int32_t partitionIndex, VectorBatch *vecBatch, int32_t vecBatchIdx);
+    void EmplaceBatch(int32_t partitionIndex, VectorBatch* vecBatch, int32_t vecBatchIdx);
 
     static uint8_t AdaptiveInitDegree();
+
+    static uint8_t IncrementalTableDegree(uint32_t keys);
+    void OpenIncrementalTable(int32_t partitionIndex, uint8_t degree);
 
     static uint8_t NormalTableDegree(uint32_t rows);
 
@@ -563,8 +611,8 @@ private:
     /// A table built by AddVecBatchDistinct is complete once input ends; full builds reuse it.
     bool FinishIncrementalTable(int32_t partitionIndex);
 
-    ALWAYS_INLINE void ApplyRowRef(InsertResult<RowRefListType *> &ret, uint32_t rowIdx, uint32_t vecBatchIdx,
-        omniruntime::mem::SimpleArenaAllocator &arenaAllocator)
+    ALWAYS_INLINE void ApplyRowRef(InsertResult<RowRefListType*>& ret, uint32_t rowIdx, uint32_t vecBatchIdx,
+                                   omniruntime::mem::SimpleArenaAllocator& arenaAllocator)
     {
         if (UNLIKELY(distinctBuild_)) {
             // Existence-only probes test presence and never read build rows: every key shares one
@@ -578,24 +626,24 @@ private:
             return;
         }
         if (ret.IsInsert()) {
-            auto *rowRef = reinterpret_cast<RowRefListType *>(arenaAllocator.Allocate(sizeOfRowRefList));
+            auto* rowRef = reinterpret_cast<RowRefListType*>(arenaAllocator.Allocate(sizeOfRowRefList));
             *rowRef = RowRefListType(rowIdx, vecBatchIdx);
             ret.SetValue(rowRef);
         } else {
-            ret.GetValue()->Insert({ rowIdx, vecBatchIdx }, arenaAllocator);
+            ret.GetValue()->Insert({rowIdx, vecBatchIdx}, arenaAllocator);
         }
     }
 
     template <bool kGrowing>
-    void BuildNormalHashTableWithFixedKey(int32_t partitionIndex, uint8_t initDegree);
+    void BuildNormalHashTableWithFixedKey(int32_t partitionIndex, uint8_t initDegree, bool localIndex = false);
 
     template <bool kGrowing>
-    void BuildNormalHashTableWithVariableKey(int32_t partitionIndex, uint8_t initDegree);
+    void BuildNormalHashTableWithVariableKey(int32_t partitionIndex, uint8_t initDegree, bool localIndex = false);
 
     // Insert dispatch: kGrowing selects the adaptive grow-on-insert hashmap entry point.
     // Pre-sized builds keep the check-free fast path (kGrowing == false).
     template <bool kGrowing, typename HashTableType, typename K>
-    static ALWAYS_INLINE auto EmplaceJoinKey(HashTableType &hashTable, K &key)
+    static ALWAYS_INLINE auto EmplaceJoinKey(HashTableType& hashTable, K& key)
     {
         if constexpr (kGrowing) {
             return hashTable->InsertJoinKeysToHashmapGrowing(key);
@@ -605,7 +653,7 @@ private:
     }
 
     template <bool kGrowing, typename HashTableType, typename K>
-    static ALWAYS_INLINE auto EmplaceJoinKey(HashTableType &hashTable, K &key, size_t &hashValue)
+    static ALWAYS_INLINE auto EmplaceJoinKey(HashTableType& hashTable, K& key, size_t& hashValue)
     {
         if constexpr (kGrowing) {
             return hashTable->InsertJoinKeysToHashmapGrowing(key, hashValue);
@@ -615,59 +663,66 @@ private:
     }
 
     template <typename HashTableType, bool kGrowing>
-    void EmplaceFixedKey(HashTableType &hashTable, int32_t partitionIndex, VectorBatch *vecBatch, int32_t vecBatchIdx,
-        BaseVector **buildVectors, int32_t buildColNum);
+    void EmplaceFixedKey(HashTableType& hashTable, int32_t partitionIndex, VectorBatch* vecBatch, int32_t vecBatchIdx,
+                         BaseVector** buildVectors, int32_t buildColNum);
 
     template <typename HashTableType, bool kGrowing>
-    void EmplaceFixedNotNullKeyToNormalHashTable(HashTableType &hashTable, int32_t partitionIndex,
-        VectorBatch *vecBatch, int32_t vecBatchIdx, BaseVector **buildVectors, int32_t buildColNum);
+    void EmplaceFixedNotNullKeyToNormalHashTable(HashTableType& hashTable, int32_t partitionIndex,
+                                                 VectorBatch* vecBatch, int32_t vecBatchIdx, BaseVector** buildVectors,
+                                                 int32_t buildColNum);
 
     template <typename HashTableType>
-    void EmplaceFixedNotNullKeyToNormalHashTableSimd(HashTableType &hashTable, int32_t partitionIndex,
-        VectorBatch *vecBatch, int32_t vecBatchIdx, BaseVector **buildVectors, int32_t buildColNum);
+    void EmplaceFixedNotNullKeyToNormalHashTableSimd(HashTableType& hashTable, int32_t partitionIndex,
+                                                     VectorBatch* vecBatch, int32_t vecBatchIdx,
+                                                     BaseVector** buildVectors, int32_t buildColNum);
 
     template <typename HashTableType, bool kGrowing>
-    void EmplaceFixedKeyToNormalHashTable(HashTableType &hashTable, int32_t partitionIndex, VectorBatch *vecBatch,
-        int32_t vecBatchIdx, BaseVector **buildVectors, int32_t buildColNum);
+    void EmplaceFixedKeyToNormalHashTable(HashTableType& hashTable, int32_t partitionIndex, VectorBatch* vecBatch,
+                                          int32_t vecBatchIdx, BaseVector** buildVectors, int32_t buildColNum);
 
     template <typename HashTableType, bool kGrowing>
-    void EmplaceSingleKey(HashTableType &hashTable, int32_t partitionIndex, VectorBatch *vecBatch, int32_t vecBatchIdx,
-        BaseVector **buildVectors);
+    void EmplaceSingleKey(HashTableType& hashTable, int32_t partitionIndex, VectorBatch* vecBatch, int32_t vecBatchIdx,
+                          BaseVector** buildVectors);
 
     template <bool isDic, typename HashTableType, bool kGrowing>
-    void EmplaceSingleNotNullKeyToNormalHashTable(HashTableType &hashTable, int32_t partitionIndex,
-        VectorBatch *vecBatch, int32_t vecBatchIdx, BaseVector **buildVectors);
+    void EmplaceSingleNotNullKeyToNormalHashTable(HashTableType& hashTable, int32_t partitionIndex,
+                                                  VectorBatch* vecBatch, int32_t vecBatchIdx,
+                                                  BaseVector** buildVectors);
 
     template <bool isDic, typename HashTableType, bool kGrowing>
-    void EmplaceSingleKeyToNormalHashTable(HashTableType &hashTable, int32_t partitionIndex, VectorBatch *vecBatch,
-        int32_t vecBatchIdx, BaseVector **buildVectors);
+    void EmplaceSingleKeyToNormalHashTable(HashTableType& hashTable, int32_t partitionIndex, VectorBatch* vecBatch,
+                                           int32_t vecBatchIdx, BaseVector** buildVectors);
 
     template <typename HashTableType, bool kGrowing>
-    void EmplaceMultiKey(HashTableType &hashTable, int32_t partitionIndex, VectorBatch *vecBatch, int32_t vecBatchIdx,
-        BaseVector **buildVectors);
+    void EmplaceMultiKey(HashTableType& hashTable, int32_t partitionIndex, VectorBatch* vecBatch, int32_t vecBatchIdx,
+                         BaseVector** buildVectors);
 
     template <typename HashTableType, bool kGrowing>
-    void EmplaceMultiNotNullKeyToNormalHashTable(HashTableType &hashTable, int32_t partitionIndex,
-         VectorBatch *vecBatch, int32_t vecBatchIdx, BaseVector **buildVectors);
+    void EmplaceMultiNotNullKeyToNormalHashTable(HashTableType& hashTable, int32_t partitionIndex,
+                                                 VectorBatch* vecBatch, int32_t vecBatchIdx, BaseVector** buildVectors);
 
     template <typename HashTableType, bool kGrowing>
-    void EmplaceMultiKeyToNormalHashTable(HashTableType &hashTable, int32_t partitionIndex, VectorBatch *vecBatch,
-         int32_t vecBatchIdx, BaseVector **buildVectors);
+    void EmplaceMultiKeyToNormalHashTable(HashTableType& hashTable, int32_t partitionIndex, VectorBatch* vecBatch,
+                                          int32_t vecBatchIdx, BaseVector** buildVectors);
 
     template <typename HashTableType, bool kGrowing>
-    void EmplaceVariableKey(HashTableType &hashTable, int32_t partitionIndex, VectorBatch *vecBatch,
-        int32_t vecBatchIdx, BaseVector **buildVectors, int32_t buildColNum, std::vector<int8_t> &isNotNullKeys,
-        std::vector<size_t> &hashes, std::vector<KeyType> &tryRes);
+    void EmplaceVariableKey(HashTableType& hashTable, int32_t partitionIndex, VectorBatch* vecBatch,
+                            int32_t vecBatchIdx, BaseVector** buildVectors, int32_t buildColNum,
+                            std::vector<int8_t>& isNotNullKeys, std::vector<size_t>& hashes,
+                            std::vector<KeyType>& tryRes);
 
     template <typename HashTableType, bool kGrowing>
-    void EmplaceVariableNotNullKeyToNormalHashTable(HashTableType &hashTable, int32_t partitionIndex,
-        VectorBatch *vecBatch, int32_t vecBatchIdx, BaseVector **buildVectors, int32_t buildColNum,
-        std::vector<int8_t> &isNotNullKeys, std::vector<size_t> &hashes, std::vector<KeyType> &tryRes);
+    void EmplaceVariableNotNullKeyToNormalHashTable(HashTableType& hashTable, int32_t partitionIndex,
+                                                    VectorBatch* vecBatch, int32_t vecBatchIdx,
+                                                    BaseVector** buildVectors, int32_t buildColNum,
+                                                    std::vector<int8_t>& isNotNullKeys, std::vector<size_t>& hashes,
+                                                    std::vector<KeyType>& tryRes);
 
     template <typename HashTableType, bool kGrowing>
-    void EmplaceVariableKeyToNormalHashTable(HashTableType &hashTable, int32_t partitionIndex, VectorBatch *vecBatch,
-        int32_t vecBatchIdx, BaseVector **buildVectors, int32_t buildColNum, std::vector<int8_t> &isNotNullKeys,
-        std::vector<size_t> &hashes, std::vector<KeyType> &tryRes);
+    void EmplaceVariableKeyToNormalHashTable(HashTableType& hashTable, int32_t partitionIndex, VectorBatch* vecBatch,
+                                             int32_t vecBatchIdx, BaseVector** buildVectors, int32_t buildColNum,
+                                             std::vector<int8_t>& isNotNullKeys, std::vector<size_t>& hashes,
+                                             std::vector<KeyType>& tryRes);
 
     uint32_t hashTableCount;            // the number of hashTables will be built
     std::atomic_uint32_t hashTableSize; // the number of hashTables having been built already
@@ -675,18 +730,18 @@ private:
     std::vector<std::unique_ptr<DefaultArrayMap<RowRefListType>>> arrayTables;
     std::vector<HashTableImplementationType> hashTableTypes;
     std::vector<std::pair<int64_t, int64_t>> maxMins;
-    DataTypes *probeTypes;
-    DataTypes *buildTypes;
-    std::vector<int32_t> &buildHashCols;
+    DataTypes* probeTypes;
+    DataTypes* buildTypes;
+    std::vector<int32_t>& buildHashCols;
     std::vector<uint32_t> totalRowCount;
     // POOL-BOUND (A): resident build column payloads until reclaim / handoff clear.
-    std::vector<std::vector<omniruntime::vec::VectorBatch *>> inputVecBatches;
+    std::vector<std::vector<omniruntime::vec::VectorBatch*>> inputVecBatches;
     // POOL-BOUND (C): per-SP arena for RowRefList + serialized join keys. Must use a pool-bound
     // Allocator (via SetPool / ExecutionContext(pool)); default GetAllocator() is uncovered.
     std::vector<std::unique_ptr<ExecutionContext>> executionContexts;
     uint32_t visitedCounts = 0;
     uint32_t totalVisitedCounts = 0;
-    std::vector<omniruntime::vec::BaseVector ***> columns; // Vector* [partitionIdx][columnIdx][vecBatchIdx]
+    std::vector<omniruntime::vec::BaseVector***> columns; // Vector* [partitionIdx][columnIdx][vecBatchIdx]
     JoinType joinType;
     BuildSide buildSide;
     bool isMultiCols;
@@ -701,6 +756,7 @@ private:
     bool hasDuplicateKeys_ = false;
     bool buildStateReleased = false;
     bool distinctBuild_ = false;
+    bool keepSharedViews_ = false;
     // Set once the incremental dedup stops paying for itself (see AddVecBatchDistinct). Duplicate
     // row-reference chains are still skipped afterwards; only the per-batch dedup stops.
     bool distinctAbandoned_ = false;
@@ -719,17 +775,17 @@ private:
     // Per-task pool bound at HBO ctor via SetPool;
     // remembered for idempotency check on repeated SetPool calls (future spill
     // multi-op case where N HBOs share one JHTV with the same task pool).
-    omniruntime::mem::OmniTaskMemoryPool *pool_ = nullptr;
+    omniruntime::mem::OmniTaskMemoryPool* pool_ = nullptr;
 };
 
-using HashTableVariants =
-    std::variant<JoinHashTableVariants<int8_t, RowRefList>, JoinHashTableVariants<int16_t, RowRefList>,
+using HashTableVariants = std::variant<
+    JoinHashTableVariants<int8_t, RowRefList>, JoinHashTableVariants<int16_t, RowRefList>,
     JoinHashTableVariants<int32_t, RowRefList>, JoinHashTableVariants<int64_t, RowRefList>,
     JoinHashTableVariants<Decimal128, RowRefList>, JoinHashTableVariants<StringRef, RowRefList>,
     JoinHashTableVariants<int128_t, RowRefList>, JoinHashTableVariants<int128_t, RowRefListWithFlags>,
     JoinHashTableVariants<int8_t, RowRefListWithFlags>, JoinHashTableVariants<int16_t, RowRefListWithFlags>,
     JoinHashTableVariants<int32_t, RowRefListWithFlags>, JoinHashTableVariants<int64_t, RowRefListWithFlags>,
     JoinHashTableVariants<Decimal128, RowRefListWithFlags>, JoinHashTableVariants<StringRef, RowRefListWithFlags>>;
-}
-}
+} // namespace op
+} // namespace omniruntime
 #endif // OMNI_RUNTIME_JOIN_HASH_TABLE_VARIANTS_H

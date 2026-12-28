@@ -6,11 +6,18 @@
 #ifndef OMNI_RUNTIME_LOSERTREE_H
 #define OMNI_RUNTIME_LOSERTREE_H
 
+#include <cstdint>
+#include <limits>
+#include <utility>
+#include <vector>
+#include "util/compiler_util.h"
+
 namespace omniruntime {
 namespace op {
-template <typename MergeStream, typename StreamIdx = uint16_t> class LoserTree {
+template <typename MergeStream, typename StreamIdx = uint16_t>
+class LoserTree {
 public:
-    LoserTree(const std::vector<MergeStream *> &streams) : streams(streams)
+    LoserTree(const std::vector<MergeStream*>& streams) : streams(streams)
     {
         int32_t mergeStreamSize = static_cast<int32_t>(streams.size());
         int32_t sizePerLevel = 1;
@@ -40,7 +47,7 @@ public:
         streams.clear();
     }
 
-    ALWAYS_INLINE MergeStream *Next()
+    ALWAYS_INLINE MergeStream* Next()
     {
         if (lastIdx == EMPTY) {
             if (values.empty()) {
@@ -54,7 +61,7 @@ public:
         return lastIdx == EMPTY ? nullptr : streams[lastIdx];
     }
 
-    ALWAYS_INLINE MergeStream *NextWithEqual(bool &isEqual)
+    ALWAYS_INLINE MergeStream* NextWithEqual(bool& isEqual)
     {
         if (lastIdx == EMPTY) {
             if (values.empty()) {
@@ -155,7 +162,7 @@ private:
         }
     }
 
-    StreamIdx FirstWithEqual(StreamIdx node, bool &isEqual)
+    StreamIdx FirstWithEqual(StreamIdx node, bool& isEqual)
     {
         if (node >= firstStream) {
             isEqual = false;
@@ -194,7 +201,7 @@ private:
         }
     }
 
-    ALWAYS_INLINE StreamIdx PropagateWithEqual(StreamIdx node, StreamIdx value, bool &isEqual)
+    ALWAYS_INLINE StreamIdx PropagateWithEqual(StreamIdx node, StreamIdx value, bool& isEqual)
     {
         isEqual = false;
         while (values[node] == EMPTY) {
@@ -235,13 +242,13 @@ private:
         }
     }
 
-    std::vector<MergeStream *> streams;
+    std::vector<MergeStream*> streams;
     int32_t firstStream;
     std::vector<StreamIdx> values;
     std::vector<uint8_t> equals;
     StreamIdx lastIdx = EMPTY;
 };
-}
-}
+} // namespace op
+} // namespace omniruntime
 
 #endif // OMNI_RUNTIME_LOSERTREE_H

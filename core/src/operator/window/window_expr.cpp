@@ -35,15 +35,15 @@ static bool HasArgument(int32_t functionType)
     }
 }
 
-WindowWithExprOperatorFactory::WindowWithExprOperatorFactory(const type::DataTypes &sourceTypes, int32_t *outputCols,
-    int32_t outputColsCount, int32_t *windowFunctionTypes, int32_t windowFunctionCount, int32_t *partitionCols,
-    int32_t partitionCount, int32_t *preGroupedCols, int32_t preGroupedCount, int32_t *sortCols,
-    int32_t *sortAscendings, int32_t *sortNullFirsts, int32_t sortColCount, int32_t preSortedChannelPrefix,
-    int32_t expectedPositions, const type::DataTypes &outputDataTypes,
-    const std::vector<omniruntime::expressions::Expr *> &argumentKeys, int32_t argumentChannelsCount,
-    int32_t *windowFrameTypesField, int32_t *windowFrameStartTypesField, int32_t *windowFrameStartChannelsField,
-    int32_t *windowFrameEndTypesField, int32_t *windowFrameEndChannelsField, const OperatorConfig &operatorConfig,
-    WindowFunctionOptions *windowFunctionOptionsField)
+WindowWithExprOperatorFactory::WindowWithExprOperatorFactory(
+    const type::DataTypes& sourceTypes, int32_t* outputCols, int32_t outputColsCount, int32_t* windowFunctionTypes,
+    int32_t windowFunctionCount, int32_t* partitionCols, int32_t partitionCount, int32_t* preGroupedCols,
+    int32_t preGroupedCount, int32_t* sortCols, int32_t* sortAscendings, int32_t* sortNullFirsts, int32_t sortColCount,
+    int32_t preSortedChannelPrefix, int32_t expectedPositions, const type::DataTypes& outputDataTypes,
+    const std::vector<omniruntime::expressions::Expr*>& argumentKeys, int32_t argumentChannelsCount,
+    int32_t* windowFrameTypesField, int32_t* windowFrameStartTypesField, int32_t* windowFrameStartChannelsField,
+    int32_t* windowFrameEndTypesField, int32_t* windowFrameEndChannelsField, const OperatorConfig& operatorConfig,
+    WindowFunctionOptions* windowFunctionOptionsField)
 {
     std::vector<DataTypePtr> newTypes;
     std::vector<int32_t> fullArgumentChannels;
@@ -51,8 +51,8 @@ WindowWithExprOperatorFactory::WindowWithExprOperatorFactory(const type::DataTyp
     if (windowFunctionOptionsField != nullptr) {
         fullWindowFunctionOptions.assign(windowFunctionOptionsField, windowFunctionOptionsField + windowFunctionCount);
     }
-    OperatorUtil::CreateProjections(sourceTypes, argumentKeys, newTypes,
-        this->projections, this->argumentChannels, operatorConfig.GetOverflowConfig());
+    OperatorUtil::CreateProjections(sourceTypes, argumentKeys, newTypes, this->projections, this->argumentChannels,
+                                    operatorConfig.GetOverflowConfig());
     this->sourceTypes = std::make_unique<DataTypes>(newTypes);
 
     int position = 0;
@@ -67,10 +67,8 @@ WindowWithExprOperatorFactory::WindowWithExprOperatorFactory(const type::DataTyp
                     fullWindowFunctionOptions[i].nthValueOffsetChannel = WindowFunctionOptions::INVALID_CHANNEL;
                 }
             }
-            if ((windowFunctionTypes[i] == OMNI_WINDOW_TYPE_LEAD ||
-                 windowFunctionTypes[i] == OMNI_WINDOW_TYPE_LAG) &&
-                windowFrameEndChannelsField[i] == -2 &&
-                position < static_cast<int>(this->argumentChannels.size())) {
+            if ((windowFunctionTypes[i] == OMNI_WINDOW_TYPE_LEAD || windowFunctionTypes[i] == OMNI_WINDOW_TYPE_LAG) &&
+                windowFrameEndChannelsField[i] == -2 && position < static_cast<int>(this->argumentChannels.size())) {
                 windowFrameEndChannelsField[i] = this->argumentChannels[position++];
             }
         } else {
@@ -85,34 +83,34 @@ WindowWithExprOperatorFactory::WindowWithExprOperatorFactory(const type::DataTyp
     std::vector<DataTypePtr> allTypesVec;
     allTypesVec.insert(allTypesVec.end(), sourceTypes.Get().begin(), sourceTypes.Get().end());
     allTypesVec.insert(allTypesVec.end(), std::begin(this->sourceTypes->Get()) + sourceTypes.GetSize(),
-        std::end(this->sourceTypes->Get()));
+                       std::end(this->sourceTypes->Get()));
     allTypesVec.insert(allTypesVec.end(), outputDataTypes.Get().begin(), outputDataTypes.Get().end());
     DataTypes allTypes(allTypesVec);
-    this->operatorFactory =
-        WindowOperatorFactory::CreateWindowOperatorFactory(*(this->sourceTypes), outputCols, outputColsCount,
-        windowFunctionTypes, windowFunctionCount, partitionCols, partitionCount, preGroupedCols, preGroupedCount,
-        sortCols, sortAscendings, sortNullFirsts, sortColCount, preSortedChannelPrefix, expectedPositions, allTypes,
-        fullArgumentChannels.data(), fullArgumentChannels.size(), windowFrameTypesField, windowFrameStartTypesField,
-        windowFrameStartChannelsField, windowFrameEndTypesField, windowFrameEndChannelsField, operatorConfig,
-        fullWindowFunctionOptions.data());
+    this->operatorFactory = WindowOperatorFactory::CreateWindowOperatorFactory(
+        *(this->sourceTypes), outputCols, outputColsCount, windowFunctionTypes, windowFunctionCount, partitionCols,
+        partitionCount, preGroupedCols, preGroupedCount, sortCols, sortAscendings, sortNullFirsts, sortColCount,
+        preSortedChannelPrefix, expectedPositions, allTypes, fullArgumentChannels.data(), fullArgumentChannels.size(),
+        windowFrameTypesField, windowFrameStartTypesField, windowFrameStartChannelsField, windowFrameEndTypesField,
+        windowFrameEndChannelsField, operatorConfig, fullWindowFunctionOptions.data());
 }
 
-WindowWithExprOperatorFactory::WindowWithExprOperatorFactory(const type::DataTypes &sourceTypes, int32_t *outputCols,	
-    int32_t outputColsCount, int32_t *windowFunctionTypes, int32_t windowFunctionCount, int32_t *partitionCols,	
-    int32_t partitionCount, int32_t *preGroupedCols, int32_t preGroupedCount, int32_t *sortCols,	
-    int32_t *sortAscendings, int32_t *sortNullFirsts, int32_t sortColCount, int32_t preSortedChannelPrefix,	
-    int32_t expectedPositions, const type::DataTypes &outputDataTypes,	
-    const std::vector<omniruntime::expressions::Expr *> &argumentKeys, int32_t argumentChannelsCount,	
-    int32_t *windowFrameTypesField, int32_t *windowFrameStartTypesField, int32_t *windowFrameStartChannelsField,	
-    int32_t *windowFrameEndTypesField, int32_t *windowFrameEndChannelsField, const OperatorConfig &operatorConfig,	
-    const config::QueryConfig &queryConfig, WindowFunctionOptions *windowFunctionOptionsField)	
-    : WindowWithExprOperatorFactory(sourceTypes, outputCols, outputColsCount,	
-    windowFunctionTypes, windowFunctionCount, partitionCols, partitionCount, preGroupedCols, preGroupedCount,	
-    sortCols, sortAscendings, sortNullFirsts, sortColCount, preSortedChannelPrefix, expectedPositions, outputDataTypes,	
-    argumentKeys, argumentChannelsCount, windowFrameTypesField, windowFrameStartTypesField, windowFrameStartChannelsField,	
-    windowFrameEndTypesField, windowFrameEndChannelsField, operatorConfig, windowFunctionOptionsField)	
-{	
-    this->queryConfig_ = queryConfig;	
+WindowWithExprOperatorFactory::WindowWithExprOperatorFactory(
+    const type::DataTypes& sourceTypes, int32_t* outputCols, int32_t outputColsCount, int32_t* windowFunctionTypes,
+    int32_t windowFunctionCount, int32_t* partitionCols, int32_t partitionCount, int32_t* preGroupedCols,
+    int32_t preGroupedCount, int32_t* sortCols, int32_t* sortAscendings, int32_t* sortNullFirsts, int32_t sortColCount,
+    int32_t preSortedChannelPrefix, int32_t expectedPositions, const type::DataTypes& outputDataTypes,
+    const std::vector<omniruntime::expressions::Expr*>& argumentKeys, int32_t argumentChannelsCount,
+    int32_t* windowFrameTypesField, int32_t* windowFrameStartTypesField, int32_t* windowFrameStartChannelsField,
+    int32_t* windowFrameEndTypesField, int32_t* windowFrameEndChannelsField, const OperatorConfig& operatorConfig,
+    const config::QueryConfig& queryConfig, WindowFunctionOptions* windowFunctionOptionsField)
+    : WindowWithExprOperatorFactory(
+          sourceTypes, outputCols, outputColsCount, windowFunctionTypes, windowFunctionCount, partitionCols,
+          partitionCount, preGroupedCols, preGroupedCount, sortCols, sortAscendings, sortNullFirsts, sortColCount,
+          preSortedChannelPrefix, expectedPositions, outputDataTypes, argumentKeys, argumentChannelsCount,
+          windowFrameTypesField, windowFrameStartTypesField, windowFrameStartChannelsField, windowFrameEndTypesField,
+          windowFrameEndChannelsField, operatorConfig, windowFunctionOptionsField)
+{
+    this->queryConfig_ = queryConfig;
 }
 
 WindowWithExprOperatorFactory::~WindowWithExprOperatorFactory()
@@ -120,44 +118,46 @@ WindowWithExprOperatorFactory::~WindowWithExprOperatorFactory()
     delete this->operatorFactory;
 }
 
-WindowWithExprOperatorFactory *WindowWithExprOperatorFactory::CreateWindowWithExprOperatorFactory(
-    const type::DataTypes &sourceTypes, int32_t *outputCols, int32_t outputColsCount, int32_t *windowFunctionTypes,
-    int32_t windowFunctionCount, int32_t *partitionCols, int32_t partitionCount, int32_t *preGroupedCols,
-    int32_t preGroupedCount, int32_t *sortCols, int32_t *sortAscendings, int32_t *sortNullFirsts, int32_t sortColCount,
-    int32_t preSortedChannelPrefix, int32_t expectedPositions, const type::DataTypes &outputDataTypes,
-    const std::vector<omniruntime::expressions::Expr *> &argumentKeys, int32_t argumentChannelsCount,
-    int32_t *windowFrameTypesField, int32_t *windowFrameStartTypesField, int32_t *windowFrameStartChannelsField,
-    int32_t *windowFrameEndTypesField, int32_t *windowFrameEndChannelsField,
-    WindowFunctionOptions *windowFunctionOptionsField)
+WindowWithExprOperatorFactory* WindowWithExprOperatorFactory::CreateWindowWithExprOperatorFactory(
+    const type::DataTypes& sourceTypes, int32_t* outputCols, int32_t outputColsCount, int32_t* windowFunctionTypes,
+    int32_t windowFunctionCount, int32_t* partitionCols, int32_t partitionCount, int32_t* preGroupedCols,
+    int32_t preGroupedCount, int32_t* sortCols, int32_t* sortAscendings, int32_t* sortNullFirsts, int32_t sortColCount,
+    int32_t preSortedChannelPrefix, int32_t expectedPositions, const type::DataTypes& outputDataTypes,
+    const std::vector<omniruntime::expressions::Expr*>& argumentKeys, int32_t argumentChannelsCount,
+    int32_t* windowFrameTypesField, int32_t* windowFrameStartTypesField, int32_t* windowFrameStartChannelsField,
+    int32_t* windowFrameEndTypesField, int32_t* windowFrameEndChannelsField,
+    WindowFunctionOptions* windowFunctionOptionsField)
 {
-    auto factory = new WindowWithExprOperatorFactory(sourceTypes, outputCols, outputColsCount, windowFunctionTypes,
-        windowFunctionCount, partitionCols, partitionCount, preGroupedCols, preGroupedCount, sortCols, sortAscendings,
-        sortNullFirsts, sortColCount, preSortedChannelPrefix, expectedPositions, outputDataTypes, argumentKeys,
-        argumentChannelsCount, windowFrameTypesField, windowFrameStartTypesField, windowFrameStartChannelsField,
-        windowFrameEndTypesField, windowFrameEndChannelsField, OperatorConfig(), windowFunctionOptionsField);
+    auto factory = new WindowWithExprOperatorFactory(
+        sourceTypes, outputCols, outputColsCount, windowFunctionTypes, windowFunctionCount, partitionCols,
+        partitionCount, preGroupedCols, preGroupedCount, sortCols, sortAscendings, sortNullFirsts, sortColCount,
+        preSortedChannelPrefix, expectedPositions, outputDataTypes, argumentKeys, argumentChannelsCount,
+        windowFrameTypesField, windowFrameStartTypesField, windowFrameStartChannelsField, windowFrameEndTypesField,
+        windowFrameEndChannelsField, OperatorConfig(), windowFunctionOptionsField);
     return factory;
 }
 
-WindowWithExprOperatorFactory *WindowWithExprOperatorFactory::CreateWindowWithExprOperatorFactory(
-    const type::DataTypes &sourceTypes, int32_t *outputCols, int32_t outputColsCount, int32_t *windowFunctionTypes,
-    int32_t windowFunctionCount, int32_t *partitionCols, int32_t partitionCount, int32_t *preGroupedCols,
-    int32_t preGroupedCount, int32_t *sortCols, int32_t *sortAscendings, int32_t *sortNullFirsts, int32_t sortColCount,
-    int32_t preSortedChannelPrefix, int32_t expectedPositions, const type::DataTypes &outputDataTypes,
-    const std::vector<omniruntime::expressions::Expr *> &argumentKeys, int32_t argumentChannelsCount,
-    int32_t *windowFrameTypesField, int32_t *windowFrameStartTypesField, int32_t *windowFrameStartChannelsField,
-    int32_t *windowFrameEndTypesField, int32_t *windowFrameEndChannelsField, const OperatorConfig &operatorConfig,
-    WindowFunctionOptions *windowFunctionOptionsField)
+WindowWithExprOperatorFactory* WindowWithExprOperatorFactory::CreateWindowWithExprOperatorFactory(
+    const type::DataTypes& sourceTypes, int32_t* outputCols, int32_t outputColsCount, int32_t* windowFunctionTypes,
+    int32_t windowFunctionCount, int32_t* partitionCols, int32_t partitionCount, int32_t* preGroupedCols,
+    int32_t preGroupedCount, int32_t* sortCols, int32_t* sortAscendings, int32_t* sortNullFirsts, int32_t sortColCount,
+    int32_t preSortedChannelPrefix, int32_t expectedPositions, const type::DataTypes& outputDataTypes,
+    const std::vector<omniruntime::expressions::Expr*>& argumentKeys, int32_t argumentChannelsCount,
+    int32_t* windowFrameTypesField, int32_t* windowFrameStartTypesField, int32_t* windowFrameStartChannelsField,
+    int32_t* windowFrameEndTypesField, int32_t* windowFrameEndChannelsField, const OperatorConfig& operatorConfig,
+    WindowFunctionOptions* windowFunctionOptionsField)
 {
-    auto factory = new WindowWithExprOperatorFactory(sourceTypes, outputCols, outputColsCount, windowFunctionTypes,
-        windowFunctionCount, partitionCols, partitionCount, preGroupedCols, preGroupedCount, sortCols, sortAscendings,
-        sortNullFirsts, sortColCount, preSortedChannelPrefix, expectedPositions, outputDataTypes, argumentKeys,
-        argumentChannelsCount, windowFrameTypesField, windowFrameStartTypesField, windowFrameStartChannelsField,
-        windowFrameEndTypesField, windowFrameEndChannelsField, operatorConfig, windowFunctionOptionsField);
+    auto factory = new WindowWithExprOperatorFactory(
+        sourceTypes, outputCols, outputColsCount, windowFunctionTypes, windowFunctionCount, partitionCols,
+        partitionCount, preGroupedCols, preGroupedCount, sortCols, sortAscendings, sortNullFirsts, sortColCount,
+        preSortedChannelPrefix, expectedPositions, outputDataTypes, argumentKeys, argumentChannelsCount,
+        windowFrameTypesField, windowFrameStartTypesField, windowFrameStartChannelsField, windowFrameEndTypesField,
+        windowFrameEndChannelsField, operatorConfig, windowFunctionOptionsField);
     return factory;
 }
 
-WindowWithExprOperatorFactory *WindowWithExprOperatorFactory::CreateWindowWithExprOperatorFactory(
-    std::shared_ptr<const WindowNode> planNode, const config::QueryConfig &queryConfig)
+WindowWithExprOperatorFactory* WindowWithExprOperatorFactory::CreateWindowWithExprOperatorFactory(
+    std::shared_ptr<const WindowNode> planNode, const config::QueryConfig& queryConfig)
 {
     auto dataTypes = planNode->GetSourceTypes();
     auto outputCols = planNode->GetOutputCols();
@@ -178,41 +178,49 @@ WindowWithExprOperatorFactory *WindowWithExprOperatorFactory::CreateWindowWithEx
     auto windowFrameEndTypes = planNode->GetWindowFrameEndTypes();
     auto windowFrameEndChannels = planNode->GetWindowFrameEndChannels();
     auto windowFunctionOptions = planNode->GetWindowFunctionOptions();
-    SpillConfig *spillConfig = planNode->CanSpill(queryConfig)
-                               ? new SparkSpillConfig(true, queryConfig.SpillDir(),
-                                                      queryConfig.maxSpillBytes(), queryConfig.SpillSortRowThreshold(),
-                                                      queryConfig.memFraction(), queryConfig.SpillWriteBufferSize(),
-                                                      queryConfig.SpillEnableCompress())
-                               : new SpillConfig();
-    OverflowConfig *overflowConfig = queryConfig.IsOverFlowASNull()? new OverflowConfig(OVERFLOW_CONFIG_NULL) : new OverflowConfig(OVERFLOW_CONFIG_EXCEPTION);
+    SpillConfig* spillConfig = planNode->CanSpill(queryConfig) ?
+                                   new SparkSpillConfig(true, queryConfig.SpillDir(), queryConfig.maxSpillBytes(),
+                                                        queryConfig.SpillSortRowThreshold(), queryConfig.memFraction(),
+                                                        queryConfig.SpillWriteBufferSize(),
+                                                        queryConfig.SpillEnableCompress()) :
+                                   new SpillConfig();
+    OverflowConfig* overflowConfig = queryConfig.IsOverFlowASNull() ? new OverflowConfig(OVERFLOW_CONFIG_NULL) :
+                                                                      new OverflowConfig(OVERFLOW_CONFIG_EXCEPTION);
     OperatorConfig config(spillConfig, overflowConfig);
     config.SetSortAlgorithm(queryConfig.PdqSortEnabled(), queryConfig.InplacePdqSortEnabled(),
-        queryConfig.TimSortEnabled());
+                            queryConfig.TimSortEnabled());
 
-    auto operatorFactory = new WindowWithExprOperatorFactory(*dataTypes.get(), outputCols.data(), outputCols.size(),
-         windowFunctionTypes.data(), windowFunctionTypes.size(), partitionCols.data(), partitionCols.size(),
-         preGroupedCols.data(), preGroupedCols.size(), sortCols.data(), sortAscending.data(), sortNullFirsts.data(),
-         sortCols.size(), preSortedChannelPrefix, expectedPositionsCount, *windowFunctionReturnTypes.get(),
-         argumentKeys, argumentKeys.size(), windowFrameTypes.data(), windowFrameStartTypes.data(),
-         windowFrameStartChannels.data(), windowFrameEndTypes.data(), windowFrameEndChannels.data(), config,
-         const_cast<WindowFunctionOptions *>(windowFunctionOptions.data()));
+    auto operatorFactory = new WindowWithExprOperatorFactory(
+        *dataTypes.get(), outputCols.data(), outputCols.size(), windowFunctionTypes.data(), windowFunctionTypes.size(),
+        partitionCols.data(), partitionCols.size(), preGroupedCols.data(), preGroupedCols.size(), sortCols.data(),
+        sortAscending.data(), sortNullFirsts.data(), sortCols.size(), preSortedChannelPrefix, expectedPositionsCount,
+        *windowFunctionReturnTypes.get(), argumentKeys, argumentKeys.size(), windowFrameTypes.data(),
+        windowFrameStartTypes.data(), windowFrameStartChannels.data(), windowFrameEndTypes.data(),
+        windowFrameEndChannels.data(), config, const_cast<WindowFunctionOptions*>(windowFunctionOptions.data()));
     operatorFactory->SetQueryConfig(queryConfig);
     return operatorFactory;
 }
 
 // Pool-bound override forwards pool to inner factory.
-Operator *WindowWithExprOperatorFactory::CreateOperator(omniruntime::mem::OmniTaskMemoryPool *pool)
+Operator* WindowWithExprOperatorFactory::CreateOperator(omniruntime::mem::OmniTaskMemoryPool* pool)
 {
-    auto windowOperator = static_cast<WindowOperator *>(operatorFactory->CreateOperator(pool));
-    auto windowWithExprOperator = new WindowWithExprOperator(pool, *sourceTypes, projections, windowOperator, queryConfig_);
+    std::unique_ptr<WindowOperator, decltype(&Operator::DeleteOperator)> windowOperator(
+        static_cast<WindowOperator*>(operatorFactory->CreateOperator(pool)), Operator::DeleteOperator);
+    auto windowWithExprOperator =
+        new WindowWithExprOperator(pool, *sourceTypes, projections, windowOperator.get(), queryConfig_);
+    windowOperator.release();
     return windowWithExprOperator;
 }
 
 // Pool-bound ctor — same body, chains Operator(pool).
-WindowWithExprOperator::WindowWithExprOperator(omniruntime::mem::OmniTaskMemoryPool *pool,
-    const type::DataTypes &sourceTypes, std::vector<std::unique_ptr<Projection>> &projections,
-    WindowOperator *windowOperator, const config::QueryConfig &queryConfig)
-    : Operator(pool), sourceTypes(std::move(sourceTypes)), projections(projections), windowOperator(windowOperator)
+WindowWithExprOperator::WindowWithExprOperator(omniruntime::mem::OmniTaskMemoryPool* pool,
+                                               const type::DataTypes& sourceTypes,
+                                               std::vector<std::unique_ptr<Projection>>& projections,
+                                               WindowOperator* windowOperator, const config::QueryConfig& queryConfig)
+    : Operator(pool),
+      sourceTypes(std::move(sourceTypes)),
+      projections(projections),
+      windowOperator(windowOperator)
 {
     executionContext->SetConfig(queryConfig);
 }
@@ -222,22 +230,25 @@ WindowWithExprOperator::~WindowWithExprOperator()
     delete windowOperator;
 }
 
-int32_t WindowWithExprOperator::AddInput(VectorBatch *vecBatch)
+int32_t WindowWithExprOperator::AddInput(VectorBatch* vecBatch)
 {
     if (vecBatch->GetRowCount() <= 0) {
         VectorHelper::FreeVecBatch(vecBatch);
         ResetInputVecBatch();
         return 0;
     }
-    auto *newInputVecBatch = OperatorUtil::ProjectVectors(vecBatch, sourceTypes, projections, executionContext.get());
+    auto* newInputVecBatch = OperatorUtil::ProjectVectors(vecBatch, sourceTypes, projections, executionContext.get());
     VectorHelper::FreeVecBatch(vecBatch);
     ResetInputVecBatch();
     Operator::NonReclaimableSection innerSection(windowOperator);
+    // A failed task probe must release the projection before PagesIndex accepts it.
+    std::unique_ptr<VectorBatch> pending(newInputVecBatch);
     windowOperator->AddInput(newInputVecBatch);
+    pending.release();
     return 0;
 }
 
-int32_t WindowWithExprOperator::GetOutput(VectorBatch **outputVecBatch)
+int32_t WindowWithExprOperator::GetOutput(VectorBatch** outputVecBatch)
 {
     Operator::NonReclaimableSection innerSection(windowOperator);
     int32_t status = windowOperator->GetOutput(outputVecBatch);
@@ -259,5 +270,5 @@ uint64_t WindowWithExprOperator::GetSpilledBytes()
 {
     return windowOperator->GetSpilledBytes();
 }
-}
-}
+} // namespace op
+} // namespace omniruntime

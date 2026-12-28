@@ -16,55 +16,62 @@ namespace omniruntime {
 namespace op {
 class SortWithExprOperatorFactory : public OperatorFactory {
 public:
-    static SortWithExprOperatorFactory *CreateSortWithExprOperatorFactory(const type::DataTypes &sourceTypes,
-        int32_t *outputCols, int32_t outputColsCount, const std::vector<omniruntime::expressions::Expr *> &sortKeys,
-        int32_t *sortAscendings, int32_t *sortNullFirsts, int32_t sortKeysCount, const OperatorConfig &operatorConfig);
     static SortWithExprOperatorFactory* CreateSortWithExprOperatorFactory(
-        std::shared_ptr<const OrderByNode> planNode, const config::QueryConfig& queryConfig);
+        const type::DataTypes& sourceTypes, int32_t* outputCols, int32_t outputColsCount,
+        const std::vector<omniruntime::expressions::Expr*>& sortKeys, int32_t* sortAscendings, int32_t* sortNullFirsts,
+        int32_t sortKeysCount, const OperatorConfig& operatorConfig);
+    static SortWithExprOperatorFactory* CreateSortWithExprOperatorFactory(std::shared_ptr<const OrderByNode> planNode,
+                                                                          const config::QueryConfig& queryConfig);
 
-    static SortWithExprOperatorFactory *CreateSortWithExprOperatorFactory(const type::DataTypes &sourceTypes,
-        int32_t *outputCols, int32_t outputColsCount, const std::vector<omniruntime::expressions::Expr *> &sortKeys,
-        int32_t *sortAscendings, int32_t *sortNullFirsts, int32_t sortKeysCount);
+    static SortWithExprOperatorFactory* CreateSortWithExprOperatorFactory(
+        const type::DataTypes& sourceTypes, int32_t* outputCols, int32_t outputColsCount,
+        const std::vector<omniruntime::expressions::Expr*>& sortKeys, int32_t* sortAscendings, int32_t* sortNullFirsts,
+        int32_t sortKeysCount);
 
-    SortWithExprOperatorFactory(const type::DataTypes &sourceTypes, int32_t *outputCols, int32_t outputColsCount,
-        const std::vector<omniruntime::expressions::Expr *> &sortKeys, int32_t *sortAscendings, int32_t *sortNullFirsts,
-        int32_t sortKeysCount, const OperatorConfig &operatorConfig);
-    
-    SortWithExprOperatorFactory(const type::DataTypes &sourceTypes, int32_t *outputCols, int32_t outputColsCount,	
-        const std::vector<omniruntime::expressions::Expr *> &sortKeys, int32_t *sortAscendings, int32_t *sortNullFirsts,	
-        int32_t sortKeysCount, const OperatorConfig &operatorConfig, const config::QueryConfig& queryConfig);
+    SortWithExprOperatorFactory(const type::DataTypes& sourceTypes, int32_t* outputCols, int32_t outputColsCount,
+                                const std::vector<omniruntime::expressions::Expr*>& sortKeys, int32_t* sortAscendings,
+                                int32_t* sortNullFirsts, int32_t sortKeysCount, const OperatorConfig& operatorConfig);
+
+    SortWithExprOperatorFactory(const type::DataTypes& sourceTypes, int32_t* outputCols, int32_t outputColsCount,
+                                const std::vector<omniruntime::expressions::Expr*>& sortKeys, int32_t* sortAscendings,
+                                int32_t* sortNullFirsts, int32_t sortKeysCount, const OperatorConfig& operatorConfig,
+                                const config::QueryConfig& queryConfig);
 
     ~SortWithExprOperatorFactory() override;
 
     using OperatorFactory::CreateOperator;
     // Pool-bound override
-    Operator *CreateOperator(omniruntime::mem::OmniTaskMemoryPool *pool) override;
+    Operator* CreateOperator(omniruntime::mem::OmniTaskMemoryPool* pool) override;
 
 private:
     std::unique_ptr<DataTypes> sourceTypes;
     std::vector<int32_t> sortCols;
     std::vector<std::unique_ptr<Projection>> projections;
-    SortOperatorFactory *sortOperatorFactory;
+    SortOperatorFactory* sortOperatorFactory;
 };
 
 class SortWithExprOperator : public Operator {
 public:
     // Pool-bound ctor chains Operator(pool)
-    SortWithExprOperator(omniruntime::mem::OmniTaskMemoryPool *pool, const type::DataTypes &sourceTypes,
-        std::vector<std::unique_ptr<Projection>> &projections, SortOperator *sortOperator,
-        const config::QueryConfig& queryConfig);
+    SortWithExprOperator(omniruntime::mem::OmniTaskMemoryPool* pool, const type::DataTypes& sourceTypes,
+                         std::vector<std::unique_ptr<Projection>>& projections, SortOperator* sortOperator,
+                         const config::QueryConfig& queryConfig);
 
     ~SortWithExprOperator() override;
 
     OmniStatus Init() override;
 
-    int32_t AddInput(omniruntime::vec::VectorBatch *inputVecBatch) override;
+    int32_t AddInput(omniruntime::vec::VectorBatch* inputVecBatch) override;
 
-    int32_t GetOutput(omniruntime::vec::VectorBatch **outputVecBatch) override;
+    int32_t GetOutput(omniruntime::vec::VectorBatch** outputVecBatch) override;
 
     OmniStatus Close() override;
 
     uint64_t GetSpilledBytes() override;
+    uint64_t GetDiskSpilledBytes() const
+    {
+        return sortOperator->GetDiskSpilledBytes();
+    }
 
     void setNoMoreInput(bool noMoreInput) override
     {
@@ -82,9 +89,9 @@ public:
 
 private:
     DataTypes sourceTypes;
-    std::vector<std::unique_ptr<Projection>> &projections;
-    SortOperator *sortOperator;
+    std::vector<std::unique_ptr<Projection>>& projections;
+    SortOperator* sortOperator;
 };
-}
-}
+} // namespace op
+} // namespace omniruntime
 #endif // __SORT_EXPR_H__

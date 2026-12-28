@@ -12,13 +12,15 @@
 // broad transitive provider — to preserve the include contract without a sweeping per-file
 // IWYU change. REVERTIBLE; candidate for include-what-you-use cleanup in a dedicated pass.
 #include <atomic>
-#include <mutex>
-#include <unordered_set>
-#include <unordered_map>
-#include <cstring>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <iostream>
+#include <mutex>
+#include <unordered_map>
+#include <unordered_set>
+#include "memory/remote_memory/ordinary_remote_allocator.h"
+#include "memory/ub_policy.h"
 #include "memory_pool.h"
 #include "omni_task_memory_pool.h"
 
@@ -36,90 +38,48 @@ class Allocator {
 public:
     // Pool-bound constructor — mirrors the Velox Buffer::pool_ const member invariant
     // (Buffer.h:254-265). The pool pointer is non-owning, set once at construction,
-    // never reassigned. Alloc/Free route directly to taskPool_ with no TLS lookup.
+    // never reassigned. Local accounting always routes directly to taskPool_.
     //
     // taskPool_ is non-owning; pool lifetime must outlive every buffer bound to this
     // allocator (pool lifetime == Spark task lifetime).
-    explicit Allocator(omniruntime::mem::OmniTaskMemoryPool *taskPool) : taskPool_(taskPool) {}
+    explicit Allocator(omniruntime::mem::OmniTaskMemoryPool* taskPool) : taskPool_(taskPool) {}
     // Public dtor: pool-bound Allocator instances are stack-allocated by callers (tests, operators).
     ~Allocator() = default;
 
     // Pool accessor — returns the pool this Allocator is bound to.
-    omniruntime::mem::OmniTaskMemoryPool *getTaskPool() const { return taskPool_; }
+    omniruntime::mem::OmniTaskMemoryPool* getTaskPool() const
+    {
+        return taskPool_;
+    }
 
     // The legacy bridge singleton is RETIRED. Marking the static accessor `= delete`
     // produces a clean compile-time error at every remaining call site. All related
     // deletes (this accessor, the private default ctor, and the bridge ctors in
     // SimpleArenaAllocator) were shipped in one atomic change-set so dependent
     // callers fail at compile time rather than link time.
-    static Allocator *GetAllocator() = delete;
+    static Allocator* GetAllocator() = delete;
 
-    ALWAYS_INLINE void *Alloc(int64_t size, bool zeroFill = false)
+    ALWAYS_INLINE void* Alloc(int64_t size, bool zeroFill = false)
     {
-        // Pool-bound path (Velox const pool_ invariant). No TLS lookup.
-        // taskPool_==nullptr is the legacy-bridge unaccounted path; under OMNI_MEM_DEBUG
-        // the null-scope trap fires and prints the caller's return address for triage.
-        if (taskPool_ != nullptr) {
-            taskPool_->AddMemory(size);
-        }
-        uint8_t *data = nullptr;
-        try {
-            pool->Allocate(size, &data, zeroFill);
-        } catch (...) {
-            // AddMemory already committed. Its listener rollback cannot cover
-            // a later physical allocation failure. Preserve existing charges
-            // and reservation headroom by undoing only this allocation.
-            if (taskPool_ != nullptr) {
-                taskPool_->SubMemory(size);
-            }
-            throw;
-        }
-#ifdef OMNI_MEM_DEBUG
-        // Record only successful physical allocations.
-        if (taskPool_ != nullptr) {
-            omniruntime::mem::probe::OnAlloc(/*covered=*/true, size);
-        } else {
-            omniruntime::mem::probe::OnAlloc(/*covered=*/false, size);
-        }
-#endif
-        return data;
+        return AllocImpl(size, zeroFill, nullptr);
     }
 
-    ALWAYS_INLINE void *Alloc(int64_t size, const OmniTaskMemoryPool::AllocationAccountingScope &scope, bool zeroFill = false)
+    ALWAYS_INLINE void* Alloc(int64_t size, const OmniTaskMemoryPool::AllocationAccountingScope& scope,
+                              bool zeroFill = false)
     {
-        // Pool-bound path (Velox const pool_ invariant). No TLS lookup.
-        // taskPool_==nullptr is the legacy-bridge unaccounted path; under OMNI_MEM_DEBUG
-        // the null-scope trap fires and prints the caller's return address for triage.
         if (taskPool_ == nullptr) {
             throw std::logic_error("Allocator: accounting scope requires its bound pool");
         }
-        taskPool_->AddMemoryWithScope(size, scope);
-        uint8_t *data = nullptr;
-        try {
-            pool->Allocate(size, &data, zeroFill);
-        } catch (...) {
-            // AddMemory already committed. Its listener rollback cannot cover
-            // a later physical allocation failure. Preserve existing charges
-            // and reservation headroom by undoing only this allocation.
-            if (taskPool_ != nullptr) {
-                taskPool_->SubMemory(size);
-            }
-            throw;
-        }
-#ifdef OMNI_MEM_DEBUG
-        // Record only successful physical allocations.
-        if (taskPool_ != nullptr) {
-            omniruntime::mem::probe::OnAlloc(/*covered=*/true, size);
-        } else {
-            omniruntime::mem::probe::OnAlloc(/*covered=*/false, size);
-        }
-#endif
-        return data;
+        return AllocImpl(size, zeroFill, &scope);
     }
 
-    ALWAYS_INLINE void Free(void *data, int64_t size)
+    ALWAYS_INLINE void Free(void* data, int64_t size)
     {
-        // Symmetric with Alloc: pool-bound or no-op (no TLS routing exists).
+        // A transferred UB buffer has no local charge, even if the releasing
+        // operator cannot borrow or the pool is already closing.
+        if (UNLIKELY(FreeOrdinaryRemote(data))) {
+            return;
+        }
         if (taskPool_ != nullptr) {
             taskPool_->SubMemory(size);
 #ifdef OMNI_MEM_DEBUG
@@ -131,10 +91,33 @@ public:
             omniruntime::mem::probe::OnFree(/*covered=*/false, size);
         }
 #endif
-        pool->Release(reinterpret_cast<uint8_t *>(data));
+        pool->Release(reinterpret_cast<uint8_t*>(data));
     }
 
 private:
+    ALWAYS_INLINE void* AllocImpl(int64_t size, bool zeroFill,
+                                  const OmniTaskMemoryPool::AllocationAccountingScope* scope)
+    {
+        if (taskPool_ != nullptr) {
+            if (void* remote = taskPool_->chargeOrBorrow(size, zeroFill, scope))
+                return remote;
+        }
+        uint8_t* data = nullptr;
+        try {
+            pool->Allocate(size, &data, zeroFill);
+        } catch (...) {
+            // AddMemory already committed. Its listener rollback cannot cover
+            // a later physical allocation failure. Undo only this allocation.
+            if (taskPool_ != nullptr)
+                taskPool_->SubMemory(size);
+            throw;
+        }
+#ifdef OMNI_MEM_DEBUG
+        omniruntime::mem::probe::OnAlloc(/*covered=*/taskPool_ != nullptr, size);
+#endif
+        return data;
+    }
+
     // No implicit no-arg construction. The deleted GetAllocator() singleton was the
     // only legitimate caller of this ctor; both are retired together so the compiler
     // enforces non-null pool at every construction site (Velox Buffer::pool_
@@ -142,9 +125,9 @@ private:
     Allocator() = delete;
 
     // Non-owning pool pointer (Velox const pool_ invariant): set at ctor, never reassigned.
-    omniruntime::mem::OmniTaskMemoryPool *taskPool_;
-    MemoryPool *pool = GetMemoryPool();
+    omniruntime::mem::OmniTaskMemoryPool* taskPool_;
+    MemoryPool* pool = GetMemoryPool();
 };
-} // omniruntime::mem
+} // namespace omniruntime::mem
 
 #endif // OMNI_RUNTIME_ALLOCATOR_H
