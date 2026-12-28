@@ -60,6 +60,7 @@ using omniruntime::vec::LargeStringContainer;
 using omniruntime::vec::RowVector;
 using omniruntime::vec::Vector;
 using omniruntime::writer::createOmniWriter;
+using omniruntime::writer::createOmniWriterWithTimestampRebase;
 using OmniStringVector = Vector<LargeStringContainer<std::string_view>>;
 using ::common::PredicateOperatorType;
 
@@ -128,12 +129,16 @@ nlohmann::json Not(nlohmann::json child)
 }
 
 std::string BuildEnhanceJson(bool filterWhileDecode, const nlohmann::json &cond, const std::string &includedColumns,
-                             const std::string &allColumns = "c1,c2,c3,c4,c5,c6,c7,c8,c9,c10,c11,c12,c13")
+                             const std::string &allColumns = "c1,c2,c3,c4,c5,c6,c7,c8,c9,c10,c11,c12,c13",
+                             int64_t timezoneRawOffsetMillis = 0)
 {
     nlohmann::json root;
     root["filterWhileDecode"] = filterWhileDecode;
     root["allColumns"] = allColumns;
     root["includedColumns"] = includedColumns;
+    if (timezoneRawOffsetMillis != 0) {
+        root["timezone raw offset millis"] = timezoneRawOffsetMillis;
+    }
     // A null cond stands for "Gluten pushed nothing", which is what a scan whose only predicates
     // live above it looks like: the selective path then runs with no leaf filter at all.
     if (!cond.is_null()) {
@@ -482,6 +487,58 @@ private:
     std::string filename_;
 };
 
+// Paimon ORC stores timestamp as TIMESTAMP_INSTANT and subtracts the session
+// timezone offset on write. Asia/Shanghai is +8 hours.
+class InstantTimestampOrcFixture {
+public:
+    static constexpr int64_t kShanghaiOffsetMillis = 8LL * 60 * 60 * 1000;
+    static constexpr int64_t kShanghaiOffsetMicros = kShanghaiOffsetMillis * 1000;
+    static constexpr int32_t kNumRows = 4;
+    static constexpr int64_t kTimestamps[kNumRows] = {
+        1609459200000000LL, 1609459201000000LL, 1609459202000000LL, 1609459203000000LL};
+
+    explicit InstantTimestampOrcFixture(const std::string &testName)
+        : filename_("/tmp/omni_scan_instant_ts_" + std::to_string(getpid()) + "_" + testName + ".orc")
+    {
+        UriInfo uri("file", filename_, "", "-1");
+        auto outStream = omniruntime::reader::writeFileOverride(uri);
+        auto schema = ::orc::createPrimitiveType(::orc::TypeKind::STRUCT);
+        schema->addStructField("id", ::orc::createPrimitiveType(::orc::TypeKind::INT));
+        schema->addStructField("c_timestamp", ::orc::createPrimitiveType(::orc::TypeKind::TIMESTAMP_INSTANT));
+
+        ::orc::WriterOptions options;
+        options.setMemoryPool(::orc::getDefaultPool());
+        options.setStripeSize(67108864);
+        options.setTimezoneName("Asia/Shanghai");
+        options.setDictionaryKeySizeThreshold(0.0);
+        auto writer = createOmniWriterWithTimestampRebase(
+            *schema, outStream.get(), options, nullptr, kShanghaiOffsetMicros);
+
+        auto idVector = std::make_unique<Vector<int32_t>>(kNumRows);
+        auto timestampVector = std::make_unique<Vector<int64_t>>(kNumRows);
+        for (int32_t row = 0; row < kNumRows; ++row) {
+            idVector->SetValue(row, row);
+            timestampVector->SetValue(row, kTimestamps[row]);
+            idVector->SetNotNull(row);
+            timestampVector->SetNotNull(row);
+        }
+        std::vector<BaseVector *> columns = {idVector.get(), timestampVector.get()};
+        auto rowVector = std::make_unique<RowVector>(kNumRows, columns);
+        for (int32_t row = 0; row < kNumRows; ++row) {
+            rowVector->SetNotNull(row);
+        }
+        writer->add(rowVector.get(), 0, kNumRows);
+        writer->close();
+    }
+
+    ~InstantTimestampOrcFixture() { std::remove(filename_.c_str()); }
+
+    const std::string &filename() const { return filename_; }
+
+private:
+    std::string filename_;
+};
+
 } // namespace
 
 class FilterWhileDecodeScanTest : public testing::Test {
@@ -575,11 +632,12 @@ protected:
                                        const std::string &filename, const std::string &allColumns,
                                        const std::string &includedColumns,
                                        const omniruntime::type::RowTypePtr &rowType,
-                                       std::vector<int> typeIds)
+                                       std::vector<int> typeIds,
+                                       int64_t timezoneRawOffsetMillis = 0)
     {
         auto readerOpts = std::make_shared<omniruntime::reader::ReaderOptions>();
         readerOpts->ParseEnhanceJson(
-            BuildEnhanceJson(filterWhileDecode, cond, includedColumns, allColumns),
+            BuildEnhanceJson(filterWhileDecode, cond, includedColumns, allColumns, timezoneRawOffsetMillis),
             omniruntime::codegen::FileFormat::ORC);
         readerOpts->SetBatchLen(static_cast<int32_t>(batchLen));
         auto orcReaderOptions = std::make_shared<::orc::ReaderOptions>();
@@ -967,6 +1025,31 @@ TEST_F(FilterWhileDecodeScanTest, GeneratedPrimitiveProjectionOnOffMatch)
 
     ExpectScalarEqual(off, on);
     ExpectScalarIds(on, {2, 3, 4, 5, 6, 7});
+}
+
+TEST_F(FilterWhileDecodeScanTest, InstantTimestampKeepsSessionOffsetOnOffMatch)
+{
+    InstantTimestampOrcFixture fixture("instant_ts_offset");
+    auto rowType = ROW({"id", "c_timestamp"}, {IntType(), TimestampType()});
+    std::vector<int> typeIds = {OMNI_INT, omniruntime::type::OMNI_TIMESTAMP};
+    const std::string columns = "id,c_timestamp";
+    nlohmann::json noPredicate = nullptr;
+
+    auto off = RunScalarScanFile(
+        false, noPredicate, 2, fixture.filename(), columns, columns, rowType, typeIds,
+        InstantTimestampOrcFixture::kShanghaiOffsetMillis);
+    auto on = RunScalarScanFile(
+        true, noPredicate, 2, fixture.filename(), columns, columns, rowType, typeIds,
+        InstantTimestampOrcFixture::kShanghaiOffsetMillis);
+
+    ExpectScalarEqual(off, on);
+    ASSERT_EQ(on.totalRows, static_cast<uint64_t>(InstantTimestampOrcFixture::kNumRows));
+    ASSERT_EQ(on.columns.size(), 2u);
+    for (int32_t row = 0; row < InstantTimestampOrcFixture::kNumRows; ++row) {
+        EXPECT_FALSE(on.columns[1][row].isNull) << "row " << row;
+        EXPECT_EQ(on.columns[1][row].rawValue, RawBytes(InstantTimestampOrcFixture::kTimestamps[row]))
+            << "row " << row;
+    }
 }
 
 TEST_F(FilterWhileDecodeScanTest, SparseDecimalProjectionAfterIntFilter)

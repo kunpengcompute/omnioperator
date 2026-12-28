@@ -457,7 +457,8 @@ void OrcRowReader::StartNextStripe()
             reader.reset();
             selectiveStructReader_ = std::make_unique<SelectiveStructColumnReader>(
                 getSelectedType(), stripeStreams, scanSpec_.get(),
-                (julianPtr == nullptr) ? nullptr : julianPtr.get(), &pathStats_);
+                (julianPtr == nullptr) ? nullptr : julianPtr.get(),
+                options_->GetTimezoneRawOffsetMicros(), &pathStats_);
             DemoteTautologicalFilters();
             ++fwdStripes_;
         } else {
