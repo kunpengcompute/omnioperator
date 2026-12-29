@@ -31,9 +31,14 @@ namespace {
 
 std::unique_ptr<SelectiveColumnReader> MakeSelectiveChild(codegen::ScanSpec *childSpec, const ::orc::Type *childOrcType,
                                                           ::orc::StripeStreams &stripe,
-                                                          common::JulianGregorianRebase *julian)
+                                                          common::JulianGregorianRebase *julian,
+                                                          int64_t rawOffsetMicros)
 {
-    auto inner = omniBuildReader(*childOrcType, stripe, julian);
+    // TIMESTAMP_INSTANT (Paimon ORC) stores the instant after subtracting the session
+    // timezone offset. The inner reader restores that offset only when rawOffsetMicros
+    // is non-zero; the default of omniBuildReader is 0 and would leave the value 8 hours
+    // early in Asia/Shanghai.
+    auto inner = omniBuildReader(*childOrcType, stripe, julian, rawOffsetMicros);
     switch (static_cast<int64_t>(childOrcType->getKind())) {
         case ::orc::DATE:
         case ::orc::INT:
@@ -81,6 +86,7 @@ std::unique_ptr<SelectiveColumnReader> MakeSelectiveChild(codegen::ScanSpec *chi
 SelectiveStructColumnReader::SelectiveStructColumnReader(const ::orc::Type &rootType, ::orc::StripeStreams &stripe,
                                                          codegen::ScanSpec *rootSpec,
                                                          common::JulianGregorianRebase *julian,
+                                                         int64_t rawOffsetMicros,
                                                          ScanPathStats *pathStats)
 {
     // Columns aligned by index i: getSelectedType subtype / omniTypeId[i] / ScanSpec children[i].
@@ -96,7 +102,7 @@ SelectiveStructColumnReader::SelectiveStructColumnReader(const ::orc::Type &root
                 "SelectiveStructColumnReader: ScanSpec child missing at index " + std::to_string(i));
         }
 
-        auto reader = MakeSelectiveChild(childSpec, childOrcType, stripe, julian);
+        auto reader = MakeSelectiveChild(childSpec, childOrcType, stripe, julian, rawOffsetMicros);
         if (pathStats != nullptr) {
             // Refreshed every stripe: a dynamic filter can appear on a column that had none.
             auto *columnStats = pathStats->ColumnFor(childSpec->fieldName());

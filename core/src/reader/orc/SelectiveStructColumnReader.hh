@@ -34,6 +34,7 @@ public:
                                 ::orc::StripeStreams &stripe,
                                 codegen::ScanSpec *rootSpec,
                                 common::JulianGregorianRebase *julian,
+                                int64_t rawOffsetMicros,
                                 ScanPathStats *pathStats = nullptr);
 
     uint64_t read(uint64_t rowsToRead, std::vector<vec::BaseVector *> &outBatch, int *omniTypeId);
