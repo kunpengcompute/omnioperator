@@ -20,6 +20,7 @@
 #include <string_view>
 #include "codegen/time_util.h"
 #include "memory/omni_task_telemetry.h"
+#include "memory/ub_borrow_guard.h"
 #include "operator/join/hash_builder.h"
 #include "operator/reclaim_context.h"
 #include "operator/spill/spill_io_timing.h"
@@ -62,10 +63,12 @@ struct BatchMetrics {
     int32_t rows = 0;
 };
 
-static BatchMetrics RecordOutputBatch(op::Operator* op, vec::VectorBatch* batch, bool /*isSource*/)
+static BatchMetrics RecordOutputBatch(op::Operator* op, vec::VectorBatch* batch, bool isSource)
 {
     const BatchMetrics m{batch->EstimateFlatSize(), batch->GetRowCount()};
     op->stats().AddOutputVector(m.bytes, batch->GetVectorCount(), m.rows);
+    if (isSource)
+        mem::RecordGuardSource(m.rows, m.bytes);
     return m;
 }
 
@@ -139,6 +142,11 @@ void OmniDriver::AuditOutput(const op::Operator& op, vec::VectorBatch*& batch)
         ::omniruntime::op::ActiveOperatorCallSection _activeCall(                                                \
             operatorPtr, operatorMethod, (operatorPtr)->operatorType().c_str(),                                  \
             _reclaimContextEnabled || (operatorPtr)->ubBorrowEnabled());                                         \
+        const std::string_view _gm(operatorMethod);                                                              \
+        mem::UbGuardCallScope _gcall((operatorPtr)->pool(), (operatorPtr),                                       \
+                                     ::omniruntime::op::CurrentActiveOperatorCall().ub,                          \
+                                     _gm == kOpMethodAddInput || _gm == kOpMethodGetOutput,                      \
+                                     inputDriver && (operatorId) == 0 && _gm == kOpMethodGetOutput);             \
         ::omniruntime::op::Operator::NonReclaimableSection _nonReclaimable(operatorPtr, _reclaimContextEnabled); \
         try {                                                                                                    \
             call;                                                                                                \
@@ -212,6 +220,7 @@ StopReason OmniDriver::RunInternal(std::shared_ptr<OmniDriver>& self, std::share
         while (!shouldStop) {
             for (int32_t i = numOperators - 1; i >= 0; --i) {
                 if (shouldStop) {
+                    mem::InvalidateGuard();
                     return StopReason::kAtEnd;
                 }
 
@@ -246,6 +255,7 @@ StopReason OmniDriver::RunInternal(std::shared_ptr<OmniDriver>& self, std::share
                         });
                         AuditOutput(*op, orphan);
                         if (orphan != nullptr) {
+                            mem::InvalidateGuard();
                             VectorHelper::FreeVecBatch(orphan);
                             LogDebug("Orphan output from operator %d discarded (downstream released).", i);
                         }
@@ -323,6 +333,8 @@ StopReason OmniDriver::RunInternal(std::shared_ptr<OmniDriver>& self, std::share
                 }
             }
         }
+        // Only reached when the loop exits early via shouldStop; normal completion returns at finished_.
+        mem::InvalidateGuard();
         return StopReason::kAtEnd;
     } catch (const std::exception& e) {
         throw std::runtime_error(e.what());
